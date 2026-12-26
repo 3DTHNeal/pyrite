@@ -7,6 +7,8 @@ import support
 from mail_wordings import (
     AFTER_INTERVIEW,
     FORWARDS,
+    MOVED_TALKS,
+    NOT_MOVED_TALKS,
     NOT_REJECTIONS,
     NOT_SETTING_UP,
     RECEIPTS,
@@ -113,6 +115,17 @@ class ReplyKind(unittest.TestCase):
         for subject, text, kind in REJECTIONS:
             with self.subTest(text=text):
                 self.assertEqual(reply_kind(subject, text), kind)
+
+    def test_a_talk_that_has_to_move_is_no_rejection(self):
+        for subject, text in MOVED_TALKS:
+            for interviewed in (False, True):
+                with self.subTest(text=text, interviewed=interviewed):
+                    self.assertEqual(reply_kind(subject, text, interviewed), "")
+
+    def test_bad_news_in_the_words_of_a_move_is_a_rejection(self):
+        for subject, text in NOT_MOVED_TALKS:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), REJECTION)
 
     def test_the_family_of_receipts(self):
         for subject, text, kind in RECEIPTS:

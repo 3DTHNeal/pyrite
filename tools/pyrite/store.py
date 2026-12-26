@@ -2173,36 +2173,63 @@ def outreach(conn) -> set[int]:
     return {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind = ?", (REACHED_OUT,))}
 
 
-def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
-    """Detected mail you haven't dealt with yet, by job, the one to show first leading: mail that reads as an answer, then
-    mail that reads as nothing, each newest first, so a shop's statement never hides a rejection (#861).
+WAITING, DISMISSED = 0, -1
+
+
+def mail_by_job(conn) -> dict[int, dict[str, int]]:
+    """Each job's detected mail, by its timeline line in the order it came, and what became of it: WAITING, DISMISSED, or
+    the id of the status event that settled it.
 
     A status you log settles all the mail before it, and one the board check or Reopen sets none of it. A dismissal
     settles the one message its line names, and one that names none, as every one did before #861, all the mail before
     it."""
     rows = conn.execute(
-        f"""SELECT job_id, kind, detail FROM events
+        f"""SELECT id, job_id, kind, detail FROM events
             WHERE kind IN ({", ".join("?" * (len(STATUSES) + 2))}) AND job_id IN (SELECT job_id FROM events WHERE kind = ?)
               AND NOT {SETTLES_NOTHING}
             ORDER BY id""",
         (REPLY_DETECTED, REPLY_DISMISSED, *STATUSES, REPLY_DETECTED),
     ).fetchall()
-    waiting: dict[int, dict[str, bool]] = {}  # Each job's mail so far, and whether it still waits.
+    jobs: dict[int, dict[str, int]] = {}
     for row in rows:
-        mail = waiting.setdefault(row["job_id"], {})
+        mail = jobs.setdefault(row["job_id"], {})
         if row["kind"] == REPLY_DETECTED:
-            mail[row["detail"]] = True
+            mail[row["detail"]] = WAITING
         elif row["kind"] == REPLY_DISMISSED and row["detail"] in mail:
-            mail[row["detail"]] = False
+            mail[row["detail"]] = DISMISSED
         else:
-            mail.update(dict.fromkeys(mail, False))
+            by = DISMISSED if row["kind"] == REPLY_DISMISSED else row["id"]
+            mail.update({line: by for line, became in mail.items() if became == WAITING})
+    return jobs
+
+
+def _kept_mail(conn, detail: str) -> dict[str, Any]:
+    """A message by its timeline line, with its kind and text where they were kept. The sender wrote the text, so it's
+    shown as text only."""
+    kept = conn.execute("SELECT kind, excerpt FROM reply_mail WHERE detail = ?", (detail,)).fetchone()
+    return {"detail": detail, "kind": (kept["kind"] or "") if kept else "", "excerpt": (kept["excerpt"] or "") if kept else ""}
+
+
+def settled_mail(conn) -> dict[int, list[dict[str, Any]]]:
+    """The mail the last status you logged over any settled, by job, newest first, while its text is kept: what gave the
+    day or the step that's asked for next, which nothing would show once it's settled."""
+    found = {}
+    for job_id, mail in mail_by_job(conn).items():
+        last = max(mail.values(), default=WAITING)
+        messages = [_kept_mail(conn, line) for line, became in mail.items() if became == last > WAITING]
+        messages.sort(key=lambda message: reply_date(message["detail"]), reverse=True)
+        if messages := [message for message in messages if message["excerpt"]]:
+            found[job_id] = messages
+    return found
+
+
+def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
+    """Detected mail you haven't dealt with yet, by job, the one to show first leading: mail that reads as an answer, then
+    mail that reads as nothing, each newest first, so a shop's statement never hides a rejection (#861)."""
     found: dict[int, list[dict[str, Any]]] = {}
-    for job_id, mail in waiting.items():
-        for detail in reversed([line for line, still in mail.items() if still]):
-            # Its kind and text, where they were kept. The sender wrote the text, so it's shown as text only.
-            kept = conn.execute("SELECT kind, excerpt FROM reply_mail WHERE detail = ?", (detail,)).fetchone()
-            found.setdefault(job_id, []).append({"detail": detail, "kind": (kept["kind"] or "") if kept else "",
-                                                 "excerpt": (kept["excerpt"] or "") if kept else ""})
+    for job_id, mail in mail_by_job(conn).items():
+        for detail in reversed([line for line, became in mail.items() if became == WAITING]):
+            found.setdefault(job_id, []).append(_kept_mail(conn, detail))
     for messages in found.values():
         # By the date its line ends with, since a mail check may read an older message after a newer one.
         messages.sort(key=lambda message: (bool(message["kind"]), reply_date(message["detail"])), reverse=True)

@@ -453,6 +453,59 @@ class ReplyMatching(InboxBase):
                 self.scan(note)
                 self.assertEqual([len(self.replies(job)) for job in jobs], expected)
 
+    def test_a_rejection_whose_text_names_a_closed_job_goes_to_no_live_one(self):
+        # Only the live jobs' titles were looked for in the text, so it was offered as a rejection of each of them.
+        no = "Thank you for applying for the R-101 {}. Unfortunately, we decided to not move forward with your application."
+        two = ("Test Lead", "Firmware Lead")
+        for name, closed, body, live, expected in (
+                ("the closed one", "Principal Test Engineer", no.format("Principal Test Engineer"), two, [0, 0]),
+                ("a live one beside it", "Principal Test Engineer", no.format("Principal Test Engineer") + " Nor for Test Lead.", two, [1, 0]),
+                ("neither", "Principal Test Engineer", no.format("role"), two, [1, 1]),
+                # Someone who writes about the closed one may still want something, so only a rejection goes nowhere.
+                ("an answer that isn't a no", "Principal Test Engineer",
+                 "You applied as Principal Test Engineer. I'd like to set up a call about another role.", two, [1, 1]),
+                # A live title that holds the closed one's words may be the one meant, cut short.
+                ("a part of a live title", "Test Lead", no.format("Test Lead"), ("Test Lead, Drives", "Firmware Lead"), [1, 1]),
+                ("the same title, sent again", "Test Lead", no.format("Test Lead"), two, [1, 0])):
+            with self.subTest(name):
+                for table in ("events", "jobs", "meta"):
+                    self.conn.execute(f"DELETE FROM {table}")
+                shut = self.applied("Contoso, Inc.", title=closed, status="withdrawn")  # As another board spells it.
+                jobs = [self.applied(title=title) for title in live]
+                self.scan(mail("Contoso <jobs@contoso.com>", "Update on your application to Contoso", body=body))
+                self.assertEqual([len(self.replies(job)) for job in jobs], expected)
+                self.assertEqual(self.replies(shut), [])
+
+    def test_an_employers_hyphen_counts_in_its_address(self):
+        # The name lost its hyphen before the two were compared, and the address kept it.
+        for company, sender, kind in (
+                ("Marlow-Reed", '"Ana Field, Marlow-Reed" <ana@marlow-reed.com>', "response"),
+                ("Marlow-Reed, Inc.", "ana@mail.marlow-reed.co.uk", "response"),
+                ("Marlow\u2011Reed", "ana@marlow-reed.com", "response"),  # A hyphen a line never breaks at.
+                ("Marlow-Reed", "ana@marlowreed.com", "response"),
+                ("Marlow-Reed AI", "ana@marlow-reed.ai", "response"),
+                ("Marlow-Reed", "Jo <jo@marlow-reed.pinpointhq.com>", "response"),
+                ("Marlow-Reed", "marlow-reed@myworkday.com", "response"),
+                # Its shorter address, so with no label.
+                ("The Marlow-Reed Group", "The Marlow-Reed Group <ana@marlow-reed.com>", ""),
+                ("Marlow-Reed Robotics", "Marlow-Reed Robotics <ana@marlow-reed.com>", "")):
+            with self.subTest(company=company, sender=sender):
+                job = self.applied(company, title="Systems Engineer", url="https://marlowreed.wd5.myworkdayjobs.com/en-US/careers/job/R-10")
+                self.scan(mail(sender, "Your interview", body="We'd like to set up a call with you next week."))
+                kept = store.possible_replies(self.conn).get(job)
+                self.assertIsNotNone(kept)
+                self.assertEqual(kept["kind"], kind)
+                for table in ("events", "reply_mail", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_a_hyphen_that_isnt_in_the_name_or_more_after_it_is_no_match(self):
+        for company, sender in (("Marlow Reed", "Marlow Reed <ana@marlow-reed.com>"), ("Marlow-Reed", "Marlow-Reed <hr@marlow-reed-careers.com>"),
+                                ("Marlow-Reed", "Marlow-Reed <hr@marl-owreed.com>"), ("Marlow-Reed", "Marlow-Reed <hr@marlow-reed.evil.example>")):
+            with self.subTest(sender=sender):
+                job = self.applied(company, title="Systems Engineer")
+                self.scan(mail(sender, "Your interview"))
+                self.assertEqual(self.replies(job), [])
+
     def test_a_plain_subject_over_a_receipts_text_is_a_receipt(self):
         job = self.applied()
         self.scan(mail("sam@contoso.com", "Your application to Contoso",
@@ -596,6 +649,76 @@ class FromAShorterAddress(InboxBase):
                 mailcheck.check(self.conn, FAR_FUTURE_LOOKBACK)
             self.assertEqual(self.replies(job), [])
         self.assertFalse([command for command in self.fake.commands if inbox.BODY_FETCH in command])
+
+
+# Mail sent for an employer by a service that sets up interviews, runs tests or collects signatures: who it's from,
+# the subject, and whether it's shown. It never has a label, since anyone may have an account there.
+THROUGH_A_SERVICE = (
+    ("Quill Robotics Recruiting <quillrobotics@goodtime.io>", "Your interview with Quill Robotics is scheduled", True),
+    ("no-reply@modernloop.io", "Interview confirmation: Quill Robotics", True),
+    ("support@hackerrankforwork.com", "Quill Robotics - Staff Engineer: coding test invitation", True),
+    ("Quill Robotics Hiring Team <support@hackerrankforwork.com>", "Complete your coding test for your application", True),
+    ("noreply@codesignal.com", "Quill Robotics has invited you to complete a coding assessment", True),
+    ("HireVue <no-reply@hirevue.com>", "Quill Robotics: your video interview", True),
+    ("Calendly <notifications@calendly.com>", "Confirmed: 30 Minute Meeting with Sam of Quill Robotics", True),
+    ("Calendly <notifications@calendly.com>", "New time for your call with Quill Robotics", True),
+    ("Sam Lee via DocuSign <dse_na4@docusign.net>", "Quill Robotics: Offer letter for Jordan Ellis", True),
+    ("Quill Robotics via DocuSign <dse@eumail.docusign.net>", "Please sign: offer of employment", True),
+    # It names no one you applied to, or part of a name.
+    ("Calendly <notifications@calendly.com>", "Confirmed: 30 Minute Meeting with Sam", False),
+    ("noreply@codesignal.com", "Quill has invited you to complete a coding assessment", False),
+    ("noreply@codesignal.com", "Quill Roboticsworks has invited you to complete a coding assessment", False),
+    # It's about something else, or the employer's name is all that says otherwise.
+    ("DocuSign <dse@docusign.net>", "Quill Robotics: rental agreement for unit 4", False),
+    ("Calendly <news@calendly.com>", "How Quill Robotics saves time", False),
+    ("Calendly <news@calendly.com>", "Webinar: better interviews with Quill Robotics", False),
+    # Not the service, whatever its address begins with.
+    ("Quill Robotics <hr@goodtime.io.evil.example>", "Your interview with Quill Robotics is scheduled", False),
+    ("Quill Robotics <hr@goodtime-interviews.example>", "Your interview with Quill Robotics is scheduled", False),
+)
+
+
+class ThroughAService(InboxBase):
+    INVITED = "Your interview is scheduled for Wednesday, December 30 at 3:20 PM."
+
+    def test_an_invitation_that_names_the_employer_is_shown_with_no_label(self):
+        for sender, subject, listed in THROUGH_A_SERVICE:
+            with self.subTest(sender=sender, subject=subject):
+                job, elsewhere = self.applied("Quill Robotics", title="Staff Engineer"), self.applied("Fabrikam", title="Staff Engineer")
+                self.scan(mail(sender, subject, body=self.INVITED))
+                kept = store.possible_replies(self.conn)
+                self.assertEqual([number in kept for number in (job, elsewhere)], [listed, False])
+                if listed:
+                    self.assertEqual((kept[job]["kind"], kept[job]["excerpt"]), ("", self.INVITED))
+                for table in ("events", "reply_mail", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_a_name_that_is_a_word_of_the_subject_doesnt_make_it_about_you(self):
+        # The employer's own name is left out before its subject is read for an interview, a test or an offer.
+        job = self.applied("Interview Kickstart", title="Staff Engineer")
+        self.scan(mail("Calendly <news@calendly.com>", "Interview Kickstart is on Calendly"))
+        self.assertEqual(self.replies(job), [])
+
+    def test_the_gmail_search_brings_them_and_their_text(self):
+        # Mail about an interview has its text read unless it's from an address the prompt lists, and none is one of these.
+        text = mailcheck.prompt({"Quill Robotics": set()}, mailcheck.search_query(datetime(2026, 11, 1, tzinfo=UTC)))
+        self.assertEqual([service for service in hosts.SERVICES if service in text], [])
+        self.assertFalse(set(hosts.SERVICES) & {*hosts.SHARED, *inbox.JOB_BOARDS, *inbox.FREE_MAIL})
+
+    def gmail(self, **kw):
+        item = mailcheck.parse_export(json.dumps([exported("dse@docusign.net", "Quill Robotics: Offer letter for Jordan Ellis", **kw)]))
+        return mailcheck.ingest(self.conn, GMAIL_CFG, item)
+
+    def test_over_gmail_a_weak_warning_doesnt_take_its_place(self):
+        # It's sent from the service and answered to the employer, which are two weak signs of a scam in mail of any other kind.
+        job = self.applied("Quill Robotics", title="Staff Engineer")
+        result = self.gmail(reply_to="ana@quillrobotics.com")
+        self.assertEqual((len(self.replies(job)), len(result["alerts"])), (1, 1))
+
+    def test_over_gmail_a_strong_one_does(self):
+        job = self.applied("Quill Robotics", title="Staff Engineer")
+        result = self.gmail(body="Text us on WhatsApp to accept.")
+        self.assertEqual((self.replies(job), len(result["alerts"])), ([], 1))
 
 
 class ReplyMailboxAccess(InboxBase):
@@ -1609,14 +1732,28 @@ class GhostedByTheBoardCheck(InboxBase):
         server.apply_action(self.conn, job, {"action": "reopen"}, CFG)
         self.assertIsNone(self.shown(job))  # What the rejection settled stays settled.
 
-    def test_a_status_of_yours_still_settles_and_ends_the_watch(self):
+    def test_a_status_of_yours_still_settles_the_mail_before_it(self):
         job = self.gone()
         self.board_check()
         self.board_check(self.invited(0, 1))
         store.set_status(self.conn, job, "ghosted", "I gave up on this one")
         self.assertIsNone(self.shown(job))
-        self.board_check(self.invited(0, 1), mail("sam@contoso.com", "Hello again", date=format_datetime(self.ago(0))))
+        self.board_check(self.invited(0, 1))
         self.assertIsNone(self.shown(job))
+
+    def test_one_you_marked_ghosted_is_watched_too(self):
+        # To do says to mark it, and the invitation that came later was then never shown.
+        for closed, listed in (("ghosted", "response"), ("rejected", None), ("withdrawn", None)):
+            with self.subTest(closed=closed):
+                job = self.gone(down=1)
+                server.apply_action(self.conn, job, {"action": "status" if closed != "rejected" else "heard_back", "status": closed, "kind": closed}, CFG)
+                self.conn.execute("UPDATE events SET ts = ? WHERE job_id = ? AND kind = ?", (self.ago(5).isoformat(timespec="seconds"), job, closed))
+                self.conn.execute("UPDATE jobs SET status_changed_at = ? WHERE id = ?", (self.ago(5).isoformat(timespec="seconds"), job))
+                self.board_check(self.invited(6))  # From before you marked it, so you'd given up knowing of it.
+                self.assertIsNone(self.shown(job))
+                self.board_check(self.invited(1))
+                self.assertEqual((self.status(job), self.shown(job)), (closed, listed))
+                self.put_away(job)
 
     def test_mail_you_settled_before_it_was_marked_stays_settled(self):
         job = self.gone()
@@ -1812,7 +1949,7 @@ class AfterAnInterview(InboxBase):
         self.assertEqual(self.conn.execute(lines, (job,)).fetchone()[0], 1, "a second tab's press logs nothing")
 
 
-class TheExchangeSoFar(unittest.TestCase):
+class TheExchangeSoFar(Base):
     """The Replied page's exchange leaves out what you dismissed, as the server reads the same timeline."""
 
     @staticmethod
@@ -1823,14 +1960,16 @@ class TheExchangeSoFar(unittest.TestCase):
             raise unittest.SkipTest("node isn't installed")
         page = (Path(server.__file__).parent / "static" / "stages" / "replied.js").read_text(encoding="utf-8")
         pieces = [page[page.index(start):page.index(end, page.index(start)) + len(end)] for start, end in (
-            ("function repliedMail(", "\n}\n"), ("const REPLIED_SETTLES", "]);\n"), ("function repliedThread(", "\n}\n"))]
+            ("function repliedMail(", "\n}\n"), ("function repliedThread(", "\n}\n"))]
         code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps({'events': events})})));"])
         return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
     def thread(self, *events):
         """The subjects of the mail shown for a timeline given oldest first."""
-        sent = [{"ts": "2026-11-06T10:00:00+00:00", "kind": kind, "detail": line} for kind, line in reversed(events)]
-        return [entry["mail"]["subject"] for entry in self.entries(sent) if entry.get("mail")]
+        job = self.add(source_id=str(events), status="responded", applied_at="2026-11-05T10:00:00+00:00")
+        for kind, line in events:
+            store.log_event(self.conn, job, kind, line)
+        return [entry["mail"]["subject"] for entry in self.entries(server.job_detail(self.conn, job, CFG)["events"]) if entry.get("mail")]
 
     def test_a_dismissal_takes_out_what_it_settled(self):
         line = lambda subject: f"From a@contoso.com | Subject: {subject} | Date: 2026-11-06 16:30 UTC"
@@ -1838,6 +1977,20 @@ class TheExchangeSoFar(unittest.TestCase):
         for name, dismissed, shown in (("names one", line("One"), ["Two"]), ("names none", "", []), ("a note of yours", "Not for me", [])):
             with self.subTest(name):
                 self.assertEqual(self.thread(("applied", ""), one, two, ("reply_dismissed", dismissed), ("responded", "")), shown)
+
+    def test_the_email_a_reply_was_logged_from_is_in_it_though_the_reply_bears_the_emails_time(self):
+        # A check finds it the morning after it was sent, and the reply is dated when it was sent (#909).
+        for note in ("", "They want samples."):
+            with self.subTest(note=note):
+                job = self.add(source_id=note or "none", status="applied", applied_at="2026-11-02T10:00:00+00:00")
+                store.log_event(self.conn, job, "applied")
+                self.conn.execute("UPDATE events SET ts = '2026-11-02T10:00:00+00:00' WHERE job_id = ?", (job,))
+                line = f"From Sam Lee <a@contoso.com> | Subject: Hello {note} | Date: 2026-11-06 16:30:05 UTC"
+                store.log_event(self.conn, job, store.REPLY_DETECTED, line)
+                self.conn.execute("INSERT INTO reply_mail (detail, ts, kind, excerpt) VALUES (?, ?, 'response', 'Can we talk?')", (line, store.now()))
+                server.apply_action(self.conn, job, {"action": "heard_back", "kind": "reply", "note": note}, CFG)
+                found = [(entry.get("text") or entry["note"], entry["them"], entry["ts"][:10]) for entry in self.entries(server.job_detail(self.conn, job, CFG)["events"])]
+                self.assertEqual(found[1:], [("Can we talk?", True, "2026-11-06"), *([(note, False, "2026-11-06")] if note else [])])
 
 
 class ReplySetup(InboxBase):
@@ -2119,6 +2272,22 @@ class ScamRules(unittest.TestCase):
     def test_job_boards_and_tracking_systems_never_look_like_lookalikes(self):
         self.assertEqual(self.reasons(from_address="jobs-noreply@linkedin.com", subject="Contoso is hiring"), [])
         self.assertEqual(self.reasons(from_address="contoso@myworkday.com", subject="Thanks for applying to Contoso"), [])
+
+    def test_a_name_spelt_with_a_hyphen_is_its_own_address_spelt_the_same(self):
+        # Marlow-reed.com was said to look like Marlow-Reed and not be its domain.
+        named = {"Marlow-Reed": {"marlowreed.example"}, "Halden-Voss Robotics": set()}
+        for address, company, warned in (
+                ("ana@marlow-reed.com", "Marlow-Reed", False), ("ana@mail.marlow-reed.com", "Marlow-Reed", False),
+                ("ana@halden-voss.com", "Halden-Voss Robotics", False),
+                ("ana@marlow-reed-careers.com", "Marlow-Reed", True), ("ana@marlowreed-careers.com", "Marlow-Reed", True),
+                ("ana@marlow-reed.top", "Marlow-Reed", True), ("ana@mar-lowreed.com", "Marlow-Reed", True),
+                ("ana@marlow-reed.com.hr-verify.example", "Marlow-Reed", True), ("ana@halden-voss-careers.com", "Halden-Voss Robotics", True),
+                ("ana@halden-jobs.com", "Halden-Voss Robotics", True)):
+            with self.subTest(address=address):
+                reasons = mailcheck.assess(self.item(from_address=address, subject=f"Interview with {company}"), named)
+                self.assertEqual(bool(reasons), warned, reasons)
+        self.assertTrue(mailcheck.assess(self.item(from_address="ana@halcyon-instruments.com", subject="Interview with Halcyon Instruments"),
+                                         {"Halcyon Instruments": set()}))
 
     def test_the_first_word_of_a_longer_name_beside_a_hiring_word_is_a_lookalike(self):
         reasons = self.reasons(from_address="talent@hooli-careers.example", from_name="Hooli Autonomy Talent", subject="Hooli Autonomy interview")

@@ -146,7 +146,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Send** | A draft passed the assay as it is now and its posting is still up. Every one, in [the order to send them](#the-order-to-send-them). One that passed with warnings is tagged **Worth a look** with how many. It opens the job at Documents, on the draft, with the posting and the files to upload at its end |
 | **Check again** | A ready draft's files, or the sources and rules it was checked against, changed after the assay passed it ([The assay](assay.md)) |
 | **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear. Or a **Next step** of your own in the next 7 days on a job that heard back, unless a round that week covers the job. Or the day an offer needs your answer by, whatever else is booked: it's first on the list the day before, then under **Act now** until you answer |
-| **Set a day** | A job that heard back has nothing dated to come: a reply with no next step, an interview with no day, an offer with no day to answer by, or a round that's over with no next one. An interview opens **Add a round** with the day in focus, an offer opens at its terms, and a reply at **Next step**. Once you've taken an offer, **Wrap up** covers these |
+| **Set a day** | A job that heard back has nothing dated to come: a reply with no next step, an interview with no day, an offer with no day to answer by, or a round that's over with no next one. An interview opens **Add a round** with the day in focus, an offer opens at its terms, and a reply at **Next step**. **Read their email** has the text of the mail you logged it from, which may say the day. Once you've taken an offer, **Wrap up** covers these |
 | **How it went** | An interview round is over, today or in the last two days, and has no notes yet. It opens the job at the round, whose **How it went** keeps what was asked and how it went for the next prep brief |
 | **Blocked** | The draft failed the assay. It says what to do first, then why, and opens the job at Documents. [A blocked draft](#a-blocked-draft-on-to-do) has the rest |
 | **Closing soon** | A prospect or a job being tailored closes within `decide_days`: tailor it or pass ([Deadlines](applying.md#deadlines-and-what-to-check-before-applying)) |
@@ -291,13 +291,13 @@ The rest wait below, oldest first. Each row has a bar from the day you applied t
 
 It holds each application an employer answered with something other than a no, until an interview is set. It lists **Due now** first, next steps whose day has come, then **No next step**, replies with no dated step to remind you of, then **Coming up** by date.
 
-Each reply shows when they got back to you and how long after you applied, the exchange so far from its timeline, and any mail that came after, with its text and **Dismiss**. The next step is set or changed in place, **Log outreach** records what you sent, and **Interview**, **Offer**, **Rejected** and **Withdraw** move the job on.
+Each reply shows when they got back to you and how long after you applied, the exchange so far from its timeline, each email with its text to unfold, and any mail that came after, with its text and **Dismiss**. The next step is set or changed in place, **Log outreach** records what you sent, and **Interview**, **Offer**, **Rejected** and **Withdraw** move the job on.
 
 **Before you answer** unfolds the gaps to prepare for and claims to word carefully from `notes.md`, the fit, the pay, the documents you sent, interview prep and the short version of the employer research.
 
 ### Interviewing
 
-It lists your conversations by the date on each one's **Next step**, soonest first, under **Today**, **Next 7 days** and **Later**. A step whose date has passed comes first under **Act now**, with its next step and the outcome buttons, **Offer**, **Rejected** and **Withdraw**, ready to log what came of it. A job with no date comes last under **No date set**, asking for one.
+It lists your conversations by the date on each one's **Next step**, soonest first, under **Today**, **Next 7 days** and **Later**. A step whose date has passed, or a round whose hour has come today, comes first under **Act now**, with its next step and the outcome buttons, **Offer**, **Rejected** and **Withdraw**, ready to log what came of it. A job with no date comes last under **No date set**, asking for one.
 
 Each card shows whether its interview prep brief is written and how many gaps its notes list, and the soonest opens into what to read before it: the brief, shown on the page with **Read the brief** or written with **Write the brief**, the notes' **Gaps to prepare for** and **Claims to word carefully**, the posting and what you sent, the process so far with the days between each step, and the employer research. **Show prep** opens any other card the same way.
 
@@ -483,7 +483,7 @@ Tags such as **New** or **Reposted**, then:
 
 ### Activity
 
-The job's **Timeline**, every change of status, run, check and note, with the time on days that have more than one.
+The job's **Timeline**, every change of status, run, check and note, with the time on days that have more than one. A possible reply's line has **Read its text** while its text is kept, 30 days.
 
 ## Moving for a job
 

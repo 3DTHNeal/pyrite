@@ -30,6 +30,14 @@ PAYROLL_AND_SMALLER = (
     "csod.com", "isolvedhire.com", "jobscore.com", "paycomonline.net", "paylocity.com", "pinpointhq.com",
     "recruitingbypaycor.com", "ultipro.com",
 )
+# Services an employer sends an interview's day, a test or an offer through: scheduling, assessments and signatures. Anyone
+# may have an account on one, so mail from it is never surely an employer's, and one earns no trust as a hiring system does.
+SERVICES = (
+    "calendly.com", "cronofy.com", "goodtime.io", "modernloop.io",
+    "codesignal.com", "coderbyte.com", "coderpad.io", "codility.com", "hackerearth.com", "hackerrank.com", "hackerrankforwork.com",
+    "hirevue.com", "karat.com", "sparkhire.com", "testgorilla.com",
+    "adobesign.com", "docusign.com", "docusign.net", "dropboxsign.com", "echosign.com", "hellosign.com", "pandadoc.com",
+)
 TRUSTED = tuple(sorted({domain for domains in BOARDS.values() for domain in domains} | set(OTHER_SYSTEMS)))
 SHARED = tuple(sorted({*TRUSTED, *PAYROLL_AND_SMALLER}))
 

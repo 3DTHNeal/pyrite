@@ -104,9 +104,9 @@ REJECTION_TEXT = re.compile(
     rf"{_NOT}(?: (?:to|be|been|able|going|in a position|currently))* {_TAKE}\b[^.\n]{{0,40}}?"
     r"\b(?:(?<!look )(?<!looking )forward|ahead(?! of)|further(?! (?:details?|information|questions?))|next (?:stage|round|step))"
     rf"|{_NOT}(?: (?:to|be|been|able|going))* {_TAKE}(?: with)? your (?:application|candidacy)"
-    r"|will not be (?:moving|proceeding|advancing|offering|extending|able to offer)"
+    r"|will not be (?:moving|proceeding|advancing|offering|extending|filling|able to offer)"
     r"|(?:not able|unable|cannot|can't)(?: to)? offer you (?:an? |the |this )?(?:interview|position|role|job|place)"
-    r"|(?:decided|chosen|elected|opted) (?:not to|against)"
+    r"|(?:decided|chosen|elected|opted) (?:not to|to not|against)"
     # You weren't picked: "was not selected", "haven't been shortlisted".
     rf"|{_NOT} (?:been )?(?:selected|chosen|shortlisted|successful|made it (?:through|to))|(?:was|were|is|been) unsuccessful"
     r"|no longer (?:being )?(?:considered|under consideration|in consideration|moving forward)"
@@ -138,6 +138,17 @@ _SET_UP = (rf"(?:set(?:ting)? up|arrang(?:e|ing)|organi[sz](?:e|ing)|book(?:ing)
            rf"|(?:can|could|shall) we (?:have|do)|(?:like|love|want) to (?:have|do)) {_SOME}{_CALL}"
            r"|(?:set up|find|grab|book|spare) (?:(?:a few|a couple of|about|around|\d{1,3}|ten|fifteen|twenty|thirty|forty-five) ){1,2}"
            r"min(?:ute)?s?\b(?! to (?:complete|finish|fill|take|do|read)\b)")
+# A talk that has to move or that they can't make, which is bad news and no rejection: "I have to move our call", "our call
+# has to be moved", "Tuesday no longer works".
+_THEIR_TALK = rf"(?:our|your|the|this|today's|tomorrow's) (?:(?!(?:to|for|with|and|or|of|on|at|by|the|that)\b)[\w'-]{{1,30}} ){{0,3}}{_CALL}"
+_DAY_OR_TIME = r"(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|today|(?:the|that|this|our) (?:[\w:]{1,10} )?(?:time|slot|day))"
+MOVES_A_TALK = re.compile(
+    rf"\b(?:reschedul\w+|(?:mov(?:e|ing)|push(?:ing)?|shift(?:ing)?|postpon(?:e|ing)|delay(?:ing)?|cancel(?:l?ing)?|chang(?:e|ing)|bump(?:ing)?) {_THEIR_TALK}"
+    rf"|{_NOT}(?: be able to| able to)? (?:make|attend|join|do) (?:it to )?{_THEIR_TALK}"
+    rf"|{_THEIR_TALK}\b[^.\n]{{0,40}}\b(?:be|been|is|was) (?:moved|pushed|shifted|postponed|delayed|cancell?ed|changed)"
+    rf"|{_DAY_OR_TIME} (?:(?:no longer|doesn't|does not|won't|will not) works?))\b",
+    re.I,
+)
 RESPONSE_TEXT = re.compile(
     r"\b(?:interview\w*|schedul\w+|availability|are you (?:free|available)|available (?:for|to) (?:a|an|chat|talk|speak|meet|connect)"
     r"|(?:phone|video|recruiter|initial|intro\w*|screening) (?:screen|call|chat|conversation|meeting)"
@@ -345,7 +356,7 @@ def reply_kind(subject: str, text: str, interviewed: bool = False) -> str:
         return "" if ASKS_YOU.search(good) else REJECTION
     response = RESPONSE_TEXT.search(good)
     if BAD_NEWS.search(good):
-        return "" if response else REJECTION
+        return "" if response or MOVES_A_TALK.search(good) else REJECTION
     if response:
         return RESPONSE if not interviewed or _asks_or_offers(good) else ""
     if ACCOUNT_SUBJECT.search(subject):

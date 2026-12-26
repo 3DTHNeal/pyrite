@@ -201,7 +201,7 @@ class Dismiss(test_announce.InTheBrowser):
         def look(page):
             self.open_panel(page, "Overview")
             box = page.locator("#drawer " + DISMISS).bounding_box()
-            text = page.locator("#drawer .mail-text").bounding_box()
+            text = page.locator("#drawer .mail-text:visible").bounding_box()
             page.click("#drawer " + DISMISS)
             page.wait_for_function("() => !document.querySelector('#drawer .reply-actions')")
             return box["y"] + box["height"], text["y"]
