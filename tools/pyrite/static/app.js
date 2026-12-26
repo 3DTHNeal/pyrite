@@ -1091,7 +1091,7 @@ function renderOrders() {
           o.jobs && o.jobs.length > 1 ? replyJobs(o.reply, o.jobs, "", sluiceIds) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.reply ? orderDismiss(o) : null,
-      o.mail_text ? mailFold(orderKey(o), o.mail_text) : null,
+      o.mail_text ? mailFold(orderKey(o), o.mail_text) : mailRead(orderKey(o), o.mail, "mail-read mail-fold"),
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
       (o.rework || o.action === "gap_seen") && !state.demo ? h("button", { class: "btn dismiss", type: "button",
@@ -5188,8 +5188,15 @@ const MAIL_TEXT_NOTE = "The start of the email, as plain text. Links show only t
 const mailText = (text) => h("blockquote", { class: "mail-text" }, text);
 
 // Folded in the to-do list, so the list stays short until you want to read one. `key` is its item's.
-function mailFold(key, text) {
-  return keptFold(key, "mail", { class: "mail-fold" }, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(text));
+function mailFold(key, text, cls = "mail-fold") {
+  return keptFold(key, "mail", { class: cls }, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(text));
+}
+
+// The email you last logged a status over, beside what asks for the day or the step it gave (store.settled_mail).
+function mailRead(key, mails, cls = "mail-read") {
+  if (!mails || !mails.length) return null;
+  return keptFold(key, "mail-read", { class: cls }, mails.length === 1 ? "Read their email" : `Read their ${mails.length} emails`,
+    h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mails.map((mail) => [h("p", { class: "reply-detail" }, replyDetailShown(mail.detail)), mailText(mail.excerpt)]));
 }
 
 // What a possible reply looks like, from plain rules on its subject and text. A receipt is left out before it gets here.
@@ -5243,10 +5250,14 @@ const replyAlso = (reply) => (reply.also && reply.also.length ? replyJobs(reply.
 // What a press that logs a status leaves: it settles all the mail on that job, and on that job alone, since only you know if it answers the rest.
 function replyStays(job, body) {
   const reply = ["heard_back", "status", "accept"].includes(body.action) && job.possible_reply ? replyShown(job) : null;
-  if (!reply || !reply.shared) return "";
-  if (reply.shared > 1) return ` ${reply.shared} of its emails are still listed for other jobs.`;
+  if (!reply) return "";
+  // The rest never showed, as they'd have done one by one with Dismiss.
+  const rest = reply.count - 1;
+  const more = rest > 0 ? ` ${plural(rest, "more email")} here ${rest === 1 ? "was settled too: read it" : "were settled too: read them"} under Activity.` : "";
+  if (!reply.shared) return more;
+  if (reply.shared > 1) return `${more} ${reply.shared} of its emails are still listed for other jobs.`;
   const also = (reply.also || []).length;
-  return also ? ` The email is still listed for ${plural(also, "other job")}.` : " Another of its emails is still listed for other jobs.";
+  return more + (also ? ` The email is still listed for ${plural(also, "other job")}.` : " Another of its emails is still listed for other jobs.");
 }
 
 // The ways to dismiss an email from a job: on every job it's on, which the page names beside it, or on this one alone.
@@ -6573,7 +6584,8 @@ async function openJob(id, list, advance = false, still = () => true) {
       stretchBlock(job),
       rankBlock(job),
       job.employer ? companyInterest(job.employer, job) : null,
-      h("div", { id: "next-step" }, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
+      h("div", { id: "next-step" }, h("h3", {}, "Next step"), h("div", { class: "stack" },
+        job.status === "interviewing" ? null : mailRead(job.id, job.mail_read), nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
           onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value, was: () => nextStepBase(id, nextText, nextDate) }, undefined, ["nextText", "nextDate"]) }, "Save"),
         job.next_action_date ? calendarLink(`/api/job/${job.id}/next-step.ics`, "Add the next step to your calendar") : null,
@@ -6618,7 +6630,8 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.detail) : null)))),
+        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.detail) : null,
+        e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };
 
@@ -6826,7 +6839,7 @@ function roundsBlock(job) {
     adding.querySelector("summary").focus();
   } }, "Not yet") : null;
   const adding = h("details", { class: "add-round", "aria-label": "Add a round", open: begun || asked }, h("summary", {}, "Add a round"),
-    h("div", { class: "stack" }, hint, h("div", { class: "row" }, day, time, kind), who,
+    h("div", { class: "stack" }, hint, job.status === "interviewing" ? mailRead(job.id, job.mail_read) : null, h("div", { class: "row" }, day, time, kind), who,
       h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round"), notYet), roundError));
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,

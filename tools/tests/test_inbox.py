@@ -1949,7 +1949,7 @@ class AfterAnInterview(InboxBase):
         self.assertEqual(self.conn.execute(lines, (job,)).fetchone()[0], 1, "a second tab's press logs nothing")
 
 
-class TheExchangeSoFar(unittest.TestCase):
+class TheExchangeSoFar(Base):
     """The Replied page's exchange leaves out what you dismissed, as the server reads the same timeline."""
 
     @staticmethod
@@ -1960,14 +1960,16 @@ class TheExchangeSoFar(unittest.TestCase):
             raise unittest.SkipTest("node isn't installed")
         page = (Path(server.__file__).parent / "static" / "stages" / "replied.js").read_text(encoding="utf-8")
         pieces = [page[page.index(start):page.index(end, page.index(start)) + len(end)] for start, end in (
-            ("function repliedMail(", "\n}\n"), ("const REPLIED_SETTLES", "]);\n"), ("function repliedThread(", "\n}\n"))]
+            ("function repliedMail(", "\n}\n"), ("function repliedThread(", "\n}\n"))]
         code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps({'events': events})})));"])
         return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
     def thread(self, *events):
         """The subjects of the mail shown for a timeline given oldest first."""
-        sent = [{"ts": "2026-11-06T10:00:00+00:00", "kind": kind, "detail": line} for kind, line in reversed(events)]
-        return [entry["mail"]["subject"] for entry in self.entries(sent) if entry.get("mail")]
+        job = self.add(source_id=str(events), status="responded", applied_at="2026-11-05T10:00:00+00:00")
+        for kind, line in events:
+            store.log_event(self.conn, job, kind, line)
+        return [entry["mail"]["subject"] for entry in self.entries(server.job_detail(self.conn, job, CFG)["events"]) if entry.get("mail")]
 
     def test_a_dismissal_takes_out_what_it_settled(self):
         line = lambda subject: f"From a@contoso.com | Subject: {subject} | Date: 2026-11-06 16:30 UTC"
@@ -1975,6 +1977,20 @@ class TheExchangeSoFar(unittest.TestCase):
         for name, dismissed, shown in (("names one", line("One"), ["Two"]), ("names none", "", []), ("a note of yours", "Not for me", [])):
             with self.subTest(name):
                 self.assertEqual(self.thread(("applied", ""), one, two, ("reply_dismissed", dismissed), ("responded", "")), shown)
+
+    def test_the_email_a_reply_was_logged_from_is_in_it_though_the_reply_bears_the_emails_time(self):
+        # A check finds it the morning after it was sent, and the reply is dated when it was sent (#909).
+        for note in ("", "They want samples."):
+            with self.subTest(note=note):
+                job = self.add(source_id=note or "none", status="applied", applied_at="2026-11-02T10:00:00+00:00")
+                store.log_event(self.conn, job, "applied")
+                self.conn.execute("UPDATE events SET ts = '2026-11-02T10:00:00+00:00' WHERE job_id = ?", (job,))
+                line = f"From Sam Lee <a@contoso.com> | Subject: Hello {note} | Date: 2026-11-06 16:30:05 UTC"
+                store.log_event(self.conn, job, store.REPLY_DETECTED, line)
+                self.conn.execute("INSERT INTO reply_mail (detail, ts, kind, excerpt) VALUES (?, ?, 'response', 'Can we talk?')", (line, store.now()))
+                server.apply_action(self.conn, job, {"action": "heard_back", "kind": "reply", "note": note}, CFG)
+                found = [(entry.get("text") or entry["note"], entry["them"], entry["ts"][:10]) for entry in self.entries(server.job_detail(self.conn, job, CFG)["events"])]
+                self.assertEqual(found[1:], [("Can we talk?", True, "2026-11-06"), *([(note, False, "2026-11-06")] if note else [])])
 
 
 class ReplySetup(InboxBase):

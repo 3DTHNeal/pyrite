@@ -71,49 +71,36 @@ const repliedBlock = (title, ...children) => h("div", { class: "replied-block" }
 // Whoever sent the mail wrote both, so they're only ever shown as text.
 function repliedMail(line) {
   const found = /^From (.*?) \| Subject: (.*?) \| Date: /s.exec(line || "");
-  if (!found) return { sender: "", name: "", subject: line || "" };
-  return { sender: found[1], name: found[1].replace(/\s*<[^>]*>\s*$/, ""), subject: found[2] };
+  const sent = /\| Date: (\d{4}-\d{2}-\d{2}) ([\d:]{5,8}) UTC$/.exec(line || "");
+  if (!found) return { sender: "", name: "", subject: line || "", sent: "" };
+  return { sender: found[1], name: found[1].replace(/\s*<[^>]*>\s*$/, ""), subject: found[2], sent: sent ? `${sent[1]}T${sent[2]}Z` : "" };
 }
 
-// Any status settles the mail matched before it, as the server's possible reply works: it was the reply, or was read.
-const REPLIED_SETTLES = new Set(["new", "shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer",
-  "accepted", "rejected", "ghosted", "withdrawn", "passed", "closed"]);
-
-// The exchange with the employer, oldest first, from the job's timeline: when you applied, the mail matched to it, the
-// reply you logged and each note you logged sending. Mail you dismissed is left out, and so is mail not dealt with
-// yet, which the page shows on its own with its text.
+// The exchange with the employer, oldest first, from the job's timeline: when you applied, the mail matched to it, by when
+// it was sent, the reply you logged and each note you logged sending. Mail you dismissed is left out, and so is mail not
+// dealt with yet, which the page shows on its own with its text.
 function repliedThread(detail) {
   const entries = [];
-  let pending = [];
   for (const event of [...(detail.events || [])].reverse()) {
     if (event.kind === "reply_detected") {
-      const entry = { ts: event.ts, them: true, line: event.detail, mail: repliedMail(event.detail) };
-      pending.push(entry);
-      entries.push(entry);
-    } else if (event.kind === "reply_dismissed") {
-      // One that names no message settles them all, as store.open_replies has it.
-      const named = entries.filter((entry) => entry.line && entry.line === event.detail);
-      (named.length ? named : pending).forEach((entry) => { entry.dropped = true; });
-      pending = pending.filter((entry) => !entry.dropped);
+      const mail = repliedMail(event.detail);
+      if (event.settled) entries.push({ ts: mail.sent || event.ts, them: true, line: event.detail, mail, text: event.mail_text });
     } else if (event.kind === "reached_out") {
       entries.push({ ts: event.ts, them: false, wrote: event.detail || "" });
-    } else if (REPLIED_SETTLES.has(event.kind) && !event.settles_nothing) {
-      const afterMail = pending.length > 0;
-      pending = [];
-      if (event.kind === "applied") entries.push({ ts: event.ts, them: false, applied: true, note: event.detail || "" });
+    } else if (event.kind === "applied" && !event.settles_nothing) {
+      entries.push({ ts: event.ts, them: false, applied: true, note: event.detail || "" });
+    } else if (event.kind === "responded" && !event.settles_nothing && (!event.settled_mail || event.detail)) {
       // Logging the reply after its mail only repeats the mail, unless you wrote a note with it.
-      if (event.kind === "responded" && (!afterMail || event.detail)) {
-        entries.push({ ts: event.ts, them: !afterMail, logged: true, afterMail, note: event.detail || "" });
-      }
+      entries.push({ ts: event.ts, them: !event.settled_mail, logged: true, afterMail: event.settled_mail, note: event.detail || "" });
     }
   }
-  pending.forEach((entry) => { entry.dropped = true; });
-  return entries.filter((entry) => !entry.dropped);
+  // A note on a reply bears its email's own time, and comes after it.
+  return entries.sort((a, b) => new Date(a.ts) - new Date(b.ts) || Boolean(b.mail) - Boolean(a.mail));
 }
 
 // One line of the exchange: when, who, and what was said. Reaching out is logged as "On Dec 1, to Sam Lee. A note.",
 // and the day in it is the one you gave, which can be before the day you logged it.
-function repliedEntry(entry) {
+function repliedEntry(id, entry) {
   let day = shortDate(entry.ts);
   let who;
   let said = "";
@@ -135,7 +122,8 @@ function repliedEntry(entry) {
   }
   return h("li", { class: `replied-entry ${entry.them ? "them" : "you"}` },
     h("time", { datetime: entry.ts }, day),
-    h("div", {}, h("span", { class: "replied-who" }, who), said ? h("span", { class: "replied-said" }, said) : null));
+    h("div", {}, h("span", { class: "replied-who" }, who), said ? h("span", { class: "replied-said" }, said) : null,
+      entry.text ? mailFold(`${id} ${entry.line}`, entry.text, "") : null));
 }
 
 const REPLIED_SHOWN = 6;
@@ -146,7 +134,7 @@ function repliedExchange(detail) {
   const shown = thread.slice(-REPLIED_SHOWN);
   const earlier = thread.length - shown.length;
   return repliedBlock("So far",
-    shown.length ? h("ol", { class: "replied-thread" }, shown.map(repliedEntry)) : h("p", { class: "muted" }, "Nothing in the timeline about it."),
+    shown.length ? h("ol", { class: "replied-thread" }, shown.map((entry) => repliedEntry(detail.id, entry))) : h("p", { class: "muted" }, "Nothing in the timeline about it."),
     earlier ? h("p", { class: "muted replied-earlier" }, `${plural(earlier, "earlier one")} in the job's timeline.`) : null);
 }
 

@@ -1120,7 +1120,13 @@ def _round_orders(conn, preps: dict[int, dict[str, Any]], jobs: list[dict[str, A
         if order["kind"] in ("Upcoming", "Act now") and folder and (ROOT / folder / prep.BRIEF).is_file():
             order["focus"] = "prep"
     said = {order["job_id"] for order in found} | {job["id"] for job in jobs if offers.only_answer(job)}
-    return found + interviews.step_orders(conn, jobs, said, bool(offers.standing(jobs)), today)
+    steps = interviews.step_orders(conn, jobs, said, bool(offers.standing(jobs)), today)
+    # The day may be in the email you logged, so it can be read where it's asked for.
+    read = store.settled_mail(conn) if any(order["kind"] == "Set a day" for order in steps) else {}
+    for order in steps:
+        if order["kind"] == "Set a day":
+            order["mail"] = read.get(order["job_id"], [])
+    return found + steps
 
 
 def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
@@ -1204,6 +1210,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     for job in live:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
+        # Whether the round that set its step is over, by the hour, as To do asks how it went.
+        job["step_over"] = job["round_step"] and rounds.get(job["id"], ("ahead",))[0] != "ahead"
         if job["id"] in ghosted_on:
             job["ghosting"] = {**ghosted_on[job["id"]], "unread": unread}
         _attach_runs(job, replies, refreshes, preps, tries, scams)
@@ -1639,11 +1647,23 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # Offered on any job you've heard back from. Without a resume to write from it's greyed, saying why.
     job["can_prep"] = prep.preppable(job["status"], bool(job["rounds"]))
     job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
-    # Each with what it was in words, for the panel's timeline.
+    # Each with what it was in words, for the panel's timeline, and an email's text while it's kept, since a status or
+    # Dismiss takes it off everywhere else.
+    texts = dict(conn.execute("SELECT detail, excerpt FROM reply_mail WHERE detail IN (SELECT detail FROM events WHERE job_id = ? AND kind = ?)",
+                              (job_id, store.REPLY_DETECTED)).fetchall())
     job["events"] = [{**dict(r), "label": words.event_name(r["kind"])} for r in conn.execute(
-        f"SELECT ts, kind, detail, {store.SETTLES_NOTHING} AS settles_nothing FROM events WHERE job_id = ? AND kind != ? "
+        f"SELECT id, ts, kind, detail, {store.SETTLES_NOTHING} AS settles_nothing FROM events WHERE job_id = ? AND kind != ? "
         "ORDER BY ts DESC, id DESC", (job_id, SEEN)
     )]
+    # What became of each email is store's to say, not the page's to work out: a reply logged from one is dated when it
+    # was sent (#909), so by their times it comes before the line of the email it answered.
+    became = store.mail_by_job(conn).get(job_id, {})
+    for event in job["events"]:
+        if event["kind"] == store.REPLY_DETECTED:
+            event["mail_text"] = texts.get(event["detail"]) or ""
+            event["settled"] = became.get(event["detail"], store.WAITING) > store.WAITING
+        event["settled_mail"] = event.pop("id") in became.values()
+    job["mail_read"] = store.settled_mail(conn).get(job_id, []) if job["status"] in interviews.AFTER_REPLY else []
     job["notes_md"], job["notes_unread"] = "", ""
     job["prep_file"] = ""
     # The brief itself, for Documents to show beside the button that writes it, and when it was written (#544).

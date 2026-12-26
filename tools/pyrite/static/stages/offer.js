@@ -262,7 +262,8 @@ function offerNext(job, ctx) {
     return [shown, h("button", { class: "linkish offer-change", type: "button", "data-open": "next",
       onclick: () => offerOpenEditor(ctx, job, "next", saved) }, "Change")];
   }
-  return [shown, stageNextStep(job, { placeholder: "e.g. Answer the offer" }),
+  const detail = stageDetail(job);
+  return [shown, detail ? mailRead(job.id, detail.mail_read) : null, stageNextStep(job, { placeholder: "e.g. Answer the offer" }),
     job.next_action_date ? h("button", { class: "linkish offer-change", type: "button",
       onclick: () => offerCloseEditor(ctx, job, "next", ["nextText", "nextDate"]) }, "Cancel") : null];
 }
