@@ -75,11 +75,25 @@ Your own picks come first, then postings you added, then those whose deadline is
 
 **When Claude fails.** A posting or draft that Claude stops on with an error, such as when it's overloaded, is left for the next run, and its timeline keeps what Claude said. The field report counts and names them. When a run did some of its work and lost the rest, one marked line opens the report, such as "3 of 4 drafts couldn't be written: Claude couldn't be reached. Check your internet connection, then run it again.", and **Tailor these now** says it first too. A run in which every call to Claude failed counts as a failed run, and so does a **Tailor these now** that Claude failed on every time, so the status line, the notification and `pyrite run` say it failed.
 
-A failed run's field report opens with one marked line, such as "The run failed at 7:00 AM: Claude was overloaded. Nothing was lost.", and a next step that fits the cause: run it again later when Claude was overloaded, sign in when Claude Code isn't signed in, or wait until your plan's limit lifts, with when if Claude said. What the run did, and what Claude said, is folded under it. **Judge** on To do and the status line give the cause and the step only. A draft Claude had begun to change when it failed goes back as it was. A run that finds Claude Code signed out stops there, and its report counts what it did before.
+A failed run's field report opens with one marked line, such as "The run failed at 7:00 AM: Claude was overloaded. Nothing was lost.", and a next step that fits the cause: run it again later when Claude was overloaded, sign in under Act now on To do when Claude Code isn't signed in, or wait until your plan's limit lifts, with when if Claude said. What the run did, and what Claude said, is folded under it. **Judge** on To do and the status line give the cause and the step only. A draft Claude had begun to change when it failed goes back as it was. A run that finds Claude Code signed out stops there, and its report counts what it did before.
 
 **When time runs out.** A run takes two hours at most. Its field report then opens with how many postings and drafts wait for the next run, and a draft blocked on one try has the rest of its tries then.
 
 **Stopping a run.** Ctrl+C on `pyrite run`, or a stop from systemd, launchd or `kill`, ends the Claude run it has going as well, and the run shows as stopped at once, so the next one can start. A board check stopped partway keeps the boards it had saved, and doesn't count as a full look at them. A run started with `nohup` still goes on after its terminal closes. A run whose process is gone without a word, as after a restart, shows as stopped as soon as Pyrite sees its process has gone, even if another program has since been given the same process number, and one whose process is still going shows as running however long it has been quiet, as when a laptop slept through it.
+
+## Signing in to Claude
+
+A sign-in to Claude Code lasts a few weeks, however much you use it, and then ends. Until you sign in again, no mail is read through Claude and nothing is judged or written.
+
+**To do** then says **Claude is signed out** under Act now, with **Sign in to Claude**. The same button is on the status line, on the mail row of the Sources tab and under **Settings › Claude**, which is where to find it before you've used Claude here. It opens Claude's own approval page in the browser of the computer Pyrite runs on. Approve it there, and nothing needs typing: Pyrite sees no password, only whether it worked. **Open the page again** starts afresh if you closed it.
+
+**A scheduled run** that finds Claude signed out opens that page by itself and sends one notification, if the sign-out is what stopped it or its mail check. The page waits for up to a day, so one opened early in the morning can be approved when you get there. It's opened once for each time Claude is signed out, only if Claude has worked here before, and never for a run you started. **When Pyrite itself needs a look**, under **Settings › Dashboard › Notifications**, turns off both the page and the notification.
+
+**Once you've approved it**, Pyrite does again what the sign-out stopped: it checks mail, and starts today's daily run if that failed for it, under the limits it always has. A run from another day or a tailoring batch isn't started again, and nothing is while the daily runs are paused.
+
+**Before it ends**, To do says which day it may, from three days ahead, so you can sign in again before a run is lost. Claude Code gives the last day a sign-in can end and may end it up to three days sooner, so Pyrite goes by the earliest.
+
+In a terminal, `claude auth login` does the same, and the dashboard notices within a minute. None of this shows where Claude Code uses an API key or another provider, since signing in wouldn't change that.
 
 ## Locking down the daily run
 

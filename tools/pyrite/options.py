@@ -10,6 +10,7 @@ than sent for a code. What a posting must match to rank higher is a separate mat
 """
 import hashlib
 import json
+import sqlite3
 import threading
 import time
 import tomllib
@@ -92,7 +93,9 @@ SECTIONS: tuple[dict[str, Any], ...] = (
           )},
      ),
      "notes": ("Each Claude button says what its run sends before it starts. Help's page docs/privacy.md lists it all: "
-               "what every Claude run sends to Anthropic, and what each other feature sends where.",)},
+               "what every Claude run sends to Anthropic, and what each other feature sends where.",
+               "A scheduled run that finds Claude signed out opens the sign-in page by itself, once. When Pyrite itself needs "
+               "a look, under Settings › Dashboard › Notifications, turns that off.")},
     {"id": "mail", "label": "Mail", "status": "mail",
      "intro": "Pyrite reads the sender, subject and date of recent mail to spot replies to your applications. "
               "It never sends, moves or deletes anything.",
@@ -174,7 +177,8 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _field("dashboard.notify_health", "switch", "When Pyrite itself needs a look",
                      "When a scheduled run is overdue or failed, Claude calls keep failing, no job board can be read, "
                      "or the disk is nearly full. Once when it starts and once when it's fixed. It names only the part "
-                     "of Pyrite, so it's on unless you turn it off.", default=True),
+                     "of Pyrite, so it's on unless you turn it off. When a scheduled run finds Claude signed out, it also "
+                     "opens the sign-in page, once.", default=True),
           )},
          {"title": "Keys", "hint": "",
           "fields": (
@@ -491,4 +495,14 @@ def status(cfg: dict[str, Any], fresh: bool = False) -> dict[str, Any]:
     """Whether Claude Code is signed in and the mail reader is working, for the top of their sections, each as
     {"ok", "what", "fix"}. Claude Code's answer is kept for a minute unless `fresh` asks again."""
     source = str((cfg.get("inbox") or {}).get("source", "imap"))
-    return {"claude": claude_status(fresh), "mail": {**doctor.mail_check(cfg), "last_ok": doctor.last_mail_check(source)[0]}}
+    from . import signin  # Here, since it reaches the runs, and they reach most of the package.
+
+    claude = claude_status(fresh)
+    try:
+        with closing(store.connect()) as conn:
+            sign_in = signin.view(conn, cfg)
+    except (sqlite3.Error, store.Unusable):  # What's asked here doesn't rest on the database.
+        sign_in = None
+    if sign_in and sign_in["out"] and claude["ok"]:  # Claude Code goes on saying it's signed in with one that's refused.
+        claude = {"ok": False, "what": "Claude is signed out", "fix": f"Or run once: {sign_in['command']}"}
+    return {"claude": {**claude, "sign_in": sign_in}, "mail": {**doctor.mail_check(cfg), "last_ok": doctor.last_mail_check(source)[0]}}
