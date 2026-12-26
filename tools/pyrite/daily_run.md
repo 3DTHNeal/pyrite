@@ -61,6 +61,8 @@ Run `.venv/Scripts/python.exe tools/pyrite.py queue --json` again. Work through 
 
 That creates the folder, saves `posting.md`, starts `resume.md` and `cover-letter.md` as copies of the master documents, and prints the path. Write these three files into it, replacing the copies:
 
+Read `posting.md` first. When the posting describes no job, such as a careers page's footer or a slogan, there's nothing to tailor to. Open the notes with `- **No job in this posting:**` and one sentence on what it holds instead, and tailor nothing: Pyrite reads that line, calls the draft blocked and asks the candidate for the posting's text. A short or vague posting is still a job, and gets no such line.
+
 ### `resume.md`
 
 Start from the model resume named in `run-notes.md`. Check `tools/build_resume.py` for the syntax. Then:

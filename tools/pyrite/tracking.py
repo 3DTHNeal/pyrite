@@ -232,8 +232,9 @@ def pay_is_yours(conn, job) -> bool:
 
 
 def text_is_yours(conn, job) -> bool:
-    """Whether a board's posting came with no text, or has what you pasted in for it, which you can change again (#808)."""
-    return not (job["description"] or "").strip() or conn.execute(
+    """Whether a board's posting came with no text, or with text that holds no job, as its draft's verdict says, or has what
+    you pasted in for it, which you can change again (#808)."""
+    return not (job["description"] or "").strip() or bool(json.loads(job["check_result"] or "{}").get("no_posting")) or conn.execute(
         "SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Description:%'", (job["id"],)).fetchone() is not None
 
 

@@ -20,7 +20,19 @@ from typing import Any
 
 from . import aiusage, allowed, checks, claude_code, drafthold, findings, keepdraft, myroles, prompts, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
-from .pipeline import built_now, differs, document_names, finish_job, judge_put_back, not_put_back, polish_undone, put_back, write_posting
+from .pipeline import (
+    NO_TEXT_SAID,
+    built_now,
+    differs,
+    document_names,
+    finish_job,
+    judge_put_back,
+    no_posting,
+    not_put_back,
+    polish_undone,
+    put_back,
+    write_posting,
+)
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 DRAFT, LETTER, NOTES = "resume.md", "cover-letter.md", "notes.md"
@@ -61,9 +73,11 @@ TIME_LIMIT_MINUTES = 20
 # it: once for the last rewrite, and once more to put the passing one back after a failed polish, each up to five
 # minutes. Only past all of that has a run died.
 STALE_MINUTES = TIME_LIMIT_MINUTES + 15
-# Draft again follows the daily run's own instructions, less what's about tools this run doesn't have. Each sentence
+# Draft again follows the daily run's own instructions, less what's about tools this run doesn't have, or about writing only
+# some of the files, since it hands back every one. Each sentence
 # here must be in tailor.md, which a test checks, so a change there can't quietly leave a run told to use tools.
 TOOL_SENTENCES = (
+    "With no job, write no other file.\n\n",
     "The only reading to do: the Edit and Write tools need a file that already exists to be read once before you change it, "
     "so read a draft file right before you change it.",
     "- Anything already in `{folder}/`, which is an earlier draft to fix\n",
@@ -283,6 +297,8 @@ def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
             return f"The assay hasn't checked this draft yet. Run `pyrite finish {job['id']}` first."
     if job["status"] not in REFRESHABLE or job["applied_at"]:
         return "Only a draft you haven't sent can be rewritten, so the documents on file stay the ones you sent."
+    if why := no_posting(job):
+        return NO_TEXT_SAID if why == "text" else _verdict(job)["errors"][0]  # No rewrite could be ready to send.
     if which == LETTER_KIND and folder and not (folder / LETTER).exists():
         return "This draft has no cover letter to refresh. Draft again writes one, if cover letters are on."
     return rewriting(conn, job["id"]) or waits(conn, job)

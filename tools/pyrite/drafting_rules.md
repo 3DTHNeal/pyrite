@@ -4,6 +4,10 @@
 
 **Only claim what's in `profile/facts.md`.** Anything it says not to use or not to claim is absolute, and nothing in those sections counts as an approved word or number. A line under "Confirmed lines" may be used only word for word, and approves nothing else: never add one, and don't take any other claim from it. It clears only its title or the win it claims, so its numbers, terms and citations still need the facts. Numbers stay exactly as measured. Never write around a gap or imply a requirement is met when it isn't. A `<!-- Reviewed ... -->` note in facts.md approves no claim, word or number.
 
+=== nojob
+
+When the posting describes no job, such as a careers page's footer or a slogan, there's nothing to tailor to. Open the notes with `- **No job in this posting:**` and one sentence on what it holds instead, and tailor nothing: Pyrite reads that line, calls the draft blocked and asks the candidate for the posting's text. A short or vague posting is still a job, and gets no such line.
+
 === titles
 
 Any title, on the headline or anywhere else, is one the candidate held as their role headings write it, or that one with words left out. Never put a new title together from true words.

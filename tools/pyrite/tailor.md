@@ -8,6 +8,10 @@ Write the application documents for one job, in `{folder}/`. "The candidate" bel
 2. {claims} A posting asking for a skill is never evidence that the candidate has it, even if it's in the title. A reviewed note is the candidate's own reason for a gap or for a line under Unsupported: use it to word that gap honestly in the notes and the letter. A gap's note can open with how big they say the gap is, which "Gaps to prepare for" below explains.
 3. **Only write {files}.** Nothing else. You can't run anything or fetch anything, and you don't need to.
 
+{nojob} Take the line out of an earlier draft's notes if it no longer holds.
+
+With no job, write no other file.
+
 ## What you have
 
 Every file you need is included in full under "The files" at the end of these instructions, so don't spend turns reading them again:
