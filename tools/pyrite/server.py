@@ -1607,7 +1607,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"]) and not job["frozen"] and not job["no_posting"]
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
     # The draft's own text, so it can be read against the posting here, and edited while it's still a draft.
-    job["draft_text"] = drafts.shown(job)
+    job["draft_text"] = drafts.shown(get_job(conn, job_id))
     job["draft_hash"] = drafts.hashes(job["draft_text"])
     job["can_edit"] = drafts.refusal(conn, job) is None
     # Why a rewrite waits, for a ready draft a run is still writing, which the page can't tell for itself (#616).
@@ -1689,6 +1689,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
                     job["notes_md"] = path.read_text(encoding="utf-8", errors="replace").replace("\0", "")
                 except OSError:
                     pass
+        if (kept := keepdraft.standing(get_job(conn, job_id)).get("notes.md")) is not None:
+            job["notes_md"], job["notes_unread"] = kept.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\0", ""), ""
         if (folder / prep.BRIEF).exists():
             job["prep_file"] = f"{job['app_folder']}/{prep.BRIEF}"
             job["prep_md"] = (folder / prep.BRIEF).read_text(encoding="utf-8", errors="replace")

@@ -964,10 +964,6 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
         conn.rollback()
         return False
     status = job["status"]
-    if undecided and status == "ready" and not report["ok"]:
-        blocked.record(conn, job_id, report)
-        conn.commit()
-        return True
     # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
     # every verdict when it was made. One that comes back with the draft it was given on keeps its own (judge_put_back).
     report["checked_at"] = report.get("checked_at") or store.now()
@@ -978,6 +974,11 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
         before = (json.loads(job["check_result"] or "null") or {}).get(checks.NAMED) or []
         if before:
             report[checks.NAMED] = [*(pair for pair in before if pair not in named), *named]
+    if undecided and status == "ready" and not report["ok"]:
+        report[JUDGED_ON] = judged  # Whole, for keepdraft.stands() to keep if the run leaves this text in place after all.
+        blocked.record(conn, job_id, report)
+        conn.commit()
+        return True
     kept = {**report, JUDGED_ON: judged} if judged and not report["ok"] else report
     conn.execute(
         "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",

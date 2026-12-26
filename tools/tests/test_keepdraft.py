@@ -355,6 +355,25 @@ class NeverOverSomethingNewer(Stopping):
                 self.resume.write_text(self.draft, encoding="utf-8")
                 self.pass_it()
 
+    def test_a_blocked_try_that_stays_is_a_draft_to_fix(self):
+        for which in ("changed since", "copy unread"):
+            with self.subTest(which):
+                refresh.begin(self.conn, self.job)
+                self.does = lambda: refresh.run(self.conn, CFG, self.job, claude="claude")
+                self.runs("claude", 2, self.draft + BAD, killed=True)
+                self.assertEqual(self.resume.read_text(encoding="utf-8"), self.draft + BAD)
+                if which == "changed since":
+                    self.resume.write_text(self.draft + BAD + "\nA word of mine.\n", encoding="utf-8")
+                else:
+                    for path in (self.folder / keepdraft.KEPT).glob("*.md"):
+                        path.write_bytes(b"")
+                job = self.open()
+                self.assertIn("77%", self.resume.read_text(encoding="utf-8"))
+                self.assertEqual((job["status"], job["check_result"]["ok"]), ("needs_fix", False))
+                self.assertSettled()
+                self.resume.write_text(self.draft, encoding="utf-8")
+                self.pass_it()
+
     def test_a_run_still_going_is_left_alone(self):
         self.killed()
         with mock.patch.object(drafthold, "holder", return_value=drafthold.RUN):

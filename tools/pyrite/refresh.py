@@ -443,8 +443,18 @@ def _same_as_left(folder: str, left: dict[str, bytes | None]) -> None:
                             "and the rewrite wasn't. Check again judges the draft as it is now.")
 
 
+def _judge(conn, cfg, job_id: int, folder: str, which: str, judged: list[dict[str, Any]]) -> dict[str, Any]:
+    """The check of a try or a pass to clear warnings, added to `judged` as it would go on record."""
+    # A letter refresh's tries are yours, not the daily run's, so a failed one counts none of them (#573).
+    # Nor is a draft that was ready blocked by one: it's as it was until the run ends.
+    report = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND, undecided=True)
+    judged.append(report)
+    keepdraft.tried(ROOT / folder, report)
+    return allowed.sort_out(report, job_id)
+
+
 def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, Any], deadline: float, which: str, ask: str,
-            left: dict[str, bytes | None]) -> None:
+            left: dict[str, bytes | None], judged: list[dict[str, Any]]) -> None:
     """One more pass over a rewrite that passed with warnings it can clear. Only the warnings about what this run
     writes are asked about. If the pass fails the assay, or adds a title warning the rewrite didn't have (adv-warnings),
     the rewrite that passed goes back. The timeline says which, as the daily run's does (#484)."""
@@ -459,13 +469,13 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     try:
         with keepdraft.writing(conn, ROOT / folder, changes(which, cfg), job_id=job_id, tools=False, documents=document_names(cfg, was["company"]),
                                said=(keepdraft.stopped_clearing("rewrite"),), ended=((DONE, f"Rewrote {KINDS[which].noun}."),)) as keep:
-            _polish_kept(conn, cfg, job_id, folder, claude, report, deadline, which, ask, left, asks, was, keep)
+            _polish_kept(conn, cfg, job_id, folder, claude, report, deadline, which, ask, left, asks, was, keep, judged)
     except keepdraft.CantKeep:
         return  # What passed can't be kept to put back, so it stays as it is, warnings and all.
 
 
 def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, Any], deadline: float, which: str, ask: str,
-                 left: dict[str, bytes | None], asks: list[str], was, keep: keepdraft.Kept) -> None:
+                 left: dict[str, bytes | None], asks: list[str], was, keep: keepdraft.Kept, judged: list[dict[str, Any]]) -> None:
     why = "wasn't kept"
     try:
         job = get_job(conn, job_id)
@@ -473,7 +483,7 @@ def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         others = keep.only(keepdraft.asked_of(report, asks))  # It was told to change nothing else (#862).
         left.update(_on_disk(ROOT / folder, left))
-        checked = allowed.sort_out(finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND, undecided=True), job_id)
+        checked = _judge(conn, cfg, job_id, folder, which, judged)
         added, lost = checks.title_changes(report, checked)
         if checked["ok"] and not added:
             log_event(conn, job_id, "polished", keep.cleared(checks.polish_kept(asks, lost), others, copies=False))
@@ -491,6 +501,7 @@ def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[
     if job["status"] in REFRESHABLE and not job["applied_at"]:
         # A sent job's folder is a record, so it isn't rebuilt. The draft put back was judged before, so it's no try.
         back = judge_put_back(conn, cfg, job_id, was)
+        judged.append(back)
         # So the block of the pass thrown away isn't counted as a try of the rewrite that's back (#524).
         log_event(conn, job_id, "polished", polish_undone(why, "rewrite", back, refused))
         conn.commit()
@@ -519,14 +530,11 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
             lacked = f"Your answer had {had}, so nothing was saved. Hand back the whole of each, as the end of these instructions says."
             continue
         missing = None
-        # A letter refresh's tries are yours, not the daily run's, so a failed one counts none of them (#573).
-        # Nor is a draft that was ready blocked by one: it's as it was until the run ends.
-        report = allowed.sort_out(finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND, undecided=True), job_id)
-        judged.append(report)
+        report = _judge(conn, cfg, job_id, folder, which, judged)
         if get_job(conn, job_id)["applied_at"]:
             raise RefreshFailed(MOVED_ON)  # Recorded as sent while it was built, so there's nothing left to rewrite.
         if report["ok"]:
-            _polish(conn, cfg, job_id, folder, claude, report, deadline, which, ask, left)
+            _polish(conn, cfg, job_id, folder, claude, report, deadline, which, ask, left, judged)
             return summary
         if checks.unfixable(report):
             raise RefreshFailed("; ".join(report["errors"]))
@@ -613,7 +621,9 @@ def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, 
         try:
             _same_as_left(folder, left)
         except ChangedOnDisk as changed:
-            # Newer than the draft from before the run, so nothing is put back over it (#616).
+            # Newer than the draft from before the run, so nothing is put back over it (#616). It's what you made of the last
+            # try, so a block of that is the draft's now.
+            keepdraft.stands(conn, job_id, ROOT / folder, judged[-1] if judged else None)
             log_event(conn, job_id, FAILED, _failed(str(changed), "" if isinstance(err, ChangedOnDisk) else str(err)))
             conn.commit()
             return False
