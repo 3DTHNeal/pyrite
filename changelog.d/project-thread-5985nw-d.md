@@ -7,9 +7,9 @@
 ### Fixed
 
 - A fill sheet made before the resume, the paste sheet or your answers changed is no longer offered. **Make fill sheet** takes its place.
-- The resume and letter of two drafts waiting for the same employer download under names that tell them apart by the job's title. The files in their folders keep their names.
+- The resume and letter of two drafts waiting for the same employer download under names that tell them apart by the job's title. The files in their folders keep their names, and the fill sheet says which folder has the ones to attach.
 - The dashboard and Profile open sooner in a workspace with many notes: the list of gaps is worked out again only when the notes, your facts or an answer change.
-- A draft that's ready stays ready while **Refresh resume** or **Refresh cover letter** rewrites it, and after a rewrite that doesn't pass, instead of showing as **Needs a fix** in between.
+- A draft that's ready stays ready while **Refresh resume** or **Refresh cover letter** rewrites it, and after a rewrite that doesn't pass, instead of showing as **Needs a fix** in between. Its panel shows the draft that passed until the new one does.
 - When a rewrite doesn't pass, the message says first what became of your draft, then what blocked the rewrite, a line each.
 - A board check says how many postings it read again because Pyrite's own rules changed, so new prospects after an update no longer turn up unexplained.
 - `pyrite discover` says what the check's own rescore did, as the dashboard does, and one prospect "no longer passes".
