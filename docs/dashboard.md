@@ -641,7 +641,7 @@ The dialog says what the update changes in your workspace, if anything:
 
 The try is what keeps a bad update from taking Pyrite down. The new code is unpacked in a temporary folder. There it brings a copy of your database up to date, with every job still in it, and starts a dashboard on it. When any of that fails, or takes more than three minutes, nothing has moved: the dashboard, its code, its packages and your database are as they were. The dialog says why until GitHub's `main` moves on or six hours have passed.
 
-The copy stays in your workspace's `data/` while it's used, and is deleted either way. A database that's damaged or missing doesn't hold an update up, since the update may be the way out. Nor do packages that can't be installed, as where Python has no pip, when the new code works without them: the page then says what to run.
+The copy stays in your workspace's `data/` while it's used, and is deleted either way. A database that's damaged or missing doesn't hold an update up, since the update may be the way out. Nor do packages that can't be installed, as where Python has no pip, when the new code works without them: the page then says what to run, or the dashboard's own output does after an automatic update.
 
 It only ever moves forward, so it never merges or throws work away. A code folder on another branch, with every commit of that branch already in GitHub's `main`, such as the branch of a pull request that has since been merged, gets **Switch to main and update** instead: it switches the folder to `main` first and keeps the branch.
 

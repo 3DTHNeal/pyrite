@@ -367,6 +367,8 @@ class Trials(Base):
     def test_a_drive_that_has_gone_stops_neither_the_dashboard_nor_its_look_for_updates(self):
         with mock.patch.object(Path, "glob", side_effect=OSError(107, "Transport endpoint is not connected")):
             update.clear_trials(self.home)
+        with mock.patch.object(tempfile, "gettempdir", side_effect=FileNotFoundError(2, "No usable temporary directory")):
+            update.clear_trials(self.home)
 
     def test_whats_left_goes_as_the_dashboard_starts_and_while_it_runs(self):
         stopped = mock.Mock(restarting=False)
@@ -438,12 +440,43 @@ class Trials(Base):
         self.addCleanup(update._started.pop, str(self.copy), None)
         self.edit("tools/pyrite/store.py", f"\nDB_VERSION = {store.DB_VERSION}\n", "\nDB_VERSION = 99\n")
         git(self.copy, "pull", "-q")
+        self.assertEqual(update.moved(self.copy)["workspace"], ["database"])
         self.edit("tools/pyrite/server.py", '"""', '"""Newer. ', "Say newer")
         self.assertEqual(update.check(self.copy, fresh=True)["workspace"], ["database"])
 
     def test_a_version_that_cant_be_read_counts_as_changed(self):
         self.edit("tools/pyrite/store.py", f"\nDB_VERSION = {store.DB_VERSION}\n", f"\nDB_VERSION: int = {store.DB_VERSION}\n")
         self.assertEqual(update.check(self.copy, fresh=True)["workspace"], ["database"])
+
+
+class NoAnswer(OnThePage, ClaudeRun):
+    def test_an_update_that_never_answered_is_told_from_one_refused(self):
+        def look(page, _dialogs):
+            def pressed(update, alive):
+                """What the dialog says, and whether it can check again, once Update and restart got this answer."""
+                page.route("**/api/update", update)
+                page.route("**/api/alive", alive)
+                page.evaluate("""(info) => { const box = document.getElementById("update-dialog"); if (box.open) box.close();
+                                             showUpdate(info); box.showModal(); }""", Dialog.INFO)
+                page.locator("#update-go").click()
+                page.wait_for_function("() => document.getElementById('update-error').textContent")
+                page.unroute("**/api/update")
+                page.unroute("**/api/alive")
+                return page.locator("#update-error").text_content(), page.locator("#update-recheck").is_visible()
+
+            def drop(route):
+                route.abort()
+
+            def up(route):
+                route.fulfill(json={"server": "x"})
+
+            said, again = pressed(drop, drop)
+            self.assertIn("The dashboard stopped before it said how the update went. Run `pyrite open`", said)
+            self.assertFalse(again)
+            self.assertEqual(pressed(drop, up), ("The dashboard didn't say how the update went. Check again to see.", True))
+            self.assertEqual(pressed(lambda route: route.fulfill(status=400, json={"error": "Up to date."}), drop), ("Up to date.", True))
+            self.assertEqual(pressed(lambda route: route.fulfill(status=500, body="x"), drop), ("The server gave no usable answer (500).", True))
+        self.on_page(look)
 
 
 class TheTrial(Base):
@@ -506,6 +539,8 @@ class Dialog(OnThePage, ClaudeRun):
               return asked;
             }""", self.INFO)
             self.assertEqual(asked, ["/api/update", "/api/update?fresh=1"])
+            page.evaluate("(moved) => showRestart({ moved })", {"from": "aaa", "to": "bbb", "workspace": ["database"]})
+            self.assertIn("it brings your database up to date", page.locator("#update-note").text_content())
         self.on_page(look)
 
     def test_the_words_for_the_workspace_are_the_ones_the_server_uses(self):

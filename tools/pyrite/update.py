@@ -44,7 +44,7 @@ TRIED_SECONDS = 6 * 3600
 # The folder a trial keeps its copy of the database in, in the workspace's data/, by how its name starts. It's always deleted
 # after. One this old was cut off, as by the power going, since no trial takes as long.
 TRIAL, TRIAL_OLD_SECONDS = "update-trial-", 3600
-UNPACKED = "pyrite-update-"  # The temporary folder the new code is unpacked in, likewise.
+UNPACKED = "pyrite-update-unpacked-"  # The temporary folder the new code is unpacked in, likewise.
 # The most commit subjects the dashboard lists. It counts the rest.
 MAX_CHANGES = 20
 REQUIREMENTS = "tools/requirements.txt"
@@ -177,13 +177,13 @@ def _version_at(repo: Path, commit: str, file: str, pattern: str) -> str | None:
     return found[1] if found else None
 
 
-def _workspace_changes(repo: Path) -> list[str]:
-    """What the update changes in the workspace, as VERSIONS names it, against the code this dashboard runs, since the folder
+def _workspace_changes(repo: Path, to: str) -> list[str]:
+    """What moving to the commit `to` changes in the workspace, as VERSIONS names it, against the code this dashboard runs, since the folder
     may have moved on under it. A version that can't be read there any more counts as changed, since nothing says it isn't."""
     base = _started.get(str(repo), ("HEAD", ""))[0]
-    changed = set(_git(repo, "diff", "--name-only", base, LATEST, "--", *(file for _, file, _ in VERSIONS)).splitlines())
+    changed = set(_git(repo, "diff", "--name-only", base, to, "--", *(file for _, file, _ in VERSIONS)).splitlines())
     return list(dict.fromkeys(name for name, file, pattern in VERSIONS if file in changed
-                              and _version_at(repo, base, file, pattern) != _version_at(repo, LATEST, file, pattern)))
+                              and _version_at(repo, base, file, pattern) != _version_at(repo, to, file, pattern)))
 
 
 def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:
@@ -198,6 +198,8 @@ def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:
                 _git(repo, "fetch", "--quiet", "--no-tags", REMOTE, BRANCH)
                 failed = None
             except GitError as err:
+                if fresh and when is not None and failed is None:
+                    raise  # Said now, and what the last one found still stands, so the offer isn't lost for an hour.
                 failed = str(err)
             _fetched[str(repo)] = (time.monotonic(), failed)
         if failed:
@@ -222,7 +224,7 @@ def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:
             # Off main with nothing in the way, everything checked out is already in GitHub's main, so switching to
             # main and moving that forward leaves nothing behind.
             found["switch"] = branch != BRANCH and found["why_not"] is None
-            found["workspace"] = _workspace_changes(repo)
+            found["workspace"] = _workspace_changes(repo, LATEST)
             commit, why, at = _failed.get(str(repo), ("", "", 0.0))
             if why and commit == _git(repo, "rev-parse", LATEST) and time.monotonic() - at < TRIED_SECONDS:
                 found["tried"] = why
@@ -241,7 +243,8 @@ def check(repo: Path = CODE_ROOT, demo: bool = False, fresh: bool = False) -> di
     to main first. `workspace` lists what it changes there, as VERSIONS names it, and `tried` is why this same update didn't
     work when it was last tried, if it was. `error` is why nothing could be told."""
     with _lock:
-        return _look(repo, demo, fresh)
+        found = _look(repo, demo, fresh)
+        return _look(repo, demo, False) if fresh and found.get("error") else found
 
 
 def forget() -> None:
@@ -270,8 +273,9 @@ def started(repo: Path = CODE_ROOT) -> str | None:
     return noted[1] if noted else None
 
 
-def moved(repo: Path = CODE_ROOT) -> dict[str, str] | None:
-    """The commit this dashboard started on and the one checked out now, `from` and `to`, when they differ, or None.
+def moved(repo: Path = CODE_ROOT) -> dict[str, Any] | None:
+    """The commit this dashboard started on and the one checked out now, `from` and `to`, when they differ, or None. A
+    restart onto it changes what `workspace` lists there, as VERSIONS names it.
 
     A running dashboard keeps the Python and the page it started with, so after a `git pull`, a scheduled update or
     another branch checked out in the code folder, it runs the old code until it restarts.
@@ -282,7 +286,8 @@ def moved(repo: Path = CODE_ROOT) -> dict[str, str] | None:
     try:
         if _git(repo, "rev-parse", "HEAD") == started[0]:
             return None
-        return {"from": started[1], "to": _git(repo, "rev-parse", "--short", "HEAD")}
+        return {"from": started[1], "to": _git(repo, "rev-parse", "--short", "HEAD"),
+                "workspace": _workspace_changes(repo, "HEAD")}
     except GitError:
         return None
 
@@ -396,7 +401,9 @@ def _install(python: str, code: Path, aside: Path | None = None) -> str:
     except OSError as err:
         return f"{err}."
     if done.returncode != 0:
-        return f"{(_last_line(done) or 'pip gave no reason').rstrip('.')}."
+        # pip can end on a hint, so the last line that says it's an error is the reason.
+        errors = [line.strip() for line in done.stderr.splitlines() if line.lower().startswith("error:")]
+        return f"{(errors[-1] if errors else _last_line(done) or 'pip gave no reason').rstrip('.')}."
     return ""
 
 
@@ -434,9 +441,9 @@ def _delete(folder: Path) -> None:
 def clear_trials(home: Path = ROOT) -> None:
     """Delete what a trial that was cut off left: a copy of this workspace's database in it, and the code that was unpacked.
     One still going, as in another dashboard, is left alone. Never raises, since the dashboard starts with it."""
-    for folder, name in ((home / "data", TRIAL), (Path(tempfile.gettempdir()), UNPACKED)):
+    for place, name in ((lambda: home / "data", TRIAL), (lambda: Path(tempfile.gettempdir()), UNPACKED)):
         with suppress(OSError):  # A folder that can't be read, as on a drive that has gone, or one deleted meanwhile.
-            for left in folder.glob(f"{name}*"):
+            for left in place().glob(f"{name}*"):
                 if time.time() - left.stat().st_mtime > TRIAL_OLD_SECONDS:
                     shutil.rmtree(left, ignore_errors=True)
 

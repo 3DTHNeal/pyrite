@@ -399,7 +399,9 @@ async function api(path, body) {
   try {
     data = await res.json();
   } catch (err) {
-    throw new Error(`The server gave no usable answer (${res.status}).`);
+    const none = new Error(`The server gave no usable answer (${res.status}).`);
+    none.status = res.status;
+    throw none;
   }
   if (res.status === 401 && data.key_needed) showKeyNeeded(Boolean(data.demo));
   if (!res.ok) {
@@ -7674,7 +7676,7 @@ function showRestart(info) {
   $("update-changes").hidden = true;
   // An update that can't be done from here is still worth knowing about, though it isn't this dialog's to do.
   const further = info.available && info.why_not ? ` GitHub's main is ahead of it too. ${info.why_not}` : "";
-  $("update-note").textContent = (whyNot || "Restarting runs the code in the folder now. Your workspace isn't touched.") + further;
+  $("update-note").textContent = (whyNot || `Restarting runs the code in the folder now. ${updateTouches(info.moved)}`) + further;
   $("update-note").classList.toggle("muted", !whyNot && !further);
   updateButtons("Restart", Boolean(whyNot));
 }
@@ -7909,10 +7911,11 @@ $("update-go").addEventListener("click", async () => {
     done = restart ? await api("/api/restart", {}) : await api("/api/update", { switch: updateSwitches });
   } catch (err) {
     // What refused it may have changed what the update would do, so the way on is to check again, not to repeat it.
-    // With no answer at all, the dashboard has stopped, and there's nothing here to check again until it's back.
-    const stopped = !err.status;
-    over("", stopped ? "The dashboard stopped before it said how the update went, so it may not have been done. Run `pyrite open`, or "
-      + "Pyrite.cmd on Windows, to start it, then look at Update available again." : err.message, !stopped);
+    // No answer at all is most often a dashboard that has stopped, and then there's nothing to check again until it's back.
+    const up = err.status || await api("/api/alive").then(() => true, () => false);
+    const unsaid = `The dashboard ${up ? "didn't say" : "stopped before it said"} how the ${restart ? "restart" : "update"} went.`;
+    over("", err.status ? err.message : up ? `${unsaid} Check again to see.`
+      : `${unsaid} Run \`pyrite open\`, or Pyrite.cmd on Windows, to start it, then look here again.`, Boolean(up));
     return;
   }
   if (restart && !done.restarting) {

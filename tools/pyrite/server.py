@@ -2276,7 +2276,7 @@ class Handler(BaseHTTPRequestHandler):
                 said: dict[str, Any] = {"server": SERVER_ID, "workspace": dashkey.mark(store.ROOT)}
                 if parse_qs(urlparse(self.path).query).get("going") == ["1"]:
                     try:
-                        said["going"] = _going()
+                        said["going"] = _going() or ("An update is going there" if update.going() else None)
                     except ValueError as err:
                         said["going"] = str(err)
                 return self._json(said)

@@ -275,6 +275,21 @@ class Updating(unittest.TestCase):
             self.assertIn("Couldn't check GitHub", update.check(self.copy)["error"])
         self.assertEqual(len(self.fetches(git)), 1)
 
+    def test_looking_again_with_github_unreachable_keeps_what_was_found(self):
+        self.push("tools/a.py", "a = 1\n", "Add a")
+        self.assertTrue(self.check()["available"])
+        self.git(self.copy, "remote", "set-url", "origin", str(self.origin.parent / "gone.git"))
+        self.assertTrue(self.check()["available"])
+        self.assertTrue(update.check(self.copy)["available"])
+        with self.assertRaisesRegex(ValueError, "Couldn't check GitHub"):
+            update.apply(self.copy)  # Doing it needs GitHub.
+        self.assertTrue(update.check(self.copy)["available"])
+
+    def test_the_reason_an_install_failed_is_the_error_and_not_the_hint_after_it(self):
+        said = "error: externally-managed-environment\n\n× This environment is externally managed\nhint: See PEP 668 for the specification."
+        with mock.patch.object(update, "_run", return_value=subprocess.CompletedProcess([], 1, "", said)):
+            self.assertEqual(update._install("python", self.copy), "error: externally-managed-environment.")
+
     def test_an_unreachable_github_is_an_error_not_a_crash(self):
         self.git(self.copy, "remote", "set-url", "origin", str(self.origin.parent / "gone.git"))
         found = self.check()
@@ -382,7 +397,7 @@ class Updating(unittest.TestCase):
         self.git(self.copy, "pull", "-q")
         with mock.patch.object(update, "_git", wraps=update._git) as git:
             found = update.moved(self.copy)
-        self.assertEqual(found, {"from": before, "to": self.git(self.copy, "rev-parse", "--short", "HEAD")})
+        self.assertEqual(found, {"from": before, "to": self.git(self.copy, "rev-parse", "--short", "HEAD"), "workspace": []})
         self.assertEqual(self.fetches(git), [])
         # Back on the commit it started on, nothing has moved.
         self.git(self.copy, "checkout", "-q", "--detach", before)
@@ -559,6 +574,17 @@ class Endpoints(unittest.TestCase):
         old = said["workspace"]
         with mock.patch.object(dashkey, "PATH", Path(self.enterContext(tempfile.TemporaryDirectory())) / "dashboard-key"):
             self.assertNotEqual(dashkey.mark(store.ROOT), old)  # Another key makes another mark, so a path can't be guessed from it.
+
+    def test_the_page_can_have_github_asked_now(self):
+        with mock.patch.object(update, "check", return_value={"available": False}) as check:
+            for path, fresh in (("/api/update", False), ("/api/update?fresh=1", True)):
+                self.call(path)
+                self.assertEqual(check.call_args.kwargs, {"fresh": fresh})
+
+    def test_alive_says_an_update_is_going(self):
+        # `pyrite open` on another workspace stops this dashboard unless something is going here.
+        with mock.patch.object(server, "_going", return_value=None), mock.patch.object(update, "going", return_value=True):
+            self.assertIn("An update is going", self.call("/api/alive?going=1")[1]["going"])
 
     def test_alive_says_whats_going_when_asked(self):
         for going, said in ((None, None), ("A sweep is going.", "A sweep is going.")):
