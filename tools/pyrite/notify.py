@@ -8,8 +8,8 @@ so `private` says whether a secret may go in. A failure returns False rather tha
 way to get the same information.
 
 On Windows a notification stays on screen until it's closed, since what it tells often happens with nobody there. So that
-they don't pile up, there are never more than two: one alert, which takes the unread ones' lines in with it and closes
-them all in one press, and one code. Neither touches the other.
+they don't pile up, there are normally two at most: one alert, which takes the unread ones' lines in with it and closes
+them all in one press, and one code. Neither touches the other. When Pyrite can't tell what's unread, it leaves it there.
 """
 import base64
 import hashlib
@@ -168,13 +168,14 @@ def note_path() -> Path:
 
 
 def _together(new: Alert, earlier: Sequence[Alert]) -> list[Alert]:
-    """The new alert and the unread ones it takes in, newest first. One goes when the new one tells of everything it was
-    about, as a recovery does of the failure before it, or says the same line again, unless each is news of its own."""
-    def stays(old: Alert) -> bool:
-        told = bool(old["about"]) and set(old["about"]) <= set(new["about"])
-        return not told and (new["adds"] or old["line"] != new["line"])
-
-    return [new, *(old for old in earlier if stays(old))]
+    """The new alert and the unread ones it takes in, newest first. One goes once newer ones have told of everything it
+    was about, as a recovery does of the failure before it, or when the same line comes again, unless each is news of its own."""
+    kept = [new]
+    for old in earlier:
+        left = [name for name in old["about"] if name not in new["about"]]
+        if (left or not old["about"]) and (new["adds"] or old["line"] != new["line"]):
+            kept.append({**old, "about": left})
+    return kept
 
 
 def _text(alerts: list[Alert]) -> dict[str, str]:

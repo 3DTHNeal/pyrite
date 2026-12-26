@@ -56,7 +56,8 @@ def after_task(conn, cfg: dict[str, Any], kind: str, ok: bool) -> None:
         return
     from .tasks import CLAUDE, LABELS, SWEEP, TAILOR
 
-    # As the health check names them, so its "back to normal" takes the place of the failure told here.
+    # As the health check names them, so its "back to normal" takes the place of the failure told here. A run that finished
+    # is about its drafts too, which neither that nor a later failure tells of.
     about = {CLAUDE: ("run",), SWEEP: ("pan",)}.get(kind, ())
     if not ok:
         name = "daily run" if kind == CLAUDE else LABELS.get(kind, "run")
@@ -69,7 +70,7 @@ def after_task(conn, cfg: dict[str, Any], kind: str, ok: bool) -> None:
         blocked = conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'needs_fix' AND posting_closed_at IS NULL").fetchone()[0]
         name = "daily run" if kind == CLAUDE else "tailoring batch"
         counts = f"{_count(ready, 'draft', 'drafts')} ready to send, {blocked} blocked."
-        _send(f"Pyrite: the {name} finished", f"{counts} {OPEN if ready or blocked else ''}".strip(), f"The {name} finished: {counts}", about)
+        _send(f"Pyrite: the {name} finished", f"{counts} {OPEN if ready or blocked else ''}".strip(), f"The {name} finished: {counts}", (*about, "finished"))
 
 
 @_quietly

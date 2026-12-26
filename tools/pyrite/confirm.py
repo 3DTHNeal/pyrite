@@ -280,16 +280,17 @@ def sentence(summary: list[str]) -> str:
 def message(code: str, summary: list[str], private: bool = True) -> tuple[str, str]:
     """The notification's title and text. The title carries the code, since it's the line every system shows in full,
     and the text says where it goes. On Windows the notification is labelled Windows PowerShell, the app that shows it,
-    so both name Pyrite, and it cuts off a text over four rows, so what to do if you didn't ask comes first. Where the text
-    isn't `private`, since it goes through a command line any account on this computer can list, it says only that a code is waiting: neither the code nor what it's for."""
+    so both name Pyrite, and it cuts off a text over four rows, so what matters most comes first. Where the text isn't
+    `private`, since it goes through a command line any account on this computer can list, it says only that a code is
+    waiting: neither the code nor what it's for."""
     if not private:
         return ("Pyrite is waiting for a code",
                 f"Run `{store.command_line('code')}` in a terminal on this computer to see it and what it's for, then "
                 f"type it into the Pyrite dashboard. It works once and expires in {LIFETIME_SECONDS // 60} minutes. "
                 "Didn't ask for it? Close this, and nothing changes.")
     title = f"Pyrite code: {code[:3]} {code[3:]}"
-    body = ("Didn't ask for it? Close this, and nothing changes. Otherwise, type it into the Pyrite dashboard within "
-            f"{LIFETIME_SECONDS // 60} minutes to {_purpose(summary)}.")
+    body = (f"Didn't ask? Close this, and nothing changes. To {_purpose(summary)}, type it into the Pyrite dashboard within "
+            f"{LIFETIME_SECONDS // 60} minutes.")
     return title, body
 
 

@@ -129,9 +129,18 @@ class OneAlert(OnWindows):
         self.tell("Disk space is low and calls to Claude keep failing.", ["disk", "claude"])
         self.tell("Disk: back to normal.", ["disk"])  # Claude isn't, so that line stays.
         self.assertIn("Claude keep failing", self.screen.up[0]["body"])
-        self.tell("Claude and Disk: back to normal.", ["claude", "disk"])
-        self.assertEqual(self.screen.up[0]["body"].split("\n"),
-                         ["Claude and Disk: back to normal.", "Backups are behind.", "Open Pyrite to see them."])
+        self.tell("Claude calls: back to normal.", ["claude"])
+        self.assertEqual(self.screen.up[0]["body"].split("\n"), ["Claude calls: back to normal.", "Disk: back to normal.",
+                                                                 "Backups are behind.", "Open Pyrite to see them."])
+
+    def test_what_a_run_made_outlasts_its_recovery_and_a_later_failure(self):
+        self.tell("The daily run didn't finish.", ["run"])
+        self.tell("The daily run finished: 3 drafts ready to send, 0 blocked.", ["run", "finished"])
+        self.assertEqual(self.screen.titles(), ["Pyrite needs a look"])
+        self.tell("Daily run: back to normal.", ["run"])
+        self.tell("The daily run didn't finish.", ["run"])
+        self.assertEqual(self.screen.titles(), ["Pyrite: 2 alerts"])
+        self.assertIn("3 drafts ready", self.screen.up[0]["body"])
 
     def test_more_than_fit_are_counted_never_cut_off(self):
         for number in range(5):
@@ -238,7 +247,7 @@ class WhatEachSays(support.Base):
             return line, *about, *(["adds"] if adds else [])
 
         self.assertEqual([said(*call.args, **call.kwargs) for call in sent.call_args_list],
-                         [("The daily run didn't finish.", "run"), ("The daily run finished: 0 drafts ready to send, 0 blocked.", "run"),
+                         [("The daily run didn't finish.", "run"), ("The daily run finished: 0 drafts ready to send, 0 blocked.", "run", "finished"),
                           ("1 possible reply in mail.", "adds"), ("The daily run couldn't use Pyrite's database.",),
                           ("Disk space is low.", "disk"), ("Disk space: back to normal.", "disk")])
 

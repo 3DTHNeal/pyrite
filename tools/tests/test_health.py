@@ -769,6 +769,21 @@ class Incidents(Health):
         self.assertEqual(len(self.sent), 2)
         self.assertIn("working again", self.sent[1][0].lower() + self.sent[1][1].lower())
 
+    def test_a_run_going_again_isnt_yet_back_to_normal(self):
+        self.healthy_runs(NOON - timedelta(days=1))
+        self.task(tasks.SWEEP, NOON.replace(hour=5, minute=20))
+        self.task(tasks.CLAUDE, NOON.replace(hour=7, minute=5), ok=False)
+        self.watch()
+        self.assertEqual([title for title, _ in self.sent], ["Pyrite needs a look"])
+        again = self.task(tasks.CLAUDE, NOON + timedelta(minutes=10), ok=None)
+        self.watch(NOON + timedelta(minutes=12))
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual([row["check_id"] for row in self.open_incidents()], ["run"])
+        self.conn.execute("UPDATE tasks SET finished_at = ?, ok = 1 WHERE id = ?", (iso(NOON + timedelta(minutes=14)), again))
+        self.conn.commit()
+        self.watch(NOON + timedelta(minutes=15))
+        self.assertEqual([title for title, _ in self.sent], ["Pyrite needs a look", "Pyrite is working again"])
+
     def test_a_warning_opens_an_incident_but_sends_nothing(self):
         self.healthy_runs()
         with mock.patch.object(health.backup, "latest", return_value=None):
