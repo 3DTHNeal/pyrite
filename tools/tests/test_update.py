@@ -88,7 +88,7 @@ class Updating(unittest.TestCase):
 
         with mock.patch.object(update, "_run", side_effect=run):
             done = update.apply(self.copy, python="the-python")
-        self.assertEqual(installs, [["the-python", "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+        self.assertEqual(installs[1:], [["the-python", "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
                                      "-r", update.REQUIREMENTS]])
         self.assertIn("brought up to date", done["packages"])
 

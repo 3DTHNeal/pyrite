@@ -7632,9 +7632,9 @@ const UPDATED = "pyrite-updated";  // What an update said, kept across the reloa
 const commits = (n) => `${n} commit${n === 1 ? "" : "s"}`;
 const restartOnly = (info) => Boolean(info.moved) && !(info.available && !info.why_not);
 
-async function checkUpdate() {
+async function checkUpdate(fresh = false) {
   try {
-    updateInfo = await api("/api/update");
+    updateInfo = await api(`/api/update${fresh ? "?fresh=1" : ""}`);
   } catch (err) {
     return false;  // A check that failed shows nothing, and the next one tries again.
   }
@@ -7719,8 +7719,9 @@ function showUpdate(info) {
   $("update-note").textContent = note;
   // What stops the update is the one thing to read, so it isn't greyed like the description of a working one.
   $("update-note").classList.toggle("muted", !info.why_not);
-  updateButtons(updateSwitches ? "Switch to main and update" : "Update and restart", Boolean(info.why_not));
-  if (info.tried && !info.why_not) $("update-error").textContent = info.tried;
+  const failed = Boolean(info.tried) && !info.why_not;
+  updateButtons(failed ? "Try again" : updateSwitches ? "Switch to main and update" : "Update and restart", Boolean(info.why_not));
+  if (failed) $("update-error").textContent = info.tried;
 }
 
 // Opening the dialog, and Check again in it, read the code folder again, so neither shows a branch or an edit that has
@@ -7728,13 +7729,15 @@ function showUpdate(info) {
 async function openUpdate() {
   const dialog = $("update-dialog");
   const offered = (info) => info && (info.available || info.moved);
+  // After one that didn't work, what matters is whether a fix is out, so GitHub is asked again now.
+  const fresh = Boolean((updateInfo && updateInfo.tried) || $("update-error").textContent);
   if (!dialog.open && offered(updateInfo)) {
     showUpdate(updateInfo);
     dialog.showModal();
   }
   $("update-go").disabled = true;
   $("update-recheck").disabled = true;
-  const answered = await checkUpdate();
+  const answered = await checkUpdate(fresh);
   const info = updateInfo;
   if (offered(info)) {
     showUpdate(info);
@@ -7906,7 +7909,10 @@ $("update-go").addEventListener("click", async () => {
     done = restart ? await api("/api/restart", {}) : await api("/api/update", { switch: updateSwitches });
   } catch (err) {
     // What refused it may have changed what the update would do, so the way on is to check again, not to repeat it.
-    over("", err.message, true);
+    // With no answer at all, the dashboard has stopped, and there's nothing here to check again until it's back.
+    const stopped = !err.status;
+    over("", stopped ? "The dashboard stopped before it said how the update went, so it may not have been done. Run `pyrite open`, or "
+      + "Pyrite.cmd on Windows, to start it, then look at Update available again." : err.message, !stopped);
     return;
   }
   if (restart && !done.restarting) {

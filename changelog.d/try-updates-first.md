@@ -5,4 +5,4 @@
 ### Fixed
 
 - A bad update no longer leaves Pyrite down. **Update and restart**, and an automatic update, first try the new code beside the one you run: it brings a copy of your database up to date and starts a dashboard on it. When that fails, nothing has changed, Pyrite carries on, and the dialog says why. This starts with the update after the one that brings it (#795).
-- When an update needs other packages and they can't be installed, the update is called off and the packages you had are put back. It went on without them, and Pyrite might not have started.
+- When an update needs other packages and they can't be installed, it goes on only if the new code works without them. It always went on, and Pyrite might not have started.

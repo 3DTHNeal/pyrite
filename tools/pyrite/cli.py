@@ -25,7 +25,7 @@ from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT
 
 # With no workspace set, these would write into the fictional example inside this repository.
 NEEDS_WORKSPACE = {"ai-usage", "answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
-                   "brief", "serve", "seed", "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore", "tidy"}
+                   "brief", "serve", "seed", "sweep", "run", "task", "trial", "fill", "autofill", "open", "backup", "restore", "tidy"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
 # Statuses that put a job in line for the daily run to judge or tailor, which a job you've sent never goes back to.

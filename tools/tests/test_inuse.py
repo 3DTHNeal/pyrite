@@ -59,7 +59,7 @@ class InUse(ClaudeRun):
         self.patch(server, "load_config", mock.Mock(return_value={**CFG, "dashboard": {"auto_update": True}}))
         self.patch(server, "STATE", server.SharedState(dict))
         self.patch(server, "_workspace_page", dict)
-        self.patch(update, "check", lambda: dict(BEHIND))
+        self.patch(update, "check", lambda **_: dict(BEHIND))
         self.patch(update, "moved", lambda: {"from": "a", "to": "b"})
 
         self.applied = mock.Mock()  # Called as the code moves, once what holds the dashboard for that has let it.
@@ -298,6 +298,14 @@ class InUse(ClaudeRun):
             status, said = self.post("/api/update")
         self.assertEqual((status, "Interview prep is going for Acme" in said["error"]), (400, True))
         self.restarted.assert_not_called()
+
+    def test_a_restart_or_put_back_waits_for_an_update_being_tried_and_names_it(self):
+        with mock.patch.object(update, "going", return_value=True):
+            for path, body in (("/api/restart", {}), ("/api/profile/restore", {"name": self.copy})):
+                status, said = self.post(path, body)
+                self.assertEqual((status, "An update is being tried" in said["error"]), (400, True), said)
+            self.assertEqual(self.post("/api/update")[0], 200)  # It never waits for itself.
+        self.assertFalse(update.going())
 
     def test_no_claude_run_or_worker_starts_while_the_code_moves(self):
         said = []

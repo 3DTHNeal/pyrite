@@ -23,7 +23,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +44,7 @@ TRIED_SECONDS = 6 * 3600
 # The folder a trial keeps its copy of the database in, in the workspace's data/, by how its name starts. It's always deleted
 # after. One this old was cut off, as by the power going, since no trial takes as long.
 TRIAL, TRIAL_OLD_SECONDS = "update-trial-", 3600
+UNPACKED = "pyrite-update-"  # The temporary folder the new code is unpacked in, likewise.
 # The most commit subjects the dashboard lists. It counts the rest.
 MAX_CHANGES = 20
 REQUIREMENTS = "tools/requirements.txt"
@@ -51,7 +52,8 @@ REQUIREMENTS = "tools/requirements.txt"
 # prospects are scored again, and the ready drafts are checked again. The page has words for each (UPDATE_CHANGES).
 VERSIONS = (("database", "tools/pyrite/store.py", r"^DB_VERSION = (\d+)$"),
             ("scores", "tools/pyrite/score.py", r"^VERSION = (\d+)"),
-            ("drafts", "tools/pyrite/checks.py", r'^CHECKS_VERSION = "(\w+)"'))
+            ("drafts", "tools/pyrite/checks.py", r'^CHECKS_VERSION = "(\w+)"'),
+            ("drafts", "tools/assay/__init__.py", r'^__version__ = "([^"]+)"'))
 # A git run by the dashboard has no terminal to ask for a sign-in in, so it must fail rather than wait for one. A
 # console program started from pythonw would otherwise open a window of its own.
 NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
@@ -176,11 +178,12 @@ def _version_at(repo: Path, commit: str, file: str, pattern: str) -> str | None:
 
 
 def _workspace_changes(repo: Path) -> list[str]:
-    """What the update changes in the workspace, as VERSIONS names it. A version that can't be read there any more counts as
-    changed, since nothing then says it isn't."""
-    changed = set(_git(repo, "diff", "--name-only", "HEAD", LATEST, "--", *(file for _, file, _ in VERSIONS)).splitlines())
-    return [name for name, file, pattern in VERSIONS
-            if file in changed and _version_at(repo, "HEAD", file, pattern) != _version_at(repo, LATEST, file, pattern)]
+    """What the update changes in the workspace, as VERSIONS names it, against the code this dashboard runs, since the folder
+    may have moved on under it. A version that can't be read there any more counts as changed, since nothing says it isn't."""
+    base = _started.get(str(repo), ("HEAD", ""))[0]
+    changed = set(_git(repo, "diff", "--name-only", base, LATEST, "--", *(file for _, file, _ in VERSIONS)).splitlines())
+    return list(dict.fromkeys(name for name, file, pattern in VERSIONS if file in changed
+                              and _version_at(repo, base, file, pattern) != _version_at(repo, LATEST, file, pattern)))
 
 
 def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:
@@ -284,6 +287,11 @@ def moved(repo: Path = CODE_ROOT) -> dict[str, str] | None:
         return None
 
 
+def going() -> bool:
+    """Whether an update is being tried or done."""
+    return _updating.locked()
+
+
 def _offered(repo: Path, demo: bool, switch: bool, fresh: bool) -> dict[str, Any]:
     """The update there is to do now. Raises ValueError, with why, when there's none or it can't be done safely."""
     found = _look(repo, demo, fresh)
@@ -302,7 +310,8 @@ def _offered(repo: Path, demo: bool, switch: bool, fresh: bool) -> dict[str, Any
 def apply(repo: Path = CODE_ROOT, home: Path = ROOT, demo: bool = False, python: str = sys.executable, switch: bool = False,
           around: Callable[[], AbstractContextManager[None]] = nullcontext) -> dict[str, Any]:
     """Try GitHub's main on a copy of the workspace `home`'s database, then move this copy forward to it, and install the
-    packages again if tools/requirements.txt changed.
+    packages again if tools/requirements.txt changed. Packages that can't be installed, as where Python has no pip, don't
+    stop an update that works without them, since Pyrite needs none to run.
 
     A copy on main is fast-forwarded. One on another branch, or on none, with nothing GitHub's main lacks is switched
     to main, which is moved forward first, but only when `switch` says whoever asked was told so. The branch it was on
@@ -321,7 +330,9 @@ def apply(repo: Path = CODE_ROOT, home: Path = ROOT, demo: bool = False, python:
             packages = bool(_git(repo, "diff", "--name-only", "HEAD", target, "--", REQUIREMENTS))
         with _unpacked(repo, target) as code:
             try:
-                _try(code, home, python, packages)
+                aside, missing = _tried_with(code, home, python) if packages else (None, "")
+                if not packages:
+                    _try(code, home, python)
             except ValueError as err:
                 _failed[str(repo)] = (target, str(err), time.monotonic())
                 raise
@@ -330,19 +341,26 @@ def apply(repo: Path = CODE_ROOT, home: Path = ROOT, demo: bool = False, python:
                 if _git(repo, "rev-parse", LATEST) != target:
                     raise ValueError("GitHub's main moved on while the update was being tried, so what was tried isn't the "
                                      "newest any more. Nothing was changed. Try again.")
-                return _move(repo, found, target, code if packages else None, python)
+                try:
+                    if aside and (missing := _install(python, code)):
+                        _try(code, home, python, missing=missing)  # As it will start, without them.
+                    done = _move(repo, found, target)
+                except ValueError as err:
+                    said = f"{err} {_put_back(repo, python)}" if aside else str(err)
+                    _failed[str(repo)] = (target, said, time.monotonic())
+                    raise ValueError(said) from None
+                if packages:
+                    done["packages"] = (f"{REQUIREMENTS} changed, and installing it failed: {missing} Run `pip install -r {REQUIREMENTS}`."
+                                        if missing else f"{REQUIREMENTS} changed, so the packages were brought up to date.")
+                return done
     except (GitError, OSError, zipfile.BadZipFile) as err:
         raise ValueError(f"The update didn't go through, and the code is as it was: {err}") from err
     finally:
         _updating.release()
 
 
-def _move(repo: Path, found: dict[str, Any], target: str, packages: Path | None, python: str) -> dict[str, Any]:
-    """Install the packages the new code unpacked at `packages` asks for, if they changed, then move this copy to it. The
-    packages go first, so that when they fail nothing else has changed. Yours are put back when either does."""
-    if packages and (failed := _install(python, packages)):
-        raise ValueError(f"The new code needs other packages, and installing them failed: {failed} {_put_back(repo, python)} "
-                         "Nothing was changed in the code.")
+def _move(repo: Path, found: dict[str, Any], target: str) -> dict[str, Any]:
+    """Move this copy to the commit that was tried. Raises ValueError, with the code as it was, when git refuses."""
     try:
         if not found["switch"]:
             _git(repo, "merge", "--ff-only", "--quiet", target)
@@ -354,10 +372,9 @@ def _move(repo: Path, found: dict[str, Any], target: str, packages: Path | None,
             _git(repo, "checkout", "--quiet", "-b", BRANCH, "--track", LATEST)
         moved_to = _git(repo, "rev-parse", "--short", "HEAD")
     except GitError as err:
-        also = f" {_put_back(repo, python)}" if packages else ""
-        raise ValueError(f"The update didn't go through, and the code is as it was: {err}{also}") from None
+        raise ValueError(f"The update didn't go through, and the code is as it was: {err}") from None
     return {"from": found["current"], "to": moved_to, "behind": found["behind"], "switched": found["switch"], "branch": found["branch"],
-            "packages": f"{REQUIREMENTS} changed, so the packages were brought up to date." if packages else None}
+            "packages": None}
 
 
 def _console(python: str) -> str:
@@ -370,7 +387,7 @@ def _console(python: str) -> str:
 def _install(python: str, code: Path, aside: Path | None = None) -> str:
     """Install the packages `code` asks for with the Python running Pyrite, or into the folder `aside`, where only a trial
     looks for them. Why it failed, or ""."""
-    where = ["--target", str(aside)] if aside else []
+    where = ["--no-user", "--target", str(aside)] if aside else []  # pip refuses the two together, where it's set to use --user.
     try:
         done = _run([_console(python), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *where, "-r", REQUIREMENTS],
                     code, PIP_SECONDS)
@@ -386,14 +403,14 @@ def _install(python: str, code: Path, aside: Path | None = None) -> str:
 def _put_back(repo: Path, python: str) -> str:
     """Install what the code that stays asks for again, and what to say of it."""
     failed = _install(python, repo)
-    return (f"Putting yours back failed too: {failed} Run `pip install -r {REQUIREMENTS}` in {repo}, with the Python that runs Pyrite."
-            if failed else "The packages you had were put back.")
+    return (f"Installing the packages this one asks for again failed too: {failed} Run `pip install -r {REQUIREMENTS}` in {repo}, with "
+            "the Python that runs Pyrite." if failed else "The packages this one asks for were installed again.")
 
 
 @contextmanager
 def _unpacked(repo: Path, commit: str) -> Iterator[Path]:
     """The code of a commit, in a temporary folder of its own, deleted after."""
-    folder = Path(tempfile.mkdtemp(prefix="pyrite-update-"))
+    folder = Path(tempfile.mkdtemp(prefix=UNPACKED))
     try:
         packed, code = folder / "code.zip", folder / "code"
         _git(repo, "archive", "--format=zip", f"--output={packed}", commit)
@@ -415,15 +432,13 @@ def _delete(folder: Path) -> None:
 
 
 def clear_trials(home: Path = ROOT) -> None:
-    """Delete what a trial that was cut off left in this workspace, which holds a copy of its database. One still going, as
-    in another dashboard on it, is left alone."""
-    for folder in (home / "data").glob(f"{TRIAL}*"):
-        try:
-            old = time.time() - folder.stat().st_mtime > TRIAL_OLD_SECONDS
-        except OSError:
-            continue  # Gone already.
-        if old:
-            shutil.rmtree(folder, ignore_errors=True)
+    """Delete what a trial that was cut off left: a copy of this workspace's database in it, and the code that was unpacked.
+    One still going, as in another dashboard, is left alone. Never raises, since the dashboard starts with it."""
+    for folder, name in ((home / "data", TRIAL), (Path(tempfile.gettempdir()), UNPACKED)):
+        with suppress(OSError):  # A folder that can't be read, as on a drive that has gone, or one deleted meanwhile.
+            for left in folder.glob(f"{name}*"):
+                if time.time() - left.stat().st_mtime > TRIAL_OLD_SECONDS:
+                    shutil.rmtree(left, ignore_errors=True)
 
 
 def _copy_of(database: Path, copy: Path) -> int:
@@ -452,17 +467,27 @@ def trial_command(code: Path, python: str, jobs: int) -> list[str]:
     return [_console(python), str(code / "tools" / "pyrite.py"), "trial", str(jobs)]
 
 
-def _try(code: Path, home: Path, python: str, packages: bool) -> None:
+def _tried_with(code: Path, home: Path, python: str) -> tuple[Path | None, str]:
+    """Try the new code with the packages it asks for, in a folder beside it. That folder, or None and why they couldn't be
+    installed, once it has worked without them."""
+    aside = code.parent / "packages"
+    missing = _install(python, code, aside)
+    _try(code, home, python, None if missing else aside, missing)
+    return (None if missing else aside), missing
+
+
+def _try(code: Path, home: Path, python: str, packages: Path | None = None, missing: str = "") -> None:
     """Have the new code at `code` bring a copy of the workspace `home`'s database up to date and start a dashboard on it, with
-    the packages it asks for beside it when they changed. Raises ValueError, with why, when any of that fails. The copy
-    stays in the workspace, since it's as private as the original, and is deleted whatever happens."""
+    the `packages` in that folder, if any. `missing` is why those it asks for aren't there. Raises ValueError, with why, when
+    any of that fails. The copy stays in the workspace, since it's as private as the original, and is deleted whatever
+    happens."""
     clear_trials(home)
-    first = "The new code is tried first, on a copy of your database, and"
-    carries_on = "Nothing was changed, and this Pyrite carries on."
+    said = "The newer Pyrite was tried on a copy of your database first, and"
+    carries_on = "Nothing was changed, and this one carries on."
     folder = None
     try:
         (home / "data").mkdir(parents=True, exist_ok=True)
-        folder = Path(tempfile.mkdtemp(prefix=TRIAL, dir=home / "data"))
+        folder = Path(tempfile.mkdtemp(prefix=TRIAL, dir=home / "data"))  # Only you can read it, as mkdtemp makes one.
         (folder / ".gitignore").write_text("*\n", encoding="utf-8")  # A workspace may be kept in git, with its database.
         (folder / "data").mkdir()
         (folder / "profile").mkdir()
@@ -472,21 +497,19 @@ def _try(code: Path, home: Path, python: str, packages: bool) -> None:
         env = {name: value for name, value in os.environ.items() if name != store.HOME_SET_BY_LAUNCH}
         env["PYRITE_HOME"] = str(folder)
         if packages:
-            aside = code.parent / "packages"
-            if failed := _install(python, code, aside):
-                raise ValueError(f"The new code needs other packages, and they couldn't be fetched to try it with: {failed} {carries_on} "
-                                 f"Try again later, or run `git pull` in Pyrite's code folder and then `pip install -r {REQUIREMENTS}`.")
-            env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(aside), env.get("PYTHONPATH"))))
+            env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(packages), env.get("PYTHONPATH"))))
         try:
             done = _run(trial_command(code, python, jobs), code, TRIAL_SECONDS, env)
         except subprocess.TimeoutExpired:
-            raise ValueError(f"{first} it took more than {TRIAL_SECONDS} seconds to start. {carries_on} Try again when this computer is "
+            raise ValueError(f"{said} took more than {TRIAL_SECONDS} seconds to start. {carries_on} Try again when this computer is "
                              "less busy.") from None
         if done.returncode != 0:
-            why = (_last_line(done) or f"it ended with code {done.returncode}").rstrip(".")
-            raise ValueError(f"{first} it didn't work: {why}. {carries_on} A fix in GitHub's main is offered here as any update is.")
+            why = (_last_line(done) or f"It ended with code {done.returncode}").rstrip(".")
+            also = f" It asks for packages that couldn't be installed, which may be why: {missing}" if missing else ""
+            raise ValueError(f"{said} it didn't work. {carries_on} There's nothing you need to do: once a fix is out, it's offered here. "
+                             f"What went wrong: {why}.{also}")
     except (OSError, sqlite3.Error) as err:
-        raise ValueError(f"{first} that couldn't be done: {err}. {carries_on}") from err
+        raise ValueError(f"{said} that couldn't be done: {err}. {carries_on}") from err
     finally:
         if folder:
             _delete(folder)

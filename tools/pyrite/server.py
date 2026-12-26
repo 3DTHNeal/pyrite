@@ -2265,7 +2265,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as err:
                     return self._json({"error": str(err)}, 404)
             if path == "/api/update":
-                return self._json(update_state(load_config()))
+                return self._json(update_state(load_config(), fresh="fresh=1" in urlparse(self.path).query.split("&")))
             if path == "/api/help":
                 return self._json(guide.view())
             match = re.fullmatch(r"/api/help/([^/]+)", path)
@@ -2695,11 +2695,14 @@ def _refuse_going(why: str) -> None:
 
 
 @contextmanager
-def _nothing_going(why: str) -> Iterator[None]:
+def _nothing_going(why: str, updating: bool = False) -> Iterator[None]:
     """Around a change to the code or the database under this dashboard: raises ValueError, naming it, while anything is
     using them, and gives a save that's under way SETTLE_SECONDS. No Claude run starts
-    here meanwhile. `why` follows "A board check is going, and"."""
+    here meanwhile. `why` follows "A board check is going, and". An update being tried counts too, but for the update itself,
+    which says so with `updating`."""
     _refuse_going(why)
+    if not updating and update.going():
+        raise ValueError(f"An update is being tried, and {why} once it's done.")
     if not STATE.settle(SETTLE_SECONDS):
         _refuse_going(why)  # A Claude call begun meanwhile, by its name.
         raise ValueError(f"Something you saved is still being worked on, and {why} once it's done.")
@@ -2724,7 +2727,7 @@ def _no_recheck() -> Iterator[None]:
 def _code_moves() -> Iterator[None]:
     """Held while the code moves: nothing is using it, and a check of the ready drafts that Pyrite started by itself has
     stopped (#813)."""
-    with _nothing_going(UNDER_IT), _no_recheck():
+    with _nothing_going(UNDER_IT, updating=True), _no_recheck():
         _refuse_going(UNDER_IT)  # In case one started, as in a terminal, while that check was stopping.
         yield
 
@@ -2736,10 +2739,12 @@ def _apply_update(switch: bool = False) -> dict[str, Any]:
     return update.apply(switch=switch, around=_code_moves)
 
 
-def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
+def update_state(cfg: dict[str, Any], fresh: bool = False) -> dict[str, Any]:
     """What the Update available button needs: whether GitHub's main is ahead of this copy, and anything stopping the
     update. `check_updates = false` under [dashboard] means GitHub is never asked. Nor is it in the demo, which is also
     what shows while you've no workspace yet, before setup has asked whether Pyrite may (#587).
+
+    GitHub is asked at most once an hour, or now with `fresh`, as when you look again after an update that didn't work.
 
     `moved` says the code folder has changed since this dashboard started, which only a restart picks up, with why
     that can't be done from here, if it can't. It reads only the folder, so it's there with check_updates = false too."""
@@ -2749,7 +2754,7 @@ def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
         return {"available": False, "demo": True, "moved": moved}
     if not updates_on(cfg):
         return {"available": False, "off": True, "moved": moved}
-    found = {**update.check(), "moved": moved}
+    found = {**update.check(fresh=fresh), "moved": moved}
     if found.get("available") and not found.get("why_not"):
         running = _going()
         if running:

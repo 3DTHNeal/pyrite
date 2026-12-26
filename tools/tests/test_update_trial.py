@@ -7,8 +7,8 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -126,6 +126,29 @@ class Trials(Base):
         self.migration("conn.execute('DELETE FROM jobs WHERE id = (SELECT min(id) FROM jobs)')")
         self.refused("2 of your 3 jobs")
 
+    def test_a_workspace_whose_data_folder_is_a_link_updates_too(self):
+        real = self.home.parent / "elsewhere"
+        shutil.move(self.home / "data", real)
+        try:
+            (self.home / "data").symlink_to(real, target_is_directory=True)
+        except OSError:
+            self.skipTest("this computer doesn't let this account make a link")
+        self.edit("tools/pyrite/server.py", '"""', '"""Newer. ', "Say newer")
+        self.assertEqual(self.apply()["behind"], 1)
+        self.assertEqual(sorted(path.name for path in real.iterdir()), ["pyrite.db"])
+
+    def test_an_older_copy_that_names_the_folder_otherwise_still_updates(self):
+        # The older copy runs its own update.py, so the new code can't count on anything but how it's started.
+        self.edit("tools/pyrite/update.py", '"update-trial-"', '"another-name-"')
+        self.assertEqual(self.apply()["behind"], 1)
+
+    def test_a_database_from_a_newer_pyrite_is_said_to_be(self):
+        with closing(store.connect(self.database)) as conn:
+            conn.execute(f"PRAGMA user_version = {store.DB_VERSION + 1}")
+        self.before = self.state()
+        self.edit("tools/pyrite/server.py", '"""', '"""Newer. ', "Say newer")
+        self.assertNotIn(update.TRIAL, self.refused("a Pyrite newer than this one"))
+
     def test_a_dashboard_that_starts_but_doesnt_answer_changes_nothing(self):
         self.edit("tools/pyrite/server.py", "\n    def do_GET(self", "\n    def do_GETS(self")
         self.refused("didn't answer")
@@ -190,8 +213,9 @@ class Trials(Base):
         self.assertEqual(order, ["tried", "held", "let go"])
 
     def pip(self, *fails):
-        """Stand in for pip: what each install is given is noted, and the ones numbered in `fails` fail."""
-        real, self.installs = update._run, []
+        """Stand in for pip: what each install is given is noted, and the ones numbered in `fails` fail. One aside puts there
+        what the new code imports."""
+        real, self.installs, self.asides = update._run, [], []
 
         def run(command, cwd, seconds, env=None):
             if "pip" not in command:
@@ -199,15 +223,25 @@ class Trials(Base):
             wanted = Path(cwd, command[command.index("-r") + 1]).read_text(encoding="utf-8")
             self.installs.append(("aside" if "--target" in command else "for real", "newer" in wanted))
             code = 1 if len(self.installs) in fails else 0
+            if "--target" in command and not code:
+                aside = Path(command[command.index("--target") + 1])
+                aside.mkdir()
+                (aside / "newly_needed.py").write_text("x = 1\n", encoding="utf-8")
+                self.asides.append(command)
             return subprocess.CompletedProcess(command, code, "", "ERROR: No matching distribution" if code else "")
 
         self.enterContext(mock.patch.object(update, "_run", run))
         self.edit(update.REQUIREMENTS, "python-docx", "# newer\npython-docx", "Need newer")
 
+    def needs_it(self):
+        self.edit("tools/pyrite/server.py", "\nimport ", "\nimport newly_needed\nimport ", "Use newer")
+
     def test_new_packages_are_tried_aside_and_installed_once_the_code_works(self):
         self.pip()
+        self.needs_it()
         self.assertIn("brought up to date", self.apply()["packages"])
         self.assertEqual(self.installs, [("aside", True), ("for real", True)])
+        self.assertIn("--no-user", self.asides[0])  # Where pip is set to use --user, it refuses --target without this.
 
     def test_when_the_trial_fails_yours_were_never_touched(self):
         self.pip()
@@ -215,14 +249,31 @@ class Trials(Base):
         self.refused("a step that fails")
         self.assertEqual(self.installs, [("aside", True)])
 
-    def test_packages_that_cant_be_had_change_nothing(self):
+    def test_packages_that_cant_be_had_change_nothing_when_the_new_code_needs_them(self):
         self.pip(1)
-        self.refused("No matching distribution", "git pull")
+        self.needs_it()
+        said = self.refused("newly_needed", "No matching distribution")
+        self.assertNotIn("git pull", said)  # That would move the code to what has just been seen not to work.
+        self.assertEqual(self.installs, [("aside", True)])
 
-    def test_packages_that_fail_to_install_are_put_back(self):
+    def test_packages_that_cant_be_had_dont_keep_an_update_that_works_without_them(self):
+        # Pyrite needs none to run, and a Python with no pip can never install any.
+        for fails in ((1,), (2,)):  # Neither for the try nor for real, or only the second, as where the system manages Python.
+            with self.subTest(fails=fails):
+                self.pip(*fails)
+                packages = self.apply()["packages"]
+                self.assertIn("installing it failed: ERROR: No matching distribution. Run `pip install -r", packages)
+                self.assertEqual(self.installs, [("aside", True), ("for real", True)][:fails[0]])
+                git(self.copy, "reset", "-q", "--hard", self.before[0])
+                self.edit(update.REQUIREMENTS, "# newer\n", "")
+                git(self.copy, "fetch", "-q", "origin", "main")
+
+    def test_packages_that_fail_to_install_after_the_trial_change_nothing_when_theyre_needed(self):
         self.pip(2)
-        self.refused("No matching distribution")
+        self.needs_it()
+        said = self.refused("newly_needed", "No matching distribution", "installed again")
         self.assertEqual(self.installs, [("aside", True), ("for real", True), ("for real", False)])
+        self.assertEqual(update.check(self.copy)["tried"], said)  # So an automatic one doesn't go over it all again.
 
     def test_an_update_git_refuses_puts_the_packages_back(self):
         self.pip()
@@ -303,10 +354,31 @@ class Trials(Base):
             (folder / "data").mkdir(parents=True)
             (folder / "data" / "pyrite.db").write_bytes(b"x")
         hours_ago = time.time() - 2 * 3600
-        os.utime(old, (hours_ago, hours_ago))
-        update.clear_trials(self.home)
-        self.assertFalse(old.exists())
+        temp = self.home.parent / "temp"
+        code = temp / f"{update.UNPACKED}old"
+        code.mkdir(parents=True)
+        for folder in (old, code):
+            os.utime(folder, (hours_ago, hours_ago))
+        with mock.patch.object(tempfile, "gettempdir", return_value=str(temp)):
+            update.clear_trials(self.home)
+        self.assertEqual((old.exists(), code.exists()), (False, False))
         self.assertTrue(going.exists())  # Another dashboard's, perhaps, still being tried.
+
+    def test_a_drive_that_has_gone_stops_neither_the_dashboard_nor_its_look_for_updates(self):
+        with mock.patch.object(Path, "glob", side_effect=OSError(107, "Transport endpoint is not connected")):
+            update.clear_trials(self.home)
+
+    def test_whats_left_goes_as_the_dashboard_starts_and_while_it_runs(self):
+        stopped = mock.Mock(restarting=False)
+        with mock.patch.object(update, "clear_trials") as cleared, mock.patch("builtins.print"), \
+                mock.patch.object(server, "make_server", return_value=stopped), mock.patch.object(update, "remember_start"), \
+                mock.patch.object(server, "_auto_updates"), mock.patch.object(server, "IS_EXAMPLE", False):
+            server.serve(8790)
+        cleared.assert_called_once_with()
+        with mock.patch.object(update, "clear_trials") as cleared, mock.patch.object(server, "AUTO_FIRST", 0), \
+                mock.patch.object(server, "auto_update", return_value={"to": "bbb"}):
+            server._auto_updates("httpd", threading.Event())
+        cleared.assert_called_once_with()
 
     def test_a_workspace_kept_in_git_never_commits_the_copy(self):
         seen = []
@@ -331,7 +403,7 @@ class Trials(Base):
 
         def look(command, cwd, seconds, env=None):
             if "trial" in command:
-                given.update(env, cwd=str(cwd))
+                given.update(env, cwd=str(cwd), mode=stat.S_IMODE(os.stat(env["PYRITE_HOME"]).st_mode))
                 return subprocess.CompletedProcess(command, 0, "", "")
             return real(command, cwd, seconds, env)
 
@@ -342,6 +414,8 @@ class Trials(Base):
             self.apply()
         self.assertEqual(Path(given["PYRITE_HOME"]).parent, self.home / "data")
         self.assertNotIn(store.HOME_SET_BY_LAUNCH, given)
+        if os.name != "nt":
+            self.assertEqual(given["mode"], 0o700)  # It holds a copy of your database.
         self.assertNotEqual(Path(given["cwd"]), self.copy)
 
     def test_an_update_says_what_it_changes_in_your_workspace(self):
@@ -353,6 +427,19 @@ class Trials(Base):
         self.edit("tools/pyrite/score.py", f"\nVERSION = {score.VERSION}", "\nVERSION = 99")
         self.edit("tools/pyrite/checks.py", f'\nCHECKS_VERSION = "{checks.CHECKS_VERSION}"', '\nCHECKS_VERSION = "99"')
         self.assertEqual(update.check(self.copy, fresh=True)["workspace"], ["database", "scores", "drafts"])
+
+    def test_a_newer_assay_checks_the_drafts_again_too(self):
+        self.edit("tools/assay/__init__.py", '\n__version__ = "', '\n__version__ = "9')
+        self.assertEqual(update.check(self.copy, fresh=True)["workspace"], ["drafts"])
+
+    def test_what_it_changes_is_told_from_the_code_thats_running(self):
+        # After a `git pull` with no restart, the folder has the newer version already, and the database doesn't.
+        update.remember_start(self.copy)
+        self.addCleanup(update._started.pop, str(self.copy), None)
+        self.edit("tools/pyrite/store.py", f"\nDB_VERSION = {store.DB_VERSION}\n", "\nDB_VERSION = 99\n")
+        git(self.copy, "pull", "-q")
+        self.edit("tools/pyrite/server.py", '"""', '"""Newer. ', "Say newer")
+        self.assertEqual(update.check(self.copy, fresh=True)["workspace"], ["database"])
 
     def test_a_version_that_cant_be_read_counts_as_changed(self):
         self.edit("tools/pyrite/store.py", f"\nDB_VERSION = {store.DB_VERSION}\n", f"\nDB_VERSION: int = {store.DB_VERSION}\n")
@@ -367,16 +454,18 @@ class TheTrial(Base):
         self.assertIn("trial", cli.HIDDEN_COMMANDS)
         self.assertEqual(update.trial_command(Path("code"), "python", 3)[1:], [str(Path("code", "tools", "pyrite.py")), "trial", "3"])
 
-    def test_it_runs_only_on_a_copy_an_update_made(self):
-        # It brings the database up to date and starts a dashboard, so by hand on a workspace it does nothing.
-        done = subprocess.run([sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), "trial", "0"], capture_output=True, text=True,
-                              encoding="utf-8", timeout=120, env={**os.environ, "PYRITE_HOME": str(store.ROOT)}, stdin=subprocess.DEVNULL)
-        self.assertNotEqual(done.returncode, 0)
-        self.assertIn("only an update", done.stderr)
+    def test_it_never_runs_on_the_example(self):
+        self.assertIn("trial", cli.NEEDS_WORKSPACE)
+
+    def test_the_python_whose_output_can_be_read_is_used_on_windows(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        windowless = str(folder / "pythonw.exe")
+        self.assertEqual(update._console(windowless), windowless)
+        (folder / "python.exe").touch()
+        self.assertEqual(update.trial_command(Path("code"), windowless, 3)[0], str(folder / "python.exe"))
 
     def test_a_damaged_copy_is_never_passed(self):
-        with mock.patch.object(trial.backup, "_problem", return_value="row 3 missing from index"), \
-                mock.patch.object(trial, "ROOT", store.ROOT / "data" / f"{update.TRIAL}x"):
+        with mock.patch.object(trial.backup, "_problem", return_value="row 3 missing from index"):
             with self.assertRaises(SystemExit) as stop:
                 trial.run(0, server.make_server)
         self.assertIn("row 3 missing", str(stop.exception))
@@ -401,19 +490,28 @@ class Dialog(OnThePage, ClaudeRun):
                 note = said(workspace=changes)[0]
                 self.assertTrue(note.endswith(words), note)
                 self.assertNotIn("isn't touched", note)
-            self.assertEqual(said(tried="It didn't work.")[1:], ["It didn't work.", "Update and restart"])
+            self.assertEqual(said(tried="It didn't work.")[1:], ["It didn't work.", "Try again"])
             self.assertEqual(said()[1], "")
             self.assertEqual(said(tried="It didn't work.", why_not="A sweep is going.")[:2], ["A sweep is going.", ""])
             note, _, go = said(switch=True, branch="done-work")
             self.assertIn("it switches the folder to main, moves its code forward to match", note)
             self.assertIn("The branch done-work is kept.", note)
             self.assertEqual(go, "Switch to main and update")
+            # Looking again after one that didn't work asks GitHub now, since what matters is whether a fix is out.
+            asked = page.evaluate("""async (info) => {
+              const asked = [], real = window.api;
+              window.api = (path) => { asked.push(path); return Promise.resolve(info); };
+              for (const tried of ["", "It didn't work."]) { updateInfo = { ...info, tried }; await openUpdate(); }
+              window.api = real;
+              return asked;
+            }""", self.INFO)
+            self.assertEqual(asked, ["/api/update", "/api/update?fresh=1"])
         self.on_page(look)
 
     def test_the_words_for_the_workspace_are_the_ones_the_server_uses(self):
         page = (CODE_ROOT / "tools" / "pyrite" / "static" / "app.js").read_text(encoding="utf-8")
         found = re.search(r"const UPDATE_CHANGES = \{(.*?)\};", page, re.S)
-        self.assertEqual(re.findall(r"^\s*(\w+):", found[1], re.M), [name for name, *_ in update.VERSIONS])
+        self.assertEqual(re.findall(r"^\s*(\w+):", found[1], re.M), list(dict.fromkeys(name for name, *_ in update.VERSIONS)))
 
 
 if __name__ == "__main__":
