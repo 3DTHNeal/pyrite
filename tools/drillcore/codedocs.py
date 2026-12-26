@@ -724,6 +724,11 @@ def check(text: str, code: Code) -> Report:
 # The command -------------------------------------------------------------------------------------------------------
 
 
+def _counted(count: int, word: str) -> str:
+    """A count and what it counts, one or several: "1 claim", "2 claims"."""
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
 def run(args: argparse.Namespace) -> int:
     """Check each doc against the code. Exits 1 on a failure, or with --strict a warning, or when nothing was judged."""
     try:
@@ -734,7 +739,7 @@ def run(args: argparse.Namespace) -> int:
     if not code.python_files:
         print(f"{code.root} holds no Python files, so there's no code to check the documentation against.", file=sys.stderr)
         return 1
-    print(f"code: {code.root} ({code.python_files} Python files, sha256 {code.digest[:12]})")
+    print(f"code: {code.root} ({_counted(code.python_files, 'Python file')}, sha256 {code.digest[:12]})")
     for unread in code.unread:
         print(f"Couldn't parse {shown(unread)}, so nothing it defines was read.", file=sys.stderr)
     rows: list[dict[str, str]] = []
@@ -757,8 +762,9 @@ def run(args: argparse.Namespace) -> int:
         judged += len(report.findings)
         failed += report.count(FAIL)
         warned += report.count(WARN)
-        print(f"{shown(given)}: {len(report.findings)} claims judged, {report.count(PASS)} pass, "
-              f"{report.count(WARN)} warnings, {report.count(FAIL)} failures, {len(report.not_judged)} blocks not judged")
+        print(f"{shown(given)}: {_counted(len(report.findings), 'claim')} judged, {report.count(PASS)} pass, "
+              f"{_counted(report.count(WARN), 'warning')}, {_counted(report.count(FAIL), 'failure')}, "
+              f"{_counted(len(report.not_judged), 'block')} not judged")
     if args.csv:
         _write_csv(Path(args.csv), rows)
         print(f"wrote {args.csv}")

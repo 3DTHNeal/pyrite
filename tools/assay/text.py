@@ -60,6 +60,27 @@ def _fold_lookalikes(match: re.Match[str]) -> str:
     return word.translate(LOOKALIKES) if is_lookalike(word) else word
 
 
+class _Invisible(dict[int, int | None]):
+    """A translation table that drops each character of the categories `matchable` removes (format characters and
+    combining marks), learning each character's category the first time it's met."""
+
+    def __missing__(self, code: int) -> int | None:
+        kept = None if unicodedata.category(chr(code)) in ("Cf", "Mn") else code
+        self[code] = kept
+        return kept
+
+
+_INVISIBLE = _Invisible()
+# A word with a letter outside ASCII, the only kind a look-alike letter can be in.
+_NON_ASCII_WORD = re.compile(r"[^\W\d_]*[^\W\d_\x00-\x7f][^\W\d_]*")
+
+
+# What `matchable` gave for the last few long texts: a source's text is read for numbers, quotations and titles, each
+# of which asks for it again.
+_READ: dict[str, str] = {}
+_READ_KEEP, _READ_LONG = 64, 2000
+
+
 def matchable(text: str) -> str:
     """The text as a reader sees it: compatibility forms folded (full-width digits, no-break spaces), accents and
     look-alike letters read as the plain letter, invisible characters, notes and emphasis markers gone. Every check reads
@@ -67,11 +88,23 @@ def matchable(text: str) -> str:
 
     A note, `<!-- … -->`, prints nothing, so a word or number split by one prints whole: ph<!---->d is phd, and
     4<!---->4 is 44. Its own text prints nowhere either, so it's left out rather than judged."""
-    text = unicodedata.normalize("NFKD", COMMENT.sub("", text))
-    text = "".join(ch for ch in text if unicodedata.category(ch) not in ("Cf", "Mn"))
-    text = unicodedata.normalize("NFC", text).translate(PLAIN_LATIN)
-    text = re.sub(r"[^\W\d_]+", _fold_lookalikes, text)
-    return EMPHASIS.sub("", text)
+    if len(text) >= _READ_LONG and (read := _READ.get(text)) is not None:
+        return read
+    given = text
+    text = COMMENT.sub("", text)
+    if not text.isascii():  # Plain ASCII has nothing to fold, and nothing hidden.
+        text = unicodedata.normalize("NFKD", text).translate(_INVISIBLE)
+        text = unicodedata.normalize("NFC", text).translate(PLAIN_LATIN)
+        text = _NON_ASCII_WORD.sub(_fold_lookalikes, text)
+    text = EMPHASIS.sub("", text)
+    if len(given) >= _READ_LONG:
+        if len(_READ) >= _READ_KEEP:
+            try:  # The oldest goes; another thread may have just taken it.
+                _READ.pop(next(iter(_READ)), None)
+            except (RuntimeError, StopIteration):
+                pass
+        _READ[given] = text
+    return text
 
 
 def set_aside(body: str, phrase: str) -> str:

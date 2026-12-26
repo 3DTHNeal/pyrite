@@ -175,7 +175,7 @@ def _passage(found: Passage) -> str:
 
 
 def _source(address: Address) -> str:
-    fetched = f"fetched {esc(address.fetched_at or '-')}, sha256 <code>{esc(address.sha256 or '-')}</code>"
+    fetched = esc(address.had() or "not fetched")
     head = f'<p><strong>{esc(address.key)}</strong> <a href="{esc(address.url)}">{esc(address.url)}</a><br><span class="small">{fetched}</span></p>'
     if address.passage:
         return head + f'<p class="small">found ({esc(address.passage.kind)}) in the stored copy:</p>' + _passage(address.passage)
@@ -205,7 +205,8 @@ def _quote_item(anchor: str, line_no: int, words: str, found: Found | None, stor
            f'<a href="#L{line_no}">{line_no}</a></span></h3>']
     if found and found.passage:
         fetched_at, digest, _ = store.fetch_record(found.url)
-        out.append(_source(Address(found.keys, found.url, fetched_at, digest, found.passage, "")))
+        out.append(_source(Address(found.keys, found.url, fetched_at, digest, found.passage, "", store.gathered(found.url),
+                                   store.failed(found.url))))
     else:
         out.append('<p class="missing">Missing: no stored copy the notes cite holds this quotation.</p>')
     return "".join(out) + "</div>"

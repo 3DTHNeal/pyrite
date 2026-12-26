@@ -21,12 +21,13 @@ from dataclasses import dataclass
 from . import measures
 from .measures import MONEY, Period, unit_stated
 
-# One figure: a currency before it, accounting brackets round it, a percent sign or a scale after it.
+# One figure: a currency before it, accounting brackets round it, a percent sign or a scale after it. A small m joined to
+# the figure, as a UK report writes "£412.6m", is millions; written apart, "412.6 m", it's more often metres.
 AMOUNT = re.compile(rf"(?P<money>{MONEY})?\s?(?P<open>\()?(?P<number>[-+]?\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?|[-+]?\d+(?:\.\d+)?)\)?"
-                    r"\s?(?P<scale>%|bn\b|billion\b|million\b|mn\b|thousand\b|[MBKk]\b)?")
+                    r"(?:\s?(?P<scale>%|bn\b|billion\b|million\b|mn\b|thousand\b|[MBKk]\b)|(?P<small>(?<=\d)m\b))?")
 # A cell giving one figure for each of several years, as "+3.1% (2024); +41.6% (2025) with the deals" does: each figure
 # with its year in brackets straight after it.
-YEARLY = re.compile(r"(?P<figure>[-+]?[$€£]?\d[\d,]*(?:\.\d+)?\s?(?:%|bn\b|million\b|[MBK]\b)?)\s*\((?P<year>(?:19|20)\d{2})\)")
+YEARLY = re.compile(r"(?P<figure>[-+]?[$€£]?\d[\d,]*(?:\.\d+)?(?:\s?(?:%|bn\b|million\b|[MBK]\b)|(?<=\d)m\b)?)\s*\((?P<year>(?:19|20)\d{2})\)")
 SCALE = {"bn": 1e9, "billion": 1e9, "b": 1e9, "million": 1e6, "mn": 1e6, "m": 1e6, "thousand": 1e3, "k": 1e3}
 UNIT_SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9}
 # The scales two figures are tried at when either doesn't state its own.
@@ -73,6 +74,9 @@ def amount(match: re.Match[str], stated: float | None) -> tuple[float, int, bool
     if match.group("open") and ")" in match.group(0)[match.end("number") - match.start():]:
         value = -value  # (12.4), and (12.7)% with its sign after the bracket
     decimals = len(number.split(".")[1]) if "." in number else 0
+    if match.group("small"):
+        # "£412.6m" is millions. With no currency, "412.6m" may be metres, so it states no scale of its own.
+        return value, decimals, False, 1e6 if match.group("money") else stated
     written = (match.group("scale") or "").lower()
     if written == "%":
         return value, decimals, True, 1.0
@@ -290,7 +294,7 @@ def _counts(figure: re.Match[str]) -> bool:
     """Whether a number in prose is a figure worth comparing: one with a currency, a percent sign, a scale, a comma or
     a decimal point, or a whole number of 100 or more."""
     number = figure.group("number")
-    return bool(figure.group("money") or figure.group("scale") or "," in number or "." in number or abs(float(number)) >= 100)
+    return bool(figure.group("money") or figure.group("scale") or figure.group("small") or "," in number or "." in number or abs(float(number)) >= 100)
 
 
 def headings_of(text: str) -> dict[int, str]:

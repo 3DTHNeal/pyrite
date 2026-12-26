@@ -43,7 +43,7 @@ NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
 AMOUNT = re.compile(
     r"(?P<sign>[+\-−])?(?P<currency>US\$|HK\$|\$|€|£|(?:USD|EUR|JPY|RMB|CHF|GBP)\s?)?"
     r"(?P<digits>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
-    r"(?:\s?(?P<word>thousand|million|billion|trillion|bn)\b|(?P<letter>[kMB])\b)?(?P<percent>%)?(?P<times>x\b|×(?!\s))?")
+    r"(?:\s?(?P<word>thousand|million|billion|trillion|bn)\b|(?P<letter>[kMB])\b)?(?P<percent>%)?(?P<times>x\b|×(?!\s|\d|\(|\.\d|\{))?")
 SCALE = {"thousand": 3, "k": 3, "million": 6, "M": 6, "billion": 9, "bn": 9, "B": 9, "trillion": 12}
 Interval = tuple[Fraction, Fraction, Fraction]  # the value as written, and the lowest and highest the rounding allows
 DIVIDES_BY_ZERO = "it divides by a figure that could be zero"
@@ -391,10 +391,64 @@ REFERENCE = re.compile(r"\{(?P<name>[^{}\n]{1,120})\}")
 # Operators in running text stand between spaces, so a range (2013-2015), a date (2026-07-28) or a ratio of words
 # (R&D/revenue) isn't one. A power is the exception: nothing else in running text writes ^.
 OPERATOR = re.compile(r"(?<=\s)(?:[+\-−–*/÷×]|x)(?=\s)")
+# An operator may touch what it joins where nothing else would be read there: a bracket, as in (3 − 1)/(5 − 1) or
+# 0.40×(3 − 1), or, for a times or divide sign, the figures themselves, as in 9×84. A range or a date writes a hyphen, a
+# dash or a slash between figures, and a ratio of words (R&D/revenue) touches no figure. A hyphen, dash or minus sign
+# touching what it joins is a range (10−15%), a page span (12-(14)) or two years ((2025)−(2024)) as often as a sum, so
+# it's read as one only where what's before it is arithmetic already (`in_arithmetic`): when unsure, nothing is read.
+GLUED_OPERATORS = "+-−–*/÷×"
+GLUED_BETWEEN_FIGURES = "*÷×−"
+MINUS_SIGNS = "-−–"
+# What ends the word before a figure, as a space would: a quote mark or a backtick, as in `9×84/(21×11) = 3.27`.
+QUOTE_MARKS = "`\"'“”‘’"
+
+
+def in_arithmetic(found: list[Token]) -> bool:
+    """Whether the operand the tokens end on stands in arithmetic already: an operator, an opening bracket, an equals
+    sign or a word such as "about" before it, or, for a bracket, an operator inside it."""
+    at = len(found) - 1
+    if at < 0:
+        return False
+    if found[at].kind == ")":
+        depth, inner = 0, False
+        while at >= 0:
+            kind = found[at].kind
+            depth += kind == ")"
+            depth -= kind == "("
+            inner = inner or kind == "op"
+            if depth == 0:
+                break
+            at -= 1
+        if inner:
+            return True
+    elif found[at].kind != "num":
+        return False
+    return at > 0 and found[at - 1].kind in ("op", "(", "=", "approx", ",")
+
+
+def glued_operator(text: str, at: int, found: list[Token]) -> bool:
+    """Whether the character at `at` is an operator touching what it joins (`GLUED_OPERATORS`), `found` being the
+    tokens read before it."""
+    char = text[at]
+    if char not in GLUED_OPERATORS:
+        return False
+    before = text[at - 1] if at else " "
+    after = text[at + 1] if at + 1 < len(text) else " "
+    left, right = text[:at].rstrip()[-1:], text[at + 1:].lstrip()[:1]
+    if not (left and right and (left.isdigit() or left in ")%") and (right.isdigit() or right in "(.")):
+        return False
+    if not (before == ")" or after == "(" or (char in GLUED_BETWEEN_FIGURES and not (before.isspace() or after.isspace()))):
+        return False
+    return char not in MINUS_SIGNS or in_arithmetic(found)
+
+
 APPROX = re.compile(r"(?:about|roughly|approximately|approx\.|around|nearly|c\.|~|≈)(?=\s|\$|\d|-)", re.I)
 # A function's name touching its bracket, as running text writes a call: "avg(1.2, 3.4)".
 CALL = re.compile(r"(?P<name>[A-Za-z_]\w*)(?=\()")
 WORD = re.compile(r"[^\s()=]+")
+# Letters touching a figure that a times or divide sign joins to another figure or a bracket: the start of a working.
+# One or two capitals and a number, as Q4 or S1, are a name (a quarter, a key), never letters before a figure.
+LETTERS_BEFORE = re.compile(rf"(?![A-Z]{{1,2}}\d)(?P<letters>[^\W\d_]+)(?=(?:{NUM})[×÷*][\d(])")
 
 
 def lex(text: str) -> list[Token]:
@@ -404,9 +458,14 @@ def lex(text: str) -> list[Token]:
     found: list[Token] = []
     opened: list[bool] = []  # for each bracket open, whether it holds a call's figures
     at = 0
+    bounded = -1  # where a figure starts that a word's letters touch, and that is read all the same (`LETTERS_BEFORE`)
     while at < len(text):
         char = text[at]
         if char.isspace():
+            at += 1
+            continue
+        if char in QUOTE_MARKS:
+            found.append(Token("other", char))
             at += 1
             continue
         in_call = bool(opened) and opened[-1]
@@ -438,6 +497,10 @@ def lex(text: str) -> list[Token]:
             found.append(Token("op", operator.group(0)))
             at = operator.end()
             continue
+        if glued_operator(text, at, found):
+            found.append(Token("op", char))
+            at += 1
+            continue
         approx = APPROX.match(text, at)
         if approx and not before.isalnum():
             found.append(Token("approx", approx.group(0)))
@@ -445,11 +508,19 @@ def lex(text: str) -> list[Token]:
             continue
         amount = AMOUNT.match(text, at)
         after_comma = before == "," and in_call
-        glued = (before.isalnum() or before in "._" or (before == "," and not in_call)
-                 or (amount is not None and amount.group("sign") and not (before.isspace() or before in "(=~^" or after_comma)))
+        glued = at != bounded and (
+            before.isalnum() or before in "._" or (before == "," and not in_call)
+            or (amount is not None and amount.group("sign") and not (before.isspace() or before in "(=~^" + QUOTE_MARKS or after_comma)))
         if amount and not glued and not (amount.end() < len(text) and (text[amount.end()].isalnum() or text[amount.end()] == "_")):
             found.append(Token("num", amount.group(0), figure(amount)))
             at = amount.end()
+            continue
+        letters = LETTERS_BEFORE.match(text, at)
+        if letters:
+            # A word's letters touching a working's first figure, as in x9×84/(21×11): the working is read from that
+            # figure, whole, rather than from the middle.
+            found.append(Token("other", letters.group("letters")))
+            at = bounded = letters.end("letters")
             continue
         word = WORD.match(text, at)
         assert word is not None

@@ -87,6 +87,11 @@ def inside_code(folder: Path) -> bool:
     return folder == CODE_ROOT or CODE_ROOT in folder.parents
 
 
+def is_workspace(folder: Path) -> bool:
+    """Whether a folder is a workspace already: it holds a settings file or a database."""
+    return (folder / identity.CONFIG).is_file() or (folder / "data" / identity.DATABASE).is_file()
+
+
 def _problem(folder: Path, origin: str) -> str:
     """Why a folder can't be the workspace, with what to do about it, or "" when it can be."""
     said = f"That path comes from {origin}."
@@ -96,11 +101,16 @@ def _problem(folder: Path, origin: str) -> str:
     if inside_code(folder):
         return (f"The {identity.NAME} workspace {folder} is inside the code repository, where its files could be "
                 f"committed.\n{said} Move it outside {CODE_ROOT} and point that at it.")
-    if not (folder / identity.CONFIG).is_file() and not (folder / "data" / identity.DATABASE).is_file():
+    if not is_workspace(folder):
         # Used as it is, the first command would start an empty database there, and that looks exactly like a lost one.
         return (f"{folder} isn't a {identity.NAME} workspace: it has no {identity.CONFIG} and no data/{identity.DATABASE}."
                 f"\n{said} Fix the path, or {make}")
     return ""
+
+
+def unusable(folder: Path, origin: str) -> str:
+    """Why a folder can't be named as the workspace, with what to do about it, or "" when it can be."""
+    return _problem(folder.resolve(), origin)
 
 
 def named(environ: Mapping[str, str] | None = None) -> tuple[str, str, Path] | None:

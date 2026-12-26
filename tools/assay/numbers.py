@@ -7,7 +7,9 @@ list of facts, such as a filing whose tables state their unit once in a heading:
 gives more exactly or at another scale, and still nothing is worked out. It also sets aside what such evidence writes in
 digits without measuring anything, such as dates, years and act numbers, reads an accounting negative, (103,567), as
 its number, and reads scale as widely as such evidence writes it: EUR 2.4m, $40-50M, 27 thousands. `not_measured` says
-what a policy sets aside, and where. A policy may also read thousands grouped by spaces, 58 000, as one number."""
+what a policy sets aside, and where. A policy may also read thousands grouped by spaces, 58 000, as one number, and
+a figure in cents, 62 cents, as the same amount in whole units, $0.62, and as nothing else: not $62, and not
+$620,000 at another scale."""
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -28,6 +30,9 @@ NUMBER = re.compile(
 # and 212 K a salary. It's read as the bare number, as before, but a bare number in the evidence doesn't support it: the
 # evidence must write it the same way, or hold it at that scale. "212 tests" doesn't approve a "212 K" that means $212,000.
 SPACED_LETTER = re.compile(r" (K|k|M|MM|B)\b")
+# A figure in cents, "62 cents", "62¢" or "a 62-cent dividend": the same amount as $0.62, for a policy that reads cents.
+# Only a figure written with no currency sign or scale of its own is read so. "62 per cent" is a percentage.
+CENTS = re.compile(r"[ -]?(?:(?i:cents?)\b|¢)")
 SCALE = {"thousand": 3, "k": 3, "million": 6, "m": 6, "mm": 6, "mil": 6, "mn": 6, "billion": 9, "b": 9, "bn": 9, "trillion": 12,
          "thousands": 3, "millions": 6, "billions": 9, "trillions": 12}
 # Scale read more widely, for a policy that asks for it. A currency code counts as a currency sign, against the digits
@@ -207,7 +212,11 @@ class Policy:
     a scale word may be plural, and the first figure of a range takes the scale or percent sign written after the
     second. `spaced_thousands` reads thousands grouped by spaces as one number, as `SPACED_THOUSANDS` describes, again
     on both sides: 58 000 is 58,000. It's for text a person typed, such as notes quoting a source, and not for text
-    taken from a PDF, whose columns of figures are often a space apart."""
+    taken from a PDF, whose columns of figures are often a space apart. `cents` reads a figure in cents, as `CENTS`
+    describes, as that amount in whole units, again on both sides: 62 cents is $0.62, and a source's 30 cents holds a
+    claim's $0.30. It's matched at its own scale only, whatever `shifts` allows, and never as a figure written in whole
+    units: 62 cents is no $62, and no $620,000. A bare 62 may be in cents by a unit stated once elsewhere, as a table
+    headed "cents" states it, so it holds 62 cents and 62 cents holds it, at that scale too (`readings`)."""
     rounded: bool = False
     shifts: tuple[int, ...] = (0,)
     bare_percent: bool = False
@@ -216,6 +225,7 @@ class Policy:
     negatives: bool = False
     wide: bool = False
     spaced_thousands: bool = False
+    cents: bool = False
 
 
 # The same value at the same scale, with every figure read as written. What every caller gets unless it asks otherwise.
@@ -223,7 +233,7 @@ EXACT = Policy()
 # For evidence a person didn't write as a list of facts, such as a filing whose tables are in thousands. Dates, years
 # and the rest of `NOT_MEASURED` are set aside, accounting negatives are read, and scale is read widely.
 MEASURED = Policy(rounded=True, shifts=(0, 3, 6, 9, -3, -6, -9), bare_percent=True, set_aside=tuple(NOT_MEASURED), negatives=True,
-                  wide=True)
+                  wide=True, cents=True)
 
 
 def not_measured(text: str, policy: Policy = MEASURED) -> list[tuple[str, int, int]]:
@@ -233,10 +243,11 @@ def not_measured(text: str, policy: Policy = MEASURED) -> list[tuple[str, int, i
     found = []
     for kind, pattern in NOT_MEASURED.items():
         if kind in policy.set_aside:
-            spans = [(m.start(), m.end()) for m in pattern.finditer(text)]
-            found += [(kind, start, end) for start, end in spans]
-            for start, end in spans:  # Blanked in place, so no later kind reads what this one took.
-                text = text[:start] + " " * (end - start) + text[end:]
+            def blank(m: re.Match[str], kind: str = kind) -> str:
+                found.append((kind, m.start(), m.end()))
+                return " " * (m.end() - m.start())
+            # Blanked to the same length in one pass, so no later kind reads what this one took.
+            text = pattern.sub(blank, text)
     if policy.negatives:
         found += [("negative", m.start(), m.end()) for m in NEGATIVE.finditer(text)]
     return sorted(found, key=lambda span: (span[1], span[2]))
@@ -290,10 +301,31 @@ class Quantity:
     # For a number read bare with a scale letter after a space, as in 212 K, that letter in capitals: `SPACED_LETTER`
     # says why it isn't read as a scale and still isn't supported by the bare number. Its text then runs to the letter.
     spaced: str = ""
+    # For a number in cents, read so under a policy that reads them (`CENTS`): its text then runs to the word or sign.
+    cents: bool = False
+    # For a number, whether it's written with a currency sign or code of its own, as $62 is, and with a scale of its
+    # own, as 62M and 62 million are.
+    money: bool = False
+    scaled: bool = False
 
     def form(self) -> str:
-        """How a finding names it: its value, and for a number like 212 K, the letter after it."""
+        """How a finding names it: its value, and for a number like 212 K, the letter after it, or for 62 cents, "cents"."""
+        if self.cents:
+            return f"{self.value} cents"
         return f"{self.value} {self.spaced}" if self.spaced else self.value
+
+    def plain(self) -> bool:
+        """Whether a number is written bare: no currency sign, scale, letter after a space or cents of its own, so that
+        its unit, if it has one, is stated elsewhere."""
+        return self.kind == "number" and not (self.money or self.scaled or self.spaced or self.cents)
+
+    def whole(self) -> tuple[str, Decimal, int] | None:
+        """A number in cents in whole units, as (value, amount, exponent): 62 cents is ("0.62", 0.62, -2). None for
+        any other quantity."""
+        if not self.cents or self.amount is None:
+            return None
+        amount = self.amount.scaleb(-2)
+        return value(format(amount, "f")), amount, self.exponent - 2
 
 
 def _blanked(pattern: re.Pattern[str], text: str) -> tuple[str, list[int]]:
@@ -355,7 +387,8 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
                 if m.group("percent"):
                     found.append(Quantity("percent", value(digits), text[start:end], start, end, *_amount(digits)))
                 else:
-                    found.append(Quantity("number", value(digits, scale), text[start:end], start, end, *_amount(digits, scale)))
+                    found.append(Quantity("number", value(digits, scale), text[start:end], start, end, *_amount(digits, scale),
+                                          money=bool(m.group("money") or m.group("second")), scaled=True))
         # Blanked to the same length, so nothing below reads a range's figures again and every place still holds.
         read = RANGE.sub(lambda m: " " * len(m.group(0)), read)
     for m in PERCENT.finditer(read):
@@ -364,10 +397,14 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
     without_percents, places = _blanked(PERCENT, read)
     for m in number.finditer(without_percents):
         scale = m.group("word") or m.group("letter") or m.group("cash") or ""
-        after = None if scale or m.group("money") else SPACED_LETTER.match(without_percents, m.end())
-        start, end = within(places[m.start()], places[(after.end() if after else m.end()) - 1])
+        plain = not (scale or m.group("money"))
+        cents = CENTS.match(without_percents, m.end()) if plain and policy.cents else None
+        after = SPACED_LETTER.match(without_percents, m.end()) if plain and not cents else None
+        last = (after or cents or m).end() - 1
+        start, end = within(places[m.start()], places[last])
         found.append(Quantity("number", value(m.group("digits"), scale), text[start:end], start, end,
-                              *_amount(m.group("digits"), scale), spaced=after.group(1).upper() if after else ""))
+                              *_amount(m.group("digits"), scale), spaced=after.group(1).upper() if after else "",
+                              cents=bool(cents), money=bool(m.group("money")), scaled=bool(scale)))
     without_numbers, places = _blanked(number, read)
     for m in NUMBER_WORD.finditer(without_numbers):
         start, end = place(m, places)
@@ -395,6 +432,13 @@ class Evidence:
     percent_amounts: tuple[Decimal, ...] = ()
     # Numbers written with a scale letter after a space, as `Quantity.form` names them: "212 K".
     spaced: frozenset[str] = frozenset()
+    # Under a policy that reads cents, the figures in cents, in whole units: 62 cents is "0.62". They're held apart
+    # from `numbers`, whose figures may be shifted in scale and written in whole units, as $62 is. And the numbers
+    # written bare (`Quantity.plain`), which a figure in cents may be in a unit stated elsewhere.
+    cents: frozenset[str] = frozenset()
+    cents_amounts: tuple[Decimal, ...] = ()
+    bare: frozenset[str] = frozenset()
+    bare_amounts: tuple[Decimal, ...] = ()
 
 
 def spaced_forms(text: str) -> frozenset[str]:
@@ -410,17 +454,8 @@ def evidence(known: str, amounts_too: bool = True, policy: Policy = EXACT) -> Ev
     never looks at the amounts, so the check leaves those out when that's the policy it was given. What a policy sets
     aside is set aside here too, so a date in the evidence supports no number, and scale is read as widely as the
     policy reads it. Judge a text by the policy its evidence was read with."""
-    if policy.set_aside or policy.negatives or policy.wide or policy.spaced_thousands:
-        found = quantities(known, policy)
-
-        def held(kind: str) -> frozenset[str]:
-            return frozenset(q.value for q in found if q.kind == kind)
-
-        def held_amounts(kind: str) -> tuple[Decimal, ...]:
-            return tuple(sorted({q.amount for q in found if q.kind == kind and q.amount is not None}))
-
-        return Evidence(held("number"), held("percent"), held("spelled"), held("multiple"),
-                        held_amounts("number"), held_amounts("percent"), frozenset(q.form() for q in found if q.spaced))
+    if policy.set_aside or policy.negatives or policy.wide or policy.spaced_thousands or policy.cents:
+        return evidence_in(quantities(known, policy))
     read = quantities(known) if amounts_too else []
 
     def amounts(kind: str) -> tuple[Decimal, ...]:
@@ -430,6 +465,62 @@ def evidence(known: str, amounts_too: bool = True, policy: Policy = EXACT) -> Ev
         frozenset(numbers(known)), frozenset(percents(known)), frozenset(spelled(known)),
         frozenset(multiples(known)),
         amounts("number"), amounts("percent"), spaced_forms(known))
+
+
+def evidence_in(found: list[Quantity]) -> Evidence:
+    """What `evidence` holds of a text whose quantities, read under a policy other than the exact one, are these. A
+    figure in cents is held in whole units, apart from the other numbers."""
+    def held(kind: str, cents: bool = False) -> list[Quantity]:
+        return [q for q in found if q.kind == kind and q.cents == cents]
+
+    def amounts(read: list[Quantity]) -> tuple[Decimal, ...]:
+        return tuple(sorted({q.amount for q in read if q.amount is not None}))
+
+    wholes = [whole for q in held("number", cents=True) if (whole := q.whole()) is not None]
+    bare = [q for q in found if q.plain()]
+    return Evidence(frozenset(q.value for q in held("number")), frozenset(q.value for q in held("percent")),
+                    frozenset(q.value for q in held("spelled")), frozenset(q.value for q in held("multiple")),
+                    amounts(held("number")), amounts(held("percent")), frozenset(q.form() for q in found if q.spaced),
+                    frozenset(w[0] for w in wholes), tuple(sorted({w[1] for w in wholes})),
+                    frozenset(q.value for q in bare), amounts(bare))
+
+
+# Where evidence holds each kind of figure a claim may be read as (`readings`), as written and as amounts.
+WRITTEN = {"number": "numbers", "percent": "percents", "cents": "cents", "bare": "bare"}
+
+
+# One way a figure may be held: the kind of figure looked for, the amount, the power of ten of its last written digit,
+# and the shifts of scale tried.
+Reading = tuple[str, Decimal, int, tuple[int, ...]]
+
+
+def readings(claim: Quantity, policy: Policy) -> list[Reading]:
+    """Each way evidence read with a policy may hold a number or percentage, as (kind, amount, exponent, shifts): the
+    amount, and the power of ten of its last written digit, to look for among the evidence's figures of that kind
+    (`WRITTEN`) at each shift of scale given. A percentage is looked for as a percentage, and with `bare_percent` as a
+    number. A number is looked for among the numbers, at the shifts its length allows, and, written with no scale of
+    its own, in whole units among the figures in cents: $0.30 is 30 cents. A bare one is looked for in cents too, as a
+    unit stated elsewhere may make it: a bare 62 is 62 cents. A figure in cents is looked for in whole units among the
+    numbers and the figures in cents, and as written among the bare numbers, at its own scale only."""
+    amount, exponent = claim.amount, claim.exponent
+    if amount is None:
+        return []
+    if claim.kind == "percent":
+        as_percent: list[Reading] = [("percent", amount, exponent, (0,))]
+        return as_percent + ([("number", amount, exponent, (0,))] if policy.bare_percent else [])
+    if claim.kind != "number":
+        return []
+    if claim.cents:
+        whole, places = amount.scaleb(-2), exponent - 2
+        return [("number", whole, places, (0,)), ("cents", whole, places, (0,)), ("bare", amount, exponent, (0,))]
+    power = SCALE[claim.spaced.lower()] if claim.spaced else 0
+    shifts = policy.shifts if claim.figures >= policy.figures else tuple(shift for shift in policy.shifts if shift == 0)
+    found: list[Reading] = [("number", amount.scaleb(power), exponent + power, shifts)]
+    if not (claim.scaled or claim.spaced):
+        found.append(("cents", amount, exponent, (0,)))
+        if not claim.money:
+            found.append(("cents", amount.scaleb(-2), exponent - 2, (0,)))
+    return found
 
 
 def _holds(held: tuple[Decimal, ...], amount: Decimal, exponent: int, rounded: bool, shifts: tuple[int, ...]) -> bool:
@@ -457,17 +548,21 @@ def _supported(claim: Quantity, known: Evidence, policy: Policy) -> bool:
         if policy == EXACT or claim.amount is None:
             return False
         # A percentage has no unit to be stated elsewhere, so no shift of scale is tried.
-        return (_holds(known.percent_amounts, claim.amount, claim.exponent, policy.rounded, (0,))
-                or policy.bare_percent and _holds(known.number_amounts, claim.amount, claim.exponent, policy.rounded, (0,)))
+        return any(_holds(getattr(known, f"{kind}_amounts"), amount, exponent, policy.rounded, shifts)
+                   for kind, amount, exponent, shifts in readings(claim, policy))
     if claim.kind == "number":
-        # A number like 212 K is supported by the same writing, or by the evidence holding it at that scale.
-        power = SCALE[claim.spaced.lower()] if claim.spaced else 0
-        if (value(claim.value, claim.spaced) if claim.spaced else claim.value) in known.numbers or claim.form() in known.spaced:
+        # A number like 212 K is supported by the same writing, or by the evidence holding it at that scale. A number
+        # in cents is held only as `readings` reads it: 62 cents is $0.62, never $62.
+        if not claim.cents and ((value(claim.value, claim.spaced) if claim.spaced else claim.value) in known.numbers
+                                or claim.form() in known.spaced):
             return True
-        if policy == EXACT or claim.amount is None:
+        ways = readings(claim, policy)
+        if any(0 in shifts and value(format(amount, "f")) in getattr(known, WRITTEN[kind]) for kind, amount, _, shifts in ways):
+            return True
+        if policy == EXACT:
             return False
-        shifts = policy.shifts if claim.figures >= policy.figures else tuple(shift for shift in policy.shifts if shift == 0)
-        return _holds(known.number_amounts, claim.amount.scaleb(power), claim.exponent + power, policy.rounded, shifts)
+        return any(_holds(getattr(known, f"{kind}_amounts"), amount, exponent, policy.rounded, shifts)
+                   for kind, amount, exponent, shifts in ways)
     # A spelled-out number and a multiple are matched as written, whatever the policy.
     return claim.value in (known.spelled if claim.kind == "spelled" else known.multiples)
 
@@ -482,24 +577,28 @@ def rounds(known: Evidence, claim: Quantity) -> Decimal | None:
     """The figure the evidence gives more exactly that a number or percentage rounds, at the same scale and to the
     precision the claim is written to, as 7.4% rounds 7.36% and $38M rounds $37.6 million: the nearest such figure, or
     None. Nothing is shifted in scale. Evidence read with `amounts_too` off, under the exact policy, holds no amounts,
-    so it never has one. A caller decides whether a rounded figure is support; this only finds the figure."""
-    amount = claim.amount
-    if amount is None or claim.spaced or claim.kind not in ("number", "percent"):
+    so it never has one. A caller decides whether a rounded figure is support; this only finds the figure. A figure in
+    cents, or one the evidence gives in cents, is read as `readings` reads it, so the figure found may be in whole
+    units: 30 cents rounds the 0.304 of 30.4 cents, and $30 rounds none of it."""
+    if claim.spaced:
         return None
-    held = known.percent_amounts if claim.kind == "percent" else known.number_amounts
-    slack = Decimal(5).scaleb(claim.exponent - 1)
-    first, last = 0, len(held)
-    while first < last:  # The first amount that isn't below the lowest that rounds to the claim.
-        middle = (first + last) // 2
-        if held[middle] < amount - slack:
-            first = middle + 1
-        else:
-            last = middle
-    near = []
-    while first < len(held) and held[first] <= amount + slack:
-        near.append(held[first])
-        first += 1
-    return min(near, key=lambda given: abs(given - amount)) if near else None
+    for kind, amount, exponent, _ in readings(claim, EXACT):  # The exact policy: no shift, and a percentage as one.
+        held = getattr(known, f"{kind}_amounts")
+        slack = Decimal(5).scaleb(exponent - 1)
+        first, last = 0, len(held)
+        while first < last:  # The first amount that isn't below the lowest that rounds to the claim.
+            middle = (first + last) // 2
+            if held[middle] < amount - slack:
+                first = middle + 1
+            else:
+                last = middle
+        near = []
+        while first < len(held) and held[first] <= amount + slack:
+            near.append(held[first])
+            first += 1
+        if near:
+            return min(near, key=lambda given: abs(given - amount))
+    return None
 
 
 def number_findings(body: str, known: str | Evidence, policy: Policy = EXACT) -> list[Finding]:

@@ -1,33 +1,38 @@
 /* The review page. Colours are tokens, set again for a dark screen. Every colour that carries a meaning (a verdict, a
    passage, a cited page) is paired with a shape or a word as well, so none rests on colour alone. */
+/* Colours follow Specimen, the pixel style shared with the author's other projects: a warm paper ground (warm night when
+   dark), one metal per project (here the core teal of a drilled core), and grey steel for everything that isn't the metal. */
 :root {
-  --bg: #f6f5f1; --panel: #ffffff; --panel-2: #faf9f6; --ink: #1c1c1a; --muted: #67665f; --line: #e2e0d8; --line-2: #cfccc2;
-  --accent: #2456a4; --accent-ink: #ffffff; --focus: #2456a4;
-  --fail: #b42318; --fail-bg: #fde6e3;
-  --warn: #8a5300; --warn-bg: #fcefd2;
-  --open: #56606c; --open-bg: #eaedf1;
-  --waived: #5a48a6; --waived-bg: #ebe7fa;
-  --pass: #2a6a30; --pass-bg: #e0f1df;
-  --hit: #ffe073; --hit-cur: #ffae3d; --closest: #ffd4a1; --lbl: #2456a4; --rg: #e6effb; --rg-edge: #9dbbe6;
-  --ins: #1f6b2a; --ins-bg: #dcf2dc; --del: #a3261b; --del-bg: #fbe2df;
-  --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 4px 16px rgb(0 0 0 / 6%);
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bg: #f6f3ec; --panel: #fffdf8; --panel-2: #f1ece0; --ink: #1c160d; --muted: #6c6250; --line: #ddd4c2; --line-2: #c9bea8;
+  --accent: #275c58; --accent-ink: #ffffff; --focus: #275c58;
+  --metal-lo: #275c58; --metal-mid: #5c9e95; --metal-hi: #9cc3be; --on-metal: #061210;
+  --fail: #b23a2c; --fail-bg: #fbe4df;
+  --warn: #9a5200; --warn-bg: #fbeed6;
+  --open: #536368; --open-bg: #ebeeee;
+  --waived: #6a45a0; --waived-bg: #efe8f7;
+  --pass: #2a7440; --pass-bg: #e3f0e1;
+  --hit: #ffe073; --hit-cur: #ffae3d; --closest: #ffd4a1; --lbl: #275c58; --rg: #e4efed; --rg-edge: #9cc3be;
+  --ins: #2a7440; --ins-bg: #dcf2dc; --del: #a3261b; --del-bg: #fbe2df;
+  --shadow: 0 2px 4px rgb(60 44 16 / 8%), 0 12px 32px rgb(60 44 16 / 14%);
+  --sans: Inter, "Segoe UI Variable Text", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --display: "Space Grotesk", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --serif: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
-  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #151516; --panel: #1d1d1f; --panel-2: #222225; --ink: #e9e7e2; --muted: #a29f97; --line: #333230; --line-2: #45433f;
-    --accent: #8ab4f0; --accent-ink: #10161f; --focus: #8ab4f0;
-    --fail: #ff9187; --fail-bg: #3e1b18;
-    --warn: #f0c063; --warn-bg: #3a2b0f;
-    --open: #aeb7c2; --open-bg: #272b31;
-    --waived: #bcaeff; --waived-bg: #2b2547;
-    --pass: #93d897; --pass-bg: #18301b;
-    --hit: #6a5714; --hit-cur: #a26a12; --closest: #6b4416; --lbl: #8ab4f0; --rg: #1b283a; --rg-edge: #3e5f8c;
-    --ins: #93d897; --ins-bg: #18301b; --del: #ff9187; --del-bg: #3e1b18;
-    --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 16px rgb(0 0 0 / 30%);
+    --bg: #110f0b; --panel: #1a1712; --panel-2: #242019; --ink: #f3eee3; --muted: #a39a89; --line: #3a3328; --line-2: #52493a;
+    --accent: #77beb5; --accent-ink: #0a1513; --focus: #77beb5;
+    --metal-lo: #1c4842; --metal-mid: #5c9e95; --metal-hi: #9cc3be;
+    --fail: #f28b7b; --fail-bg: #3e1d18;
+    --warn: #efa04a; --warn-bg: #3a2a12;
+    --open: #97a8aa; --open-bg: #262d30;
+    --waived: #b597da; --waived-bg: #2c2340;
+    --pass: #6fc790; --pass-bg: #1b3022;
+    --hit: #6a5714; --hit-cur: #a26a12; --closest: #6b4416; --lbl: #77beb5; --rg: #1d3331; --rg-edge: #3f706b;
+    --ins: #6fc790; --ins-bg: #1b3022; --del: #f28b7b; --del-bg: #3e1d18;
+    --shadow: 0 2px 4px rgb(0 0 0 / 30%), 0 12px 32px rgb(0 0 0 / 45%);
     color-scheme: dark;
   }
 }
@@ -55,11 +60,16 @@ code { font-family: var(--mono); font-size: 0.9em; overflow-wrap: anywhere; }
 /* ---------------------------------------------------------------- buttons */
 .btn, .icon-btn {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-2); background: var(--panel);
-  border-radius: 7px; padding: 5px 11px; cursor: pointer; white-space: nowrap; line-height: 1.3;
+  border-radius: 8px; padding: 5px 11px; cursor: pointer; white-space: nowrap; line-height: 1.3;
 }
 .btn:hover:not(:disabled), .icon-btn:hover:not(:disabled) { border-color: var(--muted); }
 .btn:disabled, .icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+/* The primary button is a bar of the metal, as in Specimen. */
+.btn.primary {
+  background: linear-gradient(180deg, var(--metal-hi), var(--metal-mid) 60%); border-color: var(--metal-lo); color: var(--on-metal);
+  font-weight: 600; box-shadow: inset 0 1px 0 rgb(255 255 255 / 35%);
+}
+.btn.primary:hover:not(:disabled) { border-color: var(--metal-lo); filter: brightness(1.05); }
 .btn.good { border-color: var(--pass); color: var(--pass); }
 .btn.bad { border-color: var(--fail); color: var(--fail); }
 .btn.good.on { background: var(--pass-bg); }
@@ -71,15 +81,20 @@ code { font-family: var(--mono); font-size: 0.9em; overflow-wrap: anywhere; }
 
 /* ---------------------------------------------------------------- top bar */
 .top {
-  display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  position: relative; display: flex; align-items: center; gap: 16px; padding: 8px 16px 11px; background: var(--panel);
 }
-.brand { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.brand strong { font-size: 1rem; }
+/* The seam: the one place the metal is a stripe. */
+.top::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: linear-gradient(90deg, var(--metal-lo), var(--metal-mid) 18%, var(--metal-hi) 50%, var(--metal-mid) 82%, var(--metal-lo));
+}
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.brand strong { font: 650 1.05rem/1 var(--display); letter-spacing: -0.01em; }
 .brand .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The mark: a pixel drill core, banded, lit from the upper left, drawn at 24 px and never scaled by a fraction. */
 .brand-mark {
-  width: 12px; height: 18px; border-radius: 3px; align-self: center;
-  background: linear-gradient(var(--warn) 0 30%, var(--pass) 30% 62%, var(--open) 62% 100%);
+  flex: none; width: 24px; height: 24px; image-rendering: pixelated; image-rendering: crisp-edges;
+  background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAABc0lEQVR4XmNgoDFgJGQ+m5DAf3xqfr37gNcMvJIgw+/dvcuw48pFDDsO3L4OFltVUo3XEpwW4DMcGYAswmcJEz7vY3M5uuEP1uzGG8os+GR/P30Dl2aVFoGzty9YxfDy+Qu8BsMAXguQweV9J8DcJ48eEWUwDOANImLAg3+fyA+io99egzVbc4liGELIYJKCCGTRvZ9vwXre/vyAYpkCEx/DKzx+wBtE2FyODECGEwIEIxlmiTD7R0gks38F0y+ZfoBpuTdbGE4x8OC0B68F8fqQ4Fh4UQDDgBy5PWCxKQw+DAx3DpBnAcxgkEVv/p2EGKLKwHDs0F6GKY9cCIUOGBAMIpgPbtw2hwQROB/EMDAwEJfR8EYyLJniA4SSK0EfwCxBT6ZfCWQwGKA4JxMCFFvw6tQ5vPUBTgtANRWonMeV2cA5mIDhIEB0lZmZX4aUihgYNq9fQbC6BAGCQQTyCQhPn9gFD25iDScZgKpRQo0AugMA4iqdHDXeuo8AAAAASUVORK5CYII=") 0 0 / 24px 24px no-repeat;
 }
 .progress { display: flex; align-items: center; gap: 10px; margin-left: auto; color: var(--muted); font-size: 0.88rem; white-space: nowrap; }
 .progress-bar { width: 140px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
@@ -100,7 +115,12 @@ code { font-family: var(--mono); font-size: 0.9em; overflow-wrap: anywhere; }
   display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--line); min-height: 44px;
   flex-wrap: wrap;
 }
-.pane-kicker { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+/* Labels lead with one square of the metal: a pixel at the scale of the mark. */
+.pane-kicker {
+  display: inline-flex; align-items: center; gap: 7px; font: 650 0.72rem/1.3 var(--mono); letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--muted);
+}
+.pane-kicker::before { content: ""; flex: none; width: 6px; height: 6px; background: var(--metal-mid); box-shadow: 1px 1px 0 var(--metal-lo); }
 .pane-head select { max-width: 100%; border: 1px solid var(--line-2); border-radius: 6px; padding: 3px 6px; background: var(--panel); }
 .pane-body { overflow: auto; min-height: 0; flex: 1; scroll-padding: 80px; }
 
@@ -118,7 +138,7 @@ code { font-family: var(--mono); font-size: 0.9em; overflow-wrap: anywhere; }
 .check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .queue-list { overflow: auto; flex: 1; padding: 4px 0 24px; }
 .group h3 {
-  position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 12px 4px; font-size: 0.74rem; letter-spacing: 0.04em;
+  position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 12px 4px; font: 650 0.7rem/1.4 var(--mono); letter-spacing: 0.1em;
   text-transform: uppercase; color: var(--muted); background: var(--panel-2); display: flex; justify-content: space-between; gap: 8px;
 }
 .group h3 span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -227,7 +247,7 @@ mark.hl.stale::after { content: "?"; color: var(--warn); }
 .stext .hit.closest { background: var(--closest); }
 .stext .hit.cur { background: var(--hit-cur); outline: 2px solid var(--hit-cur); outline-offset: 1px; }
 .page-sep {
-  display: flex; align-items: center; gap: 10px; color: var(--muted); font: 600 0.72rem/1 var(--sans); letter-spacing: 0.05em;
+  display: flex; align-items: center; gap: 10px; color: var(--muted); font: 600 0.7rem/1 var(--mono); letter-spacing: 0.1em;
   text-transform: uppercase; margin: 14px 0 8px;
 }
 .page-sep::before, .page-sep::after { content: ""; flex: 1; border-top: 1px dashed var(--line-2); }
@@ -282,14 +302,14 @@ mark.hl.stale::after { content: "?"; color: var(--warn); }
   background: var(--ink); color: var(--bg); border-radius: 9px; padding: 10px 14px; box-shadow: var(--shadow);
   display: flex; gap: 12px; align-items: center;
 }
-.toast.error { background: var(--fail); color: #fff; }
+.toast.error { background: #b23a2c; color: #fff; }
 .toast .linkish { color: inherit; font-weight: 650; }
 dialog {
   border: 1px solid var(--line-2); border-radius: 12px; background: var(--panel); color: var(--ink); max-width: 560px;
   width: calc(100vw - 32px); box-shadow: var(--shadow); padding: 18px 22px;
 }
 dialog::backdrop { background: rgb(0 0 0 / 35%); }
-dialog h2 { font-size: 1rem; margin: 4px 0 10px; }
+dialog h2 { font: 650 1.05rem/1.2 var(--display); margin: 4px 0 10px; }
 .keys { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 12px; }
 .keys dt { white-space: nowrap; } .keys dd { margin: 0; }
 .legend-list { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 4px; }

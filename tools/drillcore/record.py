@@ -61,6 +61,9 @@ CREATE TABLE IF NOT EXISTS run_counts (
 CREATE INDEX IF NOT EXISTS ix_run_counts ON run_counts(run);
 """
 NOTES = "notes"
+# The measure that keeps a digest of every source's text the run read, so `status` can say when it changed since.
+SOURCES = "sources"
+DIGESTS = (NOTES, SOURCES)
 PASS, WARN, FAIL = "pass", "warn", "fail"
 
 
@@ -69,6 +72,14 @@ def digest(ws: Workspace) -> str:
     found = hashlib.sha256()
     for path in note_files(ws):
         found.update(path.name.encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
+    return found.hexdigest()
+
+
+def sources_digest(con: sqlite3.Connection) -> str:
+    """One digest of every address's text held, which changes whenever text is fetched, loaded or read again."""
+    found = hashlib.sha256()
+    for url, text in con.execute("SELECT url, text FROM documents ORDER BY url"):
+        found.update(url.encode("utf-8") + b"\0" + (text or "").encode("utf-8") + b"\0")
     return found.hexdigest()
 
 
@@ -98,7 +109,7 @@ def parts(results: Iterable[research.Result]) -> dict[str, int]:
     lines: dict[str, set[tuple[str, int]]] = {}
     for r in results:
         verdict = r.verdict
-        if r.check in research.AGAINST_SOURCES and r.status not in research.DECLARED and verdict != research.NOT_JUDGED:
+        if research.against_sources(r) and verdict != research.NOT_JUDGED:
             found[f"{MADE_OF}judged: {r.kind}"] += 1
         if verdict in (research.WARN, research.NOT_JUDGED):
             status = f"{verdict}: {r.status}"
@@ -115,7 +126,8 @@ def keep(con: sqlite3.Connection, ws: Workspace, command: str, kept: dict[str, i
     if not found:
         return
     con.executemany("INSERT INTO run_counts VALUES (?,?,?)",
-                    [(found[0], measure, str(value)) for measure, value in kept.items()] + [(found[0], NOTES, digest(ws))])
+                    [(found[0], measure, str(value)) for measure, value in kept.items()]
+                    + [(found[0], NOTES, digest(ws)), (found[0], SOURCES, sources_digest(con))])
     con.execute("DELETE FROM run_counts WHERE run NOT IN (SELECT id FROM runs)")
     con.commit()
 
@@ -128,7 +140,7 @@ class Run:
 
     def values(self) -> dict[str, int]:
         """The counts, without the notes' digest."""
-        return {measure: int(value) for measure, value in self.kept.items() if measure != NOTES}
+        return {measure: int(value) for measure, value in self.kept.items() if measure not in DIGESTS}
 
 
 def runs(con: sqlite3.Connection, command: str = "check") -> list[Run]:
@@ -264,7 +276,7 @@ NOUNS: tuple[tuple[re.Pattern[str], frozenset[str] | str], ...] = (
     (re.compile(r"lines?\b|rows?\b", re.I), LINES),
 )
 JOINED_NOUN = re.compile(r"\s*(?:,\s*)?(?:and|or|&)\s+|\s*,\s*", re.I)
-KIND_SAID = {"quotation": "quotations", "row": "rows of figures", "figure": "single figures warned about",
+KIND_SAID = {"quotation": "quotations", "row": "rows of figures", "figure": "single figures failed or warned about",
              "input": "inputs of worked-out rows", "working": "workings", "total": "table totals",
              "entry": "source entries"}
 

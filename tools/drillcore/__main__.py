@@ -1,4 +1,5 @@
 """Entry point for `python -m drillcore` (run from tools/) and the `drillcore` command that `pip install -e .` adds."""
+import errno
 import importlib.util
 import io
 import os
@@ -51,7 +52,68 @@ def run() -> None:
                 stream.reconfigure(encoding="utf-8", errors="backslashreplace")
             else:
                 stream.reconfigure(errors="backslashreplace")
-    sys.exit(main())
+    # A reader can stop before the output ends, as `check --strict | head` does once it has its lines. What's left goes
+    # nowhere, and the run ends with status 1, since not all it said was read, and with no traceback. Output held back
+    # is written here, so a reader that went early is met here too, not as Python exits. An error of the command's own
+    # is raised as it is, whether or not what was held back could be written.
+    try:
+        code: str | int | None = main()
+    except SystemExit as stop:
+        # argparse's --help, --version and usage errors end the run this way, after writing like any command.
+        code = stop.code
+    except OSError as failed:
+        if not reader_gone(failed):
+            written()
+            raise
+        stop_writing()
+        sys.exit(1)
+    except BaseException:
+        written()
+        raise
+    try:
+        flush()
+    except OSError as failed:
+        if not reader_gone(failed):
+            raise
+        stop_writing()
+        sys.exit(1)
+    sys.exit(code)
+
+
+def flush() -> None:
+    """Write what stdout holds back. A run started with stdout closed, as `>&-` starts one, has none: Python sets it to
+    None, and print writes nothing to it."""
+    if sys.stdout is not None:
+        sys.stdout.flush()
+
+
+def stop_writing() -> None:
+    """Send what stdout still holds to nowhere, so Python's own flush as it exits finds no reader gone."""
+    if sys.stdout is not None:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def written() -> None:
+    """Write what stdout holds back before an error is raised, or drop it when the reader has gone: the error is what's
+    said either way."""
+    try:
+        flush()
+    except OSError:
+        stop_writing()
+
+
+def reader_gone(problem: OSError) -> bool:
+    """Whether an error is stdout's reader having closed the pipe. Windows says so with EINVAL, which other mistakes say
+    too, so there it's taken for the reader only when stdout still can't be written."""
+    if isinstance(problem, BrokenPipeError):
+        return True
+    if sys.platform != "win32" or problem.errno != errno.EINVAL:
+        return False
+    try:
+        flush()
+    except OSError:
+        return True
+    return False
 
 
 if __name__ == "__main__":

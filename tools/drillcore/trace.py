@@ -1,6 +1,6 @@
 """Where a figure came from: the draft line that states it, the note row that holds it, the source key that row cites,
-the address behind the key with when it was fetched and the hash of what came back, and the passage in the stored text
-that holds the figure.
+the address behind the key with when it was fetched and the hash of what came back, or when its text was gathered by
+hand, and the passage in the stored text that holds the figure. An address whose fetch failed says when it was tried.
 
 A figure is asked for as written, such as `551.1` or `$77.3M`, or as a line of a draft, `01_northbridge.md:7`, which
 traces every figure on that line. A note row holds the figure when it writes the same number, read as `figures` reads
@@ -25,7 +25,7 @@ from pathlib import Path
 from . import sourcedb
 from .drafts import read_draft
 from .overlap import draft_files, drafts_folder
-from .sourcedb import CJK, DOC_NUMBER, NUMBER, URL, find_number, keys_by_note, note_files, note_lines, record_sources, without_keys
+from .sourcedb import CJK, DOC_NUMBER, NUMBER, URL, find_number, keys_by_note, no_address, note_files, note_lines, record_sources, without_keys
 from .workspace import Workspace
 
 # How much of the source either side of a figure a passage shows, in characters.
@@ -64,6 +64,20 @@ class Address:
     passage: Passage | None
     # Why the chain stops here, or "" when the passage was found.
     missing: str
+    # How and when its text was gathered by hand, as "by hand at 2026-12-02T08:00:00Z", or "" when it wasn't.
+    gathered: str = ""
+    # Whether its last fetch failed, so `fetched_at` is when it was tried, and nothing came of it.
+    failed: bool = False
+
+    def had(self) -> str:
+        """When and how its text was had, as a line of a trace says it: fetched, with the hash of what came back, or
+        gathered by hand, or tried; "" when none of these."""
+        fetched = f"fetched {self.fetched_at or '-'}, sha256 {self.sha256 or '-'}"
+        if self.gathered:
+            return (f"{fetched}; " if self.sha256 and not self.failed else "") + f"text gathered {self.gathered}"
+        if self.failed:
+            return f"tried {self.fetched_at}, and the fetch failed" if self.fetched_at else ""
+        return fetched if self.fetched_at or self.sha256 else ""
 
 
 @dataclass(frozen=True)
@@ -168,9 +182,25 @@ def passage(text: str, figure: Figure, chinese: bool = False) -> Passage | None:
 class Store:
     """The stored copies and what was recorded about fetching them, read from the database once each."""
 
-    def __init__(self, con: sqlite3.Connection) -> None:
+    def __init__(self, con: sqlite3.Connection, ws: Workspace | None = None) -> None:
         self.con = con
         self._text: dict[str, str | None] = {}
+        self._by_hand = sourcedb.gathered_by_hand(ws, con) if ws else {}
+
+    def gathered(self, url: str) -> str:
+        """How and when an address's text was gathered by hand, as "by hand at 2026-12-02T08:00:00Z", or ""."""
+        if url not in self._by_hand:
+            return ""
+        method, when = self._by_hand[url]
+        return method + (f" at {when}" if when else "")
+
+    def failed(self, url: str) -> bool:
+        """Whether an address's last fetch failed: anything but a 200 with something in it. A local file is imported,
+        never fetched, so it never failed so."""
+        if url.startswith(sourcedb.LOCAL):
+            return False
+        row = self.con.execute("SELECT http_status, bytes FROM fetches WHERE url=?", (url,)).fetchone()
+        return bool(row) and not (row[0] == 200 and row[1])
 
     def text(self, url: str) -> str | None:
         if url not in self._text:
@@ -191,10 +221,10 @@ class Store:
         text = self.text(url)
         if text is None:
             why = "not fetched yet" if error == "never fetched" else f"no text stored ({error})" if error else "no text was read from it"
-            return Address(key, url, fetched_at, digest, None, why)
+            return Address(key, url, fetched_at, digest, None, why, self.gathered(url), self.failed(url))
         found = passage(text, figure, len(CJK.findall(text[:20000])) > 50)
         why = "" if found else f"the stored text doesn't hold {figure.written} at any scale `figures` tries"
-        return Address(key, url, fetched_at, digest, found, why)
+        return Address(key, url, fetched_at, digest, found, why, self.gathered(url), self.failed(url))
 
 
 # ---------------------------------------------------------------- the chain
@@ -205,7 +235,7 @@ class Tracer:
     def __init__(self, ws: Workspace, con: sqlite3.Connection) -> None:
         record_sources(ws, con)
         self.ws = ws
-        self.store = Store(con)
+        self.store = Store(con, ws)
         names = [path.name for path in note_files(ws)]
         self.urls = keys_by_note(con, names, ws.config().get("notes", {}).get("borrows", {}))
         self.lines = [line for line in note_lines(ws, con) if line.section == "notes" and line.kind != "heading"]
@@ -230,6 +260,8 @@ class Tracer:
                                        "the row says it was worked out, not taken from a source; `arithmetic` checks its working"))
                 elif not line.keys:
                     found.append(Chain(line.note, line.line_no, line.text, (), (), "the row cites no source"))
+                elif not any(known.get(key) for key in line.keys):
+                    found.append(Chain(line.note, line.line_no, line.text, line.keys, (), no_address(line.keys)))
                 else:
                     addresses = tuple(self.store.address(key, url, figure) for key in line.keys for url in known.get(key, []))
                     found.append(Chain(line.note, line.line_no, line.text, line.keys, addresses, ""))
@@ -272,8 +304,8 @@ def report(found: Trace) -> list[str]:
             out.append(f"    missing: {chain.missing}")
         for address in chain.addresses:
             out.append(f"    {address.key} {address.url}")
-            if address.fetched_at or address.sha256:
-                out.append(f"      fetched {address.fetched_at or '-'}, sha256 {address.sha256 or '-'}")
+            if address.had():
+                out.append(f"      {address.had()}")
             if address.passage:
                 out.append(f"      found ({address.passage.kind}): {shown(address.passage)}")
             else:
