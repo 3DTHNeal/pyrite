@@ -161,7 +161,6 @@ _USED = re.compile(r"\b(?i:have\s+you\s+(?:\w+\s+)?(?:used|worked\s+with)|do\s+y
                    r"|\byour\s+(?:\w+\s+)?experience\s+(?:with|using)|are\s+you\s+(?:\w+\s+)?proficient\s+(?:in|with))\s+(?=[A-Z])(?!.*\b(?:willing|interest))")
 # A number that's yours: not a year, or how many years, which only say for how long.
 _AMOUNT = re.compile(r"(?<![\w.,])(?!(?:19|20)\d\d\b)\d[\d.,]*+(?!\+?\s*(?:years?|yrs?|months?)\b)")
-LONG_NAME = 7  # A shorter tool's name in lowercase is as likely the everyday word: go, rust, access, rest.
 ANSWER = re.compile(r"""<answer\s+n\s*=\s*["']?(\d+)["']?\s*>(.*?)</answer\s*>""", re.I | re.S)
 
 
@@ -463,7 +462,7 @@ def _question_findings(answer: str, question: str, cfg: dict[str, Any], sources:
         line = next(filter(lowercase.search, sentences), None) if not name.islower() else None
         if line is None:
             continue
-        if used and name in asked.tools and len(name) >= LONG_NAME and " " not in name:
+        if used and name in asked.tools and len(name) >= employer_forms.LONG_NAME and " " not in name:
             errors.append((f"Answer names {name.lower()}, which only the question and the posting name, so it's no part of your record. "
                            "Take it out.", line))
         elif (used or name in asked.tools) and name.lower() not in checks._FORM_WORDS:

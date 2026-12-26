@@ -100,6 +100,9 @@ _USED_LOWER = re.compile(rf"{_USED} \Z".replace(" ", _GAP))
 _AFTER_LOWER = re.compile(_THEN.replace(" ", _GAP))
 
 
+LONG_NAME = 7  # A shorter name of one word in lowercase is as likely the everyday word: go, rust, scale, launch.
+
+
 def _used_in_lowercase(text: str, match: re.Match[str], whole: list[str]) -> bool:
     """Whether the employer's name in lowercase, "contoso" for Contoso, is still its name: all of it, and right after what
     says you've used or worked at a thing. Elsewhere such a word is an ordinary one, as "target" is to Target."""
@@ -119,11 +122,13 @@ def _opens_with(text: str, match: re.Match[str], whole: list[str]) -> bool:
     return all(word.islower() or word.lower().strip(",") in ORDINARY | {"i"} for word in words[1:])
 
 
-def named(text: str, company: str, core: str, sources: str, known: set[str]) -> tuple[dict[str, list[int]], str]:
+def named(text: str, company: str, core: str, sources: str, known: set[str],
+          unsure_out: list[str] | None = None) -> tuple[dict[str, list[int]], str]:
     """Where the text still names the employer: each name as written with the rows it's on, and the text without them. `core` is the name
     without its legal suffix, and `known` the words the sources use. A name the sources give is yours to use, and a word
     in lowercase is no name, unless the employer writes its own that way or you say you've used it. Nor is an ordinary word that opens a sentence,
-    which is left in lowercase, so no later check takes it for the posting's name either."""
+    which is left in lowercase, so no later check takes it for the posting's name either. A short name in lowercase that you say
+    you've used is as likely the word, "I worked at scale" to Scale, so it stays in the text, and unsure_out, when given, gains it."""
     name, whole = _name(company), THE.sub("", core).split()
     if not name or not whole or re.search(rf"(?<!\w){_GAP.join(map(_spelled, whole))}(?!\w)", sources, re.I):
         return {}, text
@@ -140,6 +145,10 @@ def named(text: str, company: str, core: str, sources: str, known: set[str]) -> 
         # A longer name can be made of words the sources use, and still be no one they name.
         if words and all(known_term(word.lower().strip("+"), known) for word in words) and not (
                 len(whole) > 1 and len(said.split()) >= len(whole)):
+            continue
+        if said.islower() and not company.islower() and len(whole) == 1 and len(said) < LONG_NAME:
+            if unsure_out is not None and said not in unsure_out:
+                unsure_out.append(said)
             continue
         spans.append(match.span())
         if row not in found.setdefault(said, []):

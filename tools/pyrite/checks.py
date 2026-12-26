@@ -1909,10 +1909,11 @@ def check_text(
         body = body.replace(span, " ")
     ordinary = {w.lower() for w in guard.get("ordinary_words", [])}
     employer_at: dict[str, list[int]] = {}
+    maybe_employer: list[str] = []
     if kind == "answer":
         # The name of the employer applied to backs no claim, so it clears only in a wording that asks for the job (#744).
         employer_at, body = employer_forms.named(employer_forms.clear(body, employer), employer, _legal_core(employer),
-                                                 sources, vocab | ordinary | ORDINARY_CAPS)
+                                                 sources, vocab | ordinary | ORDINARY_CAPS, maybe_employer)
         body = set_aside(body, company)
 
     own = own_links(sources)
@@ -2020,6 +2021,8 @@ def check_text(
         for word in [word for word in novel if word.lower().strip("+") in vocabulary(employer)]:
             novel.remove(word)
             employer_at[word] = [j for j, row in enumerate(plain_rows) if word in _novel_terms(row, vocab, allowed)]
+        warnings += [f"{label} uses {said}, and the employer you're applying to is {_legal_core(employer)}, which your sources don't name. "
+                     "Make sure the line claims nothing you haven't done." for said in maybe_employer]
         # Never told to approve the name: that would let every resume and letter claim it.
         if employer_at:
             message = (f"{label} names {', '.join(employer_at)}, the employer you're applying to, which your sources don't. "
