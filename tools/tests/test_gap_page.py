@@ -156,7 +156,7 @@ class ByHand(Page):
             return offered
 
         self.assertEqual(self.look(act), "Domain")
-        self.assertIn("\n- Domain\n", self.facts())
+        self.assertIn("- Domain", self.facts().splitlines())  # However its lines end.
 
     def test_many_at_once(self):
         def act(page, dialogs):
