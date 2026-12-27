@@ -391,14 +391,23 @@ function emptyPage() {
   document.title = APP_NAME;
 }
 
+const NO_ANSWER = "Pyrite didn't answer";
+// What sends something and saves nothing: a preview, or a check of what's typed.
+const ONLY_ASKS = /\/(?:preview|test-board|draft-check|jobs\/read|suggest-(?:facts|picks))$/;
+
 async function api(path, body) {
-  const res = await fetch(path, body ? {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  } : undefined);
+  let res;
   let data;
   try {
+    res = await fetch(path, body ? {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    } : undefined);
     data = await res.json();
   } catch (err) {
+    // A TypeError is no answer, or half of one, so whether a save went through isn't known (#938). It has no status.
+    if (err instanceof TypeError) {
+      throw new Error(body && !ONLY_ASKS.test(path) ? `${NO_ANSWER}, so this may not be saved. Look again once it's back.` : `${NO_ANSWER}.`);
+    }
     const none = new Error(`The server gave no usable answer (${res.status}).`);
     none.status = res.status;
     throw none;
@@ -497,7 +506,7 @@ async function sendAction(id, body) {
   } catch (err) {
     // No answer, or half of one, leaves it unknown whether the server had recorded it by then (#734).
     if (!applied || err.status || err.cancelled) throw err;
-    throw Object.assign(new Error("Pyrite didn't answer, so this may not be recorded. Look at the job once it's back."), { unsure: true });
+    throw new Error(`${NO_ANSWER}, so this may not be recorded. Look at the job once it's back.`);
   }
 }
 
@@ -3910,10 +3919,8 @@ async function refresh(byItself = false) {
   } catch (err) {
     // One older than the answer drawn failed before that answer came, so it says nothing about now.
     if (asked < stateDrawn) return;
-    // fetch throws a TypeError when nothing answered. Anything else is the server saying what's wrong.
-    const said = err instanceof TypeError ? "Can't reach the server. Is Pyrite still running?" : err.message;
-    $("sweep").textContent = said;
-    renderStatus(said);
+    $("sweep").textContent = err.message;
+    renderStatus(err.message);
     // Newer code has moved the database on, so the button that restarts onto it is looked for now, not in an hour (#246).
     if (err.data && err.data.newer) checkUpdate();
     // With nothing to draw until a copy of the database is put back, the page opens where that's done, once (#797).
@@ -4217,6 +4224,7 @@ function refusedElsewhere(id, why, el = null) {
 // A refusal, shown in the open panel and read out: its box isn't a live region, and focus is somewhere else (#726, #729).
 function panelRefused(what, why, id = openJobId) {
   if (refusedElsewhere(id, why)) return;
+  if (why.startsWith(NO_ANSWER)) what = "No answer";  // It may have gone through.
   fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, why)));
   $("refresh-error").scrollIntoView({ block: "nearest" });
   announce(`${what}. ${why}`);
@@ -4626,7 +4634,7 @@ async function moveWithUndo(job, body) {
   } catch (err) {
     if (asks) roundAsked = focusOnOpen = null;
     if (err.status === 409) await showWhatChanged(job.id);
-    panelRefused(err.unsure ? "No answer" : "That didn't go through", err.message, job.id);
+    panelRefused("That didn't go through", err.message, job.id);
     return;
   }
   if (!told) tell((state.jobs.find((j) => j.id === job.id) || {}).status);
@@ -6663,7 +6671,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     if (dropped()) return undefined;
     if (err.status === 404) return null;  // Gone, which each caller says in its own words, or needn't.
     // Said here, once, so no click on a job does nothing (#811). One that needs the key has its own dialog.
-    if (err.status !== 401) toast(err instanceof TypeError ? "Can't reach the server. Is Pyrite still running?" : err.message);
+    if (err.status !== 401) toast(err.message);
     return false;
   }
   if (dropped()) return undefined;

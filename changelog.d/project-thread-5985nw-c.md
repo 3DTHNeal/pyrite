@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- When Pyrite doesn't answer, a save says that it may not be saved and to look again once Pyrite is back, wherever you press it. Most buttons said "Failed to fetch" (#938).
 - The time your computer slept no longer counts toward calling a run stuck, and each run on one job gets a second look of its own before it's named (#915).
 - An update that went on without a package it couldn't install says so under the status line, with the command to run, until the dashboard starts with it. After an automatic update nothing on the page did (#938).
 - On Windows, a scheduled run that ends before it can open your database leaves its error in `~/.config/pyrite/errors.log`. No task has to be set up again (#789).
