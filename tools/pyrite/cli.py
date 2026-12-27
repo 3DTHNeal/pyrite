@@ -1461,7 +1461,8 @@ def cmd_backup(args):
     print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.", flush=True)
     second = secondcopy.send(store.ROOT, secondcopy.config(), made=made)
     if second["state"] == "failed":
-        print(f"Your second folder: {second['said']}", file=sys.stderr)
+        meant = " If you deleted it on purpose, say so in Profile › Workspace and backup." if secondcopy.about(store.ROOT)["gone"] else ""
+        print(f"Your second folder: {second['said']}{meant}", file=sys.stderr)
     elif second["said"]:
         print(second["said"])
 

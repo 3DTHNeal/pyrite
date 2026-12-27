@@ -3325,6 +3325,12 @@ def _second_copy(body: dict[str, Any]) -> dict[str, Any]:
     return _workspace_page()
 
 
+def _meant_to_be_gone(body: dict[str, Any]) -> dict[str, Any]:
+    """What you sent for a job isn't to be missed in the second folder's zip again, then the copy there made afresh."""
+    secondcopy.meant_to_be_gone(store.ROOT, body.get("job"), body.get("folder"))
+    return _second_copy(body)
+
+
 def _tidy_page(done: dict[str, Any] | None = None) -> dict[str, Any]:
     """What a tidy of the applications folder would do now, with the version a save of its settings is based on, and what
     the one just made did."""
@@ -3650,6 +3656,7 @@ PROFILE_WRITES = {
     "/api/profile/backup": _back_up,
     "/api/profile/backup/folder": _second_folder,
     "/api/profile/backup/second": _second_copy,
+    "/api/profile/backup/gone": _meant_to_be_gone,
     "/api/profile/backup/there": lambda body: {"copies": secondcopy.there(secondcopy.config())},
     "/api/profile/rescore": _rescore_now,
     "/api/profile/tidy": _tidy,

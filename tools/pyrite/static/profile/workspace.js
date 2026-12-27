@@ -145,9 +145,28 @@ profileStep("workspace", {
           : !second.at ? "No copy there yet." : `The newest copy there is from ${profileDay(second.at)}.`
             + (second.whole === second.at ? "" : second.whole ? ` The last whole zip is from ${profileDay(second.whole)}.`
               : " It has no whole zip yet.")), look),
-        second.error && !copying ? h("div", { class: "callout bad" }, h("b", {}, `${WENT_WRONG} `), second.error) : null,
+        second.error && !copying ? h("div", { class: "callout bad" }, h("b", {}, `${WENT_WRONG} `), second.error, meantToBeGone(second.gone || [], error)) : null,
         list);
     };
+
+    // Each folder the zip missed what you sent in, for one you deleted on purpose (#734). The rest show as these are settled.
+    const GONE_SHOWN = 5;
+    const meantToBeGone = (gone, error) => (!gone.length ? null : h("ul", { class: "profile-copies" }, gone.slice(0, GONE_SHOWN).map(({ job, folder }) => {
+      const button = h("button", { class: "btn small", type: "button", "aria-label": `It's meant to be gone: ${folder}` }, "It's meant to be gone");
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        error.textContent = "";
+        try {
+          draw(await api("/api/profile/backup/gone", { job, folder }));
+          announce(`${folder} won't be named again.`);
+          (box.querySelector("[aria-label^=\"It's meant to be gone\"]") || box.querySelector("[aria-label='Second folder']")).focus();
+        } catch (err) {
+          error.textContent = err.message;
+          button.disabled = false;
+        }
+      });
+      return h("li", {}, h("span", {}, `${folder}/ `), button);
+    })));
 
     // Put back: the database becomes the copy, after a copy of it as it is now. The dashboard restarts, so the page reloads.
     const putBack = (copy, error) => {

@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable
 from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import backup, places, store, util
 
@@ -194,6 +194,18 @@ def _within(seconds: float, folder: str, work: Callable[[], Any], note: Callable
 
 # ---------- What's kept about it here ----------
 
+class Gone(NamedTuple):
+    """A job you've sent, and its folder, whose copy of what you sent may be missing here."""
+    job: int
+    folder: str
+
+    @property
+    def named(self) -> str:
+        """What's kept of one you said is meant to be gone (#734). By both, since a new application can take a folder's
+        name, and not by the folder's place, which a tidy changes."""
+        return f"{self.job}:{self.folder.rpartition('/')[2]}"
+
+
 def _state(root: Path) -> dict[str, Any]:
     try:
         found = json.loads((root / STATE).read_text(encoding="utf-8"))
@@ -209,11 +221,12 @@ def _keep(root: Path, **changed: Any) -> None:
 
 
 def _begun(root: Path, folder: str, now: datetime) -> dict[str, Any]:
-    """The state for the folder named now. Another folder than last time starts over, with the same id."""
+    """The state for the folder named now. Another folder than last time starts over, with the same id and what you said is
+    meant to be gone."""
     state = _state(root)
     if state.get("folder") != folder or not state.get("id"):
         state = {"id": state.get("id") or uuid.uuid4().hex, "folder": folder, "since": now.isoformat(), "place": "",
-                 "name": "", "at": "", "whole": "", "whole_zip": "", "error": ""}
+                 "name": "", "at": "", "whole": "", "whole_zip": "", "error": "", "gone": [], "meant": state.get("meant") or []}
         with suppress(OSError):
             util.write_atomic(root / STATE, json.dumps(state, indent=1, ensure_ascii=False) + "\n")
     return state
@@ -226,13 +239,24 @@ def has_one(root: Path) -> bool:
 
 def about(root: Path, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """What the Workspace section shows of the second folder: which it is, when the newest copy there was made, when the
-    newest with a whole zip was, and why the last try failed, if it did. Reads only what's kept here, never the folder, which may not answer."""
+    newest with a whole zip was, why the last try failed, if it did, and the folders it missed what you sent in. Reads only what's kept here, never the folder, which may not answer."""
     folder = named(config() if cfg is None else cfg)
     state = _state(root) if folder else {}
     if state.get("folder") != folder:
         state = {}
     return {"folder": folder, "at": str(state.get("at") or ""), "whole": str(state.get("whole") or ""),
-            "error": str(state.get("error") or "")}
+            "error": str(state.get("error") or ""),
+            "gone": [{"job": job, "folder": folder} for job, folder in state.get("gone") or []] if state.get("error") else []}
+
+
+def meant_to_be_gone(root: Path, job: Any, folder: Any) -> None:
+    """You deleted what you sent for a job on purpose, so no zip is said to miss it again. The last zip that has it stays."""
+    state = _state(root)
+    found = next((Gone(*entry) for entry in state.get("gone") or [] if entry == [job, folder]), None)
+    if found is None:
+        raise ValueError("That was settled already, or it's back. Back up again to see.")
+    _keep(root, gone=[entry for entry in state["gone"] if entry != [job, folder]],
+          meant=sorted({*(state.get("meant") or []), found.named}))
 
 
 def behind(root: Path, cfg: dict[str, Any], now: datetime) -> str:
@@ -319,21 +343,21 @@ def _copy(source: Path, target: Path) -> None:
             partial.unlink(missing_ok=True)
 
 
-def _sent_files(database: Path, root: Path | None = None) -> dict[str, str]:
-    """The copies kept of what was sent, as a backup has them on record: each file's path, with its job's folder. None
+def _sent_files(database: Path, root: Path | None = None) -> dict[str, Gone]:
+    """The copies kept of what was sent, as a backup has them on record: each file's path, with its job and folder. None
     when it can't be read, since a zip is made whatever the record says. A folder that was tidied into another place since
     the backup is given as it is now."""
     root = root or store.ROOT
     now = {path.name: path.relative_to(root).as_posix() for path in places.folders(root)}
-    found: dict[str, str] = {}
+    found: dict[str, Gone] = {}
     try:
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
-            for folder, files in conn.execute("SELECT app_folder, sent_files FROM jobs WHERE app_folder LIKE 'applications/%' AND sent_files != ''"):
+            for job, folder, files in conn.execute("SELECT id, app_folder, sent_files FROM jobs WHERE app_folder LIKE 'applications/%' AND sent_files != ''"):
                 if places.where(folder) and not (root / folder).is_dir():
                     folder = now.get(folder.rpartition("/")[2], folder)
                 with suppress(ValueError):
                     names = json.loads(files)
-                    found.update((f"{folder}/{store.SENT_FOLDER}/{name}", folder) for name in (names if isinstance(names, dict) else ())
+                    found.update((f"{folder}/{store.SENT_FOLDER}/{name}", Gone(job, folder)) for name in (names if isinstance(names, dict) else ())
                                  if not LEFT_OUT.fullmatch(name))
     except (sqlite3.Error, OSError):
         return {}
@@ -356,10 +380,10 @@ def _kept_in(path: Path, sent: Iterable[str]) -> set[str]:
         return set()
 
 
-def _pack(root: Path, target: Path, sent: dict[str, str]) -> str:
+def _pack(root: Path, target: Path, sent: dict[str, Gone], meant: Iterable[str] = ()) -> tuple[str, list[Gone]]:
     """profile/, applications/ and DECISIONS in one zip, or none at all. Returns what's missing from it, as a sentence, or ""
     when it's whole: a file or folder that couldn't be read, such as one another program has locked, the fact bank, or one of
-    the `sent` files. One never takes the place of one that has any of those it doesn't. A link is passed over, since it
+    the `sent` files, with the jobs those are of. One you `meant` to be gone isn't missing. One never takes the place of one that has any of those it doesn't. A link is passed over, since it
     may lead out of the workspace."""
     partial = target.with_name(f"{target.name}.partial-{uuid.uuid4().hex[:8]}")
     unread: list[str] = []
@@ -397,15 +421,15 @@ def _pack(root: Path, target: Path, sent: dict[str, str]) -> str:
     if unread:
         more = f" and {len(unread) - 1} more" if len(unread) > 1 else ""
         return (f"The zip there is missing {unread[0]}{more}, which couldn't be read. If it's open in another program, close "
-                "it, then back up again.")
-    gone = sorted({folder for path, folder in sent.items() if path not in kept})
+                "it, then back up again."), []
+    gone = sorted({of for path, of in sent.items() if path not in kept and of.named not in meant}, key=lambda of: (of.folder, of.job))
     more = f" and {len(gone) - 1} more" if len(gone) > 1 else ""
-    no_sent = (f"The zip doesn't have what you sent for {len(gone)} job{'' if len(gone) == 1 else 's'}, in {gone[0]}/{more}, since it's "
+    no_sent = (f"The zip doesn't have what you sent for {len(gone)} job{'' if len(gone) == 1 else 's'}, in {gone[0].folder}/{more}, since it's "
                "missing or empty here. The last zip that has it, if there is one, is kept. Put it back, then back up again.") if gone else ""
-    return " ".join(filter(None, ["" if FACT_BANK in kept else NO_FACT_BANK, no_sent]))
+    return " ".join(filter(None, ["" if FACT_BANK in kept else NO_FACT_BANK, no_sent])), gone
 
 
-def _clear_zips(place: Path, newest: str, whole: str, sent: dict[str, str]) -> None:
+def _clear_zips(place: Path, newest: str, whole: str, sent: dict[str, Gone]) -> None:
     """Delete the zips beyond the newest few, counting `newest`, the one just made, first whatever its date says. Never the
     newest that has the fact bank, any one of the `sent` files or anything of applications/ (#720), nor `whole`, the last
     that had everything. Nothing is deleted when one can't be read now, since it may be the only one that has it."""
@@ -446,16 +470,16 @@ def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[st
                 (place / old).unlink()
     done = {"place": place.name, "name": newest["name"], "at": newest["at"]}
     _keep(root, **done)  # Before the files, so a database that got there counts whatever becomes of them.
-    files, missing = target.with_name(target.stem + FILES), ""
+    files, missing, gone = target.with_name(target.stem + FILES), "", []
     sent = _sent_files(root / backup.FOLDER / newest["name"], root)
     if not files.is_file() or state.get("whole_zip") != files.name:
         try:
-            missing = _pack(root, files, sent)
+            missing, gone = _pack(root, files, sent, state.get("meant") or ())
         except OSError as err:
             raise Failed(f"The zip wasn't made. {_plainly(err, state['folder'])}") from err
     whole = {"whole": newest["at"], "whole_zip": files.name} if not missing else {}
     _clear_zips(place, files.name, whole.get("whole_zip") or state.get("whole_zip") or "", sent)
-    return {**done, **whole, "error": missing}
+    return {**done, **whole, "error": missing, "gone": [[*of] for of in gone]}
 
 
 def send(root: Path, cfg: dict[str, Any], wait: float = SECONDS, now: datetime | None = None,
