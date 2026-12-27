@@ -778,7 +778,15 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), _history_text(job), said),
                        "detail": joined(_deadline_text(job), _history_text(job), said or decide)})
         listed.add(job["id"])
-    for job in sorted((j for j in jobs if j.get("judge_said") and j["id"] not in listed), key=lambda j: -j["rank"]):
+    yours = sorted((j for j in jobs if j.get("judge_said") and j["id"] not in listed), key=lambda j: -j["rank"])
+    blank = {job["id"] for job in yours if job["judge_skip"] == "text"}
+    if len(blank) > 1:  # What to do is the same for each, so they're one item, which opens the list of them (#851).
+        listed |= blank
+        # It counts what that list shows: any whose own item is above, since it closes soon, too.
+        many = sum(bool(job.get("judge_said")) and job["judge_skip"] == "text" for job in jobs)
+        orders.append({"rank": TODO_JUDGE, "kind": "Your call", "job_id": None, "tab": "radar", "show": "no-text",
+                       "text": f"{many} postings have no text to judge", "detail": "Paste each one in with Edit, under More, or pass."})
+    for job in (job for job in yours if job["id"] not in listed):
         orders.append({"rank": TODO_JUDGE, "kind": "Your call", "job_id": job["id"], "text": f"{job['company']}: {job['title']}",
                        "detail": job["judge_said"]})
         listed.add(job["id"])
