@@ -2,6 +2,7 @@
 and checking its documents. The command line and the dashboard call these; neither holds any of it.
 """
 import codecs
+import contextlib
 import itertools
 import json
 import re
@@ -1060,6 +1061,8 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
     if report["ok"]:
         if status in ("new", "shortlisted", "needs_fix"):
             set_status(conn, job_id, "ready", passed)
+        with contextlib.suppress(OSError):  # Left there, it only holds the next check to more.
+            (folder / checks.POSTING_BEFORE).unlink(missing_ok=True)
     elif status == "needs_fix" and not count_try:
         pass  # Still blocked, for what the new verdict says, with no try used.
     elif status in ("new", "shortlisted", "needs_fix", "ready"):

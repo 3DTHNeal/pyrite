@@ -615,11 +615,24 @@ def posting_text(job: Any, folder: Path) -> str:
 def written_from(job: Any, folder: Path) -> str:
     """posting.md, the posting the draft was written from, where the job's text says something else now, or "". A draft is held
     to it as well, and it only ever adds to what's blocked: a skill copied from it is still copied once the job's text has lost
-    the line (#782)."""
+    the line (#782). So is what posting.md said before a new draft was written, until a draft passes (POSTING_BEFORE)."""
     try:
-        return _said_apart(saved_posting(folder), job["description"] or "")
+        return _held_to(folder, saved_posting(folder), job["description"] or "")
     except OSError:
         return ""  # Which check_application blocks for.
+
+
+def posting_before(folder: Path) -> str:
+    """What POSTING_BEFORE keeps, or "" where there's none."""
+    try:
+        return (folder / POSTING_BEFORE).read_text(encoding="utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def _held_to(folder: Path, saved: str, now: str) -> str:
+    before = posting_before(folder)
+    return "\n\n".join(said for said in (_said_apart(saved, now), before if before.split() not in (saved.split(), now.split()) else "") if said)
 
 
 def _said_apart(saved: str, now: str) -> str:
@@ -8512,6 +8525,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
     dates = _record_dates(reference)
     employed = _employer_dates(reference)
     licences = _licences(reference)
+    own_rows = {row.strip() for row in reference.splitlines()}
     banked = _licences(facts, labelled=True) if facts else []
     # The candidate's name, so a title said of it is theirs: "Alex Rivera, who was VP of Engineering at ..." (adv-who).
     own = _no_one_else(text, reference)
@@ -8525,7 +8539,6 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
             licensed = any(_comparable(fields) <= licence for licence in licences)
             if not any(_comparable(fields) <= role for role in held) and not (listed and licensed):
                 errors.append(f"Employer, title or dates differ from your record: {line!r}" + (
-    own_rows = {row.strip() for row in reference.splitlines()}
                     ". Your master resume lists it as a licence, so put it under a heading for them, such as "
                     "## Certifications, where it doesn't read as a role." if licensed
                     else FACT_BANK_LICENCE + ("it passes here." if listed else "put it under one here too.")
@@ -8602,6 +8615,10 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
     return errors
 
 
+# What a block for a line shaped like a role adds where the master resume has that very line, but heads no role with it.
+ADD_THE_JOB = " If it was a job, add it under Work history. If it wasn't, such as volunteer work, write"
+NO_ROLE_OF_YOURS = (". Your master resume has this line, set out as a role, but heads no role with it."
+                    f'{ADD_THE_JOB} it as a sentence, as in "Volunteer usher at the Riverside Theatre in 2021".')
 # What the role check says of a title held at an employer or dates the record doesn't have, and of one the line may not
 # say is the candidate's, or held there (s2-warn).
 _DIFFER = "Employer, title or dates differ from your record"
@@ -8615,10 +8632,6 @@ def _role_text(line: str) -> str:
     "to" read as one with a dash, a month as its first three letters, and a full stop after the last date dropped."""
     line = re.sub(r"^(?:#{1,6}|[-+~=])\s+", "", line.replace("*", "").strip().translate(ROLE_CHARACTERS))
     line = RANGE_WORD.sub("–", RANGE_DASH.sub("–", line))
-# What a block for a line shaped like a role adds where the master resume has that very line, but heads no role with it.
-ADD_THE_JOB = " If it was a job, add it under Work history. If it wasn't, such as volunteer work, write"
-NO_ROLE_OF_YOURS = (". Your master resume has this line, set out as a role, but heads no role with it."
-                    f'{ADD_THE_JOB} it as a sentence, as in "Volunteer usher at the Riverside Theatre in 2021".')
     line = MONTH_WORD.sub(lambda m: m.group(1)[:3], line)
     return re.sub(r"(?:(?<=\d)|(?<=present)|(?<=current)|(?<=today)|(?<=now))\.$", "", line, flags=re.I)
 
@@ -10255,24 +10268,6 @@ def _employers(doc: str) -> dict[str, str | None]:
     return pairs
 
 
-def drafter_versions(folder: Path) -> dict[str, str]:
-    """Which drafter built each .docx in the folder. Files from before versioning read as "1"."""
-    import zipfile
-    versions = {}
-    for docx in sorted(folder.glob("*.docx")):
-        try:
-            with zipfile.ZipFile(docx) as z:
-                core = z.read("docProps/core.xml").decode("utf-8", "replace")
-        except (zipfile.BadZipFile, KeyError, OSError):
-            versions[docx.name] = "unknown"
-            continue
-        match = re.search(r"<cp:version>([^<]*)</cp:version>", core)
-        versions[docx.name] = match.group(1).strip() if match and match.group(1).strip() else "1"
-    return versions
-
-
-# What the builder puts in the name of each document it builds from cover-letter.md.
-LETTER_DOCUMENT = "_Cover_Letter_"
 # A field of a role heading that is only dates, however they're written: "Mar 2019 – Dec 2021", "03/2019 to present", "2019",
 # "Summer 2018", "2015 – 2017, 2019 – 21". A place may hold a year or a month's name, "Expo 2020" or "March, UK", and is none.
 _ONE_DATE = (r"(?:(?:early|mid|late)[ -])?(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?"
@@ -10308,6 +10303,24 @@ def misdated(folder: Path, resume: str) -> list[str]:
     return list(dict.fromkeys(role for line, role in wrong.items() if line in rows))
 
 
+def drafter_versions(folder: Path) -> dict[str, str]:
+    """Which drafter built each .docx in the folder. Files from before versioning read as "1"."""
+    import zipfile
+    versions = {}
+    for docx in sorted(folder.glob("*.docx")):
+        try:
+            with zipfile.ZipFile(docx) as z:
+                core = z.read("docProps/core.xml").decode("utf-8", "replace")
+        except (zipfile.BadZipFile, KeyError, OSError):
+            versions[docx.name] = "unknown"
+            continue
+        match = re.search(r"<cp:version>([^<]*)</cp:version>", core)
+        versions[docx.name] = match.group(1).strip() if match and match.group(1).strip() else "1"
+    return versions
+
+
+# What the builder puts in the name of each document it builds from cover-letter.md.
+LETTER_DOCUMENT = "_Cover_Letter_"
 
 
 def _built(path: Path) -> bool:
@@ -10322,6 +10335,9 @@ def fingerprints(folder: Path) -> dict[str, str]:
 
 
 POSTING_FILE = "posting.md"
+# The text posting.md had before a whole new draft was written from the posting as it is now. Every check of the draft is held
+# to it too until one passes, which takes it away: else a skill copied from the posting would clear once the posting lost it.
+POSTING_BEFORE = "posting.previous.md"
 # Under this, a pass keeps a hash of posting.md as it was read, apart from `checked_sources`, which every draft shares. A pass
 # from before this, or made with no posting there, has none, and so says nothing of it (#782).
 WRITTEN_FROM = "written_from"
@@ -11096,7 +11112,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
                                                              source_key, source_id, terms_out=blocked_terms,
                                                              confirmed=frozenset(confirmed), claims_out=claimed,
                                                              where_out=placed, location=location, today=today,
-                                                             written_from=_said_apart(saved, description)).items():
+                                                             written_from=_held_to(folder, saved, description)).items():
         errors += found_errors
         warnings += found_warnings
         documents[name]["errors"] += found_errors
@@ -11146,6 +11162,10 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             errors.append(f"{pdf.name} is {pages} pages; the limit is {limit}.")
             documents["cover-letter.md" if is_letter else "resume.md"]["errors"].append(errors[-1])
 
+    if not rebuilding and not copies and (wrong := misdated(folder, resume)):
+        errors.append(f"Build failed: an earlier version built these documents with the wrong dates for {' and '.join(wrong)}, "
+                      "whose heading has no place. The draft is right. Check again to build them from it.")
+
     drafter = drafter_versions(folder)
     if not copies:
         warnings += _rebuild_advice(drafter)
@@ -11167,10 +11187,6 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         report["superseded" if rebuilding else "old_names"] = [path.name for path in stale]
     if report["ok"]:
         # What exactly passed, so a later change to any of it shows on the dashboard.
-    if not rebuilding and not copies and (wrong := misdated(folder, resume)):
-        errors.append(f"Build failed: an earlier version built these documents with the wrong dates for {' and '.join(wrong)}, "
-                      "whose heading has no place. The draft is right. Check again to build them from it.")
-
         report["checked"] = checked
         report["checked_sources"] = checked_sources
         if saved:

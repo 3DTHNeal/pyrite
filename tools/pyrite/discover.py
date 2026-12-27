@@ -1295,7 +1295,8 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
             changed[field] = now_
         return True
 
-    if posting.title.strip() and take("title", job["title"] if alone else listing["listed_title"], posting.title, linked):
+    was_title = job["title"] if alone else listing["listed_title"]
+    if posting.title.strip() and take("title", was_title, posting.title, linked):
         news.append(f"title is now {posting.title}")
         what.append("title")
     if placed:
@@ -1327,11 +1328,11 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
             and take("comp", was_pay, posting.comp, wrote["Pay"])):
         news.append(f"pay is now {posting.comp}" if posting.comp else "it no longer gives its pay")
         what.append("pay")
-    today, places, dated = date.today(), deadline.your_places(cfg), False
+    today, places, dated, closing = date.today(), deadline.your_places(cfg), False, ""
     if reworded and (moved := _date_moved(job, before, posting, today, places)):
         dated = True
         if not job["closes_on"]:
-            log_event(conn, job["id"], CLOSING_MOVED, moved[1])
+            closing = moved[1]
             what.append("closing date")
         # With nothing in your notes to go by first, a job whose text is the board's again needs no date apart from it.
         noted = job["app_folder"] and deadline.read_notes(store.ROOT / job["app_folder"])[0]
@@ -1343,11 +1344,22 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
 
     if changed.keys() & {"title", "description", "board_text"} and posting.description.strip():
         changed["dedupe_key"] = dedupe_key(posting.title, posting.description)
-    if news:
-        line = "; ".join(news)
-        log_event(conn, job["id"], EDITED, line[0].upper() + line[1:])
-    if what and job["app_folder"] and not job["left_out"]:
-        _note_edit(conn, job, what)
+    # The posting before this edit and now, as far as the board said.
+    where = (job["location"] if listing["location"] is None else listing["location"], listing["workplace"])
+    was = _as_kept(was_title, *where, was_pay, printed or (_print(before) if before.strip() else None))
+    is_now = _as_kept(posting.title if posting.title.strip() else was_title, *((place["location"], place["workplace"]) if placed else where),
+                      posting.comp if "pay" in what else was_pay, same or was["text"])
+    # A board that shows two versions by turns gives each its line once, not one at every check.
+    version, had = _print(json.dumps(is_now))[:12], (listing["said"] or "").split()
+    if (news or closing) and version not in had:
+        if closing:
+            log_event(conn, job["id"], CLOSING_MOVED, closing)
+        if news:
+            line = "; ".join(news)
+            log_event(conn, job["id"], EDITED, line[0].upper() + line[1:])
+        conn.execute("UPDATE listings SET said = ? WHERE source_key = ? AND source_id = ?", (" ".join([*had, version][-SAID_KEPT:]), key, source_id))
+    if (what or "description" in changed) and job["app_folder"]:
+        _note_edit(conn, job, what, was, is_now)
     if not changed:
         return
     conn.execute(f"UPDATE jobs SET {', '.join(f'{field} = ?' for field in changed)} WHERE id = ?", (*changed.values(), job["id"]))
@@ -1393,6 +1405,7 @@ def _otherwise(before: str, posting: sources.Posting, job, what: list[str], date
     return any(not named(line) for line in (*(old[at] for at in old.keys() - new.keys()), *(new[at] for at in new.keys() - old.keys())))
 
 
+SAID_KEPT = 20  # How many of a posting's versions are remembered as said on the timeline.
 # The meta record of what a posting changed since the draft in a job's folder was written from it, by the job's number.
 SINCE_DRAFT = "posting_changed:"
 
@@ -1402,23 +1415,45 @@ def _posting_kept(job) -> str | None:
     return seal.file_digest(store.ROOT / job["app_folder"] / checks.POSTING_FILE) if job["app_folder"] else None
 
 
-def _note_edit(conn, job, what: list[str]) -> None:
-    had = changed_since_drafted(conn, job) or {"what": []}
-    both = [name for name in ("title", "place", "pay", "closing date", "text") if name in (*had["what"], *what)]
-    set_meta(conn, f"{SINCE_DRAFT}{job['id']}", json.dumps({"at": now(), "what": both, "posting": _posting_kept(job)}))
+def _as_kept(title: str | None, place: str | None, workplace: str | None, pay: str | None, text: str | None) -> dict[str, Any]:
+    """A posting as SINCE_DRAFT keeps it, to tell one that's back to what it was."""
+    return {"title": (title or "").split(), "place": [*(place or "").split(), scoring.workplace_kind(workplace or "")],
+            "pay": (pay or "").split(), "text": text}
+
+
+def _note_edit(conn, job, what: list[str], was: dict[str, Any], is_now: dict[str, Any]) -> None:
+    """Keep what a board changed since the draft was written, or nothing where it has put all of it back. `was` is the
+    posting before this edit, which is what the draft was written from where none is kept yet."""
+    had = _noted(conn, job) or {"what": [], "was": was}
+    moved = {name for name in is_now if had["was"][name] != is_now[name]}
+    if not moved:
+        drafted_anew(conn, job["id"])
+        return
+    # The closing date is in the text.
+    both = [name for name in ("title", "place", "pay", "closing date", "text")
+            if name in (*had["what"], *what) and ("text" if name == "closing date" else name) in moved]
+    set_meta(conn, f"{SINCE_DRAFT}{job['id']}", json.dumps({"at": now(), "what": both, "posting": _posting_kept(job), "was": had["was"]}))
+
+
+def _noted(conn, job) -> dict[str, Any] | None:
+    """What's kept of the edits since a job's draft was written, for as long as posting.md is the one it was noted beside."""
+    kept = get_meta(conn, f"{SINCE_DRAFT}{job['id']}") if job["app_folder"] else None
+    found = json.loads(kept) if kept else None
+    return found if found and found.get("was") and found["posting"] == _posting_kept(job) else None
 
 
 def changed_since_drafted(conn, job) -> dict[str, Any] | None:
     """When a job's posting last changed since its draft was written, and what in it did, for a job you haven't sent (#764)."""
-    if job["applied_at"] or not job["app_folder"] or not (kept := get_meta(conn, f"{SINCE_DRAFT}{job['id']}")):
-        return None
-    found = json.loads(kept)
-    return {"at": found["at"], "what": found["what"]} if found["posting"] == _posting_kept(job) else None
+    found = None if job["applied_at"] else _noted(conn, job)
+    return {"at": found["at"], "what": found["what"]} if found and found["what"] else None
 
 
 def posting_is_old(conn, job) -> bool:
-    """Whether posting.md isn't the posting as it is now, so a whole new draft has it saved again first."""
-    return bool(job["app_folder"] and (changed_since_drafted(conn, job) or checks.written_from(job, store.ROOT / job["app_folder"])))
+    """Whether the posting changed since posting.md was saved, so a whole new draft has it saved again first. One that says
+    something else with no edit noted holds what you wrote in it, and stays."""
+    if not job["app_folder"] or not get_meta(conn, f"{SINCE_DRAFT}{job['id']}"):
+        return False
+    return bool(_noted(conn, job) or checks.written_from(job, store.ROOT / job["app_folder"]))
 
 
 def drafted_anew(conn, job_id: int) -> None:

@@ -1455,9 +1455,10 @@ CHOICES_AND_LISTINGS = {
     # posting is asked for: compared with what it says now, never with the job, which has the posting's own words (#764).
     # NULL means no list's word was kept yet, which isn't a change. "" means the list gave none. `listed_text` is a print of
     # the posting's text as it was last read, with the list or apart (discover._print). A change to how a board's text is
-    # read has to empty it, or every posting would seem edited.
+    # read has to empty it, or every posting would seem edited. `said` is a print of each version of the posting the timeline
+    # has a line for, so one a board shows by turns is said once.
     "listings": (("listed_title", "TEXT"), ("listed_location", "TEXT"), ("listed_workplace", "TEXT"), ("listed_date", "TEXT"),
-                 ("listed_comp", "TEXT"), ("listed_text", "TEXT")),
+                 ("listed_comp", "TEXT"), ("listed_text", "TEXT"), ("said", "TEXT")),
     # A posting left out for its wording, as jobs has one, so it can be shown, judged again and kept (#775): its text,
     # link, pay and posted date, when a check first met it, and `sentence`, the words of the text that left it out. `ts` is
     # when it was last judged, and `listed` when a board last had it.

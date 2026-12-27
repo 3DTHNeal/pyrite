@@ -56,7 +56,6 @@ from .pipeline import (
     ready_to_send,
     text_read,
     worth_a_look,
-    write_posting,
 )
 from .store import NO_TEXT, NO_VERDICT, ROOT, UnreadableFile, get_job, load_config, log_event, now, shorten, unclear_verdicts
 
@@ -350,7 +349,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         with keepdraft.writing(conn, ROOT / folder, [path.name for path in files], job_id=job_id, settles=True, said=(stopped,)) as keep:
             kept = keep.was
             if anew:
-                write_posting(ROOT / folder, job)
+                keepdraft.new_posting(conn, ROOT / folder, job)
             try:
                 _ask(conn, job_id, "tailor", cmd, tailor_prompt(job, folder, cfg, feedback, about=about), deadline)
             except ClaudeFailed:

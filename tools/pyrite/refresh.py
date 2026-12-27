@@ -599,7 +599,7 @@ def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
                            documents=document_names(cfg, job["company"]),
                            ended=((FAILED, "The run stopped before it finished, so the draft is as it was before it."),)) as keep:
         if anew:
-            write_posting(folder, job)
+            keepdraft.new_posting(conn, folder, job)
             keepdraft.writes(folder)
         done = _run_kept(conn, cfg, job_id, claude, which, ask, job, keep)
         if done and anew:

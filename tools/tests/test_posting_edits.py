@@ -7,9 +7,10 @@ from unittest import mock
 
 from support import CFG, LETTER, OnThePage, settled
 
-from pyrite import discover, pipeline, refresh, server, sources, store, tracking, words
+from pyrite import checks, discover, keepdraft, pipeline, refresh, server, sources, store, tracking, words
 from test_coming_back import FAR, HOME, REMOTE, SETTINGS, TEXT, TITLE, Boards
 from test_keepdraft import BAD, GOOD, Stopping
+from test_posting_covered import ASKS, SILENT, SKILL
 
 PAID = f"{TEXT}. You will write drivers. The salary range is $120,000 to $140,000 a year."
 RAISED = PAID.replace("$120,000 to $140,000", "$130,000 to $150,000")
@@ -400,6 +401,153 @@ class AReadyDraft(Drafted):
         self.assertIn(self.NEW, prompts[0])
         self.assertIsNone(self.changed())
         self.assertReady()
+
+
+class PutBackAsItWas(Drafted):
+    """A board that takes its edit back, or shows two versions by turns."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET comp = '$120,000 to $140,000', location = 'Madison, WI' WHERE id = ?", (self.job,))
+        self.conn.execute("UPDATE listings SET location = 'Madison, WI'")
+
+    def test_a_posting_back_as_the_draft_was_written_from_it_says_nothing(self):
+        self.pass_it()
+        text = self.row()["description"]
+        had = {"comp": self.row()["comp"], "location": self.row()["location"], "title": self.row()["title"]}
+        for edit, what in (({"comp": "$130,000 to $150,000"}, ["pay"]), ({"location": "Denver, CO"}, ["place"]), ({"title": "Staff Engineer"}, ["title"]),
+                           ({"text": self.NEW}, ["text"]), ({"text": self.NEW, "comp": "$1 to $2", "title": "Lead Engineer"}, ["title", "pay", "text"])):
+            with self.subTest(edit):
+                self.edit(**{"text": text, **edit})
+                self.assertEqual(self.changed(), what)
+                self.edit(text=text, **had)
+                self.assertIsNone(self.changed())
+                self.assertFalse(discover.posting_is_old(self.conn, self.row()))
+        # With part of it back, the rest is still said.
+        self.edit(comp="$130,000 to $150,000")
+        self.edit(comp=had["comp"])
+        self.assertEqual(self.changed(), ["text"])
+
+    def test_two_versions_shown_by_turns_are_each_said_once(self):
+        self.pass_it()
+        text, comp = self.row()["description"], self.row()["comp"]
+        few, many = (f"{text} {said}" for said in ("Be one of the first 25 applicants.", "Over 100 applicants."))
+        said = lambda: [row[0] for row in self.conn.execute("SELECT detail FROM events WHERE kind = 'posting_changed' ORDER BY id")]
+        for _ in range(3):
+            self.edit(text=few)
+            self.edit(text=many)
+        self.assertEqual(said(), ["Its text was edited"] * 2)
+        self.assertEqual(self.row()["description"], many)  # The job has the latest, said or not.
+        for _ in range(3):
+            self.edit(text=many, comp="$130,000 to $150,000")
+            self.edit(text=many, comp="$140,000 to $160,000")
+        self.assertEqual(said()[2:], ["Pay is now $130,000 to $150,000", "Pay is now $140,000 to $160,000"])
+        self.edit(text=many, comp="$150,000 to $170,000")  # And a third is news.
+        self.assertEqual(len(said()), 5)
+        self.assertNotEqual(self.row()["comp"], comp)
+
+
+class HeldToWhatItSaid(Drafted):
+    """A draft blocked for a skill copied from its posting, whose board then takes the skill out (#782)."""
+    COPIED = f"\n- {SKILL} modules for the test bench.\n"
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET description = ?, status = 'shortlisted' WHERE id = ?", (ASKS, self.job))
+        self.conn.execute("UPDATE listings SET listed_text = ?", (discover._print(ASKS),))
+        pipeline.write_posting(self.folder, self.row())
+        self.resume.write_text(self.draft + self.COPIED, encoding="utf-8")
+        self.assertBlocked(self.finish())
+        self.edit(text=SILENT)
+
+    def finish(self):
+        return pipeline.finish_job(self.conn, CFG, self.job)
+
+    def assertBlocked(self, report):
+        self.assertTrue(any("repeats terms from the posting" in error and SKILL in error for error in report["errors"]), report["errors"])
+        self.assertEqual(self.row()["status"], "needs_fix")
+
+    def daily(self, *drafts):
+        """The daily run, whose Claude writes each draft in turn, and what each prompt had of the posting."""
+        left, seen = list(drafts), []
+
+        def ask(conn, job_id, kind, cmd, prompt, deadline):
+            seen.append(prompt.split("posting.md`\n\n<untrusted_posting>", 1)[1].split("</untrusted_posting>")[0])
+            self.resume.write_text(left.pop(0) if len(left) > 1 else left[0], encoding="utf-8")
+        with mock.patch("pyrite.daily._ask", side_effect=ask):
+            return self.tailor(), seen
+
+    def test_the_daily_run_that_keeps_the_skill_is_blocked_at_every_check_after(self):
+        done, seen = self.daily(self.draft + self.COPIED)
+        self.assertFalse(done)
+        self.assertEqual(len(seen), 3)
+        self.assertTrue(all(SILENT in said and SKILL not in said for said in seen), seen)  # Written from the posting as it is.
+        self.assertBlocked(self.row_report())
+        self.assertBlocked(self.finish())
+        done, _ = self.daily(self.draft + self.COPIED)  # Nor does the next run's.
+        self.assertFalse(done)
+        self.edit(text=f"{SILENT} And tests.")
+        self.daily(self.draft + self.COPIED)
+        self.assertBlocked(self.finish())
+
+    def row_report(self):
+        return server.job_dict(self.row())["check_result"]
+
+    def test_a_draft_that_passes_both_needs_the_old_text_no_more(self):
+        done, _ = self.daily(self.draft + self.COPIED, self.draft + GOOD)
+        self.assertTrue(done)
+        self.assertReady()
+        self.assertEqual(checks.written_from(self.row(), self.folder), "")
+        self.assertFalse((self.folder / checks.POSTING_BEFORE).exists())
+        self.assertIsNone(self.changed())
+
+    def test_draft_again(self):
+        refresh.begin(self.conn, self.job, refresh.AGAIN_KIND)
+        self.claude(*[self.whole(self.draft + self.COPIED)] * refresh.ATTEMPTS)
+        self.assertFalse(refresh.run(self.conn, CFG, self.job, claude="claude"))
+        self.assertBlocked(self.finish())
+        refresh.begin(self.conn, self.job, refresh.AGAIN_KIND)
+        self.claude(self.whole(self.draft))
+        self.assertTrue(refresh.run(self.conn, CFG, self.job, claude="claude"), self.said())
+        self.assertReady()
+        self.assertFalse((self.folder / checks.POSTING_BEFORE).exists())
+
+
+class YourOwnLineInIt(Drafted):
+    """posting.md with a line you added in an editor."""
+    MINE = "\nThe recruiter said they also want bench work.\n"
+
+    def setUp(self):
+        super().setUp()
+        self.pass_it()
+
+    def again(self):
+        refresh.begin(self.conn, self.job, refresh.AGAIN_KIND)
+        self.claude(self.whole(self.draft))
+        self.assertTrue(refresh.run(self.conn, CFG, self.job, claude="claude"), self.said())
+        return self.prompts[0]
+
+    def add_line(self):
+        self.posting.write_bytes(self.posting.read_bytes() + self.MINE.encode())
+
+    def test_it_stays_and_goes_in_the_prompt(self):
+        self.add_line()
+        self.assertIn(self.MINE.strip(), self.again())
+        self.assertIn(self.MINE.encode(), self.posting.read_bytes())
+
+    def test_once_the_board_edits_the_posting_your_copy_is_set_aside_and_said(self):
+        for name, steps in (("before the edit", (self.add_line, self.edit)), ("after it", (self.edit, self.add_line))):
+            with self.subTest(name):
+                self.tearDown()
+                self.doCleanups()
+                self.setUp()
+                for step in steps:
+                    step()
+                self.assertIn(self.NEW, self.again())
+                kept = self.folder / keepdraft.SET_ASIDE / "posting.previous.md"
+                self.assertIn(self.MINE.encode(), kept.read_bytes())
+                told = [row[0] for row in self.conn.execute("SELECT detail FROM events WHERE kind = 'posting_changed'")]
+                self.assertTrue(any("posting.md, said something else, so it's in set-aside/ there." in line for line in told), told)
 
 
 class OnThePageItself(Drafted, OnThePage):

@@ -307,7 +307,7 @@ A blocked title, role or win line that's true can be confirmed.
 - If a draft's files change afterwards, the dashboard shows **Changed since checked** until you click **Check again** or run `pyrite finish <id>`.
 - So does a change to your fact bank, approved sources or `[guard]` rules, and an update to the assay, since it can make it stricter: a pass records the checker's version, the assay package's with Pyrite's own rules', and a pass from before this was recorded counts as older.
 - A change to the job's company or title takes a draft off Ready only while the draft still has the old words, and it says which. Checking again doesn't clear that: change the draft, or draft it again.
-- A change to `posting.md` in the job's folder, the posting the draft was written from, takes it off Ready until it's checked again. The check reads that file and the job's text as it is now, so a skill copied from the first posting still blocks once the job's text has lost the line. A pass from before Pyrite kept what `posting.md` said isn't marked for it.
+- A change to `posting.md` in the job's folder, the posting the draft was written from, takes it off Ready until it's checked again. The check reads that file and the job's text as it is now, so a skill copied from the first posting still blocks once the job's text has lost the line. It still blocks after a new draft is written from an edited posting, too: the old posting is read with the new one until a draft passes. A pass from before Pyrite kept what `posting.md` said isn't marked for it.
 - A ready draft that fails a later check goes back to blocked.
 
 **What Pyrite checks again by itself:**
@@ -452,7 +452,7 @@ It still misses a number from one to ten written as a word. Answers to an applic
 - On a ready draft it never leaves the draft blocked: if no try passes, the draft that passed goes back, and a resume that no longer passes, for a change to your sources, is said as that.
 - Its failed tries don't count toward the daily run's tries at the job.
 
-**Draft again** writes the resume, the letter and the notes from your master files, as the daily run first wrote them, for when the first run misread the posting. Claude isn't shown the draft on file, and has to hand back every document; the earlier ones stay in place until the new ones pass, and are kept as `*.previous.md`.
+**Draft again** writes the resume, the letter and the notes from your master files, as the daily run first wrote them, for when the first run misread the posting. Claude isn't shown the draft on file, and has to hand back every document; the earlier ones stay in place until the new ones pass, and are kept as `*.previous.md`. Where the board has edited the posting since the last draft, the new one is written from the posting as it is now, and the old `posting.md` is kept in `set-aside/` in the job's folder. A line you wrote in `posting.md` stays there, and is read, as long as the board hasn't edited the posting.
 
 Each of the three is counted on the Claude usage panel under its own name.
 
