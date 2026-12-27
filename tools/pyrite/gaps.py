@@ -225,7 +225,8 @@ def parse(text: str, folder: str = "") -> list[Gap]:
 
 # A minimum the posting states, as a run is asked to mark one it finds unmet, and as notes from before that say it.
 _MARKED_MINIMUM = re.compile(r"[*_]stated minimum[.:]?[*_]", re.I)
-_MINIMUM = re.compile(r"\bminimums?\b(?!\s+(?:widths?|spacings?|wages?|viable|orders?|loads?|temperatures?|voltages?|latency|downtime|supervision|guidance)\b)", re.I)
+_MINIMUM = re.compile(r"\bminimums?\b(?!\s+(?:widths?|spacings?|wages?|viable|orders?|loads?|temperatures?|voltages?|latency|downtime|"
+                      r"supervision|guidance)\b)", re.I)
 # What says it isn't a minimum, that you meet it, or that it only might be one: "a plus, not a minimum", "you meet the minimum",
 # "only one of the six is required".
 _NO_MINIMUM = re.compile(

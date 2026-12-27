@@ -7242,12 +7242,35 @@ NOT_SAID_HEADING = re.compile(
     rf"\W*(?:\d+\W+)?(?:(?:what|things)\s+)?(?:do\s+not|don['’]t|never|avoid|not\s+to|to\s+avoid)\s+{_SAYING}"
     rf"(?:\s*(?:,|/|\bor\b|\band\b)\s*{_SAYING})*\W*", re.I)
 # What a line there says not to say, up to where it turns to something else.
-_NOT_SAID = re.compile(r"\s*(?:(?:[-+*•]|\d+[.)])\s+)?(?P<said>.*?)(?=[;:!?]|\.(?:\W|$)|\s[-–—]+\s|,\s+(?!(?:or|nor|and)\b)|$)")
+_NOT_SAID = re.compile(r"\s*(?:(?:[-+*•]|\d+[.)])\s+)?(?P<said>.*?)(?=[;:!?(]|\.(?:\W|$)|\s[-–—]+\s|,\s+(?!(?:or|nor|and)\b)|$)")
+# What may follow it: more of the list, "IEC 61508 or any other certification", each a name or "any" of a kind, or a denial.
+_LISTED_TOO = re.compile(r"\s*(?:(?:or|nor|and)\s+)?(?:any|other|anything|similar|[\w-]*[A-Z0-9][\w/+#.-]*)(?:\s+[\w/+#-]+){0,5}\s*")
+_DENIES_IT = re.compile(rf"{_NEVER}|\b(?:no|without|none|nothing|nowhere|unsupported|unproven|silent|lacks?|lacking|missing|gap)\b", re.I)
+# One that tells you how to be isn't one: "don't be shy". "Never claim it" is.
+_BE_BOLD = re.compile(rf"\W*(?:do\s+not|don['’]t|never)\s+(?!(?:ever\s+)?(?:{_SAYING}|have|use|offer|raise|bring|volunteer)\b)", re.I)
+_PARTS = re.compile(r"[.;!?](?=\W|$)|\s[-–—]+\s|[()]")
+_YOURS_OR_TOLD = re.compile(r"\b(?:you|your|yours|I|my|mine)\b|^\W*(?:(?:so|and|but)\s+)?(?:do|say|lead|talk|offer|name|bring|point|tell|use|start|open|show|"
+                            r"focus|explain|mention|stress|give|make|ask|be)\b", re.I)
 # What makes a line there more than a thing not to say: "Don't forget X", "Too little about X", "Lead with X".
 _SAID_ANYWAY = re.compile(
     rf"{_NEVER}|\b(?:no|nothing|without|too|less|least|little|few|fewer|only|just|merely|enough|forget|undersell|downplay|instead|rather|but|since|because|unless|"
     r"until|except|so)\b|^\W*(?:do|say|lead|talk|offer|name|bring|point|tell|use|start|open|show|focus|explain|mention|stress|give|make|ask|be)\b", re.I)
 _YOU_HELD = re.compile(rf"\b(?:you|I)(?:['’]ve|\s+have|\s+did)?\s+(?:\w+ly\s+)?{_USED}\b", re.I)
+
+
+def _only_denied(rest: str) -> bool:
+    """Whether what follows a thing not to say, up to the end of its line, is nothing, more of the list or a denial, and so
+    says nothing for it: "strongest card, lead with it" does (#944)."""
+    parts = [part for part in _PARTS.split(rest) if re.search(r"\w", part)]
+    items = re.split(r",\s*(?=\S)|\s+(?=(?:or|nor)\s)", parts[0].lstrip(" ,")) if parts and rest.lstrip()[:1] in (",", "(") else []
+    if items and all(_LISTED_TOO.fullmatch(item) and not _SAID_ANYWAY.search(item) for item in items):
+        parts = parts[1:]
+    for part in parts:
+        first, *more = re.split(r",\s+|:\s+", part.strip(" ,:-+*•"))
+        if not _DENIES_IT.search(first) or _BE_BOLD.match(first) or any(
+                _YOURS_OR_TOLD.search(clause) and not _DENIES_IT.search(clause) for clause in more):
+            return False
+    return True
 
 
 def _not_said(rows: list[str]) -> dict[int, tuple[int, int]]:
@@ -7268,8 +7291,10 @@ def _not_said(rows: list[str]) -> dict[int, tuple[int, int]]:
         if indent != depth or not first and not re.match(r"\s*(?:[-+*•]|\d+[.)])\s", row):
             continue  # Under a line, or a paragraph after the list: what's said there is said.
         said = _NOT_SAID.match(row)
-        rest = " ".join(part[:claims.DENIAL_WINDOW] for part in (row[said.end():] if said else "", *_rows_under(rows, rows, i)))
-        if said and not _SAID_ANYWAY.search(said["said"]) and not any(held.search(rest) for held in (NO_GAP_AFTER_ALL, USED_BEFORE, _HAS_YEARS, _YOU_HELD)):
+        after = [part[:claims.DENIAL_WINDOW] for part in (row[said.end():] if said else "", *_rows_under(rows, rows, i))]
+        rest = " ".join(after)
+        if said and not _SAID_ANYWAY.search(said["said"]) and all(map(_only_denied, after)) and not any(
+                held.search(rest) for held in (NO_GAP_AFTER_ALL, USED_BEFORE, _HAS_YEARS, _YOU_HELD)):
             found[i] = said.span("said")
     return found
 
