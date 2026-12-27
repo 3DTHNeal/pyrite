@@ -288,11 +288,12 @@ def label(row, clock: bool = True, day: bool = False) -> str:
 def sync_next_step(conn, job_id: int, gone: list[str] | None = None) -> None:
     """Make the next round to come the job's next step, unless you wrote one of your own. A step a round set, or the
     follow-up reminder, gives way to it; once no round is to come, a step a round set is cleared. With the last to come
-    `gone`, taken off, a job still waiting to hear has the reminder it gave way to again (#908)."""
+    `gone`, taken off, a job still waiting to hear has the reminder it gave way to again (#908). With no round to come,
+    today's last stays the step until the day is out, for what came of it."""
     job = get_job(conn, job_id)
     if job["status"] not in ACTIVE:
         return  # A closed job has no next step.
-    today = datetime.now().astimezone().date().isoformat()
+    moment = datetime.now()
     all_rounds = rounds(conn, job_id)
     # The step a round last set is remembered, since editing that round changes the words it would set now.
     key, reminder = f"round_step:{job_id}", f"{REMINDER}{job_id}"
@@ -301,7 +302,8 @@ def sync_next_step(conn, job_id: int, gone: list[str] | None = None) -> None:
     current = job["next_action"] or ""
     if current and current != "Follow up" and current not in ours:
         return
-    upcoming = [row for row in all_rounds if row["at"][:10] >= today]
+    ahead = [row for row in all_rounds if not _over(row["at"], moment)]
+    upcoming = ahead[:1] or [row for row in all_rounds if row["at"][:10] == moment.date().isoformat()][-1:]
     if upcoming:
         first = upcoming[0]
         if current not in ours:
@@ -311,6 +313,24 @@ def sync_next_step(conn, job_id: int, gone: list[str] | None = None) -> None:
     elif current in ours:
         due = get_meta(conn, reminder) if gone and job["status"] == "applied" else ""
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", ("Follow up" if due else "", due or None, job_id))
+
+
+def move_on(conn, moment: datetime | None = None) -> None:
+    """Where the round a next step stands for is over and another is to come, make that one the step (#944). Nothing else
+    does as the hour goes by, so the pages would stay on the first of two rounds in one day. A step whose day or words you
+    changed isn't the round's any more, and stays."""
+    moment = moment or datetime.now()
+    by_job: dict[int, list[Any]] = {}
+    for row in conn.execute(f"""SELECT r.job_id, r.at, r.kind, r.with_whom, j.next_action, j.next_action_date FROM rounds AS r
+                                JOIN jobs AS j ON j.id = r.job_id WHERE j.next_action != '' AND j.status IN ({", ".join("?" * len(ACTIVE))})
+                                ORDER BY r.at, r.id""", ACTIVE):
+        by_job.setdefault(row["job_id"], []).append(row)
+    for job_id, rows in by_job.items():
+        step, day = rows[0]["next_action"], rows[0]["next_action_date"]
+        ahead = next((row for row in rows if not _over(row["at"], moment)), None)
+        if ahead and any(_over(row["at"], moment) and (label(row), row["at"][:10]) == (step, day) for row in rows):
+            conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (label(ahead), ahead["at"][:10], job_id))
+            set_meta(conn, f"round_step:{job_id}", label(ahead))
 
 
 def earlier_rounds_text(conn, job) -> str:
@@ -504,6 +524,14 @@ def round_steps(conn) -> set[int]:
         steps.setdefault(row["job_id"], set()).add(label(row))
     return {row["id"] for row in conn.execute("SELECT id, next_action FROM jobs WHERE next_action != ''")
             if row["next_action"] in steps.get(row["id"], set())}
+
+
+def step_over(conn, job_id: int, moment: datetime | None = None) -> bool:
+    """Whether a job's next step is a round's, on its day, that's over with none to come: no step at all (#754)."""
+    moment = moment or datetime.now()
+    job, all_rounds = get_job(conn, job_id), rounds(conn, job_id)
+    return (all(_over(row["at"], moment) for row in all_rounds)
+            and any((label(row), row["at"][:10]) == (job["next_action"], job["next_action_date"]) for row in all_rounds))
 
 
 # ---- People ----

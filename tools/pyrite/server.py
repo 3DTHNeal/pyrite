@@ -1222,6 +1222,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["round_step"] = job["id"] in stepped
         # Whether the round that set its step is over, by the hour, as To do asks how it went.
         job["step_over"] = job["round_step"] and rounds.get(job["id"], ("ahead",))[0] != "ahead"
+        job["answer_day"] = answer.isoformat() if (answer := offers.answer_day(job)) else None
         if job["id"] in ghosted_on:
             job["ghosting"] = {**ghosted_on[job["id"]], "unread": unread}
         _attach_runs(job, replies, refreshes, preps, tries, scams)
@@ -1561,9 +1562,10 @@ class SharedState:
 def _state_now() -> dict[str, Any]:
     with closing(connect()) as conn:
         cfg = load_config()
-        # What a killed run left of a draft is settled first, or To do would list it as it isn't. The page never goes without
-        # its state for either: a draft stays as it is until it's opened, or marked for Check all.
-        for settles in (lambda: keepdraft.mend_all(conn), lambda: recheck.by_itself(conn, cfg)):
+        # What a killed run left of a draft is settled first, or To do would list it as it isn't, and so is a next step whose
+        # round is over. The page never goes without its state for any: a draft stays as it is until it's opened, or marked
+        # for Check all.
+        for settles in (lambda: keepdraft.mend_all(conn), lambda: recheck.by_itself(conn, cfg), lambda: offers.move_steps_on(conn)):
             try:
                 settles()
             except Exception as err:
@@ -2009,8 +2011,6 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         prep.start(conn, job_id)
     elif action == "reopen":
         set_status(conn, job_id, _reopen_target(conn, job, cfg), store.REOPENED, follow_up)
-        # An offer reopened gets its answer-by step back.
-        offers.follow_answer(conn, job_id)
     elif action == "unpass":
         before = _status_before_pass(conn, job_id) if job["status"] == "passed" else None
         if before is None:
@@ -2052,6 +2052,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
                        "The next step changed after you opened it")
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (text, when, job_id))
         log_event(conn, job_id, "next_action", f"{text} {when or ''}".strip())
+        if not text and not when:
+            offers.step_again(conn, job_id)
     else:
         raise ValueError(f"Unknown action {action!r}")
     return None

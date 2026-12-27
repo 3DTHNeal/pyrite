@@ -332,7 +332,7 @@ A page for deciding. One offer gets a card with its **Next step** date, the offe
 
 The posting's scale marks their base against the posted range, and says whether it's inside it or how far out.
 
-Beside the card, **Still in play** lists the jobs interviewing, replied and waiting, marks any whose next step comes after your offer's date, and **I told them** logs in a job's timeline that you told it about the offer; Pyrite sends nothing.
+Beside the card, **Still in play** lists the jobs interviewing, replied and waiting, marks any whose next step comes after the first day an offer needs your answer by, and **I told them** logs in a job's timeline that you told it about the offer, which its row then says; Pyrite sends nothing.
 
 Two or more offers start with **Terms**, a table of each one's terms side by side with its posted range, then **Pay**, one scale of their posted ranges with each base and each move's break-even marked, then their cards side by side with their parts lined up.
 
