@@ -10,3 +10,4 @@
 - **What comes first** on the Profile tab no longer says a preferred city changes only the order: one written with its state also keeps the onsite jobs there.
 - A value of the wrong type under `[watch]`, `[pay]`, `[candidate]` or `manual_check` in `search.toml` no longer stops the dashboard without saying which. The pages open, and To do and the health check name it and say what to write. While your name can't be read, no draft shows as ready.
 - One city listed two ways, such as "Chicago, IL" and "Chicago, Illinois", is named on To do before a save under Settings is refused for it.
+- When Claude judges a posting and its reason says you worked somewhere your record doesn't name, or have something you listed as unsupported, the reason is held back and the job says so. The verdict stays, and reasons saved before this are left as they are.

@@ -7738,6 +7738,60 @@ def check_advice(text: str, cfg: dict[str, Any], sources: str, company: str = ""
     return list(dict.fromkeys(errors))
 
 
+# What reads as yours in the one line Claude gives with a verdict, and what says the clause is about the posting instead.
+_REASON_YOURS = re.compile(r"\b(?:your|you(?:['’]ve|\s+have|\s+(?:led|ran|built|managed|held|hold|own|owned|did|worked|shipped|spent|were|are|bring)))\b", re.I)
+_REASON_BREAK = re.compile(r"[.;:!?—–]+|,\s+(?=(?:but|and\s+(?:the|it|this|its)|while|though|so|which|yet)\b)"
+                           r"|\s+(?=(?:but|while|though|whereas|yet|than|against)\s)")
+_REASON_ASKED = re.compile(r"\b(?:asks?|wants?|needs?|requir\w+|expects?|calls?\s+for|core|role|job|posting|unsupported|gaps?|short"
+                           r"|outside|only|excludes?|rules?\s+out)\b", re.I)
+# "Your time at Quillmesh is what they ask for" claims the first half, whatever the second says.
+_REASON_VERB = re.compile(r"\s(?=(?:is|are|was|were|match\w*|fits?|meets?|covers?)\s)")
+# A name after "at", and not "at Staff level" or "at Series B startups".
+_REASON_NAME = (r"([A-Z][\w&+'’-]*(?:\s+(?:(?:of|and|the|&)\s+)?[A-Z][\w&+'’-]*)*)"
+                r"(?![\w&+'’-]|\s+[A-Z]|\s+(?:level|scale|stage|size|compan|startup|firm|employer))")
+_REASON_EMPLOYER = re.compile(rf"\b(?:at|(?:years|time|tenure|stint|days|worked|working|work)\s+(?:with|for))\s+{_REASON_NAME}")
+
+
+def _longer_name(said: str, found: re.Match[str], record: str) -> bool:
+    """Whether words found in `said` only start a name the record has, as "Control Studio" isn't the "Controls" that a
+    line under "Unsupported" names."""
+    after = re.match(r"\s+[A-Z]\w+", said[found.end():])
+    return bool(after) and re.sub(r"\s+", " ", f"{found[0]}{after[0] if after else ''}").casefold() in record
+
+
+def check_reason(text: str, cfg: dict[str, Any], sources: str, company: str = "", facts: str | None = None) -> list[str]:
+    """Why the reason Claude gave with a verdict isn't shown, or nothing when it is (#873): said as yours, it names an
+    employer the approved sources don't, or something a line under "Unsupported" does. It's shown on a card, never sent, so
+    it's held to those two alone: held to what advice is (check_advice), a third of honest reasons went. A clause that says
+    what's asked for or what's missing claims nothing."""
+    read = set_aside(matchable(text), _as_name(matchable(company), NAME_WORDS["company"]))
+    yours = []
+    for clause in _REASON_BREAK.split(read):
+        found = _REASON_YOURS.search(clause)
+        if not found or NEGATIVE.search(clause):
+            continue
+        said = clause[found.start():]
+        said = _REASON_VERB.split(said)[0] if found[0].lower() == "your" else said
+        if not _REASON_ASKED.search(f"{clause[:found.start()]} {said}"):
+            yours.append(said)
+    if not yours:
+        return []
+    errors = []
+    record = re.sub(r"\s+", " ", matchable(sources)).casefold()
+    for said in yours:
+        for named in _REASON_EMPLOYER.finditer(said):
+            name = re.sub(r"['’]s$", "", named[1])
+            if any(word.casefold() not in record for word in re.findall(r"\w+", _legal_core(name) or name)):
+                errors.append(f"It names {name!r} as somewhere you worked, and your record doesn't.")
+    for line in dict.fromkeys(matchable(unsupported_text(cfg, facts)).splitlines()):
+        for thing in _things_named(line):
+            words = re.compile(r"\W+(?:\w+\W+)?".join(map(_unsupported_pattern, thing)), re.I)
+            if thing and any(not _longer_name(said, found, record) for said in yours for found in words.finditer(said)):
+                errors.append(f"It says you have what your fact bank lists as unsupported: {line[:120]!r}")
+                break
+    return list(dict.fromkeys(errors))
+
+
 # Where a sentence that names two employers may turn from one to the other.
 _EMPLOYER_CLAUSE = re.compile(r"[,;:]\s|\s[–—-]\s|\s(?=(?:and|but|then|while|where|before|after)\s)")
 # Right before an employer's name, words that say the rest of the sentence was somewhere else: "After Contoso, I led ...".

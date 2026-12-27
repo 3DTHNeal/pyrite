@@ -2507,11 +2507,17 @@ def passed_after(conn, job_id: int) -> dict[str, Any] | None:
     return {"blocked": len(blocked), "first": findings[0] if findings else "", "findings": findings}
 
 
+# Said wherever Claude's reason would be, while the one it gave can't be shown (jobs.reason_held).
+REASON_HELD = "Claude's reason was held back: it says something your facts don't."
+
+
 def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, Any]:
     data = dict(row)
     data.pop("undo", None)  # Only Undo reads it.
     data.pop("board_text", None)  # Only matching a board's listings reads it, and it's the board's text, unfenced.
     data.pop("fit_advice", None)  # Only the job's own panel shows it, once it's checked against the fact bank (stretch.py).
+    if data.pop("reason_held", None):  # What it was held back for repeats what it said.
+        data["fit_reason"] = REASON_HELD
     if not include_description:
         data.pop("description", None)
     for key in ("score_reasons", "flags", "files"):
