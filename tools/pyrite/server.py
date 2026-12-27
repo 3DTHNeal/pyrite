@@ -2826,14 +2826,16 @@ def update_state(cfg: dict[str, Any], fresh: bool = False) -> dict[str, Any]:
     GitHub is asked at most once an hour, or now with `fresh`, as when you look again after an update that didn't work.
 
     `moved` says the code folder has changed since this dashboard started, which only a restart picks up, with why
-    that can't be done from here, if it can't. It reads only the folder, so it's there with check_updates = false too."""
+    that can't be done from here, if it can't. It reads only the folder, so it's there with check_updates = false too, and so
+    is `lacks`, when the last update went on without a package it couldn't install."""
     since = update.moved()
     moved = {**since, "why_not": RESTART_DEMO if IS_EXAMPLE else None} if since else None
     if IS_EXAMPLE:
         return {"available": False, "demo": True, "moved": moved}
+    lacks = {"lacks": True} if update.lacks() else {}
     if not updates_on(cfg):
-        return {"available": False, "off": True, "moved": moved}
-    found = {**update.check(fresh=fresh), "moved": moved}
+        return {"available": False, "off": True, "moved": moved, **lacks}
+    found = {**update.check(fresh=fresh), "moved": moved, **lacks}
     if found.get("available") and not found.get("why_not"):
         running = _going()
         if running:

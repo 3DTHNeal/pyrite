@@ -7811,7 +7811,17 @@ async function checkUpdate(fresh = false) {
     ? `Pyrite's code folder changed from ${moved.from} to ${moved.to} after the dashboard started, so it still runs ${moved.from}.`
     : updateInfo.available ? `GitHub's main has ${commits(updateInfo.behind)} this copy of Pyrite doesn't.` : "";
   if (helpIndex) drawHelpPages();  // Help's foot says whether this copy can update, and why not.
+  renderLacks();
   return true;
+}
+
+// Under the status line, and counted there as a problem: an update that couldn't install a package went on without it (#938).
+// The page a dashboard is updated from says why. After one that updated by itself, nothing did.
+function renderLacks() {
+  const said = updateInfo.lacks ? "Pyrite was updated, but a package it needs couldn't be installed. Run `pip install -r tools/requirements.txt`, then restart the dashboard." : "";
+  if ($("update-lacks").textContent === said) return;
+  fill($("update-lacks"), said ? h("span", { class: "alert" }, said) : null);
+  if (state && !keptAt) renderStatus();
 }
 
 let updateSwitches = false;  // Whether the update the dialog is offering switches the code folder to main first.
@@ -7835,7 +7845,6 @@ function showRestart(info) {
   $("update-title").textContent = "Restart Pyrite";
   $("update-summary").textContent = `Pyrite's code folder changed from ${from} to ${to} after the dashboard started, so the `
     + `dashboard still runs ${from} until it restarts.`;
-  fill($("update-changes"));
   $("update-changes").hidden = true;
   // An update that can't be done from here is still worth knowing about, though it isn't this dialog's to do.
   const further = info.available && info.why_not ? ` GitHub's main is ahead of it too. ${info.why_not}` : "";
@@ -7858,6 +7867,27 @@ function updateTouches(info) {
   return `In your workspace, it ${does.length ? `${does.join(", ")} and ${last}` : last}.`;
 }
 
+const NEWS_LINES = 20;  // How much of what's new shows before you ask for the rest.
+
+// What an update brings: the notes written for you, by heading (#803), or what its commits say when it has none.
+function whatsNew(info, all = false) {
+  if (!(info.notes || []).length) {
+    const shown = info.changes.slice(0, NEWS_LINES);
+    return [h("ul", {}, shown.map((subject) => h("li", {}, subject)), info.changes.length > shown.length ? h("li", { class: "muted" }, "and more") : null)];
+  }
+  let room = all ? Infinity : NEWS_LINES;
+  const groups = info.notes.map(({ heading, entries }) => {
+    const shown = entries.slice(0, room);
+    room -= shown.length;
+    return shown.length ? [h("h3", {}, heading), h("ul", {}, shown.map((entry) => h("li", { tabindex: "-1" }, entry)))] : null;
+  });
+  const left = all ? 0 : info.notes.reduce((sum, { entries }) => sum + entries.length, 0) - NEWS_LINES;
+  return [groups, left > 0 ? h("button", { class: "linkish", type: "button", onclick: () => {
+    fill($("update-changes"), whatsNew(info, true));
+    $("update-changes").querySelectorAll("li")[NEWS_LINES].focus();  // The first of those that weren't there.
+  } }, `and ${left} more`) : null].flat(Infinity);
+}
+
 function showUpdate(info) {
   updateRestarts = restartOnly(info);
   if (updateRestarts) {
@@ -7866,14 +7896,15 @@ function showUpdate(info) {
   }
   $("update-title").textContent = "Update Pyrite";
   const span = `${info.current} to ${info.latest}`;
-  const shown = info.changes.slice(0, 20);
   // Merges aren't listed, so a main that is ahead only by merging what this copy already has lists nothing.
-  $("update-summary").textContent = shown.length
+  const listed = Boolean((info.notes || []).length || info.changes.length);
+  $("update-summary").textContent = listed
     ? `GitHub's main is ahead of this copy of Pyrite (${span}). What's new:`
     : `GitHub's main is ahead of this copy of Pyrite (${span}), but only by merges of work this copy already has.`;
-  fill($("update-changes"), shown.map((subject) => h("li", {}, subject)),
-    info.changes.length > shown.length ? h("li", { class: "muted" }, "and more") : null);
-  $("update-changes").hidden = !shown.length;
+  // The dialog is drawn again once the code folder has been read. The same update is left as it is, with your place in it.
+  if ($("update-changes").dataset.span !== span) fill($("update-changes"), whatsNew(info));
+  $("update-changes").dataset.span = span;
+  $("update-changes").hidden = !listed;
   const does = "tries the new code on a copy of your database first. If that works, it moves its code forward to match, installs its packages again if they changed, and restarts the dashboard";
   updateSwitches = Boolean(info.switch) && !info.why_not;
   let note = info.why_not || `Pyrite ${does}. ${updateTouches(info)}`;
