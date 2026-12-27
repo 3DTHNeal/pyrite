@@ -184,6 +184,15 @@ class MakingAWorkspace(unittest.TestCase):
         self.assertIn("GitHub sees your IP address", dialog)
         self.assertIn("updates:", (server.STATIC / "app.js").read_text(encoding="utf-8").split('$("setup-form")')[1][:900])
 
+    def test_the_first_words_say_what_pyrite_does_before_they_ask_for_a_folder(self):
+        page = (server.STATIC / "index.html").read_text(encoding="utf-8")
+        dialog = page[page.index('<dialog id="setup-dialog"'):page.index("</dialog>", page.index('<dialog id="setup-dialog"'))]
+        does, asks = "has Claude write a resume and letter for the jobs that fit you", "First, a private folder on this computer"
+        self.assertIn(does, dialog)
+        self.assertLess(dialog.index(does), dialog.index(asks))
+        self.assertLess(dialog.index(asks), dialog.index('id="setup-name"'))
+        self.assertIn("find jobs and write your resumes", server.INBOX_CAUSES["Finish setup"])
+
     def test_what_init_refuses_is_refused_and_nothing_is_made(self):
         for body, says in (
             ({"folder": "inside", "name": "Sam Doe", "start": "blank"}, "inside Pyrite's code folder"),

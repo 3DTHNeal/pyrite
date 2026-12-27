@@ -2,19 +2,22 @@
 posting's own (#866). Every count has it twice: the reply rate, the company's, the export and the work search record.
 
 Whether you applied once or twice is yours to say, so To do and Work search ask, once for each two jobs. One application:
-the job that got further is kept, or else the one sent first, and the other's `joined_to` names it. A job with that set is
-in no list and no count (store.SENT), and keeps its folder, its sent copy and its timeline. Undo puts back all it changed.
+the job still open is kept over a closed one, or else the one that got further, or else the one sent first, and the other's
+`joined_to` names it. A job with that set is in no list and no count (store.SENT), and keeps its folder, its sent copy and its
+timeline. Its reply and its interview count for the one kept. Undo puts back all it changed.
 """
 import json
 from datetime import date
 from itertools import combinations
 from typing import Any
 
-from . import discover, interviews, postings, store, util, worksearch
+from . import discover, interviews, offers, postings, store, util, worksearch
 
 KIND = "Recorded twice"
 CANT = "Both have moved on, so Pyrite can't join them."
 ANSWERED = "applied_twice:"  # The meta key, with both numbers, of two jobs you said were two applications.
+# The stamps the job kept takes from the other, each with the moves that would give it one of its own.
+TAKEN = {"response_at": ("responded", "interviewing", "offer", "accepted", "rejected"), "interview_at": ("interviewing",)}
 
 
 def pairs(conn) -> list[dict[str, Any]]:
@@ -56,9 +59,12 @@ def _same_text(conn, numbers) -> bool:
 def _pair(one, other, talked: set[int]) -> dict[str, Any]:
     """What's asked of two jobs, the first sent first."""
     def reached(job) -> tuple[bool, ...]:
-        return (bool(job["offer_at"]), bool(job["interview_at"]) or job["id"] in talked, bool(job["response_at"]), job["status"] in store.ACTIVE)
+        return (bool(job["offer_at"]), bool(job["interview_at"]) or job["id"] in talked, bool(job["response_at"]))
 
-    kept, aside = (other, one) if reached(other) > reached(one) else (one, other)
+    def going(job) -> bool:
+        return job["status"] in (*store.ACTIVE, offers.ACCEPTED)  # The offer you took is the application too.
+
+    kept, aside = (other, one) if (going(other), *reached(other)) > (going(one), *reached(one)) else (one, other)
     can_join = not all(any(reached(job)[:2]) for job in (one, other))
     low, high = sorted((one["id"], other["id"]))
     return {"jobs": [low, high], "kept": kept["id"], "aside": aside["id"], "can_join": can_join, "why": "" if can_join else CANT,
@@ -115,11 +121,38 @@ def _join(conn, aside: int, kept: int, on_record: set[str]) -> None:
         if message["detail"] not in had:
             conn.execute("INSERT INTO events (job_id, ts, kind, detail) SELECT ?, ts, kind, detail FROM events "
                          "WHERE job_id = ? AND kind = ? AND detail = ? ORDER BY id DESC LIMIT 1", (kept, aside, store.REPLY_DETECTED, message["detail"]))
+    changed["taken"] = _take(conn, aside, kept)
     conn.execute("UPDATE jobs SET joined_to = ? WHERE id = ?", (kept, aside))
     store.log_event(conn, aside, store.RECORDED_TWICE, f"The application is job {kept}.")
     store.log_event(conn, kept, store.RECORDED_TWICE, f"Job {aside} is a second record of this application.")
     changed["events"] = [row[0] for row in conn.execute("SELECT id FROM events WHERE id > ?", (last,))]
     store.set_meta(conn, f"{store.JOINED}{aside}", json.dumps(changed))
+
+
+def _take(conn, aside: int, kept: int) -> dict[str, list[str | None]]:
+    """Give the job kept the other's first reply and interview, unless its own came earlier, so no count loses one. Answers
+    what each stamp was and is now."""
+    ours, theirs = store.get_job(conn, kept), store.get_job(conn, aside)
+    came: dict[str, str | None] = {"interview_at": theirs["interview_at"], "response_at": theirs["response_at"]}
+    if not came["interview_at"] and (day := interviews.interview_days(conn).get(aside)):
+        came["interview_at"] = store.noon(date.fromisoformat(day))
+    if came["response_at"] and not interviews.reply_known(theirs):
+        came["response_at"] = ours["response_at"] or ours["applied_at"]  # One whose day isn't on record says nothing of when.
+    taken = {}
+    for stamp, at in came.items():
+        had = ours[stamp] if stamp != "response_at" or interviews.reply_known(ours) else None
+        if at and at != ours[stamp] and (not had or at < had):
+            taken[stamp] = [ours[stamp], at]
+            conn.execute(f"UPDATE jobs SET {stamp} = ? WHERE id = ?", (at, kept))
+    return taken
+
+
+def _give_back(conn, kept: int, taken: dict[str, list[str | None]], since: int) -> None:
+    """Take from the job kept what _take() gave it: it has what it had, or else what it came to itself after `since`."""
+    for stamp, (had, given) in taken.items():
+        marks = ", ".join("?" * len(TAKEN[stamp]))
+        own = conn.execute(f"SELECT MIN(ts) FROM events WHERE job_id = ? AND id > ? AND kind IN ({marks})", (kept, since, *TAKEN[stamp])).fetchone()[0]
+        conn.execute(f"UPDATE jobs SET {stamp} = ? WHERE id = ? AND {stamp} = ?", (had or own, kept, given))
 
 
 def undo(conn, jobs: Any) -> None:
@@ -131,9 +164,11 @@ def undo(conn, jobs: Any) -> None:
             raise ValueError("That was undone already.")
         return
     changed = json.loads(store.get_meta(conn, f"{store.JOINED}{aside}") or "{}")
+    kept = store.get_job(conn, aside)["joined_to"]
     conn.execute("UPDATE jobs SET joined_to = NULL WHERE id = ?", (aside,))
+    _give_back(conn, kept, changed.get("taken", {}), max(changed.get("events", []), default=0))
     conn.executemany("DELETE FROM events WHERE id = ?", [(number,) for number in changed.get("events", [])])
     conn.executemany(f"INSERT OR IGNORE INTO {worksearch.TAKEN_OFF_TABLE} (activity, day, removed_at) VALUES (?, ?, ?)", changed.get("off", []))
     # Only where nothing has given the job another change to undo since.
-    conn.executemany("UPDATE jobs SET undo = ? WHERE id = ? AND undo IS NULL", [(kept, int(job)) for job, kept in changed.get("undo", {}).items()])
+    conn.executemany("UPDATE jobs SET undo = ? WHERE id = ? AND undo IS NULL", [(before, int(job)) for job, before in changed.get("undo", {}).items()])
     conn.execute("DELETE FROM meta WHERE key = ?", (f"{store.JOINED}{aside}",))

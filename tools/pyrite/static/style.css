@@ -535,9 +535,12 @@ textarea { width: 100%; resize: vertical; }
 .dialog label + small { display: block; margin-top: 3px; }
 .which-sent li { overflow-wrap: anywhere; }
 .applied-question p + p { margin-top: 8px; }
+.applied-question h3 { margin-top: 12px; font-size: 14px; }
+.applied-question [role=group] .row { margin-top: 6px; }
 /* A radio or checkbox with its words beside it, not stretched across the line as a text box is. */
 .dialog label.choice { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; }
 .dialog label.choice input { width: auto; margin-top: 3px; }
+#setup-form > p + p { margin-top: 8px; }
 
 /* Go to: one box over the page, near the top so its list has room to grow downward. */
 .palette-open { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; color: var(--ink-2); }
@@ -688,6 +691,18 @@ textarea { width: 100%; resize: vertical; }
 .code-input { width: 9em; font: 600 16px/1.2 var(--mono); letter-spacing: .15em; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
 .part-status { font-size: 13px; }
 .city-seen { font-size: 12px; min-width: 160px; }
+/* On a phone each city is a block of its own, with what it matches and Remove in reach (#841). */
+@media (max-width: 640px) {
+  .cities thead { display: none; }
+  .cities tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 108px); gap: 8px 10px; padding: 10px; border-bottom: 1px solid var(--line); }
+  .cities tr:last-child { border-bottom: 0; }
+  .cities td { display: block; padding: 0; border: 0; }
+  .cities td input { width: 100%; }
+  .cities td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--ink-3); }
+  .cities td:last-child { align-self: end; }
+  .cities .city-seen { grid-column: 1 / -1; order: 1; min-width: 0; }
+  .cities .city-seen:empty { display: none; }
+}
 .industry > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; }
 .industry > summary .industry-name { font-weight: 700; font-size: 14px; }
 .industry[open] > summary { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }

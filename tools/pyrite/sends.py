@@ -1,4 +1,4 @@
-"""What each Claude run sends to Anthropic, said before you start one (#542).
+"""What each Claude run sends, and to whom, said before you start one (#542).
 
 Every question that starts a Claude run, and the line beside each button that starts one without asking, says what the
 run sends, in these words. Help's "What leaves this computer" page (docs/privacy.md) says the same words, and
@@ -10,14 +10,22 @@ if there is one, and, in a git repository, its branch, which files changed and i
 only when the workspace has them. Runs that search the web, draft fact lines or write the AI usage review start in an
 empty folder of their own, so they carry neither.
 """
+import json
+import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import skillage
 
 PAGE = "privacy"  # docs/privacy.md, which Help opens as #help/privacy.
 TITLE = "What leaves this computer"
-LEAD = "Sends to Anthropic, through Claude Code: "
+LEAD = "Sends to {}, through Claude Code: "
+ANTHROPIC = "Anthropic"
+# What points Claude Code at another service, in its environment or under `env` in the workspace's own Claude Code settings,
+# the only settings file a run reads (claude_code.command). A cloud goes before an address.
+BASE_URL = "ANTHROPIC_BASE_URL"
+CLOUDS = {"CLAUDE_CODE_USE_BEDROCK": "Amazon Bedrock", "CLAUDE_CODE_USE_VERTEX": "Google Vertex AI", "CLAUDE_CODE_USE_FOUNDRY": "Microsoft Foundry"}
 
 _PROFILE = "your fact bank, run notes, approved terms and the model documents your run notes name"
 _AI = "your AI usage review's lines when the posting asks for AI skills"
@@ -91,6 +99,33 @@ GMAIL_ONLY = frozenset({"mail"})
 IN_WORKSPACE = frozenset({"claude", "tailor", "refresh", "refresh_letter", "redraft", "prep", "answers", "generic", "mail"})
 
 
+def goes_to(root: Path | None = None) -> str:
+    """Who a run's prompt goes to: Anthropic, or the service Claude Code is pointed at. `root` is the workspace, for a run
+    that starts in it."""
+    env: dict[str, Any] = dict(os.environ)
+    if root:
+        try:
+            found = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError, RecursionError):
+            found = None
+        own = found.get("env") if isinstance(found, dict) else None
+        env.update(own if isinstance(own, dict) else {})
+    for name, service in CLOUDS.items():
+        if str(env.get(name) or "").strip().lower() in ("1", "true", "yes", "on"):
+            return service
+    address = str(env.get(BASE_URL) or "").strip()
+    if not address:
+        return ANTHROPIC
+    try:  # The host alone: an address can carry a key.
+        parts = urlsplit(address)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        host = port = None
+    if not host:
+        return f"the address in {BASE_URL}"
+    return ANTHROPIC if host == "anthropic.com" or host.endswith(".anthropic.com") else f"{host}:{port}" if port else host
+
+
 def _in_git(root: Path) -> bool:
     return any((folder / ".git").exists() for folder in (root, *root.parents))
 
@@ -118,12 +153,14 @@ def brief(cfg: dict[str, Any], root: Path) -> dict[str, str]:
 
 def _said(cfg: dict[str, Any], root: Path, sentences: dict[str, str]) -> dict[str, str]:
     extra = picked_up(root)
+    ours, anywhere = goes_to(root), goes_to()
     found = {}
     gmail = cfg.get("inbox", {}).get("source") == "gmail"
     for key, words in sentences.items():
         if key in GMAIL_ONLY and not gmail:
             continue
-        said = f"{LEAD}{words}."
+        who = ours if key in IN_WORKSPACE else anywhere
+        said = f"{LEAD.format(who)}{words.replace(ANTHROPIC, who)}."
         if key == "claude" and skillage.enabled(cfg):
             said += f" {SKILLS}."
         if key in IN_WORKSPACE and extra:

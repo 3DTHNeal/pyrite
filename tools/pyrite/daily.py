@@ -298,8 +298,8 @@ def tailor(conn, cfg: dict[str, Any], job_id: int, claude: str, deadline: float,
 
     The draft is the run's own until this returns: raises drafthold.Held, having touched nothing, when a rewrite you
     started has it (#616), and OutOfTime when the run's time is up with a try left to make. `say` hears each step before it starts, so a long job keeps showing signs of life on the
-    dashboard. The run may read only its own job's folder. `budget` is what the run may still spend under your limits: a try it doesn't allow
-    isn't made, so a draft stops as the assay last left it."""
+    dashboard. The run may read only its own job's folder. `budget` is what the run may still spend under your limits, which it asks before
+    each draft: a second or third try it doesn't allow isn't made, so a draft stops as the assay last left it."""
     with drafthold.holding(conn, job_id, drafthold.RUN, lambda: refresh.rewriting(conn, job_id)):
         folder = ensure_folder(conn, job_id)  # Once it's held, since a tidy moves only a folder that nothing holds.
         with claude_code.own_folder_only(ROOT, folder) as settings:
@@ -328,13 +328,14 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
                                                    "tries this draft again.")
                 conn.commit()
             raise OutOfTime("The run's time was up before Claude could be asked again.")
-        if budget is not None and not budget.allows():
-            if attempt > 1:
-                # Checked and blocked, it waits for the next run's try, which costs you nothing more to ask for.
-                budget.cut += 1
-                log_event(conn, job_id, LIMIT_CUT, f"{'You' if budget.by_you else 'Your limit on Claude calls'} stopped the run "
-                                                   f"before try {attempt} of {ATTEMPTS}, so the next run tries this draft again.")
-                conn.commit()
+        # The run asked before it began this draft. A Stop since then counts as made during its first try, or the run would
+        # say it tailored one it never began.
+        if attempt > 1 and budget is not None and not budget.allows():
+            # Checked and blocked, it waits for the next run's try, which costs you nothing more to ask for.
+            budget.cut += 1
+            log_event(conn, job_id, LIMIT_CUT, f"{'You' if budget.by_you else 'Your limit on Claude calls'} stopped the run "
+                                               f"before try {attempt} of {ATTEMPTS}, so the next run tries this draft again.")
+            conn.commit()
             return False
         if attempt > 1:
             # Each try is a Claude call of its own, so the timeline says this one was another (#555).
@@ -362,7 +363,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
                 return False
             say(f"checking draft {attempt}")
             # What you allowed on an earlier draft is no reason to write the line again.
-            report = allowed.sort_out(finish_job(conn, cfg, job_id, read=text_read(job)), job_id)
+            report = allowed.of_job(finish_job(conn, cfg, job_id, read=text_read(job)), job)
         discover.drafted_anew(conn, job_id)
         conn.commit()
         if report["ok"]:
@@ -408,7 +409,7 @@ def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         if get_job(conn, job_id)["status"] == "ready":
             others = keep.only(keepdraft.asked_of(report, asks))  # It was told to change nothing else (#862).
             say("checking the cleared draft")
-            checked = allowed.sort_out(finish_job(conn, cfg, job_id), job_id)
+            checked = allowed.of_job(finish_job(conn, cfg, job_id), job)
             # A pass that only polishes adds no title to check: one it adds puts the passing draft back (adv-warnings).
             added, lost = checks.title_changes(report, checked) if checked["ok"] else ([], [])
             if checked["ok"] and not added:
@@ -764,7 +765,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         if done:
             written.add(job["id"])
             ready.append(name)
-            if checks.title_warnings(allowed.sort_out(json.loads(get_job(conn, job["id"])["check_result"] or "{}"), job["id"])):
+            if checks.title_warnings(allowed.of_job(json.loads(get_job(conn, job["id"])["check_result"] or "{}"), job)):
                 unsure.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
             (retrying if budget.cut > cut else blocked).append(name)

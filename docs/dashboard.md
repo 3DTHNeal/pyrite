@@ -176,7 +176,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 
 One posting can end up on record as two jobs you've sent, such as one a board listed and one you added by another link to it. Pyrite names two that share a link, or the same employer, title and full text, and asks which it was. Two numbered postings on one site, such as one for each city, aren't asked about.
 
-- **It was one application** keeps the job that got further, or else the one you sent first. The other leaves the lists and every count: the numbers, the company's page, the spreadsheet and [Work search](work-search.md). It keeps its folder, its sent copy and its timeline, which says which job is the application. If a past week of your work search record changes, the message names it.
+- **It was one application** keeps the one still open. Of two still open, or two closed, it keeps the one that got further, or else the one you sent first. The day of the other's first reply or interview goes to the one kept, so your reply rate still has it. The other leaves the lists and every count: the numbers, the company's page, the spreadsheet and [Work search](work-search.md). It keeps its folder, its sent copy and its timeline, which says which job is the application. If a past week of your work search record changes, the message names it.
 - **I applied twice** leaves both as they are, and you aren't asked again.
 
 When both have reached an interview or an offer, only **I applied twice** is offered. **Undo** in the message puts everything back, and so does **Undo** on the panel of the job that was put aside, whenever you like.
@@ -351,7 +351,7 @@ Once you've accepted one, the page shows the offer you took, with its terms and 
 
 The list starts with the companies you've applied to most. Search it by name, keep only those you've sent a number of applications to, or sort by what's new, by last contact or by name. Beside **Companies** in the rail is how many postings you haven't looked at yet at companies one of you is interested in.
 
-Pick a company and its page shows every job Pyrite has from it, under **What's new**, **In play** and **Applied before**, which says how each ended. Postings you passed on, your filters left out or that came down are folded at the bottom. It also says when the company's own job board isn't watched, since then a new posting there may not show up. The page has an address of its own, such as `#companies/acme`, to bookmark.
+Pick a company and its page shows every job Pyrite has from it, under **What's new**, **In play** and **Applied before**, which says how each ended. Postings you passed on, your filters left out or that came down are folded at the bottom. It also says when the company's own job board isn't watched, since then a new posting there may not show up: its link to [Companies to watch](profile.md#companies-to-watch) fills in the company's name, and the board one of its postings is on where Pyrite can read it. The page has an address of its own, such as `#companies/acme`, to bookmark, and your browser's Back goes to the company you had open before.
 
 ### When a company is interested in you
 

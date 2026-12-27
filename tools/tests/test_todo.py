@@ -291,7 +291,7 @@ class NotJudgedYet(Base):
                          ("3 postings not judged yet", "run-claude", "radar", store.TODO_JUDGE))
         # What it does and what it spends come first, so a narrow window's two lines of it say both (#552, #716): three to
         # judge, then up to three drafts at up to four calls each. What it sends comes after, whole in the button's question.
-        self.assertEqual(item["detail"], "Claude judges them and drafts the best: about 3 to 15 calls on your plan. " + server.JUDGE_SENDS)
+        self.assertEqual(item["detail"], "Claude judges them and drafts the best: about 3 to 15 calls on your plan. " + server.judge_sends())
         # Above what setup still needs, since judging is what the morning is waiting on.
         kinds = [g["kind"] for g in state["inbox"]]
         self.assertLess(kinds.index("Judge"), kinds.index("Finish setup"))
@@ -302,7 +302,7 @@ class NotJudgedYet(Base):
         for estimate in (None, {}, {"low": 0, "high": 0}):
             with self.subTest(estimate=estimate):
                 item, = server._judge_order(self.item()[1]["jobs"], CFG, {}, {}, None, estimate)
-                self.assertEqual(item["detail"], f"Claude judges it and drafts the best, on your plan. {server.JUDGE_SENDS}")
+                self.assertEqual(item["detail"], f"Claude judges it and drafts the best, on your plan. {server.judge_sends()}")
 
     def test_more_than_a_run_takes_says_how_many_it_judges(self):
         # And which go first, since that isn't the order of Prospects, the page it opens (#756). After the cost, which a

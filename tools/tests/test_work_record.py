@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from support import CFG, CODE_ROOT, Base, local_noon
 
-from pyrite import companies, discover, export, interviews, outcomes, outreach, postings, recorded_twice, server, store, tracking, worksearch
+from pyrite import companies, discover, export, interviews, market, outcomes, outreach, postings, recorded_twice, server, store, tracking, worksearch
 from test_job_panel import Panel
 from test_upkeep import zone
 
@@ -198,6 +198,68 @@ class RecordedTwice(Base):
                 recorded_twice.answer(self.conn, {}, pair, True, TODAY)
                 self.assertEqual([store.get_job(self.conn, job)["joined_to"] for job in pair],
                                  [None, pair[0]] if not kept else [pair[1], None])
+
+    def test_one_still_open_is_kept_over_a_closed_one_however_far_that_got(self):
+        replied = {"response_at": local_noon("2026-12-20")}
+        for number, (one, other, kept) in enumerate((
+                ({"status": "withdrawn", **replied}, {}, 1), ({}, {"status": "rejected", **replied}, 0),
+                ({"status": "rejected", **replied, "interview_at": local_noon("2026-12-21")}, {"status": "responded", "response_at": local_noon("2027-01-02")}, 1),
+                ({"status": "ghosted"}, {"status": "rejected", **replied}, 1), ({"status": "ghosted"}, {"status": "ghosted"}, 0),
+                # An offer you took is no longer open, and it's still the application.
+                ({}, {"status": "accepted", **replied, "offer_at": local_noon("2027-01-02")}, 1))):
+            with self.subTest(number):
+                link = LINK.replace("1001", f"50{number}")
+                pair = [self.sent(f"{number}a", "2026-12-15", url=link, **one), self.sent(f"{number}b", "2026-12-16", url=link, **other)]
+                recorded_twice.answer(self.conn, {}, pair, True, TODAY)
+                self.assertEqual([job for job in pair if store.get_job(self.conn, job)["joined_to"] is None], [pair[kept]])
+
+    def test_the_one_kept_takes_the_others_reply_so_no_count_loses_it(self):
+        """Withdrawn after a reply, then found waiting under its other link: the waiting one is kept, and it was answered."""
+        first, second = self.two()
+        store.set_status(self.conn, first, "responded", at=local_noon("2026-12-31"))
+        store.set_status(self.conn, first, "withdrawn")
+        self.conn.execute("UPDATE jobs SET undo = NULL")
+        before, stats = self.everything(), server.build_state(self.conn, CFG)["stats"]
+        self.assertEqual((stats["heard"], stats["replied"], stats["awaiting"]), (1, 1, 1))
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        kept, stats = store.get_job(self.conn, second), server.build_state(self.conn, CFG)["stats"]
+        self.assertEqual((kept["joined_to"], kept["status"], kept["response_at"]), (None, "applied", local_noon("2026-12-31")))
+        self.assertEqual((stats["heard"], stats["replied"], stats["awaiting"], stats["applied"], stats["reply_rate"]), (1, 1, 1, 1, 100))
+        industry, = market.view(self.conn, {"promote": {"mentions_needed": 1, "industry": [{"name": "Motion", "companies": ["Contoso"]}]}}, TODAY)["industries"]
+        self.assertEqual([industry["seen"][key] for key in ("applied", "replied")], [1, 1])
+        recorded_twice.undo(self.conn, [first, second])
+        self.assertEqual(self.everything(), before)
+
+    def test_a_closed_ones_interview_goes_with_it_and_isnt_asked_for_again(self):
+        first, second = self.two()
+        interviews.add_round(self.conn, first, {"at": "2026-12-18", "kind": "onsite"})
+        self.conn.execute("UPDATE rounds SET created_at = ?", (local_noon("2026-12-17"),))
+        store.set_status(self.conn, first, "rejected", at=local_noon("2026-12-20"))
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        self.assertEqual(store.get_job(self.conn, first)["joined_to"], second)
+        self.assertIn(second, interviews.interviewed(self.conn))
+        self.assertEqual(worksearch.undated(self.conn), [], "its round is on the other's record")
+        self.assertEqual([item["kind"] for item in worksearch.activities(self.conn, TODAY)], ["interview", "application"])
+
+    def test_undo_keeps_a_reply_logged_since_and_an_earlier_one_there_before(self):
+        for number, (had, moved, left) in enumerate(((None, True, "2027-01-06"), (None, False, None), ("2027-01-03", True, "2027-01-03"))):
+            with self.subTest(number):
+                link = LINK.replace("1001", f"60{number}")
+                closed = self.sent(f"{number}a", "2026-12-15", url=link, status="rejected", response_at=local_noon("2026-12-20"))
+                waiting = self.sent(f"{number}b", "2026-12-16", url=link, response_at=local_noon(had) if had else None)
+                recorded_twice.answer(self.conn, RULE, [closed, waiting], True, TODAY)
+                self.assertEqual(store.get_job(self.conn, waiting)["response_at"], local_noon("2026-12-20"))
+                if moved:
+                    store.set_status(self.conn, waiting, "responded", at=local_noon("2027-01-06"))
+                recorded_twice.undo(self.conn, [closed, waiting])
+                self.assertEqual(store.get_job(self.conn, waiting)["response_at"], local_noon(left) if left else None)
+
+    def test_a_reply_with_no_day_on_record_gives_the_one_kept_none(self):
+        """One added after it ended has the day it was sent for its reply, which says nothing of when that came."""
+        first, second = self.two(status="rejected", response_at=local_noon("2026-12-29"))
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        kept = store.get_job(self.conn, first)
+        self.assertEqual(kept["response_at"], kept["applied_at"])
 
     def test_two_that_both_moved_on_cant_be_joined(self):
         first = self.sent(1, "2026-12-15", status="interviewing", interview_at=local_noon("2027-01-02"))

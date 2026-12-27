@@ -93,23 +93,30 @@ def _matter(finding: str) -> str:
     return found.group(0) if found else finding
 
 
-def _holds(row: dict[str, Any], job_id: int | None, finding: str, when: str | None = None) -> bool:
-    """Whether a row allows a finding for a job, now or at the time given."""
-    if _matter(row["finding"]) != _matter(finding) or not (row["everywhere"] or row["job"] == job_id):
+def _holds(row: dict[str, Any], job_id: int | None, finding: str, when: str | None = None, since: str = "") -> bool:
+    """Whether a row allows a finding for a job, now or at the time given. One from before the job was found, `since`, is
+    of another job that had its number: after a lost disk, this file can be newer than the database put back (#938)."""
+    if _matter(row["finding"]) != _matter(finding) or not (row["everywhere"] or row["job"] == job_id and row["at"] >= since):
         return False
     stopped = row.get("stopped")
     return not stopped if when is None else row["at"] <= when and (not stopped or stopped > when)
 
 
-def sort_out(report: dict[str, Any], job_id: int | None, sent: str | None = None) -> dict[str, Any]:
+def of_job(report: dict[str, Any], job) -> dict[str, Any]:
+    """sort_out() for a job's row, as things stand now."""
+    return sort_out(report, job["id"], since=job["first_seen"])
+
+
+def sort_out(report: dict[str, Any], job_id: int | None, sent: str | None = None, since: str | None = "") -> dict[str, Any]:
     """A check's report with the findings you allowed for this job moved out of its warnings, and its documents', into
     "allowed", each as {"finding", "reason", "at", "everywhere"}. The report as saved keeps every warning, so taking an
     allowance back shows its finding again at once. Errors are never touched. `sent` is when a job was applied to: what
-    was sent is a record, so it keeps what was allowed then, whatever you allow or stop since."""
+    was sent is a record, so it keeps what was allowed then, whatever you allow or stop since. `since` is when the job was
+    found."""
     if not report.get("warnings"):
         return report
     listed = rows()
-    held = {finding: row for finding in report["warnings"] for row in listed if _holds(row, job_id, finding, sent)}
+    held = {finding: row for finding in report["warnings"] for row in listed if _holds(row, job_id, finding, sent, since or "")}
     if not held:
         return report
 

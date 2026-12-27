@@ -46,7 +46,7 @@ The dashboard listens on localhost only. Nothing on it is reachable from another
 
 ## Each Claude run
 
-Each of these goes to Anthropic, through Claude Code signed in to your own account, and the button that starts it says so first, in these words or, where they're long, in short.
+Each of these goes to Anthropic, through Claude Code signed in to your own account. If you've pointed Claude Code at another service, with `ANTHROPIC_BASE_URL` or for Amazon Bedrock, Google Vertex AI or Microsoft Foundry, in Pyrite's environment or in your workspace's `.claude/settings.json`, it goes there instead, and the sentence names that. The button that starts it says so first, in these words or, where they're long, in short.
 
 | Run | What it sends |
 |---|---|

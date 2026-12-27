@@ -833,7 +833,7 @@ def _draft_closed_orders(conn) -> list[dict[str, Any]]:
 # What every item of a kind has in common, said once over the group when there's more than one. Each item in a group
 # then shows its `own` words, where it has them, so the shared sentence isn't read again on every line.
 INBOX_CAUSES = {
-    "Finish setup": "What this workspace still needs before Pyrite can do its work. Each opens the section that fixes it.",
+    "Finish setup": "What Pyrite needs before it can find jobs and write your resumes. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
     "Possible reply": "Mail that may answer an application of yours, each email once. Open the job it's about to log what it says, or dismiss it.",
     "Act now": "Interviews today, interviews and offers with a next step that's due, and anything that stops Pyrite working.",
@@ -1006,8 +1006,9 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
              "tab": "profile/where" if most == "location" else "profile/roles"}]
 
 
-# What Run Claude now sends, in the words its question says it in, with where the whole of it is (sends.py, #542, #574).
-JUDGE_SENDS = f"{sends.LEAD}{sends.BRIEF[tasks.CLAUDE]}. Help › {sends.TITLE} has the full list."
+def judge_sends() -> str:
+    """What Run Claude now sends, in the words its question says it in, with where the whole of it is (sends.py, #542, #574)."""
+    return f"{sends.LEAD.format(sends.goes_to(ROOT))}{sends.BRIEF[tasks.CLAUDE]}. Help › {sends.TITLE} has the full list."
 
 
 def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
@@ -1056,7 +1057,7 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         room = (estimate or {}).get("room")
         stops = f", which your limit stops at {room}" if room and estimate and estimate["high"] > room else ""
         size = f": about {estimate['low']} to {estimate['high']} calls" if estimate and estimate["high"] else ","
-        detail = f"Claude judges {them} and drafts the best{size} on your plan{stops}.{first} {JUDGE_SENDS}"
+        detail = f"Claude judges {them} and drafts the best{size} on your plan{stops}.{first} {judge_sends()}"
     capped = bool(not IS_EXAMPLE and not why and estimate and estimate.get("room") == 0)
     if capped:
         # Your own limit on the week's calls is reached, so a run would make none, and the item offers none (#562).
@@ -1269,7 +1270,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     talked = interviews.interviewed(conn, booked=True)
     heard = [j for j in applied if j["response_at"] or j["id"] in talked]
     # A rejection is hearing back, but it isn't progress, so replies and rejections are counted apart.
-    answered = {r[0] for r in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')")}
+    answered = store.replied(conn)
     replied = [j for j in heard if j["id"] in answered or j["id"] in talked]
     rejected = [j for j in applied if j["status"] == "rejected" and j not in replied]
     days_to_reply = [
@@ -1458,7 +1459,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "usage": claude_code.usage(conn),
         # What each Claude button would spend, said in its question, and Settings › Daily run's worst case (spend.py).
         "spend": spent,
-        # What each Claude button's run sends to Anthropic, said in its question or beside it (sends.py, #542).
+        # What each Claude button's run sends and to whom, said in its question or beside it (sends.py, #542).
         "sends": sends.view(cfg, ROOT),
         # The same in short for the daily run and Tailor these now, as their questions say it, after the estimate (#574).
         "sends_brief": sends.brief(cfg, ROOT),
@@ -3338,6 +3339,12 @@ def _second_copy(body: dict[str, Any]) -> dict[str, Any]:
     return _workspace_page()
 
 
+def _meant_to_be_gone(body: dict[str, Any]) -> dict[str, Any]:
+    """What you sent for a job isn't to be missed in the second folder's zip again, then the copy there made afresh."""
+    secondcopy.meant_to_be_gone(store.ROOT, body.get("job"), body.get("folder"))
+    return _second_copy(body)
+
+
 def _tidy_page(done: dict[str, Any] | None = None) -> dict[str, Any]:
     """What a tidy of the applications folder would do now, with the version a save of its settings is based on, and what
     the one just made did."""
@@ -3663,6 +3670,7 @@ PROFILE_WRITES = {
     "/api/profile/backup": _back_up,
     "/api/profile/backup/folder": _second_folder,
     "/api/profile/backup/second": _second_copy,
+    "/api/profile/backup/gone": _meant_to_be_gone,
     "/api/profile/backup/there": lambda body: {"copies": secondcopy.there(secondcopy.config())},
     "/api/profile/rescore": _rescore_now,
     "/api/profile/tidy": _tidy,

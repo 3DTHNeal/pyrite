@@ -393,7 +393,7 @@ function emptyPage() {
 
 const NO_ANSWER = "Pyrite didn't answer";
 // What sends something and saves nothing: a preview, or a check of what's typed.
-const ONLY_ASKS = /\/(?:preview|test-board|draft-check|jobs\/read|suggest-(?:facts|picks))$/;
+const ONLY_ASKS = /\/(?:preview|test-board|draft-check|jobs\/read|suggest-(?:facts|picks)|profile\/(?:draft|import-resume|backup\/there)|gaps\/chat)$/;
 
 async function api(path, body) {
   let res;
@@ -2306,7 +2306,7 @@ function spendShort(key) {
   return run ? run.short : "";
 }
 
-// What a Claude run sends to Anthropic, as sends.py words it for this workspace (#542): at the end of its question, in
+// What a Claude run sends and to whom, as sends.py words it for this workspace (#542): at the end of its question, in
 // one short sentence where the whole of it is long, with any note true only now and the Help page that has the full
 // list (#574); and beside a button that starts its run without asking, whole. A copy of the state kept from an older
 // Pyrite has none, and then nothing is added.
@@ -3014,7 +3014,7 @@ function citiesPanel() {
       const saved = savedPromote().cities.some((c) => c.name === typed.name && (c.match || "") === typed.match && (c.points ?? null) === typed.points);
       seen.textContent = said && !saved ? `Not saved yet. Once it is: ${said}` : said;
     };
-    const line = h("tr", {}, h("td", {}, name), h("td", {}, points), h("td", {}, match), seen,
+    const line = h("tr", {}, h("td", { "data-label": "City" }, name), h("td", { "data-label": "Points" }, points), h("td", { "data-label": "Pattern" }, match), seen,
       h("td", {}, h("button", { class: "btn danger", type: "button", "aria-label": "Remove this city", onclick: () => {
         rows.delete(row);
         line.remove();
@@ -3030,7 +3030,7 @@ function citiesPanel() {
   root.append(h("h2", {}, "Cities"),
     h("p", { class: "muted hint" }, "Postings in these cities and the towns around them rank higher. An onsite job in one outside your area is kept as one you'd move for, when it scores well. Write each with its state, as Madison, WI, or type a few letters to pick from the places your postings name."),
     h("datalist", { id: "place-options" }, placeOptions()),
-    h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+    h("div", { class: "table-wrap" }, h("table", { class: "grid cities" },
       h("thead", {}, h("tr", {}, ["City", "Points", "Pattern", "Matches now", ""].map((c) => h("th", {}, c)))), body)),
     h("div", { class: "part-actions" },
       h("button", { class: "btn", type: "button", onclick: () => addRow({}).focus() }, "Add a city"), part.save, part.status),
@@ -4940,11 +4940,9 @@ function appliedQuestion(job) {
   const changed = job.changed_since_check || [];
   const notes = passNotes(job);
   const warned = ((job.check_result || {}).warnings || []).length > 0;
-  // A copy already in sent/ that's this draft is recorded as sent on the day it was kept (#721).
-  const on = job.kept_on ? ` on ${shortDate(job.kept_on)}, the day Pyrite kept the copy in sent/` : "";
   return changed.length
-    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied for ${job.title} at ${job.company}${on}${on ? "," : ""} anyway?`
-    : `${notes}Record that you applied for ${job.title} at ${job.company}${on ? `${on}${warned ? "," : ""}` : ""}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied for ${job.title} at ${job.company} anyway?`
+    : `${notes}Record that you applied for ${job.title} at ${job.company}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
 // I applied, with the draft the page showed: what its check said, the files its pass covered, and those the question named
@@ -4962,13 +4960,15 @@ function beforeFound(job, day) {
     : `Pyrite found this posting on ${shortDate(job.first_seen)}. Record that you applied on ${shortDate(day)} anyway?`;
 }
 
-// Asks it, with the day it went filled in: today, or the day of a copy kept in sent/ (#770). Answers what the day adds to
-// the action, which is nothing while it's left as it was, or null for Cancel.
+// Asks it, with today filled in as the day it went (#770). When sent/ already has a copy that's this draft, it may have
+// gone the day that was made or go now, so it asks which, and fills in neither (#734). Answers what the day adds to the
+// action, which is nothing for the day the server would record by itself, or null for Cancel.
 function askApplied(job) {
-  const start = job.kept_on || localToday();
+  const kept = job.kept_on, start = kept ? "" : localToday();
   return new Promise((done) => {
     let answer = null;
     const day = h("input", { type: "date", max: localToday(), value: start, required: true });
+    const on = (label, days, first) => h("button", { class: "btn primary", type: "button", autofocus: first, onclick: () => { answer = days(); box.close(); } }, label);
     const record = (e) => {
       e.preventDefault();
       const early = beforeFound(job, day.value);
@@ -4978,8 +4978,10 @@ function askApplied(job) {
     };
     const form = h("form", {},
       h("div", { id: "applied-question" }, appliedQuestion(job).split("\n\n").map((said) => h("p", {}, said))),
-      h("label", {}, "Applied on", day),
-      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", autofocus: true }, "Record it"),
+      kept ? h("div", { role: "group", "aria-labelledby": "applied-which" }, h("h3", { id: "applied-which" }, "Which day did you send it?"),
+        h("div", { class: "row" }, on(`${shortDate(kept)}, when this copy was made`, () => ({}), true), on("Today", () => ({ date: localToday() })))) : null,
+      h("label", {}, kept ? "Another day" : "Applied on", day),
+      h("div", { class: "row" }, h("button", { class: kept ? "btn" : "btn primary", type: "submit", autofocus: !kept }, "Record it"),
         h("button", { class: "btn", type: "button", onclick: () => box.close() }, "Cancel")));
     form.addEventListener("submit", record);
     const box = h("dialog", { class: "dialog applied-question", "aria-label": "I applied", "aria-describedby": "applied-question" }, form);

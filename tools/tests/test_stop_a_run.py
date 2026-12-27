@@ -209,6 +209,25 @@ class ARunOfClaudes(Runs):
         self.assertEqual((last["state"], last["by_you"], self.sent), ("done", True, 0))
         self.assertTrue(last["detail"].startswith("You stopped this run. 2 drafts wait for the next one. Tailored 1 of 3 waiting drafts: 1 ready."), last["detail"])
 
+    def test_one_pressed_as_a_draft_is_set_up_counts_as_made_during_it(self):
+        """Between the batch's look and the draft's own first one, it was counted as tailored and never begun."""
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted', fit = 'strong' WHERE status = 'new'")
+        real = daily.ensure_folder
+        presses = ((tasks.TAILOR, "You stopped this run. 2 drafts wait for the next one. Tailored 1 of 3 waiting drafts: 1 ready."),
+                   (tasks.CLAUDE, "You stopped this run. 1 draft waits for the next one."))
+        for written, (kind, said) in enumerate(presses, start=1):
+            with self.subTest(kind):
+                self.claude_says()
+
+                def set_up(conn, job_id, kind=kind):
+                    folder = real(conn, job_id)
+                    pressed(self.conn, kind)
+                    return folder
+                with mock.patch.object(daily, "ensure_folder", side_effect=set_up):
+                    last = self.go(kind)
+                self.assertTrue(last["detail"].startswith(said), last["detail"])
+                self.assertEqual(self.asked.count("tailor"), written)
+
     def test_one_that_claude_had_failed_once_by_then_is_no_failure_and_still_says_so(self):
         def fails(cmd, input=None, **kw):
             pressed(self.conn, tasks.CLAUDE)
