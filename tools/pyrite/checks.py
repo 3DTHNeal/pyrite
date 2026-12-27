@@ -36,7 +36,7 @@ from assay.numbers import quantities as number_quantities
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, named_terms, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
-from . import aiusage, employer_forms, figures, nearby, score, units
+from . import aiusage, employer_forms, figures, nearby, score, ties, units
 from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_guard, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
 from .util import company_key
@@ -953,6 +953,25 @@ def _set_aside_in(text: str, places: re.Pattern[str]) -> str:
                  or not after and done_at_it < end and _ID_BE_THERE.match(rest) and _PLACE_FIRST.search(before))
         return re.sub(r"[^\n]", " ", found.group(0)) if there else found.group(0)
     return places.sub(blank, text)
+
+
+def tie_warnings(body: str, sources: str, location: str, label: str, flagged: list[str]) -> list[str]:
+    """A warning for each sentence of a letter or an answer that claims a tie to the job's town or state, such as family
+    there, that no line of your sources gives (#948). A place in `flagged`, the terms already named as not on record, isn't
+    named again. Read by the paragraph, as set_aside_places does."""
+    places, states = _place_pattern(location), frozenset(name.lower() for name in score.US_STATES.values())
+    named = {word for term in flagged for word in term.lower().split()}
+    warnings: list[str] = []
+    for paragraph in re.split(r"\n[^\S\n]*\n|\n(?=\s*[-*•]\s)", body):
+        earlier = ""
+        for sentence in _sentences(" ".join(paragraph.split())):
+            found = next((tie for tie in ties.found_in(sentence, places, earlier) if not re.fullmatch(_COUNTRY, tie.place)
+                          and not named & set(re.findall(r"\w+", tie.place.lower())) and not ties.backed(tie, sources, places, states)), None)
+            if found:
+                warnings.append(f"{label} claims a tie to {found.place} that no line of your sources gives, in "
+                                f"{_BULLET.sub('', sentence, count=1)[:160]!r}. If it's true, add it to your fact bank; if not, take it out.")
+            earlier = next((place[0] for place in places.finditer(sentence)), "")
+    return list(dict.fromkeys(warnings))
 
 
 # A job's requisition number, as a posting labels it: "Requisition ID: R-0145", "Req #: 5123", "Job ID JR2026528875".
@@ -2118,6 +2137,9 @@ def check_text(
                    "Keep it if it's true.")
         warnings.append(message)
         note_terms(message, denied_terms[:15], lambda row: _novel_terms(row, vocab, allowed))
+
+    if kind in ("letter", "answer") and location:
+        warnings += tie_warnings(body, _without_terms(sources, cfg), location, label, [*novel, *denied_terms])
 
     def copied(said: str, already: list[str]) -> list[str]:
         return list(dict.fromkeys(term for asks in (posting, written_from) if asks for term in _borrowed_terms(said, asks, vocab, allowed, already)))
