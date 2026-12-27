@@ -576,7 +576,7 @@ textarea { width: 100%; resize: vertical; }
 .update-changes { margin: 8px 0 10px; max-height: 40vh; overflow-y: auto; font-size: 13px; }
 .update-changes h3 { margin: 10px 0 4px; font-size: 13px; }
 .update-changes h3:first-child { margin-top: 0; }
-.update-changes ul { margin: 0; padding-left: 20px; }
+.update-changes ul { margin: 0; padding: 0 4px 2px 20px; }
 .update-changes li + li { margin-top: 3px; }
 .update-changes > button { margin: 8px 0 2px; }
 /* With nothing listed, the note would sit hard under the summary. */

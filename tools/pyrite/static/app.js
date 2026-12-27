@@ -3365,6 +3365,12 @@ function runStop(kind) {
     onclick: (event) => stopRun(task.id, event.currentTarget) }, "Stop") : null;
 }
 
+// What a run is doing, a sentence of its own once what it waits for follows, and its Stop.
+const runDoing = (kind) => {
+  const { detail, stopping } = state.tasks[kind];
+  return [stopping ? `${detail.replace(/[.\s]*$/, "")}. ` : `${detail} `, runStop(kind)];
+};
+
 // Pressed twice, it asks the same again, so nothing disables the button, which would lose focus. Focus goes to the words
 // that take its place.
 async function stopRun(id, button) {
@@ -3424,7 +3430,7 @@ function renderRuns() {
     }
     if (!task || (kind === "sweep" && sweepShownAbove(task))) continue;
     const ended = task.finished_at || task.started_at;
-    if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: ${task.detail} `, runStop(kind)));
+    if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: `, runDoing(kind)));
     else if (task.state === "failed") {
       lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${failedSaid(task)}`));
       // The Claude run's detail is under its field report. A batch leaves none, so its own is folded here.

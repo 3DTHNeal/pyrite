@@ -341,7 +341,7 @@ class OnTheDashboard(OnThePage, ClaudeRun):
             return left, stage, page.locator("#status-pop .alert").count()
         left, stage, alerts = self.on_page(look, "#pipeline/tailoring")
         self.assertEqual((left, alerts), (0, 0))
-        self.assertIn(tasks.STOPPING, stage)
+        self.assertIn(f"Tailoring 1 of 3: Contoso. {tasks.STOPPING}", stage)
         self.assertFalse(runstop.path(task, "").exists())
 
     def test_the_judge_item_has_one_while_the_daily_run_goes(self):
