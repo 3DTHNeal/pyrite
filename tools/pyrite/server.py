@@ -1257,7 +1257,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     talked = interviews.interviewed(conn, booked=True)
     heard = [j for j in applied if j["response_at"] or j["id"] in talked]
     # A rejection is hearing back, but it isn't progress, so replies and rejections are counted apart.
-    answered = {r[0] for r in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')")}
+    answered = store.replied(conn)
     replied = [j for j in heard if j["id"] in answered or j["id"] in talked]
     rejected = [j for j in applied if j["status"] == "rejected" and j not in replied]
     days_to_reply = [

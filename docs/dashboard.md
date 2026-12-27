@@ -176,7 +176,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 
 One posting can end up on record as two jobs you've sent, such as one a board listed and one you added by another link to it. Pyrite names two that share a link, or the same employer, title and full text, and asks which it was. Two numbered postings on one site, such as one for each city, aren't asked about.
 
-- **It was one application** keeps the job that got further, or else the one you sent first. The other leaves the lists and every count: the numbers, the company's page, the spreadsheet and [Work search](work-search.md). It keeps its folder, its sent copy and its timeline, which says which job is the application. If a past week of your work search record changes, the message names it.
+- **It was one application** keeps the one still open. Of two still open, or two closed, it keeps the one that got further, or else the one you sent first. The day of the other's first reply or interview goes to the one kept, so your reply rate still has it. The other leaves the lists and every count: the numbers, the company's page, the spreadsheet and [Work search](work-search.md). It keeps its folder, its sent copy and its timeline, which says which job is the application. If a past week of your work search record changes, the message names it.
 - **I applied twice** leaves both as they are, and you aren't asked again.
 
 When both have reached an interview or an offer, only **I applied twice** is offered. **Undo** in the message puts everything back, and so does **Undo** on the panel of the job that was put aside, whenever you like.

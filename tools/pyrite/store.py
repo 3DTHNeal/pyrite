@@ -2136,6 +2136,13 @@ def application_of(conn, job_id: int) -> int:
     return job_id
 
 
+def replied(conn) -> set[int]:
+    """The jobs with an answer that's more than a no: a reply, an interview or an offer, on the job's own timeline or on
+    that of a second record of it."""
+    return {application_of(conn, row[0]) for row in conn.execute(
+        "SELECT DISTINCT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')")}
+
+
 def not_joined(conn, job) -> None:
     """ValueError for a job that's a second record of another, whose own status and notes count nowhere."""
     if job["joined_to"]:

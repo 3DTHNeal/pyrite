@@ -358,10 +358,13 @@ def undated(conn, since: date | None = None) -> list[dict[str, Any]]:
     """Jobs that moved to Interviewing, on or after `since`, with no round on record: an interview Pyrite can't date, so
     it isn't counted until you add the round with its day."""
     found, employer_on = [], _employer_on(conn)
+    dated = {store.application_of(conn, row[0]) for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
     logged = [(row["day"], row["employer"]) for row in conn.execute(
         f"SELECT day, employer FROM {TABLE} WHERE removed_at IS NULL AND kind = 'interview'")]
     for job in conn.execute("SELECT id, company, title, interview_at FROM jobs AS j WHERE interview_at IS NOT NULL "
-                            "AND NOT EXISTS (SELECT 1 FROM rounds AS r WHERE r.job_id = j.id) ORDER BY interview_at, id"):
+                            "AND joined_to IS NULL ORDER BY interview_at, id"):
+        if job["id"] in dated:
+            continue
         moved = _local_day(job["interview_at"])
         # One you logged by hand at that employer since it moved is the interview, dated by you.
         if moved and any(day >= moved.isoformat() and employer_on(employer, day) == employer_on(job["company"], day) for day, employer in logged):
