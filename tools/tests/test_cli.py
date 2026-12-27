@@ -281,6 +281,20 @@ class Words(unittest.TestCase):
         self.assertIn("3 postings left out before were read again, as your filters changed.",
                       words.discover({**stats, "read_again": 3}, []).splitlines())
 
+    def test_a_check_says_what_its_own_rescore_did(self):
+        # The dashboard's own check said it, and the terminal's moved or left out prospects without a word.
+        stats = {"partial": False, "sources": 2, "failed": 0, "postings": 675, "new": 0}
+        rescored = {"kept": 3, "moved": 2, "dropped": 1, "held": 0, "back": 1, "removed": ["Acme: Lead (location)"]}
+        self.assertEqual(words.discover({**stats, "rescored": rescored}, []).splitlines()[1:], [
+            "Scoring changed in this version, so 2 prospects got new scores. Left out 1 prospect that no longer passes: Acme: Lead (location). "
+            "Brought back 1 prospect that passes again."])
+        self.assertEqual(len(words.discover({**stats, "rescored": {**rescored, "moved": 0, "dropped": 0, "back": 0}}, []).splitlines()), 1)
+
+    def test_one_prospect_is_said_as_one(self):
+        self.assertEqual(words.rescore({"kept": 0, "dropped": 1, "back": 1, "held": 1}),
+                         "Applied your filters again to 3 prospects. Kept 0 with new scores, left out 1 that no longer passes, "
+                         "brought back 1 that passes again, and kept 1 you've acted on that no longer passes.")
+
     def test_rescore_names_what_it_left_out_and_counts_what_it_held(self):
         removed = ["Acme: Lead\x1b[2J (scam)"] + [f"Acme: Role {n} (title)" for n in range(1, 12)]
         said = words.rescore({"kept": 40, "dropped": 12, "held": 2, "removed": removed}).splitlines()

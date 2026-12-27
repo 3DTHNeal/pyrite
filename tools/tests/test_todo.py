@@ -40,11 +40,11 @@ class SendOrder(Base):
         self.assertEqual([j["company"] for j in placed], expected)
         self.assertEqual([j["send_place"] for j in placed], [1, 2, 3, 4])
 
-    def test_a_draft_with_no_verdict_comes_after_the_judged_ones(self):
-        # One tailored by hand before any run judged it has no fit to go by.
-        self.ready("Unjudged", None, 99)
-        self.ready("Stretch", "stretch", 10)
-        self.assertEqual([o["text"].split(":")[0] for o in self.sends()], ["Stretch", "Unjudged"])
+    def test_a_draft_with_no_verdict_goes_with_the_good_ones(self):
+        # You had it tailored before any run judged it, so having no fit is no doubt about it.
+        for name, fit, rank in (("Unjudged", None, 50), ("Stretch", "stretch", 90), ("Better", "good", 60), ("Lesser", "good", 40), ("Strong", "strong", 10)):
+            self.ready(name, fit, rank)
+        self.assertEqual([o["text"].split(":")[0] for o in self.sends()], ["Strong", "Better", "Unjudged", "Lesser", "Stretch"])
 
     def test_a_close_deadline_still_leads_whatever_the_fit(self):
         tomorrow = date.today() + timedelta(days=1)

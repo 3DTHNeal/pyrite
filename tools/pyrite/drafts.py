@@ -13,9 +13,9 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
+from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, keepdraft, nearfact, refresh, tasks
 from .daily import TAILORING
-from .pipeline import DRAFT_LINE, finish_job
+from .pipeline import DRAFT_LINE, finish_job, no_posting_said
 from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, UnreadableFile, get_job, log_event, places_listed, sent_copies, shorten
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
@@ -38,16 +38,16 @@ def shown(job) -> dict[str, str | None]:
     may have changed after (#687). With no copy on record, the folder's are all there is."""
     if job["applied_at"] and job["app_folder"] and sent_copies(ROOT / job["app_folder"]):
         return _read(ROOT / job["app_folder"] / SENT_FOLDER)
-    return texts(job)
+    kept = keepdraft.standing(job)
+    return {**texts(job), **{kind: _text(kept[name]) for kind, name in FILES.items() if name in kept}}
+
+
+def _text(data: bytes | None) -> str | None:
+    return None if data is None else data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 def _read(folder: Path) -> dict[str, str | None]:
-    found: dict[str, str | None] = {kind: None for kind in FILES}
-    for kind, name in FILES.items():
-        path = folder / name
-        if path.exists():
-            found[kind] = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
-    return found
+    return {kind: _text((folder / name).read_bytes() if (folder / name).exists() else None) for kind, name in FILES.items()}
 
 
 def check_where(found: dict[str, str | None], result: dict[str, Any] | None) -> dict[str, list[dict[str, Any] | None]]:
@@ -312,9 +312,9 @@ def panel_fix(job) -> str | None:
     when every finding is one a line it offers to confirm would clear (#417), so the question is whether that line is
     true; "edit" when the fix is a rewrite but none can run here, or the draft was edited by hand since Claude wrote it,
     which a rewrite would throw away (#569), or its letter is blocked too, which Refresh resume
-    leaves as it is, so its three tries would all fail (#725, #734); None for a draft that isn't blocked, or that has nothing to fix with, which
-    keeps Tailor this one first."""
-    if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"]:
+    leaves as it is, so its three tries would all fail (#725, #734); None for a draft that isn't blocked, that has nothing to fix
+    with, or whose posting holds no job (pipeline.no_posting), which keeps Tailor this one first."""
+    if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"] or job.get("no_posting"):
         return None
     errors = {error.replace(checks.ELSEWHERE, "") for error in (job["check_result"] or {}).get("errors") or []}
     offered = [entry for lines in (job.get("confirmable") or {}).values() for entry in lines
@@ -393,6 +393,8 @@ def _box_why(box: dict[str, Any], facts: dict[tuple[str, int], str]) -> str:
 def step_now(conn, job, cfg: dict[str, Any], fix: str | None, facts: str) -> str:
     """To do's words for a blocked draft: what to do first, in the words of its main button, then why (#636). It counts
     the lines as the panel's box does (#625, #686), without the lines it could confirm unless confirming is the fix."""
+    if job.get("no_posting"):
+        return no_posting_said(job["no_posting"], job["check_result"])  # What to do and why, in one.
     if fix == "confirm":
         offered = [entry for entries in confirmable_now(conn, job, cfg).values() for entry in entries
                    if not entry.get("refused") and not entry.get("later")]

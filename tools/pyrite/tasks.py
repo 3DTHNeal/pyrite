@@ -659,13 +659,7 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     out = stats.get("left_out") or {}
     if out:
         said += f" Your filters leave out {sum(out.values()):,} of them: {words.left_out(out)}."
-    if stats.get("read_again"):
-        count = stats["read_again"]
-        said += f" {words.plural(count, 'posting')} left out before {'was' if count == 1 else 'were'} read again, as your filters changed."
-    if stats.get("read_untitled"):
-        count = stats["read_untitled"]
-        said += (f" {words.plural(count, 'posting')} left out before Pyrite kept titles {'was' if count == 1 else 'were'} read "
-                 f"again, so today's filters judged {'it' if count == 1 else 'them'}.")
+    said = " ".join([said, *words.again(stats)])
     if stats.get("links_gone"):
         said += f" {words.plural(stats['links_gone'], 'job')} closed for a dead link."
     if stats.get("drafts_closed"):
@@ -678,7 +672,7 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         said += " " + words.near_unread(stats["near_unread"])
     if stats.get("unmeasured"):
         said += f" {stats['unmeasured']} Places were judged by name alone, and the next check tries again."
-    if rescored := stats.get("rescored") and discover.rescore_summary(stats["rescored"]):
+    if rescored := words.rescored(stats.get("rescored")):
         said += " " + rescored
     if stats.get("rescore_put_off"):
         said += f" {stats['rescore_put_off']}"

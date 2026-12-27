@@ -282,6 +282,9 @@ def compose(paste: str, resume: str, folder: Path, company: str, title: str, url
     ]
     if url:
         out.append(f"- **Posting:** {url}")
+    if by_kind:  # Two drafts for one employer have files of one name, which a browser saves under others.
+        where = folder.relative_to(store.ROOT).as_posix() if folder.is_relative_to(store.ROOT) else str(folder)
+        out.append(f"- **Files to attach:** in `{where}/`")
     explained = False
     for stem in by_kind:
         kind = "cover letter" if is_letter(stem) else "resume"
@@ -538,6 +541,24 @@ def structure(merged_lines: list[str], folder: Path, company: str, title: str, u
         # This application's own answers, offered only for a question worded the same way.
         "own_answers": _own_answers(folder, company, title),
     }
+
+
+# What the sheet holds of the paste sheet, resume.md and this job's own answers, by its key in SHEET_JSON.
+TAKEN = ("info", "roles", "education", "languages", "certifications", "skills", "websites", "questions", "own_answers")
+
+
+def up_to_date(folder: Path, company: str = "", title: str = "") -> bool:
+    """Whether the folder's sheet still holds what a sheet made now would. Read from what each says, so it's the same however
+    one of them changed: an edit, a rewrite, a text editor, or a sheet an older version made."""
+    if not (folder / SHEET).exists():
+        return False
+    try:
+        made = json.loads((folder / SHEET_JSON).read_text(encoding="utf-8"))
+        merged, _ = merge((store.ROOT / PASTE_SHEET).read_text(encoding="utf-8"), (folder / "resume.md").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    now = structure(merged, folder, company, title, "")
+    return isinstance(made, dict) and all(made.get(key) == now[key] for key in TAKEN)
 
 
 def _own_answers(folder: Path, company: str, title: str) -> dict[str, str]:

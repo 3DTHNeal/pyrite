@@ -108,15 +108,19 @@ from . import score as scoring
 from .discover import ghost_after_days, ghosting, last_full_sweep, waiting_on_gone
 from .pipeline import (
     JUDGE_SAID,
+    NO_TEXT_SAID,
     PLACE_SAID,
     build_trouble,
     changed_said,
     changed_since_check,
+    download_name,
     edited_by_hand,
     finish_job,
     fit_disagreement,
     judge_skip,
     near_places,
+    no_posting,
+    no_posting_said,
     place_now,
     read_first,
     ready_to_send,
@@ -357,6 +361,9 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
         job["places"] = nearby.places_named(job["location"] or "")
     # Whether it manages people, a product or program, or neither, which its track doesn't say.
     job["manages"] = manages.read(row["title"], row["description"])
+    job["no_posting"] = no_posting(row) if job["status"] in NOT_SENT else ""
+    if job["no_posting"] in ("posting", "changed"):  # The last check may have been of another text than it has now.
+        job["check_result"] = {**job["check_result"], "errors": [no_posting_said(job["no_posting"], job["check_result"])]}
     job["no_text"] = not (row["description"] or "").strip()
     job["flags"] = scoring.flags_now(job["flags"], row["title"], row["description"], cfg)
     # The posting's own sentence behind each flag, which the page isn't sent the posting to find.
@@ -699,7 +706,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                            "text": name, "drawer": "documents",
                            "detail": joined(_outside(job), closes, _blocked_words(job, fix_limit))})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
-    # deadline is never cut off the end of the list, then strong fits before good before stretch. Every one is listed,
+    # deadline is never cut off the end of the list, then strong fits before good or unjudged ones before stretch. Every one is listed,
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
     ready = send_order(j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"])
     before_ready = len(orders)
@@ -1121,7 +1128,13 @@ def _round_orders(conn, preps: dict[int, dict[str, Any]], jobs: list[dict[str, A
         if order["kind"] in ("Upcoming", "Act now") and folder and (ROOT / folder / prep.BRIEF).is_file():
             order["focus"] = "prep"
     said = {order["job_id"] for order in found} | {job["id"] for job in jobs if offers.only_answer(job)}
-    return found + interviews.step_orders(conn, jobs, said, bool(offers.standing(jobs)), today)
+    steps = interviews.step_orders(conn, jobs, said, bool(offers.standing(jobs)), today)
+    # The day may be in the email you logged, so it can be read where it's asked for.
+    read = store.settled_mail(conn) if any(order["kind"] == "Set a day" for order in steps) else {}
+    for order in steps:
+        if order["kind"] == "Set a day":
+            order["mail"] = read.get(order["job_id"], [])
+    return found + steps
 
 
 def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
@@ -1205,6 +1218,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     for job in live:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
+        # Whether the round that set its step is over, by the hour, as To do asks how it went.
+        job["step_over"] = job["round_step"] and rounds.get(job["id"], ("ahead",))[0] != "ahead"
         if job["id"] in ghosted_on:
             job["ghosting"] = {**ghosted_on[job["id"]], "unread": unread}
         _attach_runs(job, replies, refreshes, preps, tries, scams)
@@ -1223,7 +1238,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
             job["blocked_step"] = drafts.step_now(conn, job, cfg, job["blocked_fix"], facts)
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
     # so Being tailored shows the run's own order, with why one goes after the rest: "score" or "stretch". A job with no
-    # place says why: "edited", "stuck", "expired", "build", "dealbreaker" or "check".
+    # place says why: "edited", "stuck", "expired", "build", "dealbreaker", "text", "posting" or "check".
     in_line = [j for j in live if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]]
     edited = edited_by_hand(conn, in_line)
     line, left = tailor_line(in_line, cfg, tries, edited=edited, unchecked=recheck.waiting(conn, cfg))
@@ -1344,7 +1359,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         source_rows += discover.unread_boards(conn, cfg)
     if last_run:
         out = last_run["stats"].get("left_out") or {}  # A check from before these were counted has none.
-        last_run = {**last_run, "left_out": sum(out.values()), "left_out_why": words.left_out(out)}
+        last_run = {**last_run, "left_out": sum(out.values()), "left_out_why": words.left_out(out), "again": " ".join(words.again(last_run["stats"]))}
     # Most urgent first, by each item's tier (#534). The sort keeps the order within a tier, so setup's own items stay
     # in the order doctor gives them, and the drafts to send in the order to send them.
     runs, waiting = tasks.latest(conn), tasks.waiting(conn)
@@ -1596,6 +1611,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["added_by_you"] = job["source_key"] in tracking.ADDED_BY_YOU
     job["can_remove"] = job["added_by_you"] and not job["app_folder"]
     job["can_go_back"] = job["status"] in tracking.AFTER_REPLY
+    job["can_unsend"] = tracking.undo_takes_applied(conn, get_job(conn, job_id))
     job["pay_editable"] = job["added_by_you"] or tracking.pay_is_yours(conn, store.get_job(conn, job_id))
     job["text_editable"] = job["added_by_you"] or tracking.text_is_yours(conn, store.get_job(conn, job_id))
     # Interview rounds and the people on it, once it's sent (interviews.py).
@@ -1604,10 +1620,10 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["people"] = interviews.people(conn, job_id)
     job["round_kinds"], job["person_roles"] = interviews.KINDS, interviews.ROLES
     job["fix_limit"] = cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS)
-    job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"]) and not job["frozen"]
+    job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"]) and not job["frozen"] and not job["no_posting"]
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
     # The draft's own text, so it can be read against the posting here, and edited while it's still a draft.
-    job["draft_text"] = drafts.shown(job)
+    job["draft_text"] = drafts.shown(get_job(conn, job_id))
     job["draft_hash"] = drafts.hashes(job["draft_text"])
     job["can_edit"] = drafts.refusal(conn, job) is None
     # Why a rewrite waits, for a ready draft a run is still writing, which the page can't tell for itself (#616).
@@ -1652,11 +1668,23 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # Offered on any job you've heard back from. Without a resume to write from it's greyed, saying why.
     job["can_prep"] = prep.preppable(job["status"], bool(job["rounds"]))
     job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
-    # Each with what it was in words, for the panel's timeline.
+    # Each with what it was in words, for the panel's timeline, and an email's text while it's kept, since a status or
+    # Dismiss takes it off everywhere else.
+    texts = dict(conn.execute("SELECT detail, excerpt FROM reply_mail WHERE detail IN (SELECT detail FROM events WHERE job_id = ? AND kind = ?)",
+                              (job_id, store.REPLY_DETECTED)).fetchall())
     job["events"] = [{**dict(r), "label": words.event_name(r["kind"])} for r in conn.execute(
-        f"SELECT ts, kind, detail, {store.SETTLES_NOTHING} AS settles_nothing FROM events WHERE job_id = ? AND kind != ? "
+        f"SELECT id, ts, kind, detail, {store.SETTLES_NOTHING} AS settles_nothing FROM events WHERE job_id = ? AND kind != ? "
         "ORDER BY ts DESC, id DESC", (job_id, SEEN)
     )]
+    # What became of each email is store's to say, not the page's to work out: a reply logged from one is dated when it
+    # was sent (#909), so by their times it comes before the line of the email it answered.
+    became = store.mail_by_job(conn).get(job_id, {})
+    for event in job["events"]:
+        if event["kind"] == store.REPLY_DETECTED:
+            event["mail_text"] = texts.get(event["detail"]) or ""
+            event["settled"] = became.get(event["detail"], store.WAITING) > store.WAITING
+        event["settled_mail"] = event.pop("id") in became.values()
+    job["mail_read"] = store.settled_mail(conn).get(job_id, []) if job["status"] in interviews.AFTER_REPLY else []
     job["notes_md"], job["notes_unread"] = "", ""
     job["prep_file"] = ""
     # The brief itself, for Documents to show beside the button that writes it, and when it was written (#544).
@@ -1677,11 +1705,15 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
                     job["notes_md"] = path.read_text(encoding="utf-8", errors="replace").replace("\0", "")
                 except OSError:
                     pass
+        if (kept := keepdraft.standing(get_job(conn, job_id)).get("notes.md")) is not None:
+            job["notes_md"], job["notes_unread"] = kept.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\0", ""), ""
         if (folder / prep.BRIEF).exists():
             job["prep_file"] = f"{job['app_folder']}/{prep.BRIEF}"
             job["prep_md"] = (folder / prep.BRIEF).read_text(encoding="utf-8", errors="replace")
             job["prep_written"] = prep.written(conn, job_id, folder / prep.BRIEF)
-        if (folder / fill.SHEET).exists():
+        # One with lines the draft no longer has isn't offered: it would put them on the employer's form. A sent job's stays,
+        # as part of its record.
+        if (folder / fill.SHEET).exists() if job["frozen"] else fill.up_to_date(folder, job["company"], job["title"]):
             job["fill_sheet"] = f"{job['app_folder']}/{fill.SHEET}"
         # The sheet is for filling the form, so a sent job doesn't get a new one.
         job["can_fill"] = (folder / "resume.md").exists() and (ROOT / fill.PASTE_SHEET).exists() and not job["frozen"] and not IS_EXAMPLE
@@ -1922,6 +1954,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     elif action == "reached_out":
         store.log_outreach(conn, job_id, _text(body, "date", "The day", 40), _text(body, "to", "Who you reached", 120), note, follow_up)
     elif action == "tailor_next":
+        if no_posting(job) == "text":
+            raise ValueError(NO_TEXT_SAID)  # Nothing to tailor to, so a run would write a draft you can't send.
         conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick or _next_pick(conn, job_id), job_id))
         # Also the marker that gives a draft the daily run gave up on a fresh set of tries.
         log_event(conn, job_id, TAILOR_REQUESTED, "You asked for this one next")
@@ -2074,6 +2108,8 @@ def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
             skipped.append({"id": job_id, "why": "it isn't tracked any more"})
             continue
         why = tracking.why_not(job, action) if action != "undo" else None
+        if not why and action == "tailor" and no_posting(job) == "text":
+            why = "it has no text to tailor to"
         if why:
             skipped.append({"id": job_id, "why": why})
             continue
@@ -2113,6 +2149,18 @@ def resolve_file(rel: str) -> Path | None:
     if allowed and target.is_file() and target.suffix in MIME:
         return target
     return None
+
+
+def _saved_as(target: Path) -> str:
+    """What a browser saves this file as: a document as pipeline.download_name() has it, and its own name when the
+    database can't say, since the file can be read all the same."""
+    if target.suffix not in (".docx", ".pdf", ".txt"):
+        return target.name
+    try:
+        with closing(connect()) as conn:
+            return download_name(conn, target)
+    except sqlite3.Error:
+        return target.name
 
 
 def _kept(err: BaseException) -> str:
@@ -2365,8 +2413,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not target:
                     return self._json({"error": "not found"}, 404)
                 # Headers are Latin-1 only, so a name outside it travels percent-encoded, with a plain fallback.
-                plain = re.sub(r'[^\x20-\x7e]|["\\]', "_", target.name)
-                extra = {"Content-Disposition": f"inline; filename=\"{plain}\"; filename*=UTF-8''{quote(target.name)}"}
+                name = _saved_as(target)
+                plain = re.sub(r'[^\x20-\x7e]|["\\]', "_", name)
+                extra = {"Content-Disposition": f"inline; filename=\"{plain}\"; filename*=UTF-8''{quote(name)}"}
                 return self._send(200, target.read_bytes(), MIME[target.suffix], extra)
             return self._json({"error": "not found"}, 404)
         except KeyError as err:

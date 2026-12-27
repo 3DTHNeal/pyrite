@@ -803,15 +803,14 @@ function renderSweep() {
     // Without the Census list, places were judged by name alone, so a town near home may be among those left out.
     // A check from before the reason was made a sentence may have kept it without its full stop.
     if (run.stats.unmeasured) parts.push(`${String(run.stats.unmeasured).replace(/([^.!?…])\s*$/, "$1.")} Places were judged by name alone, and the next check tries again.`);
-    // A save that widened a filter brings back what it now lets in, which this check read again.
-    if (run.stats.read_untitled) parts.push(`${plural(run.stats.read_untitled, "posting")} left out before Pyrite kept titles ${run.stats.read_untitled === 1 ? "was" : "were"} read again, so today's filters judged ${run.stats.read_untitled === 1 ? "it" : "them"}.`);
-    if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, "posting")} left out before ${run.stats.read_again === 1 ? "was" : "were"} read again, as your filters changed.`);
+    // What a wider filter, or a change to Pyrite's own rules, had this check read again.
+    if (run.again) parts.push(run.again);
     // A sweep after an update that changed scoring rescores prospects first. What that left out is named, and is under Closed.
     const r = run.stats.rescored;
     // One from before the scores that moved were counted has only how many were kept.
     const moved = r ? r.moved ?? r.kept : 0;
     const rescored = [moved ? `${plural(moved, "prospect")} got new scores` : "",
-      r && r.dropped ? `${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} left out: ${r.removed.join("; ")}` : ""].filter(Boolean);
+      r && r.dropped ? `${r.dropped} that no longer ${r.dropped === 1 ? "passes was" : "pass were"} left out: ${r.removed.join("; ")}` : ""].filter(Boolean);
     if (rescored.length) parts.push(`Scoring changed, so ${rescored.join(" and ")}.`);
     if (run.stats.rescore_put_off) parts.push(run.stats.rescore_put_off);
   } else {
@@ -821,7 +820,7 @@ function renderSweep() {
   // Once the health checks can judge the pan against its schedule they say when it's overdue, so this older warning
   // only stands in while they can't: before they're sent, while paused, or with no schedule they can see.
   const panHealth = healthCheck("pan");
-  if (run && (!panHealth || panHealth.state === "off") && Date.now() - toDate(run.finished_at).getTime() > 30 * 3.6e6) nodes.push(" ", h("span", { class: "alert" }, "This is out of date, so check the Pyrite Sweep task."));
+  if (run && (!panHealth || panHealth.state === "off") && Date.now() - toDate(run.finished_at).getTime() > 30 * 3.6e6) nodes.push(" ", h("span", { class: "alert" }, "Out of date: see Settings › Daily run."));
   if (failed.length) {
     // Named here, so a failing board doesn't take a trip to the Sources tab to find. The tab has them all.
     const named = failed.slice(0, FAILING_NAMED).map(sourceLabel);
@@ -1179,7 +1178,7 @@ function renderOrders() {
           o.jobs && o.jobs.length > 1 ? replyJobs(o.reply, o.jobs, "", sluiceIds) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.reply ? orderDismiss(o) : null,
-      o.mail_text ? mailFold(orderKey(o), o.mail_text) : null,
+      o.mail_text ? mailFold(orderKey(o), o.mail_text) : mailRead(orderKey(o), o.mail, "mail-read mail-fold"),
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
       (o.rework || o.action === "gap_seen") && !state.demo ? h("button", { class: "btn dismiss", type: "button",
@@ -4621,9 +4620,27 @@ async function showWhatChanged(id) {
 function fixButtons(job) {
   const back = job.can_go_back ? h("button", { class: "btn", type: "button", title: "For a move forward made by mistake",
     onclick: () => moveWithUndo(job, { action: "back_a_stage" }) }, "Back a stage") : null;
+  const unsend = job.can_unsend ? h("button", { class: "btn", type: "button", onclick: () => undoApplied(job) }, "Undo I applied") : null;
   const edit = h("button", { class: "btn", type: "button", onclick: () => showEditForm(job) }, "Edit");
   const remove = job.can_remove ? h("button", { class: "btn danger", type: "button", onclick: () => removeJob(job) }, "Remove") : null;
-  return [back, passEmployerButton(job), edit, remove].filter(Boolean);
+  return [back, unsend, passEmployerButton(job), edit, remove].filter(Boolean);
+}
+
+// Takes back I applied from the panel, once its message has gone.
+async function undoApplied(job) {
+  const said = `Undone: ${job.company}: ${job.title} isn't recorded as sent.`;
+  const shown = () => {
+    const title = $("drawer").querySelector(".drawer-title h2");
+    if (!title || !focusLost()) return;
+    title.tabIndex = -1;
+    title.focus();
+  };
+  try {
+    await act(job.id, { action: "undo" }, [], { shown, landed: () => toast(said) });
+  } catch (err) {
+    if (err.status) await showWhatChanged(job.id);  // The server won't take it now, so the panel doesn't go on offering it.
+    panelRefused("Couldn't undo that", err.message, job.id);
+  }
 }
 
 async function removeJob(job) {
@@ -4774,8 +4791,8 @@ function appliedQuestion(job) {
   // A copy already in sent/ that's this draft is recorded as sent on the day it was kept (#721).
   const on = job.kept_on ? ` on ${shortDate(job.kept_on)}, the day Pyrite kept the copy in sent/` : "";
   return changed.length
-    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied to ${job.company}${on}${on ? "," : ""} anyway?`
-    : `${notes}Record that you applied to ${job.company}${on ? `${on}${warned ? "," : ""}` : ""}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied for ${job.title} at ${job.company}${on}${on ? "," : ""} anyway?`
+    : `${notes}Record that you applied for ${job.title} at ${job.company}${on ? `${on}${warned ? "," : ""}` : ""}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
 // I applied, with the draft the page showed: what its check said, the files its pass covered, and those the question named
@@ -5289,8 +5306,15 @@ const MAIL_TEXT_NOTE = "The start of the email, as plain text. Links show only t
 const mailText = (text) => h("blockquote", { class: "mail-text" }, text);
 
 // Folded in the to-do list, so the list stays short until you want to read one. `key` is its item's.
-function mailFold(key, text) {
-  return keptFold(key, "mail", { class: "mail-fold" }, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(text));
+function mailFold(key, text, cls = "mail-fold") {
+  return keptFold(key, "mail", { class: cls }, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(text));
+}
+
+// The email you last logged a status over, beside what asks for the day or the step it gave (store.settled_mail).
+function mailRead(key, mails, cls = "mail-read") {
+  if (!mails || !mails.length) return null;
+  return keptFold(key, "mail-read", { class: cls }, mails.length === 1 ? "Read their email" : `Read their ${mails.length} emails`,
+    h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mails.map((mail) => [h("p", { class: "reply-detail" }, replyDetailShown(mail.detail)), mailText(mail.excerpt)]));
 }
 
 // What a possible reply looks like, from plain rules on its subject and text. A receipt is left out before it gets here.
@@ -5344,10 +5368,14 @@ const replyAlso = (reply) => (reply.also && reply.also.length ? replyJobs(reply.
 // What a press that logs a status leaves: it settles all the mail on that job, and on that job alone, since only you know if it answers the rest.
 function replyStays(job, body) {
   const reply = ["heard_back", "status", "accept"].includes(body.action) && job.possible_reply ? replyShown(job) : null;
-  if (!reply || !reply.shared) return "";
-  if (reply.shared > 1) return ` ${reply.shared} of its emails are still listed for other jobs.`;
+  if (!reply) return "";
+  // The rest never showed, as they'd have done one by one with Dismiss.
+  const rest = reply.count - 1;
+  const more = rest > 0 ? ` ${plural(rest, "more email")} here ${rest === 1 ? "was settled too: read it" : "were settled too: read them"} under Activity.` : "";
+  if (!reply.shared) return more;
+  if (reply.shared > 1) return `${more} ${reply.shared} of its emails are still listed for other jobs.`;
   const also = (reply.also || []).length;
-  return also ? ` The email is still listed for ${plural(also, "other job")}.` : " Another of its emails is still listed for other jobs.";
+  return more + (also ? ` The email is still listed for ${plural(also, "other job")}.` : " Another of its emails is still listed for other jobs.");
 }
 
 // The ways to dismiss an email from a job: on every job it's on, which the page names beside it, or on this one alone.
@@ -5481,6 +5509,8 @@ function replyBlock(job) {
   return h("div", { class: "callout" },
     gone ? h("p", { class: "muted" }, "The email you opened was settled already. This is another one.") : null,
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
+    job.scam_alert ? h("p", { class: "reply-scam" }, pill("bad", "Possible scam"),
+      ` Mail naming ${job.company} looked like a scam: ${job.scam_alert.reasons.join("; ")}.`) : null,
     h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), replyAlso(reply),
     h("div", { class: "row reply-actions" }, quick, replyPresses(job, reply).map((press) => replyGuard(h("button", { class: "btn", type: "button", title: press.title,
       onclick: () => tryAct(job.id, press.body, undefined, [], { landed: (answer) => {
@@ -6119,6 +6149,9 @@ function refreshButtons(job) {
   return [askEl, job.letter_blocks ? null : button("resume"), job.can_refresh_letter ? button("letter") : null, button("again")];
 }
 
+// What a run said, a paragraph a line.
+const detailLines = (detail) => (detail || "").split("\n").filter(Boolean).map((line) => h("p", {}, line));
+
 function refreshBlock(job) {
   const result = job.refresh;
   // Sent, there's nothing left to read through before you send it.
@@ -6129,7 +6162,7 @@ function refreshBlock(job) {
       h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. The current version stays until the new one passes the assay."));
   }
   if (result.state === "failed") {
-    return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), h("p", {}, result.detail));
+    return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), detailLines(result.detail));
   }
   const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md and cover-letter.previous.md" : "resume.previous.md";
   // Under a verdict that says it passed, one line does (#710). What the run said of it is in the timeline.
@@ -6401,7 +6434,7 @@ const briefsOpen = new Set();
 // opens it here.
 function prepBlock(job) {
   const result = job.prep;
-  const detail = (result && result.detail || "").split("\n").filter(Boolean).map((line) => h("p", {}, line));
+  const detail = detailLines(result && result.detail);
   const run = !result ? null : result.state === "running"
     ? h("div", { class: "callout prep-going", tabindex: "-1" }, h("strong", {}, "Claude is writing your interview prep"),
       h("p", {}, `This usually takes a few minutes, and you can close this panel meanwhile. A brief is kept only if it passes the assay.${job.prep_md ? " The one below stays unless the new one passes." : ""}`))
@@ -6674,7 +6707,8 @@ async function openJob(id, list, advance = false, still = () => true) {
       stretchBlock(job),
       rankBlock(job),
       job.employer ? companyInterest(job.employer, job) : null,
-      h("div", { id: "next-step" }, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
+      h("div", { id: "next-step" }, h("h3", {}, "Next step"), h("div", { class: "stack" },
+        job.status === "interviewing" ? null : mailRead(job.id, job.mail_read), nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
           onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value, was: () => nextStepBase(id, nextText, nextDate) }, undefined, ["nextText", "nextDate"]) }, "Save"),
         job.next_action_date ? calendarLink(`/api/job/${job.id}/next-step.ics`, "Add the next step to your calendar") : null,
@@ -6719,7 +6753,8 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.detail) : null)))),
+        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.detail) : null,
+        e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };
 
@@ -6927,7 +6962,7 @@ function roundsBlock(job) {
     adding.querySelector("summary").focus();
   } }, "Not yet") : null;
   const adding = h("details", { class: "add-round", "aria-label": "Add a round", open: begun || asked }, h("summary", {}, "Add a round"),
-    h("div", { class: "stack" }, hint, h("div", { class: "row" }, day, time, kind), who,
+    h("div", { class: "stack" }, hint, job.status === "interviewing" ? mailRead(job.id, job.mail_read) : null, h("div", { class: "row" }, day, time, kind), who,
       h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round"), notYet), roundError));
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,

@@ -11,9 +11,10 @@ const INTERVIEWING_SOON = 3;
 // The agenda's near group runs this many days ahead. Beyond it is Later.
 const INTERVIEWING_NEAR = 7;
 
-// The agenda's groups, in the order the page shows them. Each job falls in one by the date on its next step.
+// The agenda's groups, in the order the page shows them. Each job falls in one by the date on its next step, or once
+// today's round is over, by its hour, in the first.
 const INTERVIEWING_GROUPS = [
-  { key: "past", title: "Act now", hint: "The date on each of these has passed. Log what came of it: the next step and its date, or the outcome." },
+  { key: "past", title: "Act now", hint: "Each of these has passed. Log what came of it: the next step and its date, or the outcome." },
   { key: "today", title: "Today", hint: "Read the brief and the gaps once more before it starts." },
   { key: "near", title: `Next ${INTERVIEWING_NEAR} days`, hint: "" },
   { key: "later", title: "Later", hint: "" },
@@ -23,7 +24,7 @@ const INTERVIEWING_GROUPS = [
 function interviewingWhen(job) {
   const days = daysUntil(job.next_action_date);
   if (days === null) return "undated";
-  if (days < 0) return "past";
+  if (days < 0 || (days === 0 && job.step_over)) return "past";
   if (days === 0) return "today";
   return days <= INTERVIEWING_NEAR ? "near" : "later";
 }
@@ -53,7 +54,7 @@ stagePage("interviewing", {
     const said = "Your conversations in date order, with what to read before each.";
     if (groups.past.length) {
       const n = groups.past.length;
-      return `${said} ${n === 1 ? "One next step has" : `${n} next steps have`} a date that's passed: log what came of ${n === 1 ? "it" : "them"}.`;
+      return `${said} ${n === 1 ? "One next step has" : `${n} next steps have`} passed: log what came of ${n === 1 ? "it" : "them"}.`;
     }
     const next = [...groups.today, ...groups.near, ...groups.later][0];
     if (next) {
@@ -106,7 +107,7 @@ function interviewingEntry(ctx, job, when, opensFirst) {
       h("div", { class: "interviewing-side" }, interviewingPills(job, detail, when), toggle)),
     replyStrip(job),
     open ? interviewingDossier(ctx, job, detail, dossierId) : null,
-    after ? interviewingAfter(job, when) : null);
+    after ? interviewingAfter(job, detail, when) : null);
 }
 
 // A leaf off a desk calendar: the weekday, the day and the month. The line beside it says the same in words, so
@@ -141,7 +142,7 @@ function interviewingMeta(job, when) {
 // What needs you, then whether you're ready: the brief and how many gaps notes.md lists.
 function interviewingPills(job, detail, when) {
   const pills = [];
-  if (when === "past") pills.push(pill("bad", "Act now", "Its date has passed. Log what came of it: the next step, or the outcome."));
+  if (when === "past") pills.push(pill("bad", "Act now", "It has passed. Log what came of it: the next step, or the outcome."));
   if (when === "today") pills.push(pill("bad", "Act now", "It's today. To do lists it under Act now, or under How it went once a round on it is over."));
   if (job.possible_reply) pills.push(pill("warn", "Possible reply", replyDetailShown(job.possible_reply.detail)));
   if (job.scam_alert) pills.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
@@ -364,7 +365,7 @@ function interviewingStory(job, detail) {
   if (days !== 0) items.push({ at: today, text: "Today", now: true });
   if (job.next_action_date) {
     const text = job.next_action || "Next step";
-    items.push({ at: job.next_action_date, text: days < 0 ? text : `Next: ${text}`, next: true });
+    items.push({ at: job.next_action_date, text: interviewingWhen(job) === "past" ? text : `Next: ${text}`, next: true });
   }
   // By day, and on one day, what happened before today's marker and the step to come after it.
   const rank = (item) => (item.next ? 2 : item.now ? 1 : 0);
@@ -444,10 +445,10 @@ function interviewingOwnNotes(job) {
 // ---- After it ----
 
 // The next step, set in place, and the outcome. A past date asks for one or the other.
-function interviewingAfter(job, when) {
+function interviewingAfter(job, detail, when) {
   return h("div", { class: "interviewing-after" },
     h("div", { class: "interviewing-block" }, h("h5", {}, when === "past" ? "What's next" : "Next step"),
-      stageNextStep(job, { placeholder: "e.g. Second interview with the team lead" })),
+      detail ? mailRead(job.id, detail.mail_read) : null, stageNextStep(job, { placeholder: "e.g. Second interview with the team lead" })),
     h("div", { class: "interviewing-block" }, h("h5", {}, "Outcome"), h("div", { class: "row" }, interviewingOutcomes(job))));
 }
 

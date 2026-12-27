@@ -232,8 +232,9 @@ def pay_is_yours(conn, job) -> bool:
 
 
 def text_is_yours(conn, job) -> bool:
-    """Whether a board's posting came with no text, or has what you pasted in for it, which you can change again (#808)."""
-    return not (job["description"] or "").strip() or conn.execute(
+    """Whether a board's posting came with no text, or with text that holds no job, as its draft's verdict says, or has what
+    you pasted in for it, which you can change again (#808)."""
+    return not (job["description"] or "").strip() or bool(json.loads(job["check_result"] or "{}").get("no_posting")) or conn.execute(
         "SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Description:%'", (job["id"],)).fetchone() is not None
 
 
@@ -288,6 +289,10 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway:
             changes.update(score=verdict.score, score_reasons=json.dumps(verdict.reasons), track=verdict.track or scoring.ADDED_TRACK,
                            flags=json.dumps(verdict.flags), location_kind=verdict.location_kind)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?", (*changes.values(), job_id))
+    if changes.get("description") and job["app_folder"] and not job["applied_at"] and (store.ROOT / job["app_folder"]).is_dir():
+        from . import pipeline  # Here, since it works through this module.
+        # A run writes from the copy in the job's folder, so it's of the text as it is now.
+        pipeline.write_posting(store.ROOT / job["app_folder"], get_job(conn, job_id))
     for field, label in EDITABLE.items():
         if field not in changes:
             continue
@@ -381,7 +386,8 @@ def mark_gone(conn, job, by: str, at: str = "") -> None:
 # What a status button can change on the job itself, put back as it was by Undo.
 UNDO_FIELDS = ("status", "status_changed_at", "ready_at", "applied_at", "response_at", "interview_at", "offer_at",
                "closed_out_at", "next_action", "next_action_date", "sent_files", "priority", "left_out")
-# How long after a change Undo still takes it back. The page offers it for ten seconds; this allows for a slow answer.
+# How long after a change Undo still takes it back. The page offers it for ten seconds, and I applied's on the job's panel for
+# as long as this (undo_takes_applied).
 UNDO_MINUTES = 10
 # Events a status button writes, which Undo takes away with the change, so it leaves the numbers and the work search
 # record as if it never happened.
@@ -470,6 +476,18 @@ def undo_takes_round(job) -> int | None:
     return int(kept["rounds"][-1]["id"])
 
 
+def undo_takes_applied(conn, job) -> bool:
+    """Whether the job's last move was I applied and Undo still takes it back, so its panel offers that for as long."""
+    kept = _kept(job)
+    return bool(job["applied_at"] and kept and not kept["fields"].get("applied_at") and not _moved_since(job, kept)
+                and not _too_long_ago(kept) and not _met(conn, job["id"]))
+
+
+def _met(conn, job_id: int) -> bool:
+    """Whether an application has interview rounds or people on it, so it can't be unsent."""
+    return bool(conn.execute("SELECT 1 FROM rounds WHERE job_id = ? UNION SELECT 1 FROM people WHERE job_id = ?", (job_id, job_id)).fetchone())
+
+
 def _drop_rounds(conn, job_id: int, kept: dict[str, Any]) -> None:
     """Take off the rounds added with a move that's being undone, their timeline lines and the step they set."""
     numbers = [row["id"] for row in kept["rounds"]]
@@ -481,24 +499,30 @@ def _drop_rounds(conn, job_id: int, kept: dict[str, Any]) -> None:
         store.set_meta(conn, f"round_step:{job_id}", kept["round_step"])
 
 
+def _instead(job) -> str:
+    """The button that moves a job Undo won't, said after why, or nothing for one that has neither."""
+    if job["status"] in AFTER_REPLY:
+        return " Use Back a stage to move it."
+    return "" if job["status"] in (*store.ACTIVE, "passed") else " Use Reopen to move it."
+
+
 def undo(conn, job_id: int) -> str:
     """Take back the last status button's change, if nothing has moved the job since and it was a few minutes ago at
     most. Answers the status it went back to. Undo of I applied commits, since only then can its copies go."""
     job = get_job(conn, job_id)
     kept = _kept(job)
     if kept is None:
-        raise ValueError("Nothing to undo on this job. Use Back a stage or Reopen to move it.")
+        raise ValueError(f"Nothing to undo on this job.{_instead(job)}")
     # A round added with the move that has notes or another time by now holds words of yours, so it isn't taken off.
     added = kept.get("rounds") or []
     if _moved_since(job, kept) or any(row not in interviews.rounds(conn, job_id) for row in added):
         conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
-        raise ValueError("This job has changed since, so that can't be undone. Use Back a stage or Reopen to move it.")
+        raise ValueError(f"This job has changed since, so that can't be undone.{_instead(job)}")
     if _too_long_ago(kept):
         conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
-        raise ValueError("That was too long ago to undo. Use Back a stage or Reopen to move it.")
+        raise ValueError(f"That was too long ago to undo.{_instead(job)}")
     fields = {key: kept["fields"].get(key) for key in UNDO_FIELDS}
-    if job["applied_at"] and not fields["applied_at"] and conn.execute(
-            "SELECT 1 FROM rounds WHERE job_id = ? UNION SELECT 1 FROM people WHERE job_id = ?", (job_id, job_id)).fetchone():
+    if job["applied_at"] and not fields["applied_at"] and _met(conn, job_id):
         raise ValueError("This application has interview rounds or people on it now, so it can't be unsent. Take those off first.")
     if added:
         _drop_rounds(conn, job_id, kept)

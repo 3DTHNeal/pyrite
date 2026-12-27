@@ -172,7 +172,36 @@ NOT_REJECTIONS = (
     (YOURS, "The last person we hired was not a good fit for the team. Your interview is on Monday at 10."),
     (YOURS, "You were not selected for the Analyst job, but we would like to interview you for Process Engineer."),
     (YOURS, "Congratulations! You were chosen over other candidates who had more experience."),
+    (YOURS, "We decided to not wait for the panel, and we'd love to interview you on Monday. Are you free?"),
     (YOURS, "We're moving forward with other candidates in parallel, and we'd like to invite you to the final interview."),
+)
+# A talk that has to move, or that they can't make, said with regret and none of a response's words: shown, with no
+# label, since the call may still be on.
+MOVED_TALKS = (
+    ("Our call", "Hi Alex, Unfortunately I have to move our call from Tuesday 2pm to Wednesday 2pm. Hope that still works!"),
+    ("Tuesday", "Unfortunately something came up, so we'll need to push our chat back a day."),
+    ("Tuesday", "Unfortunately I need to reschedule. Is Thursday at 10 any good?"),
+    ("Tuesday", "Sorry to say we have to postpone tomorrow's call with Sam."),
+    ("Our call", "Unfortunately I can't make our call on Friday. Monday at the same time?"),
+    ("Our call", "Unfortunately I won't be able to join the call today."),
+    ("Our call", "Unfortunately Sam has to cancel our meeting on Tuesday. We'll send a new time."),
+    ("Our call", "Unfortunately our call on Tuesday has to be moved to Wednesday."),
+    ("Our call", "Unfortunately, the time we picked no longer works, so your slot has been changed to 3pm."),
+    ("Rescheduled: call with Contoso", "Unfortunately Tuesday no longer works."),
+)
+# The other side: bad news in words that brush against a move, which is still a rejection.
+NOT_MOVED_TALKS = (
+    (YOURS, "Unfortunately, we have decided to move in another direction."),
+    (YOURS, "Unfortunately, we can't move your application on to the call stage."),
+    (YOURS, "Unfortunately, the role has changed since our call, and we won't be hiring for it."),
+    (YOURS, "Unfortunately, it's a no this time. Thank you for making time for our call."),
+    (YOURS, "Unfortunately, we have to cancel our call, as the position has been filled."),
+    (YOURS, "Unfortunately, we can't make you an offer. Thank you for the call."),
+    (YOURS, "Unfortunately, our team had to make a hard call, and it's a no."),
+    (YOURS, "Unfortunately, after our call we've moved on."),
+    (YOURS, "Unfortunately, our plans were moved to next year and this search has ended."),
+    (YOURS, "After careful consideration we have decided to not fill this opening."),
+    (YOURS, "Thank you for applying. We will not be filling this role."),
 )
 # The other side of those: turned down, in mail that also invites you to something, or speaks of the interview you had.
 STILL_REJECTIONS = (

@@ -2,7 +2,11 @@
 
 === claims
 
-**Only claim what's in `profile/facts.md`.** Anything it says not to use or not to claim is absolute, and nothing in those sections counts as an approved word or number. A line under "Confirmed lines" may be used only word for word, and approves nothing else: never add one, and don't take any other claim from it. It clears only its title or the win it claims, so its numbers, terms and citations still need the facts. Numbers stay exactly as measured. Never write around a gap or imply a requirement is met when it isn't. A `<!-- Reviewed ... -->` note in facts.md approves no claim, word or number.
+**Only claim what's in `profile/facts.md`.** Anything it says not to use or not to claim is absolute, and nothing in those sections counts as an approved word or number. A line under "Confirmed lines" may be used only word for word, and approves nothing else: never add one, and don't take any other claim from it. It clears only its title or the win it claims, so its numbers, terms and citations still need the facts. Numbers stay exactly as measured, with the basis the facts give. `profile/facts.md` wins over the model documents, which show format and wording: what only they claim of the work stays out. A length of time covers all the work in it, so never tie it to one skill, product or field unless a fact does. A group label (`~`) is a claim too. Never write around a gap or imply a requirement is met when it isn't. A `<!-- Reviewed ... -->` note in facts.md approves no claim, word or number.
+
+=== nojob
+
+When the posting describes no job, such as a careers page's footer or a slogan, there's nothing to tailor to. Open the notes with `- **No job in this posting:**` and one sentence on what it holds instead, and tailor nothing: Pyrite reads that line, calls the draft blocked and asks the candidate for the posting's text. A short or vague posting is still a job, and gets no such line.
 
 === titles
 
@@ -14,7 +18,7 @@ The headline names the title family of this job, in words that are true of the c
 
 === terms
 
-Don't name a skill, tool or product that `profile/facts.md`, `profile/approved-terms.txt` or the model resume doesn't already use, since the checker will block it. A posting naming it, even in its title, doesn't make it the candidate's.
+Don't name a skill, tool or product that neither `profile/facts.md` nor `profile/approved-terms.txt` uses, even one the model resume has. The checker blocks one that none of the three has. A posting naming it, even in its title, doesn't make it the candidate's.
 
 === numbers
 

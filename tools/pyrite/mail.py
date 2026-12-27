@@ -666,7 +666,7 @@ def _own_domain(site: str, core: str, domains: set[str]) -> bool:
     if site in domains:
         return True
     label, _, suffix = site.partition(".")
-    return not _cheap(site) and inbox._compact(core) in (label, label + suffix)
+    return not _cheap(site) and not inbox.spelt(core).isdisjoint((label, label + suffix))
 
 
 def _signed_for(text: str) -> list[str]:
@@ -695,12 +695,15 @@ def _padded_name(site: str, core: str) -> str:
     return f"which adds \"{before or after}\" to the name" if not (before and after) else "which wraps the name in other words"
 
 
-def _looks_like(label: str, core: str) -> bool:
+def _looks_like(site: str, core: str) -> bool:
     """Whether a domain's name borrows the company's: all of it, as in contoso-careers for Contoso, or the first word of
     a longer name beside another word, as in acme-careers for Acme Robotics. The first word alone, as a parent
     company's own domain would be, isn't counted."""
+    label = site.partition(".")[0]
     if inbox._compact(core) in inbox._compact(label):
         return True
+    if label in inbox.own_hyphens(core) and not _cheap(site):
+        return False  # Its first words alone, spelt as the name has them.
     words = re.findall(r"[a-z0-9]+", core.lower())
     if len(words) < 2 or len(words[0]) < 4 or words[0] in GENERIC_WORDS:
         return False
@@ -745,7 +748,7 @@ def _in_front(host: str, site: str, core: str, domains: set[str]) -> bool:
     glance at the start of the address reads Contoso. A company's name alone in front, as in contoso.zendesk.com, is
     how help desks and other services name their customers, so isn't counted."""
     prefix = f".{host[:-len(site)]}"
-    return any(f".{domain}." in prefix for domain in domains | {f"{inbox._compact(core)}.com"})
+    return any(f".{domain}." in prefix for domain in domains | {f"{name}.com" for name in inbox.spelt(core)})
 
 
 def _borrows_hiring_brand(site: str) -> str:
@@ -770,6 +773,16 @@ def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
     """Why this message looks like a job scam, in plain words. Empty means nothing stood out."""
     strong, weak = _signs(item, companies)
     return strong + weak if strong or len(weak) >= 2 else []
+
+
+def _answers_to_employer(item: Item, companies: dict[str, set[str]]) -> bool:
+    """Whether a reply would go to a company the mail names, at an address of its own, or stay with a service or hiring
+    system. Mail that gives no address to reply to goes back to its sender."""
+    if not item.reply_domain or inbox._within(item.reply_domain, hosts.SERVICES + hosts.TRUSTED):
+        return True
+    site = registrable(item.reply_domain)
+    return any(_own_domain(site, core, known) for core, known in companies.items()
+               if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core))
 
 
 def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[str]]:
@@ -810,7 +823,7 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
             continue
         if foreign:
             strong.append(f"Says it's from {core} but was sent from {item.domain}, a domain spelled with letters from another alphabet")
-        elif _looks_like(site.partition(".")[0], core):
+        elif _looks_like(site, core):
             strong.append(f"Sent from {site}, which looks like {core} but isn't its domain")
         elif _misspells(site.partition(".")[0], core, companies[core], any_slip=True):
             strong.append(f"Sent from {site}, which misspells {core} to pass for it")
@@ -1132,7 +1145,16 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
     contacts = {company: known | {f"{local.replace('.', '')}@{domain}" for local, _, domain in (address.rpartition("@") for address in known)}
                 for company, known in interviews.addresses(conn).items()}
     companies = known_companies(conn, cfg)
-    found = inbox.record_matches(conn, jobs, items, cfg, contacts, scam=lambda item: isinstance(item, Item) and bool(assess(item, companies)))
+
+    def scam(item: Message) -> bool:
+        """Whether a warning takes the place of a possible reply. What a service sends for an employer often bears two
+        weak signs, its own address and the employer's to reply to, so only a strong one does there, unless the answer
+        would go to someone else."""
+        if not isinstance(item, Item):
+            return False
+        service = inbox._within(item.domain, hosts.SERVICES) and _answers_to_employer(item, companies)
+        return bool(_signs(item, companies)[0] if service else assess(item, companies))
+    found = inbox.record_matches(conn, jobs, items, cfg, contacts, scam=scam)
     # Only one new to a timeline counts, since one there already is seen, and Gmail may refuse the same one every time.
     unread = len({item.message_id for item in items if item.message_id in refused} & {hit["message_id"] for hit in found})
     if unread:

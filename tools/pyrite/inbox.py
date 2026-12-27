@@ -37,19 +37,7 @@ from . import hosts, interviews, mailtext, net
 from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
-from .store import (
-    ACTIVE,
-    REPLY_DETECTED,
-    SETTLES_NOTHING,
-    STATUSES,
-    get_meta,
-    ghosted_by_board_check,
-    log_event,
-    mail_read_back,
-    mail_was_read_back,
-    now,
-    set_meta,
-)
+from .store import ACTIVE, REPLY_DETECTED, SETTLES_NOTHING, STATUSES, get_meta, log_event, mail_read_back, mail_was_read_back, now, set_meta
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -124,13 +112,20 @@ AN_APPLICATION = re.compile(
     r"|\bnext steps?\b"
     r"|\bcandidacy\b|\b(?:phone|video|recruiter|introductory) (?:call|screen|interview|conversation)\b|\b(?:thanks|thank you) for (?:applying"
     r"|interviewing|your (?:interest|time))\b", re.I)
-# A subject that wants an application made, or is about another kind of one.
-NOT_YOUR_APPLICATION = re.compile(
-    r"\b(?:start|finish|complete|submit|continue|resume|begin)\b.{0,40}\bapplication\b|\bapply (?:now|today|by)\b"
-    r"|\b(?:is|are|we're|now) hiring\b|\bjob alerts?\b"
+# A subject about something else: news, or another kind of application or agreement.
+SOMETHING_ELSE = re.compile(
+    r"\b(?:is|are|we're|now) hiring\b|\bjob alerts?\b"
     r"|\bnew (?:jobs?|roles?|positions?|openings?)\b"
     r"|\bnewsletter\b|\bwebinar\b|\b(?:credit card|loan|mortgage|insurance|membership|bank account"
     r"|warranty|lease|rental|permit|parking|grant|refund|discount)\b", re.I)
+# A subject that wants an application made, or is about something else.
+NOT_YOUR_APPLICATION = re.compile(
+    r"\b(?:start|finish|complete|submit|continue|resume|begin)\b.{0,40}\bapplication\b|\bapply (?:now|today|by)\b"
+    rf"|{SOMETHING_ELSE.pattern}", re.I)
+# What a scheduling, testing or signing service writes for an employer (hosts.SERVICES): an interview, a test or an offer.
+SENT_FOR_AN_EMPLOYER = re.compile(
+    r"\b(?:interview\w*|(?:re)?schedul\w+|availability|call|chat|meeting|conversation|screen|tests?|assessments?|challenge|exercise"
+    r"|offer|employment|sign|signature|document|agreement|contract)\b", re.I)
 # A list of openings that names the title of one you applied to, such as "Firmware Engineer II and 5 more jobs for you".
 A_JOB_LIST = re.compile(r"\b(?:jobs?|roles?|positions?|openings?) for you\b", re.I)
 # Automatic mail that every application sets off: the receipt, and the candidate account's password and codes.
@@ -388,6 +383,13 @@ def _compact(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
+def spelt(name: str) -> set[str]:
+    """A name as a web address may spell it, in one word: marlowreed for Marlow-Reed, or marlow-reed with its own hyphen.
+    Only one between two letters is the name's own: Halcyon - Careers has a dash, so halcyon-careers is a lookalike's."""
+    hyphened = re.sub(r"(?<![a-z0-9])-|-(?![a-z0-9])|[^a-z0-9-]", "", re.sub("[\u2010\u2011]", "-", name.lower()))
+    return {_compact(name), hyphened} - {""}
+
+
 def _names_company(text: str, core: str) -> bool:
     """A whole-word match, so "Initech" doesn't match "Applied Initechnics"."""
     words = r"\s+".join(re.escape(word) for word in core.split())
@@ -414,8 +416,7 @@ def all_domains(jobs: Iterable[sqlite3.Row], cfg: dict[str, Any], contacts: dict
 def own_part(company: str, domain: str) -> bool:
     """Whether a hiring system's address names the employer: its own part of one, as contoso.pinpointhq.com is Contoso's,
     or the system itself where that's who you applied to."""
-    compact = _compact(_core_name(company))
-    return bool(compact) and compact in domain.lower().split(".")
+    return not spelt(_core_name(company)).isdisjoint(domain.lower().split("."))
 
 
 def is_match(job, message: Message, domains: set[str]) -> bool:
@@ -427,16 +428,25 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
     core = _core_name(job["company"])
     if not core or _within(message.domain, JOB_BOARDS):
         return False
-    compact = _compact(core)
+    names = spelt(core)
     if _within(message.domain, ATS_DOMAINS):
         board = job["source_key"].partition(":")[2].lower()
         return (_names_company(message.name, core) or _names_company(message.subject, core)
-                or message.local in {compact, board} or own_part(job["company"], message.domain)
+                or message.local in {*names, board} or own_part(job["company"], message.domain)
                 or registrable(message.domain) in domains)  # One you listed in search.toml, since its postings never are.
     # Only the registered domain counts, so acme.evil.example isn't Acme.
     site = registrable(message.domain)
     label, _, suffix = site.partition(".")
-    return site in domains or compact in (label, label + suffix)
+    if suffix in CHEAP_ENDINGS:
+        names = {_compact(core)}  # The scam check calls the name with its hyphen a lookalike there.
+    return site in domains or not names.isdisjoint((label, label + suffix))
+
+
+def own_hyphens(core: str) -> set[str]:
+    """The first words of an employer's name where they have a hyphen of their own: marlow-reed for Marlow-Reed Robotics."""
+    words = core.split()
+    whole = words[1:] if core[:4].lower() == "the " else words
+    return {name for count in range(1, len(whole) + (whole != words)) for name in spelt(" ".join(whole[:count])) if "-" in name}
 
 
 def _shorter_names(core: str) -> set[str]:
@@ -444,8 +454,16 @@ def _shorter_names(core: str) -> set[str]:
     Robotics, or the name without its "The". Never one word that says little by itself."""
     words = re.findall(r"[a-z0-9]+", core.lower())
     whole = words[1:] if words[:1] == ["the"] else words
-    names = {"".join(whole[:count]) for count in range(1, len(whole) + (whole != words))}
+    names = {"".join(whole[:count]) for count in range(1, len(whole) + (whole != words))} | own_hyphens(core)
     return {name for name in names if len(name) >= 3 and name not in GENERIC_WORDS}
+
+
+def _rest_of(subject: str, job) -> str:
+    """A subject without the employer's name and the job's title, whose own words may be ones looked for in it."""
+    for name in (_core_name(job["company"]), job["title"] or ""):
+        words = r"\s+".join(map(re.escape, name.split()))
+        subject = re.sub(rf"(?<!\w){words}(?!\w)", " ", subject, flags=re.I) if words else subject
+    return " ".join(subject.split())
 
 
 def may_be_from(job, message: Message) -> bool:
@@ -459,13 +477,8 @@ def may_be_from(job, message: Message) -> bool:
         return False
     if not _names_company(message.name, core) and not _names_company(message.subject, core):
         return False
-    # Without the employer's name and the job's title, whose own words may be ones looked for here.
     titled = bool(_named_in(message.subject, [job]))
-    rest = message.subject
-    for name in (core, job["title"] or ""):
-        words = r"\s+".join(map(re.escape, name.split()))
-        rest = re.sub(rf"(?<!\w){words}(?!\w)", " ", rest, flags=re.I) if words else rest
-    rest = " ".join(rest.split())
+    rest = _rest_of(message.subject, job)
     if NOT_YOUR_APPLICATION.search(rest):
         return False
     if YOUR_APPLICATION.search(rest):
@@ -484,6 +497,21 @@ def may_be_through(job, message: Message) -> bool:
             and (_names_title(message.subject, job["title"] or "") or YOUR_APPLICATION.search(message.subject) is not None))
 
 
+def may_be_for(job, message: Message) -> bool:
+    """Whether a scheduling, testing or signing service may have sent this mail for the job's employer: it names
+    the employer in full, and its subject is about an interview, a test or an offer. On a mailing list it has to be about
+    your own application, since these services write about their customers. Anyone may have an account on one, so it too
+    is only shown with no label."""
+    core = _core_name(job["company"])
+    if not core or not _within(message.domain, hosts.SERVICES):
+        return False
+    rest = _rest_of(message.subject, job)
+    if message.bulk and not YOUR_APPLICATION.search(rest):
+        return False
+    return ((_names_company(message.name, core) or _names_company(message.subject, core))
+            and SENT_FOR_AN_EMPLOYER.search(rest) is not None and not SOMETHING_ELSE.search(rest))
+
+
 def senders_jobs(jobs: Iterable[sqlite3.Row], message: Message, domains: dict[int, set[str]]) -> tuple[list[sqlite3.Row], bool]:
     """The applications a message's sender could be writing about, and whether that's sure. An address that's one
     employer's own is never another's shorter one, and of two names, one inside the other, the longer is meant."""
@@ -491,7 +519,7 @@ def senders_jobs(jobs: Iterable[sqlite3.Row], message: Message, domains: dict[in
     sure = [job for job in jobs if is_match(job, message, domains[job["id"]])]
     if sure:
         return sure, True
-    maybe = [job for job in jobs if may_be_from(job, message) or may_be_through(job, message)]
+    maybe = [job for job in jobs if may_be_from(job, message) or may_be_through(job, message) or may_be_for(job, message)]
     cores = {_core_name(job["company"]) for job in maybe}
     inside = {core for core in cores for other in cores if core.lower() != other.lower() and _names_company(other, core)}
     return [job for job in maybe if _core_name(job["company"]) not in inside], False
@@ -508,11 +536,12 @@ def _cutoff(job) -> datetime:
 
 
 def tracked_jobs(conn) -> list[sqlite3.Row]:
-    """The applications mail is read for: the ones still going, and the ones the board check marked ghosted, since a
-    posting often comes down when the interviews begin (#747). Each with `updated_by_you`, when you last moved it: a
-    status the board check set isn't an update of yours, and nor is Reopen (#897), so mail from before either still counts."""
+    """The applications mail is read for: the ones still going, and the ghosted ones, whoever marked them, since a posting
+    often comes down when the interviews begin (#747), and To do says to mark one that's gone quiet. Each with
+    `updated_by_you`, when you last moved it: a status the board check set isn't an update of yours, and nor is Reopen
+    (#897), so mail from before either still counts."""
     active, statuses = (", ".join("?" * len(kinds)) for kinds in (ACTIVE, STATUSES))
-    rows = conn.execute(
+    return conn.execute(
         f"""SELECT *, CASE WHEN COALESCE((SELECT {SETTLES_NOTHING} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
                                           ORDER BY id DESC LIMIT 1), 0)
                       THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING}
@@ -520,7 +549,6 @@ def tracked_jobs(conn) -> list[sqlite3.Row]:
                       ELSE status_changed_at END AS updated_by_you
             FROM jobs WHERE applied_at IS NOT NULL AND (status IN ({active}) OR status = 'ghosted')""",
         (*STATUSES, *STATUSES, *ACTIVE)).fetchall()
-    return [job for job in rows if job["status"] != "ghosted" or ghosted_by_board_check(conn, job["id"])]
 
 
 def _select(client, folder: str) -> bool:
@@ -769,16 +797,12 @@ def _names_title(subject: str, title: str) -> bool:
     return words.strip() != "" and words in _words(subject)
 
 
-def _names_another_job(conn, matched: list[sqlite3.Row], subject: str) -> bool:
-    """Whether the subject names an application at the same companies other than these, such as one you've heard back on.
-    Prospects never sent are left out, so a subject naming one doesn't hide mail about an application you did send."""
-    ids = {job["id"] for job in matched}
-    companies = sorted({job["company"] for job in matched})
-    rows = conn.execute(
-        f"SELECT id, title FROM jobs WHERE applied_at IS NOT NULL AND company IN ({', '.join('?' * len(companies))})",
-        companies,
-    )
-    return any(row["id"] not in ids and _names_title(subject, row["title"]) for row in rows)
+def _other_jobs(conn, matched: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """The applications at the same companies other than these, such as one you've heard back on. Prospects never sent are
+    left out, so mail naming one isn't hidden when it's about an application you did send."""
+    ids, companies = {job["id"] for job in matched}, {company_key(job["company"]) for job in matched}
+    rows = conn.execute("SELECT id, company, title FROM jobs WHERE applied_at IS NOT NULL").fetchall()
+    return [row for row in rows if row["id"] not in ids and company_key(row["company"]) in companies]
 
 
 def _named_in(text: str, jobs: list[sqlite3.Row]) -> list[sqlite3.Row]:
@@ -793,29 +817,36 @@ def _named_in(text: str, jobs: list[sqlite3.Row]) -> list[sqlite3.Row]:
 
 def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
     """Of the applications a message's sender could be writing about, the ones whose timelines it goes on. The subject
-    decides, then the text (#845)."""
+    decides, then the text (#845). Closed ones are looked for in both, since one's title may hold a live one's. A
+    rejection whose text names only one that's closed goes on none, where other mail still goes on them all, since it
+    may be asking for something."""
     matched = [job for job in about if message.date >= _cutoff(job)]
     if not matched:
         return []
-    named = _named_in(message.subject, matched)
-    if not named and _names_another_job(conn, matched, message.subject):
-        return []
-    if named:
-        return named
+    others = _other_jobs(conn, matched)
+    ids = {job["id"] for job in matched}
+    if named := _named_in(message.subject, matched + others):
+        return [job for job in named if job["id"] in ids]
     # A check may meet it again before it has read its text, or once the job it was about is answered.
     lines = message.detail(), message.detail(exact=False)
     have = conn.execute("SELECT jobs.* FROM events JOIN jobs ON jobs.id = job_id WHERE kind = ? AND detail IN (?, ?)",
                         (REPLY_DETECTED, *lines)).fetchall()
     kept = conn.execute("SELECT excerpt FROM reply_mail WHERE detail IN (?, ?) ORDER BY detail = ? DESC", (*lines, lines[0])).fetchone() if have else None
-    ids = {job["id"] for job in matched}
-    in_text = {job["id"] for job in _named_in(message.text or (kept["excerpt"] or "" if kept else ""),
-                                              matched + [job for job in have if job["id"] not in ids])}
-    return [job for job in matched if job["id"] in in_text] if in_text else _live_first(matched, have)
+    text = message.text or (kept["excerpt"] or "" if kept else "")
+    in_text = {job["id"] for job in _named_in(text, matched + have + others)} & {*ids, *(job["id"] for job in have)}
+    if in_text:
+        return [job for job in matched if job["id"] in in_text]
+    if message.kind() == mailtext.REJECTION:
+        # One whose title is part of a live one's may be that one, cut short.
+        closed = [job for job in others if not any(_names_title(live["title"], job["title"]) for live in matched)]
+        if _named_in(text, closed):
+            return []
+    return _live_first(matched, have)
 
 
 def _live_first(matched: list[sqlite3.Row], have: list[sqlite3.Row]) -> list[sqlite3.Row]:
-    """Mail that names no title is about the application still going at that employer, not one the board check marked
-    ghosted, maybe months ago (#747). A ghosted one gets it when no other there has it (`have`): once the live one is
+    """Mail that names no title is about the application still going at that employer, not a ghosted
+    one, maybe from months ago (#747). A ghosted one gets it when no other there has it (`have`): once the live one is
     answered, a check that reads the mail again finds only the ghosted one left."""
     ids = {job["id"] for job in matched if job["status"] == "ghosted"}
     others = [job for job in matched if job["id"] not in ids] + have

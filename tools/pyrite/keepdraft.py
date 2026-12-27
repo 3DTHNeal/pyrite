@@ -94,6 +94,21 @@ def writes(folder: Path, found: dict[str, str] | None = None) -> None:
         _write(folder, {**record, "wrote": {**wrote, **{name: [*wrote.get(name, []), digest] for name, digest in now.items()}}})
 
 
+def tried(folder: Path, report: dict[str, Any]) -> None:
+    """Note the check of a run's latest try, whose block is kept off a ready draft while the run goes on
+    (pipeline.finish_job's `undecided`), for a run that's killed and leaves that try in place."""
+    record = _read(folder)
+    if record:
+        _write(folder, {**record, "blocked": None if report["ok"] else report})
+
+
+def stands(conn, job_id: int, folder: Path, report: dict[str, Any] | None) -> None:
+    """A run on a ready draft is over and the text it leaves is a try the check blocked, as when you changed it since, so
+    the block goes on record after all: the pass was the earlier draft's."""
+    if report and not report["ok"] and store.get_job(conn, job_id)["status"] == "ready":
+        pipeline._keep_verdict(conn, job_id, folder, report, count_try=False)
+
+
 class CantKeep(ClaudeFailed):
     """The draft couldn't be copied first, so Claude wasn't asked to write it."""
 
@@ -272,6 +287,22 @@ def waiting(job) -> bool:
                else seal.file_digest(folder / name) != record["files"][name] for name in record["names"])
 
 
+def standing(job) -> dict[str, bytes | None]:
+    """The text a ready draft's pass is of, by file and None for one it hasn't, while a run on it has a try or a pass to
+    clear warnings on disk in its place. Empty when the folder's own files are the ones to show."""
+    if job["status"] != "ready" or job["applied_at"] or not job["app_folder"]:
+        return {}
+    folder = store.ROOT / job["app_folder"]
+    record = _read(folder)
+    if not record or (job["check_result"] or "") != record["verdict"]:
+        return {}
+    digests = {name: record["files"].get(name) for name in record["names"]}
+    try:
+        return {name: _copy(folder, digest).read_bytes() if digest else None for name, digest in digests.items()}
+    except OSError:
+        return {}  # The run has just decided, so its copies went and what's in the folder stands.
+
+
 def _left_in(conn, job_id: int) -> Path | None:
     """The folder of an unsent draft with a run's record still in it, or None."""
     row = conn.execute("SELECT app_folder, applied_at FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -394,10 +425,13 @@ def _mend(conn, folder: Path, job_id: int | None, verdict: Callable[[], str], ke
                   "written.") if record["wrote"] is None else ""
         if job:  # As a save on the dashboard is kept, so the run that comes next leaves it to you too.
             handedit.remember(conn, job, [name for name in differ if (folder / name).is_file()])
+            stands(conn, job["id"], folder, record.get("blocked"))
         _log(conn, job_id, [(kind, f"{' and '.join(differ)} changed after a run on this draft stopped, so your version stays.{unsure}{there}")])
         _settle(folder)
         return
     if not whole:
+        if job:
+            stands(conn, job["id"], folder, record.get("blocked"))
         _log(conn, job_id, [(kind, "The run stopped while it was writing this draft, and the copy kept from before it can't be read, "
                                    "so look the draft over.")])
         _settle(folder)
