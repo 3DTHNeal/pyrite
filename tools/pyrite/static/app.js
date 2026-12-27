@@ -1442,6 +1442,9 @@ function deadlinePill(job) {
   const days = job.days_to_deadline;
   if (days === null || days === undefined || !NOT_SENT.includes(job.status)) return null;
   const on = shortDate(job.deadline);
+  if (days < 0 && job.deadline_gone) {
+    return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed. It gives no year, so no board check passes on it. Check it's still up.");
+  }
   if (days < 0 && job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
   }
@@ -5173,7 +5176,7 @@ function beforeApplyBlock(job) {
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined) {
     const on = dayName(job.deadline);
-    lines.push(days < 0 && job.deadline_firm === false ? `It took applications at least until ${on}, so it may close any day.`
+    lines.push(days < 0 && job.deadline_firm === false && !job.deadline_gone ? `It took applications at least until ${on}, so it may close any day.`
       : days < 0 ? `The posting's stated deadline, ${on}, has passed. Check it's still up before you spend time on it.`
         : job.deadline_firm === false ? `It takes applications at least until ${on}${days === 0 ? ", today" : days === 1 ? ", tomorrow" : `, in ${days} days`}. That's a floor, not a closing date, so applying by then is safest.`
         : days === 0 ? `Apply today. The posting gives ${on} as its deadline.`

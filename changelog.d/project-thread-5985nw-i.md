@@ -1,0 +1,9 @@
+### Fixed
+
+- A posting that says its deadline was extended is no longer left out, or passed on, for the old date. The new one counts, and where a posting gives two closing dates, it isn't passed on until both have gone by.
+- "Expires 30 days after December 20, 2026", "Our offices will close on December 24, 2026" and "Closing date: ongoing (updated 12/01/2026)" are no longer read as the posting's closing date.
+- The day after "Applications close Dec 31.", with no year, the job says its deadline has passed. It said the job was still open, and put it first to send.
+
+### Changed
+
+- More ways of writing a closing date are read: "Applications due January 8, 2027", "accepted through January 8, 2027", "Open until January 8, 2027" and "Closing date: 1/8/27".

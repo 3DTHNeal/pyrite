@@ -153,6 +153,20 @@ class OnABoardThatSendsTheText(Edits):
         self.assertEqual(now["board_closes_on"], closes.isoformat())
         self.assertEqual(len(self.said("posting_changed", job)), 1)
 
+    def test_a_deadline_the_board_says_it_extended_keeps_the_job(self):
+        # The new text names both dates, and the old one was read, so the job was passed on, or never stored.
+        spelled = lambda day: f"{day:%B} {day.day}, {day.year}"
+        old, new = date.today() + timedelta(days=2), date.today() + timedelta(days=30)
+        self.found(text=f"{PAID} Application deadline: {spelled(old)}.")
+        self.check(self.posting(text=f"{PAID} Application deadline extended from {spelled(old)} to {spelled(new)}."))
+        self.assertEqual(self.said("closing_moved"), [f"The board moved it from {old:%b} {old.day} to {new:%b} {new.day}"])
+        discover.settle_expired(self.conn, old + timedelta(days=1), SETTINGS)
+        self.assertEqual(self.job()["status"], "new")
+        gone = date.today() - timedelta(days=7)
+        self.check(self.posting(text=f"{PAID} You will also write tests. Application deadline: {spelled(gone)} (extended to {spelled(new)}).",
+                                title=f"Lead {TITLE}", sid="2"), self.posting(text=f"{PAID} Application deadline extended from {spelled(old)} to {spelled(new)}."))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 2)
+
     def test_the_closing_date_says_so_once_and_yours_wins(self):
         first, then = date.today() + timedelta(days=9), date.today() + timedelta(days=40)
         closing = lambda day: f"{PAID} Applications close on {day:%B} {day.day}, {day.year}."

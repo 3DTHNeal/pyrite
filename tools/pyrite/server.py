@@ -463,7 +463,7 @@ def _deadline_text(job: dict[str, Any]) -> str:
     if days is None:
         return ""
     label = deadline.label(job["deadline"])
-    if days < 0 and not job.get("deadline_firm", True):
+    if days < 0 and not job.get("deadline_firm", True) and not job.get("deadline_gone"):
         return f"It took applications at least until {label}, so it may close any day."
     if days < 0:
         return f"Its stated deadline, {label}, has passed: check the posting is still open."
