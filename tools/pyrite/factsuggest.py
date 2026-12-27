@@ -16,6 +16,7 @@ import json
 import re
 import tempfile
 import threading
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -91,9 +92,15 @@ def _line(raw: str) -> str | None:
     return text
 
 
+@lru_cache(maxsize=256)
+def _known(source: str) -> frozenset[str]:
+    """The words of a passage, read once for all the lines that are held to it."""
+    return frozenset(vocabulary(source))
+
+
 def says_more(text: str, source: str) -> bool:
     """Whether the text has a number, a name or a specialist term the source doesn't."""
-    return bool(number_errors("line", text, source, "not in the source") or checks._novel_terms(text, vocabulary(source), set()))
+    return bool(number_errors("line", text, source, "not in the source") or checks._novel_terms(text, set(_known(source)), set()))
 
 
 def _rests_on(text: str, quote: str) -> bool:
@@ -104,7 +111,7 @@ def _rests_on(text: str, quote: str) -> bool:
         return False
     if says_more(text, quote):
         return False
-    known = vocabulary(quote)
+    known = _known(quote)
     words = set(CONTENT_WORD.findall(text.lower()))
     return not words or len(words & known) >= SHARED_WORDS * len(words)
 
@@ -439,6 +446,7 @@ def _telling(text: str) -> list[re.Match[str]]:
     return [m for m in WORD.finditer(text) if not m.group(0).lower().endswith("ly")]
 
 
+@lru_cache(maxsize=64)
 def _best(text: str, passage: str) -> tuple[str, str, re.Match[str]] | None:
     """The sentence of a passage that says the most of what the line does, the root of the line's opening verb, and where the
     sentence says that verb with the most of the line after it, or where it isn't there, another of the line's words."""

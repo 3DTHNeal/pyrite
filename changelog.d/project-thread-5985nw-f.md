@@ -2,3 +2,6 @@
 
 - **Setup done** no longer says Pyrite can draft for you while Claude is signed out or isn't installed. It says what works now and what doesn't yet, with **Sign in to Claude** beside it.
 - A generic resume blocked for a title or a win has **This line is honest** on that line, as a job's draft does, with the same code and limits. Confirming it checks the resume again and builds it if it passes, and clears nothing in a job's draft.
+- In the chat about your gaps, taking an answer back, as in "No, that was my brother", takes away the card that came of it, with **Undo** beside it, or marks it where it can't tell which you mean.
+- The chat about your gaps checks a very long message with no full stops in under two seconds.
+- Each gap you haven't sized shows the first sentence of the reason it was raised, with the rest folded as before.

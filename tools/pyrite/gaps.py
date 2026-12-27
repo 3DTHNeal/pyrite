@@ -151,6 +151,27 @@ def _name_tokens(name: str, rest: str) -> frozenset[str]:
     return tokens(name[:MAX_NAME]) or tokens(rest)
 
 
+def _shortened(text: str, most: int) -> str:
+    """Text cut at a word, with "…". One word longer than that is cut inside, or nothing of it would be left."""
+    short = textwrap.shorten(text, most, placeholder="…")
+    return short if short != "…" else f"{text[:most - 1]}…"
+
+
+# Where the first sentence of a gap's reason ends. "e.g. CAN" and "about 3.5 years" don't end one.
+FIRST_SENTENCE = re.compile(r"(?<=[.!?])(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)(?<!\betc\.)\s+(?=[^a-z\s])")
+MAX_WHY = 240
+
+
+def why(gaps: list[Gap]) -> str:
+    """The first sentence of the reason the newest notes give for a gap, past its name, which the list shows. "" where none
+    gives one."""
+    for gap in reversed(gaps):
+        rest = gap.text.removeprefix(gap.name).lstrip(" .:;,")
+        if re.search(r"\w", rest):
+            return _shortened(FIRST_SENTENCE.split(rest, maxsplit=1)[0].strip(), MAX_WHY)
+    return ""
+
+
 def _kind(text: str) -> str:
     if SILENT.search(text):
         return "silent"
@@ -256,7 +277,7 @@ def group(gaps: list[Gap]) -> list[Group]:
         names = Counter(gap.name[:MAX_NAME].lower() for gap in found.gaps)
         top = min(names.items(), key=lambda pair: (-pair[1], len(pair[0]), pair[0]))[0]
         found.name = next(gap.name for gap in found.gaps if gap.name[:MAX_NAME].lower() == top)
-        found.label = found.name if len(found.name) <= MAX_NAME else textwrap.shorten(found.name, MAX_NAME, placeholder="…")
+        found.label = found.name if len(found.name) <= MAX_NAME else _shortened(found.name, MAX_NAME)
         slug = ""
         for word in re.findall(r"[a-z0-9+#]+", found.name[:MAX_NAME].lower()):
             if slug and len(slug) + len(word) >= 40:
@@ -440,6 +461,7 @@ def _work_out(notes: list[tuple[str, str]], facts: str, rows: list[dict[str, Any
                  "known" if kinds["known"] == len(found.gaps) else "open")
         out.append({
             "id": found.id, "label": found.label, "name": found.name, "count": len(found.folders), "state": state,
+            "why": why(found.gaps),
             "size": answer["answer"] if answer else {"unsupported": "no", "open": TRIAGE}.get(state, state),
             "kinds": dict(kinds), "answer": answer, "unsupported": listed,
             "hint": covered(found, fact_lines) if state == "open" else None,
