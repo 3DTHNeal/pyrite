@@ -5,3 +5,8 @@
 ### Changed
 
 - While Claude rewrites a draft, its panel says that the rewrite ends by itself, and how long Claude gets for it (#790).
+
+### Fixed
+
+- On Windows, a scheduled run that ends before it can open your database leaves its error in `~/.config/pyrite/errors.log`. No task has to be set up again (#789).
+- On Windows, `pyrite open` and `pyrite stop` work when Pyrite's folder has a letter such as ü in its path (#789).

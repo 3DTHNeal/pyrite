@@ -1,4 +1,4 @@
-"""One small log of what broke in the dashboard, or in a run it started, since neither has a window to say it in (#789).
+"""One small log of what broke in the dashboard, or in a run it or the schedule started with no window to say it in (#789).
 
 It's beside the dashboard's key, outside every workspace, so it holds nothing private: for each error its type, and where in
 the code it was, by file, line and function. What the error says is kept only when it's word for word a text in Pyrite's own
@@ -8,6 +8,7 @@ command line or key is written, and none of a program's output comes here.
 This loads with nothing but Python and the key's own module, so it can also say why the rest of Pyrite wouldn't.
 """
 import os
+import sys
 import traceback
 from datetime import UTC, datetime
 from pathlib import Path
@@ -84,11 +85,13 @@ def note(err: BaseException, where: str) -> Path | None:
 
 
 def ended(err: BaseException, argv: list[str]) -> None:
-    """Keep what ended a dashboard, or a run it started, given the arguments either was started with. Nothing for any other
-    command, whose terminal says it, nor for one that was stopped, or that ended by itself and has said how it went."""
-    worker = "--worker" in argv
-    if not worker and argv[:1] != ["serve"]:
+    """Keep what ended a dashboard, a run it started, or any command with no window, as pythonw starts the scheduled runs on
+    Windows, given the arguments it was started with. Nothing for any other command, whose terminal says it, nor for one that
+    was stopped, or that ended by itself and has said how it went."""
+    worker, serve = "--worker" in argv, argv[:1] == ["serve"]
+    if not (worker or serve or sys.stderr is None):
         return
     if isinstance(err, KeyboardInterrupt) or isinstance(err, SystemExit) and not isinstance(err.code, str):
         return
-    note(err, f"A run the dashboard started, `{argv[0]}`, ended" if worker else "The dashboard ended")
+    note(err, "The dashboard ended" if serve else f"A run {'the dashboard started' if worker else 'with no window'}, `{argv[0]}`, ended"
+         if argv[:1] else "Pyrite ended, started with no command")

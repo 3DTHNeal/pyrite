@@ -1,5 +1,5 @@
-"""The log of what broke in the dashboard and the runs it starts (#789). Neither has a window to say it in, and the log must
-never hold anything private: the key, or a word of a posting, a mail or your profile."""
+"""The log of what broke in the dashboard, or in a run with no window to say it in (#789). It must never hold anything
+private: the key, or a word of a posting, a mail or your profile."""
 import contextlib
 import io
 import json
@@ -91,9 +91,9 @@ class FromTheDashboard(Log):
 
 
 class FromARun(Log):
-    def ends(self, *argv: str, **modules) -> None:
+    def ends(self, *argv: str, window: bool = True, **modules) -> None:
         with mock.patch.object(sys, "argv", ["pyrite.py", *argv]), mock.patch.dict(sys.modules, modules), \
-                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO() if window else None), \
                 contextlib.suppress(BaseException):
             entry.run()
 
@@ -115,6 +115,23 @@ class FromARun(Log):
                           (("serve",), KeyboardInterrupt()), (("doctor",), SystemExit("No workspace."))):
             with self.subTest(argv=argv, err=repr(err)), mock.patch.object(cli, "main", side_effect=err):
                 self.ends(*argv)
+                self.assertEqual(self.log(), "")
+
+    def test_a_scheduled_one_with_no_window_says_so_and_one_in_a_terminal_doesnt(self):
+        # pythonw, which Task Scheduler starts them with on Windows, gives a program no streams at all.
+        for command in ("sweep", "run"):
+            for err in (SystemExit(PRIVATE), RuntimeError(PRIVATE)):
+                with self.subTest(command, err=type(err).__name__), mock.patch.object(cli, "main", side_effect=err):
+                    self.ends(command)
+                    self.assertNotIn(f"`{command}`, ended\n  {type(err).__name__}\n", self.log())
+                    self.ends(command, window=False)
+                    self.assertIn(f"A run with no window, `{command}`, ended\n  {type(err).__name__}\n", self.log())
+        self.assert_private()
+
+    def test_a_scheduled_one_that_was_stopped_or_said_how_it_went_writes_nothing(self):
+        for err in (KeyboardInterrupt(), SystemExit(1), SystemExit()):
+            with self.subTest(repr(err)), mock.patch.object(cli, "main", side_effect=err):
+                self.ends("sweep", window=False)
                 self.assertEqual(self.log(), "")
 
     def test_a_run_of_its_own_process_says_so_too(self):

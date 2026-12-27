@@ -110,7 +110,7 @@ Your job search is yours, and nothing in it is needed to remove Pyrite, so keep 
 
 ## When something breaks
 
-The dashboard, and the runs it starts, have no window to say an error in, so what goes wrong is kept in one small log, `~/.config/pyrite/errors.log`. The dashboard's message names it, and so does `pyrite doctor`. It holds when each error was, its type and where in the code it happened, and what it said only when those are Pyrite's own words. It never holds the dashboard's key, or anything from a posting, your mail or your profile, so it can go with a bug report; read it first all the same. The oldest errors go once it reaches 200 KB, and no backup takes it.
+The dashboard, the runs it starts, and the scheduled runs on Windows have no window to say an error in, so what goes wrong is kept in one small log, `~/.config/pyrite/errors.log`. The dashboard's message names it, and so does `pyrite doctor`. It holds when each error was, its type and where in the code it happened, and what it said only when those are Pyrite's own words. It never holds the dashboard's key, or anything from a posting, your mail or your profile, so it can go with a bug report; read it first all the same. The oldest errors go once it reaches 200 KB, and no backup takes it.
 
 ## Pyrite's own health
 
