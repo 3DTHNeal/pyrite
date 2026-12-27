@@ -165,6 +165,31 @@ def rule(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def found_else(held: dict[str, Any], lookup: dict[str, Any], today: date) -> str:
+    """The sentence naming where the last lookup of this state's rule differs from the one you set, or "" while they
+    agree (#943). What the lookup couldn't tell, or gave no source for, is no difference. The rule set stays the one
+    counted: which is right is yours to check."""
+    report = lookup.get("report") or {}
+    found = report.get("rule") or {}
+    if held["per_week"] is None or report.get("state") != held["state"] or not found.get("sources"):
+        return ""
+    apart = [key for key in (*NUMBERS, "week_starts") if found.get(key) is not None and found[key] != held[key]]
+    if not apart:
+        return ""
+
+    def said(rule: dict[str, Any]) -> str:
+        parts = []
+        for key, some, none in (("employer_contacts", "with employers", "with employers"), ("other_activities", "not with an employer", "without an employer")):
+            if key in apart:
+                parts.append(f", {rule[key]} {some}" if rule[key] else f", none that must be {none}")
+        return "".join(parts) + (f", in weeks that start on {rule['week_starts'].capitalize()}" if "week_starts" in apart else "")
+
+    looked = store.local_day(str(report["generated_at"]))
+    per_week = held["per_week"] if found.get("per_week") is None else found["per_week"]
+    return (f"The lookup of {looked:%b} {looked.day}{'' if looked.year == today.year else f', {looked.year}'} found something else: "
+            f"{per_week} {'activity' if per_week == 1 else 'activities'} a week{said(found)}. Yours is {held['per_week']} a week{said(held)}.")
+
+
 def problems(cfg: dict[str, Any]) -> list[str]:
     """What's wrong with [work_search] as search.toml holds it, each as a sentence naming the setting."""
     section = cfg.get("work_search")
@@ -715,7 +740,7 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
 
     today = today or date.today()
     found = weeks(conn, cfg, today)
-    held = rule(cfg)
+    held, lookup = rule(cfg), status()
     counted = [week for week in found if not week["current"] and week["judged"]]
     first = date.fromisoformat(held["claim_start"]) if held["claim_start"] else date.fromisoformat(found[-1]["start"])
     return {
@@ -724,7 +749,7 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
         "methods": METHODS, "weekdays": WEEKDAYS, "today": today.isoformat(), "states": sorted(score.US_STATES.values()),
         "totals": {"activities": sum(week["count"] for week in found), "met": sum(week["met"] for week in counted),
                    "short": sum(not week["met"] for week in counted)},
-        "research": status(), "undated": undated(conn, first), "called_off": called_off(conn, first, today),
+        "research": lookup, "found_else": found_else(held, lookup, today), "undated": undated(conn, first), "called_off": called_off(conn, first, today),
         "twice": recorded_twice.pairs(conn),
     }
 

@@ -233,6 +233,7 @@ function workRulePanel(data) {
         `, in weeks that start on ${capitalized(r.week_starts)}`, r.state ? ` in ${r.state}` : "", ".",
         source ? [" From ", h("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "the state's page"),
           r.checked ? `, looked up ${shortDate(r.checked)}` : "", "."] : ""),
+    workFoundElse(data),
     h("p", { class: "muted" }, r.claim_start ? `Counting from the first day of your claim, ${shortDate(r.claim_start)}.`
       : "Set the first day of your claim, and the weeks are counted from it, with a to-do item when one is running short."),
     h("div", { class: "work-form" },
@@ -253,8 +254,11 @@ function workRuleLine(data, change) {
   return h("section", { class: "panel", "aria-label": "Your state's rule" }, h("p", { id: "work-rule-line" },
     h("strong", {}, `${activities(r.per_week)} a week`), ruleMix(r.employer_contacts, r.other_activities),
     `, ${capitalized(r.week_starts)} to ${capitalized(ends)}${r.state ? `, ${r.state}` : ""}. Claim began ${shortDate(r.claim_start)}. `,
-    h("button", { id: "work-rule-change", class: "linkish", type: "button", "aria-label": "Change your state's rule", onclick: change }, "Change")));
+    h("button", { id: "work-rule-change", class: "linkish", type: "button", "aria-label": "Change your state's rule", onclick: change }, "Change")), workFoundElse(data));
 }
+
+// What the last lookup found where it isn't the rule set, folded or open, until the two agree (#943).
+const workFoundElse = (data) => (data.found_else ? h("p", { id: "work-rule-else" }, data.found_else) : null);
 
 // Claude's lookup of the rule, with every point linked to the page it came from.
 function workResearch(data) {

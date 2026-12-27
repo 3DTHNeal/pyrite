@@ -1306,6 +1306,8 @@ def cmd_worksearch(args, conn):
         state = f" in {rule['state']}" if rule["state"] else ""
         print(f"The rule{state}: {rule['per_week']} activities a week{mix}, weeks starting "
               f"{rule['week_starts'].capitalize()}." + ("" if rule["claim_start"] else " Set claim_start under [work_search] to count from your claim."))
+        if found["found_else"]:
+            print(words.plain(found["found_else"]))
     for week in found["weeks"][:args.weeks]:
         print()
         print("\n".join(_week_text(week, rule)))

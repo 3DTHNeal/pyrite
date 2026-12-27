@@ -41,6 +41,8 @@ The button that looks it up, such as **Look up Wisconsin's rule with Claude**, h
 
 Nothing it finds is saved to `search.toml` until you click **Use this rule**, which sets `per_week`, `employer_contacts`, `other_activities`, `week_starts` and the state, with `source` and `checked` saying where and when it came from. Some states set the number by area or by claimant, and some count differently in the first weeks: when the lookup finds no single number, it says so and leaves `per_week` for you to set.
 
+When the last lookup for your state found something other than the rule you've set, a line beside the rule says so, with both, until they agree. Your rule isn't changed: open the lookup's sources, then use its rule or keep yours.
+
 ## What counts by itself
 
 Pyrite counts these from what it already has, so you don't log them twice:

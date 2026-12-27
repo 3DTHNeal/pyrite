@@ -947,6 +947,33 @@ class Lookup(unittest.TestCase):
         self.assertEqual(status["state"], "failed")
         self.assertEqual(status["report"]["rule"]["per_week"], 4)
 
+    def test_a_lookup_that_found_another_rule_is_said_beside_yours(self):
+        """#943: the record is held to a rule by hand while the sourced lookup below it found another, and nothing said so."""
+        yours = {"state": "Wisconsin", "per_week": 4, "employer_contacts": 0, "other_activities": 1, "week_starts": "sunday"}
+        found = {"per_week": 4, "employer_contacts": 0, "other_activities": 0, "week_starts": "sunday", "sources": [1]}
+        said = "The lookup of Dec 20 found something else: 4 activities a week, none that must be without an employer. Yours is 4 a week, 1 not with an employer."
+        for held, looked, state, expected in (
+                ({}, {}, "Wisconsin", said),
+                ({"other_activities": 0}, {}, "Wisconsin", ""),
+                ({}, {}, "Ohio", ""),
+                ({}, {"sources": []}, "Wisconsin", ""),
+                ({"per_week": None, "other_activities": None}, {}, "Wisconsin", ""),
+                ({}, {"other_activities": None}, "Wisconsin", ""),  # It couldn't tell, which is no difference.
+                ({}, {"per_week": None, "other_activities": None, "employer_contacts": None}, "Wisconsin", ""),
+                ({"other_activities": 0}, {"per_week": 3, "employer_contacts": 2, "week_starts": "monday"}, "Wisconsin",
+                 "The lookup of Dec 20 found something else: 3 activities a week, 2 with employers, in weeks that start on Monday. "
+                 "Yours is 4 a week, none that must be with employers, in weeks that start on Sunday."),
+                ({"per_week": 1, "other_activities": 0}, {"per_week": 1, "other_activities": 1}, "Wisconsin",
+                 "The lookup of Dec 20 found something else: 1 activity a week, 1 not with an employer. Yours is 1 a week, "
+                 "none that must be without an employer.")):
+            with self.subTest(held=held, looked=looked, state=state):
+                record = {"state": "done", "report": {"state": state, "generated_at": support.local_noon("2026-12-20"), "rule": {**found, **looked}}}
+                rule = worksearch.rule({"work_search": {**yours, **held}})
+                self.assertEqual(worksearch.found_else(rule, record, date(2026, 12, 27)), expected)
+        self.assertEqual(worksearch.found_else(worksearch.rule({"work_search": yours}), {"report": None}, date(2026, 12, 27)), "")
+        record["report"].update(rule=found, state="Wisconsin")
+        self.assertIn("The lookup of Dec 20, 2026 found", worksearch.found_else(worksearch.rule({"work_search": yours}), record, date(2027, 2, 1)))
+
     def test_nothing_to_use_until_a_rule_came_with_a_source(self):
         for report in (None, {"rule": {"sources": []}, "sources": []}):
             with self.subTest(report), self.assertRaisesRegex(ValueError, "Look it up first"):
@@ -1243,6 +1270,22 @@ class RuleFolds(Panel):
         line, folded, opened, after, focus, fits = self.tab(look)
         self.assertEqual(line, "3 activities a week, 1 of them with employers, Sunday to Saturday, Wisconsin. Claim began Nov 1. Change")
         self.assertEqual((folded, opened, after, focus, fits), (1, (2, "State", 1), 1, "work-rule-change", True))  # The log has a form of its own.
+
+    def test_a_lookup_that_found_another_rule_is_said_folded_and_open(self):
+        record = {"state": "done", "for": "Wisconsin", "detail": "", "started_at": None, "report": {
+            "state": "Wisconsin", "generated_at": store.now(), "sections": [], "sources": [{"n": 1, "title": "Handbook", "publisher": "", "date": "", "url": "https://example.gov/x"}],
+            "rule": {"per_week": 3, "employer_contacts": 2, "other_activities": 0, "week_starts": "sunday", "sources": [1]}}}
+
+        def look(page):
+            folded = page.inner_text("#work-rule-else")
+            page.click("#work-rule-change")
+            return folded, page.inner_text("#work-rule-panel #work-rule-else"), page.evaluate("document.body.scrollWidth <= innerWidth")
+        with mock.patch.object(worksearch, "status", return_value=record):
+            folded, opened, fits = self.tab(look)
+        self.assertRegex(folded, "found something else: 3 activities a week, 2 with employers. Yours is 3 a week, 1 with employers.$")
+        self.assertEqual((opened, fits), (folded, True))
+        with mock.patch.object(worksearch, "status", return_value=record):
+            self.assertEqual(self.tab(lambda page: page.locator("#work-rule-else").count(), employer_contacts=2), 0)
 
     def test_it_stays_open_until_a_number_and_a_first_day_are_saved(self):
         for missing in ({"claim_start": None}, {"per_week": None}):

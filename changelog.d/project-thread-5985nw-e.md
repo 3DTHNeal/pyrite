@@ -1,6 +1,7 @@
 ### Added
 
 - To do asks about two jobs that are the same posting, under **Recorded twice**. **It was one application** leaves one in every list and count, and names any past week it changes on Work search. **I applied twice** keeps both and isn't asked again. **Undo** puts back either.
+- Work search says when the last lookup of your state's rule found something other than the rule you've set, with both. Your rule isn't changed.
 
 ### Fixed
 
