@@ -779,6 +779,7 @@ function signedOutOver() {
 let signInWas = "";
 function signInMoved() {
   if (keptAt) return;
+  profileCanDoMoved();
   const now = signInNow();
   const at = now ? now.state : "";
   const was = signInWas;
@@ -6019,7 +6020,7 @@ function othersChecked(rechecked) {
 let verdictIds = 0;
 // The word "assay" in a verdict is a way to what it means, and says it in one line on hover and focus (#572).
 function assayLinked(text) {
-  const means = (state.means || {}).assay;
+  const means = ((state && state.means) || {}).assay;  // Profile can be drawn before the state is in.
   const at = means ? text.search(/\bassay\b/) : -1;
   if (at < 0) return text;
   return [text.slice(0, at), h("a", { class: "term", href: "#help/words/drafts-and-the-assay", "data-means": means, "aria-description": means }, "assay"), text.slice(at + 5)];
@@ -6076,6 +6077,8 @@ function asWorkBlock(job, entry) {
   return { note, edit };
 }
 
+// A generic resume's lines are asked about here too (#839): `job` is then its folder in place of a number, with `generic`
+// true, and `confirmed` is what its page does once a line is in.
 function confirmLinesBlock(job) {
   // Passed, or moved on: the passed verdict says what the confirmation did while this page is open, and the note has
   // done its job.
@@ -6090,6 +6093,7 @@ function confirmLinesBlock(job) {
     h("ul", {}, done.map((line) => h("li", {}, `“${line}”`))),
     h("p", {}, "It's in facts.md under “Confirmed lines”, where you can read it or take it off under Advanced in Profile › Achievements. "
       + (job.refresh && job.refresh.state === "running" ? "The resume being refreshed is checked with it when the refresh is done."
+        : job.generic ? "The resume was checked again with it, and is still blocked."
         : "The draft was checked again with it, and is still blocked for what's listed above.")),
     othersChecked(confirmedOthers.get(job.id)) ? h("p", {}, othersChecked(confirmedOthers.get(job.id))) : null) : null;
   // A line you confirmed leaves the list, in every document that has it: the fact bank now holds it.
@@ -6135,13 +6139,13 @@ function confirmLinesBlock(job) {
       // A line that gives a title the record doesn't hold says which, and the record's, where the question is read
       // aloud, not only in the box above it (#580). Confirming stays your choice.
       const titled = titleQuestion(entry.titles, job.record_titles || []) + winQuestion(entry.wins);
-      const question = `${titled}Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. Drafts may then use this line as it is past the title, role and win checks.${sits} Its numbers, terms and citations are still checked, and nothing else gains anything from it.`;
+      const question = `${titled}Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. ${job.generic ? "Generic resumes" : "Drafts"} may then use this line as it is past the title, role and win checks.${sits} Its numbers, terms and citations are still checked, and nothing else gains anything from it.`;
       if (!window.confirm(question)) {
         button.focus();
         return;
       }
       // Where it sits too, since the same words under two roles are two lines to confirm (#433).
-      const body = { job: job.id, kind: entry.kind, line: entry.text, where: entry.where, based_on: { facts: job.facts_version } };
+      const body = { ...(job.generic ? { generic: job.id } : { job: job.id }), kind: entry.kind, line: entry.text, where: entry.where, based_on: { facts: job.facts_version } };
       // The server checks the draft again once the line is in (#525), which rebuilds its documents when it passes, so
       // the button says so while it waits. Then the panel is drawn from the new verdict.
       const said = button.textContent;
@@ -6149,6 +6153,10 @@ function confirmLinesBlock(job) {
         confirmedLines.set(job.id, [...(confirmedLines.get(job.id) || []), data.stored]);
         confirmedOthers.set(job.id, data.rechecked || null);
         job.facts_version = data.facts_version;
+        if (job.generic) {
+          await job.confirmed(data);
+          return;
+        }
         await refresh();
         if ((await openJob(job.id)) === false) redraw((fresh) => fresh.querySelector(".confirm-done"));
         const note = document.querySelector("#drawer .confirm-done, #drawer .callout.passed");
@@ -6180,7 +6188,7 @@ function confirmLinesBlock(job) {
       }
     } }, "This line is honest");
     // The other honest way first, for a line that gives a title or claims a win: say what's true, in the editor (#580).
-    const asWork = entry.titles.length || entry.wins.length ? asWorkBlock(job, entry) : null;
+    const asWork = !job.generic && (entry.titles.length || entry.wins.length) ? asWorkBlock(job, entry) : null;
     li.append(h("span", { class: "muted" }, where), quote, ...(asWork ? asWork.note : []),
       h("div", { class: "row" }, asWork ? asWork.edit : null, button), error, ...still, findings);
     return li;
@@ -6195,7 +6203,7 @@ function confirmLinesBlock(job) {
     return h("li", { class: "stack confirm-later" },
       h("strong", {}, `${one ? "1 more line is" : `${lines.length} more lines are`} blocked for ${blockedFor(later)}`),
       h("span", { class: "muted" }, `${DRAFT_FILES[kind]}, line${one ? "" : "s"} ${shown}${lines.length > 12 ? ` and ${lines.length - 12} more` : ""}`),
-      h("p", {}, "They're offered once you've dealt with the lines above: confirm the ones that are true, then Check again. This many usually means the draft needs rewriting more than confirming line by line."));
+      h("p", {}, `They're offered once you've dealt with the lines above: confirm the ones that are true${job.generic ? "" : ", then Check again"}. This many usually means the draft needs rewriting more than confirming line by line.`));
   };
   const listed = Object.keys(DRAFT_FILES).flatMap((kind) => [
     ...entries.filter((entry) => !entry.later && entry.kind === kind).map(item), laterNote(kind)]);
@@ -6213,8 +6221,9 @@ function confirmLinesBlock(job) {
         h("li", {}, "puts it in facts.md under “Confirmed lines”: take it off there, or under Advanced in Profile › Achievements.")),
       h("details", { class: "confirm-more" }, h("summary", {}, "More"),
         h("p", {}, "Only the line as it stands, where it stands, is confirmed: any other line, this one once changed, or this one moved under another role or section, is checked as before, "
-          + "and nothing else gains anything from it. The draft is checked again by itself straight after, and your other "
-          + `ready drafts with it. ${codeNote}`))] : null));
+          + "and nothing else gains anything from it. "
+          + (job.generic ? "This resume is checked again straight after. It clears nothing in a job's draft. "
+            : "The draft is checked again by itself straight after, and your other ready drafts with it. ") + codeNote))] : null));
   return block;
 }
 

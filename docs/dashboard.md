@@ -431,6 +431,8 @@ A quoted line shows only while it's in `facts.md` exactly as written, outside **
 
 A note says which was held back, the gap or whether it's worth the try. A quoted line to lead with is a fact line under a heading, never the file's opening or a role with its dates. A stretch judged before this has none until it's judged again.
 
+Claude's one-line reason is checked once, as the verdict is saved. When it says you worked somewhere your record doesn't name, or have something a line under **Unsupported** names, the job says "Claude's reason was held back: it says something your facts don't." and the verdict stands. It's a short check, for those two alone, so read a reason as Claude's opinion.
+
 - **Why it ranks here**, until it's sent: the Score and the points behind it, then the keywords you listed that your fact bank doesn't hold, in the singular or the plural, as **not found as written in your fact bank: manage a team**, which changes none of its points, the Priority and the points it adds or takes off, and, for a draft in line to send, what put it at its place. **What these mean** opens what each number measures.
 
 When Score and Fit fall far apart, a high Score with a stretch or a skip, or a Score under `tailor_min_score` with a strong fit, it says so first, with Claude's reason. A high Score here is one in the upper half of the scores from there to 100, 78 or more with `tailor_min_score` at 55.

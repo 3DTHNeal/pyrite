@@ -216,6 +216,7 @@ profileStep("gaps", {
             a || triage || !group.answer || group.size === "no" ? null : h("button", { class: "btn small", type: "button", disabled: off, "aria-label": `Back to triage: ${group.label}`,
               onclick: (e) => reopen(group, e.currentTarget) }, "Back to triage")),
           triage ? null : h("p", { class: "muted gap-kept" }, kept(group)),
+          triage && group.why ? h("p", { class: "gap-why" }, group.why) : null,
           triage && silent ? h("small", { class: "muted" }, `In ${silent} of them the notes only say your facts don't mention it, so you may have done it.`) : null,
           triage && group.hint ? h("small", {}, h("b", {}, "Your facts may already cover this: "), group.hint) : null,
           folded ? h("div", { class: "row" }, h("span", {}, "To ", h("b", {}, gapLabel(found, a.answer)), a.note ? `: ${a.note}` : ""),

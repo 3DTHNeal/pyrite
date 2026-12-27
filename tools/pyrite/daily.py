@@ -59,7 +59,7 @@ from .pipeline import (
     worth_a_look,
     write_posting,
 )
-from .store import NO_TEXT, NO_VERDICT, ROOT, UnreadableFile, get_job, log_event, now, shorten, unclear_verdicts
+from .store import NO_TEXT, NO_VERDICT, ROOT, UnreadableFile, get_job, load_config, log_event, now, shorten, unclear_verdicts
 
 FITS = ("strong", "good", "stretch", "skip")
 # A first draft and two fixes, as the instructions for a hand-run session allow.
@@ -221,7 +221,7 @@ def judge(conn, job_id: int, claude: str, deadline: float, marks: dict[str, Any]
                   "Claude's answer held no single verdict, so this posting wasn't judged. The next run asks again.")
         conn.commit()
         return None
-    apply_triage(conn, job_id, *verdict, verdict_advice(reply))
+    apply_triage(conn, job_id, *verdict, verdict_advice(reply), stretch.reason_held(job, verdict[1], cfg or load_config()))
     conn.commit()
     return verdict[0]
 

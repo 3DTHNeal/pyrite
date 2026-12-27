@@ -3152,7 +3152,7 @@ def _follow(conn, job, listings, cfg: dict[str, Any], watched: set[str], started
         return
     _move(conn, job, best)
     if passed:
-        conn.execute("UPDATE jobs SET fit = '', fit_reason = '', fit_advice = '', undo = NULL WHERE id = ?", (job["id"],))
+        conn.execute("UPDATE jobs SET fit = '', fit_reason = '', reason_held = NULL, fit_advice = '', undo = NULL WHERE id = ?", (job["id"],))
         _score(conn, job["id"], verdict)
         _let_in(conn, job, f"You passed on it in {job['location']}, and it's listed near you too: {best['location']}")
     elif job["status"] == "new" or job["left_out"]:

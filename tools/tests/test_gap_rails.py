@@ -134,6 +134,26 @@ class Kept(Sized):
         self.save({"id": found["id"], "answer": "no"})
         self.assertIn(name, self.unsupported())
 
+    def test_one_word_longer_than_that_still_names_the_gap(self):
+        name = "x/" * 80 + "y"
+        self.notes_file("2026-12-a", (name, "Nothing on record."))
+        label = next(g for g in gaps.view()["groups"] if g["name"] == name)["label"]
+        self.assertEqual(label, f"{name[:119]}…")
+
+    def test_the_first_sentence_of_the_newest_reason_is_given(self):
+        for n, (rest, why) in enumerate((
+                ("The posting asks for 3.5 years, e.g. CAN. Nothing on record.", "The posting asks for 3.5 years, e.g. CAN."),
+                ("Nothing on record", "Nothing on record"), ("", ""), ("Is it needed? Ask first.", "Is it needed?"),
+                ("Two years at Contoso. they asked twice. So prepare.", "Two years at Contoso. they asked twice."),
+                ("Partial. You ran one bench of two. So prepare.", "Partial. You ran one bench of two."), ("Partial.", "Partial."),
+                ("*Record silent* by name, __so__ a **real** gap in snake_case_names at 4*2*3.", "Record silent by name, so a real gap in snake_case_names at 4*2*3."))):
+            with self.subTest(rest):
+                self.notes_file(f"2026-12-{n}", (f"Zig{n}", rest))
+                self.assertEqual(next(g for g in gaps.view()["groups"] if g["name"] == f"Zig{n}")["why"], why)
+        self.notes_file("2026-12-y", ("Zig0", "An older reason. More."))
+        self.notes_file("2026-12-z", ("Zig0", "A newer reason. More."))
+        self.assertEqual(next(g for g in gaps.view()["groups"] if g["name"] == "Zig0")["why"], "A newer reason.")
+
     def test_a_name_too_long_to_type_is_still_kept_whole(self):
         name = "Experience with " + "programmable logic controllers " * 12 + "in plants"
         self.notes_file("2026-12-a", (name, "Nothing on record."))

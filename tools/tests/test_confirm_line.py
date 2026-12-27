@@ -16,7 +16,7 @@ from pathlib import Path
 import support
 from support import CFG, RESUME, WORKSPACE, Base
 
-from pyrite import checks, claude_code, confirm, confirmed, daily, dashkey, drafts, factsdoc, notify, pipeline, profile, server, store
+from pyrite import checks, claude_code, confirm, confirmed, daily, dashkey, drafts, factsdoc, generic, notify, pipeline, profile, server, store, tasks
 
 HONEST = "- Firmware lead on 3 robot launches."
 FALSE_TITLE_LINE = "- Software lead on 3 robot launches."
@@ -1040,6 +1040,123 @@ class InTheBrowser(Dashboard):
         self.assertEqual(notes, [files.index("cover-letter.md") - 1, len(items) - 1])
         self.assertIn("3 more lines are blocked", items[notes[0]][1])
         self.assertIn("1 more line is blocked", items[notes[1]][1])
+
+
+class GenericResume(Dashboard):
+    """A generic resume blocked for a title offers the same button, which clears that line there and no job's draft (#839)."""
+    SECOND = "- Firmware lead for the bench rebuild."
+
+    def setUp(self):
+        super().setUp()
+        self.made = WORKSPACE / generic.FOLDER / f"2026-01-02-{id(self)}"
+        self.made.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.made, True)
+        self.rel = self.made.relative_to(WORKSPACE).as_posix()
+        self.write(BLOCKED_RESUME)
+
+    def write(self, resume):
+        (self.made / "resume.md").write_text(resume, encoding="utf-8")
+        (self.made / "notes.md").write_text("Notes.\n", encoding="utf-8")
+        (self.made / generic.RECORD).write_text(json.dumps({"lean": None, "label": None, "created": "2026-01-02"}), encoding="utf-8")
+        self.assertFalse(generic.finish(CFG, self.rel)["ok"])
+
+    def item(self):
+        status, page = self.call("/api/generic")
+        self.assertEqual(status, 200, page)
+        return page, next(item for item in page["made"] if item["folder"] == self.rel)
+
+    def body(self, line=HONEST):
+        page, item = self.item()
+        return {"generic": self.rel, "kind": "resume", "line": line, "where": item["confirmable"][0]["where"],
+                "based_on": {"facts": page["facts_version"]}}
+
+    def test_the_line_is_offered_takes_a_code_and_clears_only_itself(self):
+        _page, item = self.item()
+        self.assertEqual([(entry["text"], entry["titles"]) for entry in item["confirmable"]], [(HONEST, ["Firmware lead"])])
+        body = self.body()
+        status, asked = self.call("/api/facts/confirm-line", body)
+        self.assertEqual(status, 428, asked)
+        self.assertEqual(profile.read("facts"), self.facts)
+        status, done = self.call("/api/facts/confirm-line", {**body, "request_id": asked["request_id"], "code": self.code()})
+        self.assertEqual((status, done.get("check")), (200, {"ok": True, "errors": []}), done)
+        self.assertEqual(self.item()[1]["verdict"], "passed")
+        self.assertRegex(profile.read("facts"), r"Firmware lead on 3 robot launches\. <!-- where: generic resume, Experience › ")
+        # The job's draft has the very line in the very place, and is still blocked for it, with its own button.
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.assertEqual([entry["text"] for entry in drafts.confirmable(store.get_job(self.conn, self.job), CFG)["resume"]], [HONEST])
+        # The run it may have stopped doesn't ask for it again.
+        problem = {"confirmed": [HONEST[2:]]}
+        self.assertEqual(tasks._unconfirmed_lines(self.conn, {"started_at": "2000-01-01T00:00:00+00:00"}, problem)[0], [])
+
+    def test_one_confirmed_in_a_jobs_draft_still_clears_it_here(self):
+        place = drafts.confirmable(store.get_job(self.conn, self.job), CFG)["resume"][0]["where"]
+        (WORKSPACE / "profile" / "facts.md").write_text(confirmed.add(self.facts, HONEST, place), encoding="utf-8")
+        self.assertTrue(generic.finish(CFG, self.rel)["ok"])
+
+    def test_the_line_elsewhere_in_it_is_still_blocked(self):
+        body = self.body()
+        _status, asked = self.call("/api/facts/confirm-line", body)
+        self.call("/api/facts/confirm-line", {**body, "request_id": asked["request_id"], "code": self.code()})
+        first, second = [m.end() for m in re.finditer(r"^### .*\n", BLOCKED_RESUME, re.M)][:2]
+        self.assertLess(first, second)
+        (self.made / "resume.md").write_text(RESUME[:second] + "\n" + HONEST + "\n" + RESUME[second:], encoding="utf-8")
+        self.assertFalse(generic.finish(CFG, self.rel)["ok"])
+
+    def test_nothing_else_can_be_confirmed(self):
+        good = self.body()
+        for change, status in (({"line": "- Cut motion-controller boot time from 42 s to 9 s."}, 400), ({"generic": "applications/generic/../../profile"}, 400),
+                               ({"generic": self.folder.relative_to(WORKSPACE).as_posix()}, 400), ({"generic": 7}, 400), ({"kind": "letter"}, 400),
+                               ({"based_on": {"facts": "old"}}, 409)):
+            with self.subTest(change):
+                self.assertEqual(self.call("/api/facts/confirm-line", {**good, **change})[0], status)
+        self.assertEqual((profile.read("facts"), self.titles), (self.facts, []))
+        # A number, a term under Do not use and one under Unsupported stay blocked, whatever is confirmed.
+        for line in ("- Firmware lead on 37 robot launches.", "- Firmware lead for ISO 26262 work."):
+            with self.subTest(line):
+                self.write(RESUME.replace(FALSE_TITLE_LINE, line, 1))
+                entry = self.item()[1]["confirmable"][0]
+                self.assertTrue(entry.get("refused") or entry["still"], entry)
+
+    def test_the_page_confirms_it_by_keyboard_and_says_what_that_found(self):
+        self.write(BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", self.SECOND, 1))
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        with sync_playwright() as pw:
+            if not Path(pw.chromium.executable_path).exists():
+                self.skipTest("Playwright's Chromium isn't installed")
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 844})
+                asked, broke = [], []
+                page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))
+                page.on("pageerror", lambda err: broke.append(str(err)))
+                state = support.Held(page, "**/api/state")  # Which the section must not wait for, nor fail without.
+                page.goto(f"http://127.0.0.1:{self.httpd.server_address[1]}/#profile/generic")
+                mine = page.locator(f".generic-made > li[data-folder='{self.rel}']")
+                button = mine.locator("button:text-is('This line is honest')")
+                button.first.wait_for()
+                state.go()
+                for left in (1, 0):
+                    button.first.wait_for()
+                    button.first.focus()
+                    page.keyboard.press("Enter")
+                    page.wait_for_selector(".code-prompt input")
+                    page.fill(".code-prompt input", self.code())
+                    page.keyboard.press("Enter")
+                    if left:
+                        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.confirm-done')")
+                        self.assertEqual(button.count(), 1)
+                        self.assertIn("The resume was checked again with it, and is still blocked.", mine.inner_text())
+                    else:
+                        mine.locator("text=Passed the assay").wait_for()
+                        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.generic-made > li')")
+                        self.assertEqual((button.count(), mine.locator(".confirm-done").count()), (0, 0))
+            finally:
+                browser.close()
+        self.assertEqual(broke, [])
+        self.assertIn("This line calls you a Firmware lead. ", asked[0])
 
 
 class PassedVerdict(Dashboard):

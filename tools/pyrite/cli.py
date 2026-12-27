@@ -979,7 +979,7 @@ def cmd_check(args):
     from . import generic
     lean = generic.folder_leans_to_ai(folder) if not posting else None
     report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean,
-                                      sent=bool(job["applied_at"]) if job else None)
+                                      sent=bool(job["applied_at"]) if job else None, generic=lean is not None)
     report = allowed.sort_out(report, job["id"] if job else None)
     _check_said(args, report, folder)
 

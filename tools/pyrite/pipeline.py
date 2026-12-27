@@ -548,7 +548,7 @@ def fit_disagreement(job: dict[str, Any], run_cfg: dict[str, Any]) -> str:
     or a skip disagrees, and so does a low Score with a strong fit."""
     fit, score = job.get("fit"), job.get("score") or 0
     floor = run_cfg.get("tailor_min_score") or 0
-    reason = (job.get("fit_reason") or "").strip().rstrip(".")
+    reason = (job.get("fit_reason") or "").strip().rstrip(".") if job.get("fit_reason") != store.REASON_HELD else ""
     because = f": {reason}." if reason else "."
     if score >= (floor + 100) / 2 and fit in ("stretch", "skip"):
         claude = "Claude calls it a stretch" if fit == "stretch" else "Claude says skip it"
@@ -650,11 +650,12 @@ def build_trouble(job) -> str | None:
 BOARD_FIELDS = ("title", "location", "workplace", "comp", "url", "posted_at", "first_posted_at")
 
 
-def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any] | None = None) -> None:
+def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any] | None = None, held: str = "") -> None:
     """Record a verdict on a posting that's still being weighed. Skip passes on it, and anything else shortlists it.
 
     `advice` is what the judging run said of a stretch's gap and the honest material for it (stretch.py). Any other
-    verdict, or one given without it, clears what an earlier verdict left."""
+    verdict, or one given without it, clears what an earlier verdict left. `held` is why the reason can't be shown
+    (stretch.reason_held): the verdict stands without it, here and on the timeline."""
     job = get_job(conn, job_id)
     if job["status"] not in ("new", "shortlisted", "needs_fix", "passed"):
         # A wrong id must not close out a job you've applied to.
@@ -663,7 +664,9 @@ def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any
         # Sent once, it stays sent, whatever its status was set back to since.
         raise ValueError(f"{job_id} {job['company']} - {job['title']} was sent on {store.day_applied(job)}, so triage left it alone.")
     kept = json.dumps(advice) if advice and fit == "stretch" else ""
-    conn.execute("UPDATE jobs SET fit = ?, fit_reason = ?, fit_advice = ? WHERE id = ?", (fit, reason, kept, job_id))
+    conn.execute("UPDATE jobs SET fit = ?, fit_reason = ?, reason_held = ?, fit_advice = ? WHERE id = ?",
+                 (fit, "" if held else reason, held or None, kept, job_id))
+    reason = store.REASON_HELD if held else reason
     if fit == "skip":
         set_status(conn, job_id, "passed", f"Triage: {reason}")
     elif job["status"] == "new":

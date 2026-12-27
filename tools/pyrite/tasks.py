@@ -20,7 +20,7 @@ from typing import Any
 
 from . import backup, claude_code, confirm, confirmed, discover, doctor, drafthold, launch, mail, notices, runstop, secondcopy, store, util, words
 from .claude_code import find_claude, sign_in_help
-from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config, source_text
+from .store import IS_EXAMPLE, ROOT, ConfigError, get_meta, log_event, now, read_config, set_meta, source_text
 
 SWEEP, CLAUDE, TAILOR, GENERIC, AI_USAGE, CHECK = "sweep", "claude", "tailor", "generic", "ai_usage", "check"
 # The check of ready drafts that Pyrite starts by itself (recheck.by_itself), which builds nothing. It waits for no run and
@@ -183,6 +183,16 @@ def accept_profile_change(conn, task_id: int, request_id=None, code=None) -> str
     return row["kind"]
 
 
+# The latest lines confirmed in a generic resume, each with when, since no job's timeline says so.
+GENERIC_CONFIRMED = "generic_confirmed"
+GENERIC_KEPT = 20
+
+
+def note_generic_confirmed(conn, line: str) -> None:
+    kept = json.loads(get_meta(conn, GENERIC_CONFIRMED) or "[]")
+    set_meta(conn, GENERIC_CONFIRMED, json.dumps([*kept, [now(), line]][-GENERIC_KEPT:], ensure_ascii=False))
+
+
 def _unconfirmed_lines(conn, row, problem: dict[str, Any]) -> tuple[list[str], str]:
     """The lines that appeared under "Confirmed lines" while this run wrote, that facts.md still confirms and that the
     dashboard didn't write since the run began, after its code; and facts.md's text, as read for that."""
@@ -197,6 +207,8 @@ def _unconfirmed_lines(conn, row, problem: dict[str, Any]) -> tuple[list[str], s
     marker = f"“{confirmed.TITLE}”: "
     written = {confirmed.key(detail.partition(marker)[2]) for (detail,) in conn.execute(
         "SELECT detail FROM events WHERE kind = ? AND ts >= ?", (CONFIRMED, row["started_at"])) if marker in detail}
+    # One confirmed in a generic resume has no job's timeline to be on (#839).
+    written |= {confirmed.key(line) for ts, line in json.loads(get_meta(conn, GENERIC_CONFIRMED) or "[]") if ts >= row["started_at"]}
     return [line for line in said if confirmed.key(line) in held and confirmed.key(line) not in written], text
 
 

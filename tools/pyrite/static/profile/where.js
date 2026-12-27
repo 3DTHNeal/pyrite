@@ -26,7 +26,7 @@ profileStep("where", {
     };
     const kindPill = (kind) => pill(...(KINDS[kind] || ["", kind]));
     const review = h("div", { class: "profile-review" }, profileReview(null));
-    const tested = h("div", { "aria-live": "polite" });
+    const tested = h("div", { class: "stack", "aria-live": "polite" });
     const testedUnmeasured = h("div", {});
     const counted = h("div", {});
     const around = h("div", { "aria-live": "polite" });
@@ -120,8 +120,9 @@ profileStep("where", {
         return;
       }
       profileFillTried(tested, form.test,
-        h("p", { class: "row" }, kindPill(test.after),
-          test.now !== test.after ? h("span", { class: "muted" }, "Before this change: ", kindPill(test.now)) : null),
+        h("p", {}, h("b", {}, test.said), " (", test.tab ? h("a", { href: `#${test.tab}` }, test.setting) : test.setting, ")."),
+        test.was.said !== test.said || test.was.setting !== test.setting
+          ? h("p", { class: "muted" }, `Before this change: ${test.was.said} (${test.was.setting}).`) : null,
         h("p", { class: "muted" }, test.why));
     }
     const examples = ["Remote - US", "Springfield, IL", "Remote - Germany", "Chicago, IL", "Middleton, Wisconsin"];

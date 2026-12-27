@@ -492,14 +492,28 @@ function profileSuggestions(ctx, memo, send, off) {
     if (!found) { fill(box); return; }
     const dropped = found.dropped ? h("small", { class: "muted" },
       `${profileCount(found.dropped, "line")} Claude offered ${found.dropped === 1 ? "was" : "were"} left out: one that doesn't quote your text word for word, says more than its quote (a number, name or term it doesn't have), or that your fact bank has already isn't shown.`) : null;
+    // What to read a line against: the sentence it rests on, whether or not something in it is marked.
+    const source = (s, text) => (s.warning ? h("div", { class: "callout" }, h("b", {}, s.warning), h("p", {}, `From: “${s.quote}”`))
+      // Said only where it differs from the line, which would otherwise read twice (#681).
+      : profileSameWords(s.quote, text) ? null : h("small", { class: "muted" }, `From: “${s.quote}”`));
+    // Lines that say nothing their quote doesn't, in other words. More often than not they're true, so each can be added (#847).
+    const loose = found.loose || [];
+    const others = loose.length ? on(h("details", { class: "profile-loose", open: found.looseOpen },
+      h("summary", {}, loose.length === 1 ? "1 left out: it shares few words with what you said" : `${loose.length} left out: they share few words with what you said`),
+      h("div", { class: "stack" }, loose.map((s, i) => h("section", { class: "panel stack", "aria-label": s.text }, h("p", {}, s.text), source(s, s.text),
+        h("div", { class: "part-actions" }, h("button", { class: "btn small", type: "button", disabled: off, "aria-label": `Add: ${s.text}`, onclick: () => {
+          loose.splice(i, 1);
+          memo.kept[found.suggestions.push(s) - 1] = { text: s.text, section: s.section || titles[0] || "" };
+          draw();
+          changed(true);
+          const added = [...box.querySelectorAll(":scope > .going")].pop().querySelector("textarea, input");
+          added.focus();
+        } }, "Add")))))), "toggle", (e) => { found.looseOpen = e.target.open; }) : null;
     const many = found.suggestions.length;
     const head = h("h3", { class: "profile-sub profile-suggested", tabindex: "-1" }, many ? `${profileCount(many, "line")} to look at` : "No lines to suggest from that");
     fill(box, head, dropped, ...found.suggestions.map((s, i) => {
       const kept = memo.kept[i];
-      // Said only where it differs from the line, which would otherwise read twice (#681).
-      const same = profileSameWords(s.quote, kept ? kept.text : s.text);
-      const quote = s.warning ? h("div", { class: "callout" }, h("b", {}, s.warning), h("p", {}, `From: “${s.quote}”`))
-        : same ? null : h("small", { class: "muted" }, `From: “${s.quote}”`);
+      const quote = source(s, kept ? kept.text : s.text);
       if (!kept) {
         return h("section", { class: "panel stack", "aria-label": s.text }, h("p", {}, s.text), quote,
           h("div", { class: "part-actions" },
@@ -528,7 +542,7 @@ function profileSuggestions(ctx, memo, send, off) {
           draw();
           changed(true);
         } }, "Don't keep")));
-    }), h("datalist", { id: "profile-fact-sections" }, titles.map((t) => h("option", { value: t }))));
+    }), others, h("datalist", { id: "profile-fact-sections" }, titles.map((t) => h("option", { value: t }))));
   };
   draw();
   changed(true);
@@ -1090,6 +1104,57 @@ function profileByItself() {
       item.done ? null : h("button", { class: "btn small", type: "button", onclick: () => { profileDoneSeen(); location.hash = `#${item.open}`; } }, "Set it up")))));
 }
 
+// What Pyrite can do for you once setup is done. Finding and ranking need no Claude. Judging and drafting do, so whether
+// it's signed in is asked first, and signed out it has the button that signs in.
+let profileClaude = null;  // What was last heard, so a redraw starts from it.
+let profileClaudeBox = null;
+let profileClaudeAt = "";
+function profileCanDo() {
+  profileClaudeBox = h("div", { class: "profile-can-do", role: "status" });
+  drawProfileCanDo("");
+  loadProfileCanDo();
+  return profileClaudeBox;
+}
+
+function drawProfileCanDo(error) {
+  const claude = profileClaude;
+  if (claude && claude.ok && !error) {
+    fill(profileClaudeBox, h("p", {}, "Pyrite can find, rank and draft for you now."));
+    return;
+  }
+  const signIn = !error && claude && claude.sign_in;
+  const rest = error ? `Whether it can draft too couldn't be checked: ${error}`
+    : !claude ? "Checking whether it can draft too…"
+      : signIn ? "It can't judge postings or write drafts until you sign in to Claude."
+        : "It can't judge postings or write drafts until Claude Code works on this computer.";
+  fillKeepingSignIn(profileClaudeBox, h("p", {}, `Pyrite can find and rank jobs for you now. ${rest}`),
+    signIn ? signInControl(claude.sign_in) : null,
+    !error && claude && !signIn && claude.fix ? h("p", { class: "muted" }, withCode(claude.fix)) : null);
+}
+
+async function loadProfileCanDo(fresh = false) {
+  const box = profileClaudeBox;
+  let error = "";
+  try {
+    const found = (await api(`/api/settings/status${fresh ? "?fresh=1" : ""}`)).claude;
+    if (box !== profileClaudeBox) return;
+    profileClaude = found;
+  } catch (err) {
+    if (box !== profileClaudeBox) return;
+    error = err.message;
+  }
+  drawProfileCanDo(error);
+}
+
+// Called at each look at the dashboard: asked again once a sign-in begins or ends, by whichever way.
+function profileCanDoMoved() {
+  const now = signInNow();
+  const at = now ? `${now.out} ${now.state}` : "";
+  if (at === profileClaudeAt) return;
+  profileClaudeAt = at;
+  if (profileClaudeBox && profileClaudeBox.isConnected) loadProfileCanDo(!(now && now.out));
+}
+
 // While a new workspace is set up, the hub opens on where setup has got to and the section to do next. Once it's
 // done, it says so once, with the first board check a button away.
 function profileSetupPanel() {
@@ -1098,8 +1163,8 @@ function profileSetupPanel() {
     const blocked = typeof state !== "undefined" && state && state.not_ready ? state.not_ready.sweep : null;
     return h("section", { class: "panel profile-setup done", "aria-label": "Setup" },
       h("div", { class: "profile-setup-head" }, pill("good", "Setup done"), h("h2", {}, "Every required section is set")),
-      h("p", {}, "Pyrite can find, rank and draft for you now. Everything you set up stays here on Profile, which is also where "
-        + "Pyrite asks when it needs a decision. From here on, a change that lets drafts say more asks for a code sent to "
+      profileCanDo(),
+      h("p", {}, "Everything you set up stays here on Profile, which is also where Pyrite asks when it needs a decision. From here on, a change that lets drafts say more asks for a code sent to "
         + "this computer's notifications."),
       profileByItself(),
       h("div", { class: "row" },

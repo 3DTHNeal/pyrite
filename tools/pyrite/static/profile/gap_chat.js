@@ -41,13 +41,21 @@ async function gapChatTurn(said) {
   if (said) chat.messages.push({ from: "you", text: said });
   chat.draw();
   let answered = false;
+  // The cards this message may take back: those waiting for you, and those you've accepted and not saved.
+  const cards = chat.messages.flatMap((m) => m.proposals || []).filter((p) => ["waiting", "kept"].includes(p.state)).slice(-48);
   try {
-    const turn = await api("/api/gaps/chat", { gaps: chat.gaps, decided: gapChatDecided(), messages: chat.messages.map(({ from, text }) => ({ from, text })) });
+    const turn = await api("/api/gaps/chat", { gaps: chat.gaps, decided: gapChatDecided(),
+      cards: cards.map((p) => ({ text: p.text, quotes: p.quotes, kept: p.state === "kept" })), messages: chat.messages.map(({ from, text }) => ({ from, text })) });
     if (chat !== gapChat) return;
     const proposals = turn.proposals.map((p) => ({ ...p, state: "waiting" }));
     // A later word on a gap takes the place of one you hadn't decided on.
     const again = new Set(proposals.map((p) => p.gap));
     chat.messages.flatMap((m) => m.proposals || []).forEach((p) => { if (p.state === "waiting" && again.has(p.gap)) p.state = "old"; });
+    turn.taken_back.forEach(({ card, gone, warning }) => {
+      const p = cards[card];
+      if (gone && p.state === "waiting") p.state = "gone";
+      else if (["waiting", "kept"].includes(p.state)) p.warning = warning;
+    });
     chat.messages.push({ from: "agent", text: turn.message, proposals, left_out: turn.left_out });
     answered = true;
   } catch (err) {
@@ -157,7 +165,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
       // An answer coming in doesn't take the box you're typing in from under you, and a card it leaves as it was isn't
       // drawn again, which a screen reader would read out.
       if (!land && state === "kept" && was === state && box.contains(document.activeElement)) return;
-      const looking = JSON.stringify([state, p.editing, form.answers[p.gap] && gapSent(ctx, p.gap, form.answers[p.gap])]);
+      const looking = JSON.stringify([state, p.warning, p.editing, form.answers[p.gap] && gapSent(ctx, p.gap, form.answers[p.gap])]);
       if (!land && looks === looking) return;
       was = state;
       looks = looking;
@@ -172,7 +180,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
       fill(box,
         h("div", { class: "row" }, h("b", {}, group ? group.label : p.gap), pill("info", gapLabel(found, now.size)),
           state === "kept" ? pill("warn", "not saved yet") : state === "saved" ? pill("good", "saved") : state === "dropped" ? pill("", "turned down")
-            : state === "old" ? pill("", "replaced") : null),
+            : state === "gone" ? pill("", "taken back") : state === "old" ? pill("", "replaced") : null),
         state !== "kept" || !p.editing ? [
           fact ? h("p", {}, `${now.size === "no" ? "Listed as something drafts can't claim (Unsupported)" : now.fact ? "Already in your facts" : `New fact, under ${now.section || gapFactSections(ctx)[0] || "a new section"}`}: `, h("b", {}, fact)) : null,
           now.note ? h("p", {}, "Note for the drafter: ", now.note) : null,
@@ -182,7 +190,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
           button("Accept", decide(() => take(p)), "btn small primary"),
           button("Turn down", decide(() => { p.state = "dropped"; })),
           a ? h("small", { class: "muted" }, "Accepting takes the place of your unsaved answer.") : null) : null,
-        state === "dropped" && group ? h("div", {}, button("Undo", decide(() => { p.state = "waiting"; }))) : null,
+        ["dropped", "gone"].includes(state) && group ? h("div", {}, button("Undo", decide(() => { p.state = "waiting"; }))) : null,
         state === "kept" && !p.editing ? h("div", { class: "row" }, button("Edit", () => { p.editing = true; draw("select"); }), button("Undo", decide(() => untake(p)))) : null,
         state === "kept" && p.editing ? gapEditor(ctx, group, a, { changed, redraw: () => draw("select"),
           clear: decide(() => untake(p)), done: () => { p.editing = false; draw("button"); } }) : null);
