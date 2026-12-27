@@ -15,8 +15,8 @@ from test_build_set import Built
 # What only you can act on: your record, your settings, and the dashboard's buttons.
 YOURS = re.compile(r"approved-terms|add (?:it|them) (?:to|there)|search\.toml|with Edit|Draft again|Check again|fact bank; if not|your fact bank (?:that says|has to)|"
                    r"[Yy]ou held it, (?:it can stay|your)")
-# Faults of the workspace, which stop a check rather than ask for a rewrite, and words said on the page.
-NOT_OF_A_DRAFT = re.compile(r"heading_source|approved_sources|isn't one of the|so nothing checks it now|offered at once|"
+# Faults of the workspace or of the built documents, which stop a check rather than ask for a rewrite, and words said on the page.
+NOT_OF_A_DRAFT = re.compile(r"heading_source|approved_sources|isn't one of the|so nothing checks it now|The draft is right|offered at once|"
                             r"so the line can't be said|^search\.toml \[guard\]$|from before Pyrite noted|under a heading for them, such as|^ with Edit|^, such as")
 CLAIM = "\n- Certified the drive firmware to ISO 26262.\n"
 

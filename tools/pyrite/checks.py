@@ -10268,6 +10268,41 @@ def drafter_versions(folder: Path) -> dict[str, str]:
 
 # What the builder puts in the name of each document it builds from cover-letter.md.
 LETTER_DOCUMENT = "_Cover_Letter_"
+# A field of a role heading that is only dates, however they're written: "Mar 2019 – Dec 2021", "03/2019 to present", "2019",
+# "Summer 2018", "2015 – 2017, 2019 – 21". A place may hold a year or a month's name, "Expo 2020" or "March, UK", and is none.
+_ONE_DATE = (r"(?:(?:early|mid|late)[ -])?(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?"
+         r"|nov(?:ember)?|dec(?:ember)?|spring|summer|fall|autumn|winter)\.?,?\s+(?:\d{1,2},?\s+)?|(?:\d{1,2}[/.-]){1,2})?(?:19|20)\d\d(?:[-/.]\d{1,2}(?!\d))?")
+_ENDS = rf"(?:{_ONE_DATE}|\d\d|present|now|current(?:ly)?|today|ongoing)"
+_SPAN = rf"(?:(?:since|from)\s+)?{_ONE_DATE}(?:\s*(?:[-–—‐‑\u2012\u2212]|\b(?:to|until|till?|through)\b)\s*{_ENDS}?)?"
+ONLY_DATES = re.compile(rf"\(?{_SPAN}(?:\s*(?:[,;&]|\band\b)\s*{_SPAN})*\)?", re.I)
+
+
+def heading_fields(parts: list[str]) -> tuple[str, str, str]:
+    """The role, place and dates of a "#### Role | place | dates" heading, from its fields. With the place left out and
+    its bar too, "Role | dates", the second field is the dates."""
+    role, place, dates = (parts + ["", ""])[:3]
+    return (role, "", place) if not dates and ONLY_DATES.fullmatch(" ".join(place.split())) else (role, place, dates)
+
+
+def misdated(folder: Path, resume: str) -> list[str]:
+    """The roles whose dates the paste text in a folder gives where the place goes, as an earlier builder did for a heading
+    with no place, so what was built with it gives them their employer's dates too."""
+    wrong, company = {}, ""
+    for row in map(str.strip, printed(resume).splitlines()):
+        if row.startswith("### "):
+            company = row[4:].split("|")[0].strip()
+        elif row.startswith("#### "):
+            parts = [part.strip() for part in row[5:].split("|")]
+            role, _place, when = heading_fields(parts)
+            if when and when == (parts + [""])[1]:
+                wrong[" | ".join(part for part in (company, when) if part)] = role
+    if not wrong:
+        return []
+    rows = {row.strip() for path in folder.glob("*.txt") if _built(path) and LETTER_DOCUMENT not in path.name
+            for row in path.read_text(encoding="utf-8", errors="replace").splitlines()}
+    return list(dict.fromkeys(role for line, role in wrong.items() if line in rows))
+
+
 
 
 def _built(path: Path) -> bool:
@@ -11127,6 +11162,10 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         report["superseded" if rebuilding else "old_names"] = [path.name for path in stale]
     if report["ok"]:
         # What exactly passed, so a later change to any of it shows on the dashboard.
+    if not rebuilding and not copies and (wrong := misdated(folder, resume)):
+        errors.append(f"Build failed: an earlier version built these documents with the wrong dates for {' and '.join(wrong)}, "
+                      "whose heading has no place. The draft is right. Check again to build them from it.")
+
         report["checked"] = checked
         report["checked_sources"] = checked_sources
         if saved:

@@ -19,6 +19,7 @@ Your master resume and letter, and every draft made from them, are Markdown with
 ```
 
 - A resume needs `## Experience` and `## Education`. Every `###` and `####` line in a draft must appear word for word in the master resume, so that's where your employers, titles and dates are set.
+- A role with no place leaves its field empty, `#### Shift Lead | | Mar 2019 – Dec 2021`. With the bar left out too, `#### Shift Lead | Mar 2019 – Dec 2021`, it's read the same way, since what's there is only dates.
 - A letter opens with the same `# Your Name` and `@` lines as the resume, then the letter as plain paragraphs. The assay takes the first `@` line in your approved sources as the one every document must carry.
 - `~ Label` is an italic group label inside a role, and `**bold**` works inside a line.
 

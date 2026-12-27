@@ -61,7 +61,7 @@ class History(support.ProfileSection):
         after = lf(result, "resume")
         self.assertEqual(after.count("### Initech"), 1, after)
         self.assertIn("## Experience\n### Initech\n#### Staff Engineer | Remote | Dec 2026 – Present\n- Shipped the thing\n"
-                      "#### Engineer | Austin, TX | Jan 2025 – Nov 2026\n#### Intern | Jun 2024 – Dec 2024\n", after)
+                      "#### Engineer | Austin, TX | Jan 2025 – Nov 2026\n#### Intern | | Jun 2024 – Dec 2024\n", after)
 
     def test_a_removed_role_takes_its_resume_heading_and_bullets(self):
         employers = self.employers()
