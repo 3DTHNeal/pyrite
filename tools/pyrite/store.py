@@ -2226,8 +2226,8 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
                on: date | None = None, at: str | None = None) -> None:
     """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. It's
     dated `on`, the day you say it happened (#770), or `at`, when the mail that says so was sent (#909), or else today; for
-    applied, or else the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721). With `at`, the job's
-    last update is still now: mail is read from there on, and you'd seen what came before."""
+    applied, or else the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721). For an answer or a
+    close, the job's last update is still now: mail is read from there on, and you'd seen what came before."""
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
@@ -2245,8 +2245,11 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
         # A draft was ready before it was sent, so on that same day the timeline has them in that order.
         if status == "applied" and job["ready_at"] and local_day(job["ready_at"]) == day:
             ts = max(ts, job["ready_at"])
+        # Nor was it answered before it was sent, and an answer with its very stamp is one whose day isn't known.
+        if status != "applied" and job["applied_at"] and day_applied(job) == day:
+            ts = max(ts, (datetime.fromisoformat(job["applied_at"]).astimezone(UTC) + timedelta(seconds=1)).isoformat(timespec="seconds"))
     # Whatever sets a status, it's no longer one only your filters left out (#815).
-    fields: dict[str, Any] = {"status": status, "status_changed_at": now() if at else ts, "left_out": None}
+    fields: dict[str, Any] = {"status": status, "status_changed_at": now() if at or on and status != "applied" else ts, "left_out": None}
 
     if status == "ready" and not job["ready_at"]:
         fields["ready_at"] = ts
@@ -2592,7 +2595,7 @@ def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, A
         from . import allowed  # Here, since it reads this module.
 
         # What you allowed is listed apart from what's worth a look, wherever the draft is shown or counted.
-        data["check_result"] = allowed.sort_out(data["check_result"], data.get("id"), data.get("applied_at"))
+        data["check_result"] = allowed.sort_out(data["check_result"], data.get("id"), data.get("applied_at"), data.get("first_seen"))
     if "offer_terms" in data:
         try:
             terms = json.loads(data["offer_terms"]) if data["offer_terms"] else None

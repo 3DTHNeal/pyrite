@@ -239,7 +239,8 @@ def has_one(root: Path) -> bool:
 
 def about(root: Path, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """What the Workspace section shows of the second folder: which it is, when the newest copy there was made, when the
-    newest with a whole zip was, why the last try failed, if it did, and the folders it missed what you sent in. Reads only what's kept here, never the folder, which may not answer."""
+    newest with a whole zip was, why the last try failed, if it did, and the folders it missed what you sent in. Reads only
+    what's kept here, never the folder, which may not answer."""
     folder = named(config() if cfg is None else cfg)
     state = _state(root) if folder else {}
     if state.get("folder") != folder:
@@ -383,8 +384,8 @@ def _kept_in(path: Path, sent: Iterable[str]) -> set[str]:
 def _pack(root: Path, target: Path, sent: dict[str, Gone], meant: Iterable[str] = ()) -> tuple[str, list[Gone]]:
     """profile/, applications/ and DECISIONS in one zip, or none at all. Returns what's missing from it, as a sentence, or ""
     when it's whole: a file or folder that couldn't be read, such as one another program has locked, the fact bank, or one of
-    the `sent` files, with the jobs those are of. One you `meant` to be gone isn't missing. One never takes the place of one that has any of those it doesn't. A link is passed over, since it
-    may lead out of the workspace."""
+    the `sent` files, with the jobs those are of. One you `meant` to be gone isn't missing. One never takes the place of one
+    that has any of those it doesn't. A link is passed over, since it may lead out of the workspace."""
     partial = target.with_name(f"{target.name}.partial-{uuid.uuid4().hex[:8]}")
     unread: list[str] = []
 
@@ -470,7 +471,8 @@ def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[st
                 (place / old).unlink()
     done = {"place": place.name, "name": newest["name"], "at": newest["at"]}
     _keep(root, **done)  # Before the files, so a database that got there counts whatever becomes of them.
-    files, missing, gone = target.with_name(target.stem + FILES), "", []
+    files, missing = target.with_name(target.stem + FILES), ""
+    gone: list[Gone] = []
     sent = _sent_files(root / backup.FOLDER / newest["name"], root)
     if not files.is_file() or state.get("whole_zip") != files.name:
         try:

@@ -363,7 +363,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
                 return False
             say(f"checking draft {attempt}")
             # What you allowed on an earlier draft is no reason to write the line again.
-            report = allowed.sort_out(finish_job(conn, cfg, job_id, read=text_read(job)), job_id)
+            report = allowed.of_job(finish_job(conn, cfg, job_id, read=text_read(job)), job)
         discover.drafted_anew(conn, job_id)
         conn.commit()
         if report["ok"]:
@@ -409,7 +409,7 @@ def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         if get_job(conn, job_id)["status"] == "ready":
             others = keep.only(keepdraft.asked_of(report, asks))  # It was told to change nothing else (#862).
             say("checking the cleared draft")
-            checked = allowed.sort_out(finish_job(conn, cfg, job_id), job_id)
+            checked = allowed.of_job(finish_job(conn, cfg, job_id), job)
             # A pass that only polishes adds no title to check: one it adds puts the passing draft back (adv-warnings).
             added, lost = checks.title_changes(report, checked) if checked["ok"] else ([], [])
             if checked["ok"] and not added:
@@ -766,7 +766,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         if done:
             written.add(job["id"])
             ready.append(name)
-            if checks.title_warnings(allowed.sort_out(json.loads(get_job(conn, job["id"])["check_result"] or "{}"), job["id"])):
+            if checks.title_warnings(allowed.of_job(json.loads(get_job(conn, job["id"])["check_result"] or "{}"), job)):
                 unsure.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
             (retrying if budget.cut > cut else blocked).append(name)

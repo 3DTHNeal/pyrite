@@ -889,6 +889,27 @@ class ANumberIsNeverReused(Workspace):
         self.assertGreater(new, lost)
         self.assertEqual(allowed.sort_out({"warnings": ["It runs long."]}, new)["warnings"], ["It runs long."])
 
+    def test_nor_when_a_zip_newer_than_the_copy_put_back_brings_the_warning_after_it(self):
+        """After a lost disk: the second folder's zip has a warning allowed for a job the copy never had (#938)."""
+        lost, old = self.next_one(), store.now()
+        with mock.patch.object(store, "now", return_value=old):
+            allowed.allow(1, "It runs long.", "fine for the one that's there")
+            allowed.allow(lost, "It runs long.", "fine for this one")
+        zipped = (self.root / backup.ALLOWED).read_bytes()
+        (self.root / backup.ALLOWED).unlink()
+        self.db.unlink()
+        self.put_back()
+        (self.root / backup.ALLOWED).write_bytes(zipped)
+        later = (datetime.now(UTC) + timedelta(hours=1)).isoformat(timespec="seconds")
+        with mock.patch.object(store, "now", return_value=later):
+            self.assertEqual(self.next_one(), lost, "the copy doesn't know the number was used")
+        with closing(store.connect()) as conn:
+            for number, asked in ((1, []), (lost, ["It runs long."])):
+                conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps({"ok": True, "errors": [], "warnings": ["It runs long."]}), number))
+                job = store.get_job(conn, number)
+                self.assertEqual(store.job_dict(job)["check_result"]["warnings"], asked)
+                self.assertEqual(allowed.of_job({"warnings": ["It runs long."]}, job)["warnings"], asked)
+
     def test_nor_the_number_of_one_removed_before_the_put_back(self):
         lost = [self.next_one() for _ in range(3)][-1]
         with closing(store.connect()) as conn:

@@ -6,3 +6,8 @@
 ### Added
 
 - When the zip in your second folder is missing what you sent for a job, **It's meant to be gone** in **Workspace and backup** settles it for that folder, for one you deleted on purpose. The last zip that has it stays (#734).
+- `pyrite status` takes `--on YYYY-MM-DD`, for an application, a reply or a close you record late. It dated each today (#938).
+
+### Fixed
+
+- After a lost disk, a new job no longer has a warning allowed that you allowed for another job which had its number (#938).

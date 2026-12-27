@@ -73,6 +73,23 @@ def day_sent(job, raw: str, anyway: Any = None) -> date | None:
     return _asked(job, raw, anyway) if raw else None
 
 
+def day_moved(job, status: str, raw: str) -> date:
+    """The day `pyrite status --on` gives a move to `status` (#938): for the first applied as I applied has it, and for any
+    other no day before the one you applied, or before the posting was found for one you never sent."""
+    if not raw.strip():
+        raise ValueError("Give the day as YYYY-MM-DD.")
+    if status == "applied":
+        day = day_sent(job, raw)
+        assert day  # Only an empty one gives none.
+        return day
+    day = past_day(raw, "The day you gave")
+    if job["applied_at"] and day < (applied := store.day_applied(job)):
+        raise ValueError(f"The day you gave, {day:%b} {day.day}, is before the day you applied, {applied:%b} {applied.day}.")
+    if not job["applied_at"] and day < (found := store.local_day(job["first_seen"])):
+        raise ValueError(f"Pyrite found this posting on {found:%b} {found.day}, after the day you gave, {day:%b} {day.day}.")
+    return day
+
+
 def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) -> str | None:
     """Put the day an application was sent right. What was dated by it alone goes with it: its timeline line, its
     follow-up, and for an earlier application, whose outcome has no day of its own, the day that came. Undo puts it all

@@ -457,7 +457,7 @@ def _judge(conn, cfg, job_id: int, folder: str, which: str, judged: list[dict[st
     report = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND, undecided=True, read=read)
     judged.append(report)
     keepdraft.tried(ROOT / folder, report)
-    return allowed.sort_out(report, job_id)
+    return allowed.of_job(report, get_job(conn, job_id))
 
 
 def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, Any], deadline: float, which: str, ask: str,

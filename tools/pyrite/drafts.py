@@ -556,7 +556,7 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     for kind, text in documents.items():
         errors, warnings = found[FILES[kind]]
         lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors, where, titles_at)]
-        result[kind] = {"errors": here(errors), "warnings": allowed.sort_out({"warnings": warnings}, job_id)["warnings"], "lines": lines}
+        result[kind] = {"errors": here(errors), "warnings": allowed.of_job({"warnings": warnings}, job)["warnings"], "lines": lines}
     return result
 
 

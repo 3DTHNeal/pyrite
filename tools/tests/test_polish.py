@@ -12,7 +12,7 @@ import threading
 import time
 import unittest
 import unittest.mock as mock
-from datetime import date
+from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -378,6 +378,44 @@ class CommandLine185(Command):
                                       f"what was sent. Follow up on {follow}.")
         code, out, err = self.command("status", str(job), "replied")
         self.assertEqual(out.strip(), f"{job} Acme - Firmware Lead: replied.")
+
+    def test_a_status_takes_the_day_it_happened(self):
+        """Each move was dated today, with no way to give the day (#938)."""
+        ago = lambda days: date.today() - timedelta(days=days)
+        job = self.add(status="ready", title="Firmware Lead", first_seen=support.local_noon(ago(20)))
+        other = self.add(source_id="2", status="responded", title="Test Lead", first_seen=support.local_noon(ago(20)),
+                         applied_at=support.local_noon(ago(10)), applied_day=ago(10).isoformat(), response_at=support.local_noon(ago(9)))
+        self.conn.commit()
+
+        def moved(status, days, *more):
+            code, out, err = self.command("status", str(job), *more, status, "--on", ago(days).isoformat())
+            self.assertIn(code, (0, None), err)
+            return out.strip(), store.get_job(self.conn, job)
+        said, row = moved("applied", 9)
+        self.assertEqual((store.day_applied(row), row["next_action_date"]), (ago(9), ago(2).isoformat()))
+        self.assertTrue(said.endswith(f"no copy of what was sent. Recorded as sent on {ago(9)}. Follow up on {ago(2)}."), said)
+        said, row = moved("replied", 9)  # The same day, and after it was sent, so how long it took is known.
+        self.assertEqual((store.local_day(row["response_at"]), row["response_at"] > row["applied_at"]), (ago(9), True))
+        self.assertEqual(said, f"{job} Acme - Firmware Lead: replied. Recorded on {ago(9)}.")
+        self.assertEqual(store.local_day(row["status_changed_at"]), ago(0), "mail from before today was seen by now")
+        _, row = moved("rejected", 3, str(other))
+        self.assertEqual((store.day_of(row, "closed_out_at"), store.local_day(row["response_at"])), (ago(3), ago(9)))
+        self.assertEqual(store.day_of(store.get_job(self.conn, other), "closed_out_at"), ago(3))
+        self.assertEqual([store.local_day(event["ts"]) for event in self.conn.execute(
+            "SELECT ts FROM events WHERE job_id = ? AND kind IN ('applied', 'responded', 'rejected') ORDER BY id", (job,))], [ago(9), ago(9), ago(3)])
+        self.assertIn("The day went with no move, so it wasn't used.", moved("rejected", 1)[0])
+
+        before = [tuple(row) for row in self.conn.execute("SELECT * FROM jobs")]
+        for status, day, why in (("withdrawn", ago(-1).isoformat(), "hasn't come yet"), ("withdrawn", "12/20", "YYYY-MM-DD"), ("withdrawn", "", "YYYY-MM-DD"),
+                                 ("offer", ago(10).isoformat(), "before the day you applied"), ("applied", ago(4).isoformat(), "already on record as sent")):
+            with self.subTest(status, day=day):
+                code, _, _ = self.command("status", str(other), str(job), status, "--on", day)
+                self.assertIn(why, str(code))
+                self.assertEqual([tuple(row) for row in self.conn.execute("SELECT * FROM jobs")], before, "none moves when one can't")
+        new = self.add(source_id="3", first_seen=support.local_noon(ago(5)))
+        self.conn.commit()
+        for status in ("passed", "applied"):
+            self.assertIn("Pyrite found this posting on", str(self.command("status", str(new), status, "--on", ago(6).isoformat())[0]))
 
     def test_queue_on_a_terminal_doesnt_call_a_posting_new_beside_its_age(self):
         said = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": 2, "is_new": True, "fit": "good"})

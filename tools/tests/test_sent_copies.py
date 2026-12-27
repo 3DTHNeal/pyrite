@@ -829,7 +829,7 @@ class OnThePageWhichWasSent(OnThePage, Copies):
     def test_a_copy_that_is_the_draft_asks_which_day_it_went(self):
         """It was recorded on the copy's day, also when you sent it today (#734)."""
         today, other = datetime.now().astimezone().date(), datetime.now().astimezone().date() - timedelta(days=2)
-        for number, (width, pick) in enumerate(((1400, "copy"), (390, "today"), (1400, "other"), (390, "keyboard"))):
+        for width, pick in ((1400, "copy"), (390, "today"), (1400, "other"), (390, "keyboard")):
             with self.subTest(pick):
                 day = self.kept_nine_days_ago("v1")
 
