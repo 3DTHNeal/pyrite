@@ -100,12 +100,14 @@ function readyHolds(job) {
   return holds;
 }
 
-// The same, as tags for a line in the queue, without the notes' things to settle, which are on the desk. The deadline and
+// The same, as tags for a line in the queue, without the notes' things to settle, which are on the desk, but for a stated
+// minimum they say you don't meet, since that can rule the draft out before you open it (#944). The deadline and
 // what you've sent there show as they do on a card: the deadline's own tag, and the history tags, which also count what
 // you've sent there below your limit.
 function readyHoldPills(job) {
   const rest = readyHolds(job).filter((hold) => !hold.kind).map((hold) => pill(hold.tone, hold.label, hold.text));
-  return [worthLookPill(job.worth_a_look), deadlinePill(job), ...outsidePills(job), ...historyPills(job), ...rest].filter(Boolean);
+  const minimum = job.unmet_minimum ? pill("warn", "Below a stated minimum", `From this job's notes: ${job.unmet_minimum}`) : null;
+  return [minimum, worthLookPill(job.worth_a_look), deadlinePill(job), ...outsidePills(job), ...historyPills(job), ...rest].filter(Boolean);
 }
 
 // The one resume and one letter to upload, in the format the posting's site takes, as the job panel picks them.
@@ -416,7 +418,7 @@ const readyPass = (ctx, job) => stageTriage(job, "pass", "Pass", "btn", () => re
 // A draft in the list, as one button that puts it on the desk. Numbered by its place in line if it can go now, with
 // what would stop or slow it, or why it can't go.
 function readyPick(ctx, job, { position = 0, on = false, pills = [] } = {}) {
-  const facts = [job.fit && job.fit !== "skip" ? `${capitalized(job.fit)} fit` : "", job.location_kind === "remote" ? "Remote" : shortPlace(job.location),
+  const facts = [!job.fit ? "Not judged" : job.fit !== "skip" ? `${capitalized(job.fit)} fit` : "", job.location_kind === "remote" ? "Remote" : shortPlace(job.location),
     job.age_days !== null && job.age_days !== undefined ? `posted ${daysAgo(job.age_days)}` : ""].filter(Boolean);
   return h("li", {}, h("button", { type: "button", class: `stage-open ready-pick${on ? " on" : ""}${position ? "" : " plain"}`, "data-job": String(job.id),
     "aria-current": on ? "true" : null, title: on ? "On the desk" : "Put it on the desk", onclick: () => readyChoose(ctx, job) },

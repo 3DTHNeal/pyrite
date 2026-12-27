@@ -262,7 +262,7 @@ Each card under **Being tailored** says what happens to it next, and the column 
 
 It lists what Claude writes next.
 
-**In line** numbers the jobs in the order the daily run takes them: your picks, then postings you added, then any closing within `decide_days`, then strong fits before good, then by Priority. One outside your area goes ahead for its deadline only of others outside it. Stretch fits and postings that score under `tailor_min_score` go after all of those, and each says so. A job is in line as soon as Claude judges it worth a try, with nothing for you to press.
+**In line** numbers the jobs in the order the daily run takes them: your picks, then postings you added, then any closing within `decide_days`, then strong fits before good, then by Priority. One Claude never judged goes with the good fits, as it does once it's written. One outside your area goes ahead for its deadline only of others outside it. Stretch fits and postings that score under `tailor_min_score` go after all of those, and each says so. A job is in line as soon as Claude judges it worth a try, with nothing for you to press.
 
 One whose posting has no text isn't, even when you picked it, and nor is one whose last draft found no job in the posting, such as a saved careers page with only its menus: its draft is blocked, not ready. Paste the posting's text in with **Edit**, under **More**, then ask for it again. A draft whose posting was found to hold no job stays blocked until it's written again from the new text.
 
@@ -282,7 +282,7 @@ A posting that may close before its turn is named at the top, and its pill says 
 
 A desk for applying one draft at a time on the employer's own site, with every draft at the stage listed beside it.
 
-**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score. One Claude never judged goes with the good fits. Any whose place is closed to you go last.
+**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score. One Claude never judged goes with the good fits, and its line says **Not judged**. One whose notes say your record is under a minimum the posting states is marked **Below a stated minimum**. Any whose place is closed to you go last.
 
 A draft whose resume is being refreshed waits at the end until its new verdict is in. The column on the Pipeline board, the **Send** items on To do and the field report's "send first" go by the same order.
 

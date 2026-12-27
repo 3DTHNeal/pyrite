@@ -15,7 +15,7 @@ from assay import seal
 
 from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, keepdraft, nearfact, refresh, tasks
 from .daily import TAILORING
-from .pipeline import DRAFT_LINE, finish_job, no_posting_said
+from .pipeline import DRAFT_LINE, finish_job, forget_no_job, no_posting, no_posting_said
 from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, UnreadableFile, get_job, log_event, places_listed, sent_copies, shorten
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
@@ -632,6 +632,10 @@ def _save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[
         if changed:
             log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
             handedit.remember(conn, job, changed)
+        if no_posting(job) == "changed" and (changed or hand_edited(conn, job_id)) and forget_no_job(ROOT / job["app_folder"]):
+            # The draft was written for a page with no job. This one is yours, for the text you pasted in since (#944).
+            log_event(conn, job_id, EDITED, "Your edit is for the posting's text as it is now, so the line that said it holds no job is out of "
+                      "the notes.")
     except Exception:
         conn.rollback()
         raise

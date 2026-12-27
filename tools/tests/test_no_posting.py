@@ -7,7 +7,7 @@ from unittest import mock
 
 from support import CFG, LETTER_ROLE, RESUME, ClaudeRun  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import checks, claude_code, daily, deadline, pipeline, refresh, server, store, tracking
+from pyrite import checks, claude_code, daily, deadline, drafts, pipeline, refresh, server, store, tracking
 
 REASON = "The saved page is a careers page's footer: product names and policy links, with no title, duties or requirements."
 LINE = f"- **No job in this posting:** {REASON}\n"
@@ -304,6 +304,29 @@ class ItsTextChanged(NoPosting):
             self.assertIn(REASON, self.item()["detail"])
             daily.tailor_batch(self.conn, CFG, claude="claude")
             self.assertEqual(asked.call_count, 1)
+
+    def test_your_own_edit_of_the_draft_can_make_it_ready(self):
+        """Written for a page with no job, but the edit is yours, made with the posting's text in front of you (#944)."""
+        self.notes(f"# Tamarack Sensing\r\n\r\n{LINE}- Ask Priya about the team.\r\n")
+        with mock.patch.object(drafts, "refusal", return_value=None):
+            report = drafts.save(self.conn, CFG, self.job, {"resume": RESUME + "\n"})
+        self.assertEqual((report["ok"], report["errors"]), (True, []))
+        self.assertEqual(self.row()["status"], "ready")
+        self.assertEqual((self.folder / "notes.md").read_text(encoding="utf-8"), "# Tamarack Sensing\n\n- Ask Priya about the team.\n")
+        self.assertTrue(self.finish()["ok"])  # And it stays so when it's checked again.
+
+    def test_an_edit_saved_before_the_text_was_pasted_in_counts_once_you_save_it_again(self):
+        self.paste(FOOTER)
+        with mock.patch.object(drafts, "refusal", return_value=None):
+            self.assertIn(REASON, drafts.save(self.conn, CFG, self.job, {"resume": RESUME + "\n"})["errors"][0])
+            self.assertIn(REASON, (self.folder / "notes.md").read_text(encoding="utf-8"))
+            self.paste(TEXT)
+            self.assertTrue(drafts.save(self.conn, CFG, self.job, {"resume": RESUME + "\n"})["ok"])
+
+    def test_saving_the_old_draft_as_it_was_doesnt(self):
+        with mock.patch.object(drafts, "refusal", return_value=None):
+            self.assertIn(CHANGED, drafts.save(self.conn, CFG, self.job, {"resume": RESUME})["errors"][0])
+        self.way_out()
 
     def test_a_new_line_written_by_hand_is_about_the_new_text(self):
         self.notes("- **No job in this posting:** It's a news item about a plant.\n")

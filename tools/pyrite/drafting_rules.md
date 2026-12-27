@@ -36,7 +36,7 @@ Word a gap so the sentence plainly denies it: "I have not worked under that stan
 
 === gaps
 
-Put the gaps in a numbered list under `## Gaps to prepare for`, one requirement per item. Open each with that requirement in bold, in a few words the way postings name it (`1. **Hands-on C++.**`), so the same gap reads the same way across applications: Pyrite counts how often each one comes up and asks the candidate about the ones that recur. Write *Record silent* in a gap that rests only on the record saying nothing. A `<!-- Reviewed gap ... -->` note in `profile/facts.md` can open with the size the candidate gives that gap, and it settles how the gap is told here:
+Put the gaps in a numbered list under `## Gaps to prepare for`, one requirement per item. Open each with that requirement in bold, in a few words the way postings name it (`1. **Hands-on C++.**`), so the same gap reads the same way across applications: Pyrite counts how often each one comes up and asks the candidate about the ones that recur. Write *Record silent* in a gap that rests only on the record saying nothing, and *Stated minimum* in one for a minimum the posting states that the record doesn't meet: Ready to send marks the draft by it. A `<!-- Reviewed gap ... -->` note in `profile/facts.md` can open with the size the candidate gives that gap, and it settles how the gap is told here:
 
 - *Closed*: the facts cover it, so leave it off the list, and use the line the note names only while it's still a fact above. If that line is gone, list the gap as if there were no note.
 - *Can talk past*: list it with the nearest fact and how to carry it in an interview.

@@ -366,6 +366,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     if job["no_posting"] in ("posting", "changed"):  # The last check may have been of another text than it has now.
         job["check_result"] = {**job["check_result"], "errors": [no_posting_said(job["no_posting"], job["check_result"])]}
     job["no_text"] = not (row["description"] or "").strip()
+    # What the notes say of a minimum the posting states and you don't meet, for a draft's line on Ready to send (#944).
+    job["unmet_minimum"] = gaps.unmet_in(ROOT / job["app_folder"]) if job["status"] == "ready" and job["app_folder"] else ""
     job["flags"] = scoring.flags_now(job["flags"], row["title"], row["description"], cfg)
     # The posting's own sentence behind each flag, which the page isn't sent the posting to find.
     job["flag_quotes"] = scoring.flag_quotes(job["flags"], row["title"], row["description"], cfg)

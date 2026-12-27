@@ -1021,6 +1021,11 @@ class AddedByYou(Base):
         server.apply_action(self.conn, stretch, {"action": "tailor_next"}, CFG)
         self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], [stretch, good])
 
+    def test_one_never_judged_is_written_with_the_good_fits_as_its_sent(self):
+        jobs = [self.add(source_id=fit or "none", status="shortlisted", score=score, fit=fit or None)
+                for fit, score in (("strong", 70), ("", 90), ("good", 80), ("stretch", 99))]
+        self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], jobs)
+
     def test_the_board_filters_still_dont_hold_it_back(self):
         low = self.added(status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 30)
         board_low = self.add(source_id="l", status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 1)

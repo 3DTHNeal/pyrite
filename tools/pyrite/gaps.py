@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from . import deadline, factsdoc, forms, places, reviewnotes, settings, store
+from .util import FileStamp
 
 NOTES = "notes.md"
 # The numbered list under this heading is what's read. The fit table's Gap rows repeat it, so they aren't.
@@ -220,6 +221,52 @@ def parse(text: str, folder: str = "") -> list[Gap]:
         whole = re.sub(r"\s+", " ", f"{name}. {rest}".replace("**", "")).strip()
         gaps.append(Gap(folder, number, name, whole, _kind(whole), _name_tokens(name, rest)))
     return gaps
+
+
+# A minimum the posting states, as a run is asked to mark one it finds unmet, and as notes from before that say it.
+_MARKED_MINIMUM = re.compile(r"[*_]stated minimum[.:]?[*_]", re.I)
+_MINIMUM = re.compile(r"\bminimums?\b(?!\s+(?:widths?|spacings?|wages?|viable|orders?|loads?|temperatures?|voltages?|latency|downtime|supervision|guidance)\b)", re.I)
+# What says it isn't a minimum, that you meet it, or that it only might be one: "a plus, not a minimum", "you meet the minimum",
+# "only one of the six is required".
+_NO_MINIMUM = re.compile(
+    r"(?:\b(?:not|never|nor|no|without)\b|n['’]t\b)(?!\s+meet)(?:\s+[\w'’]+){0,3}?\s+minimums?\b|"
+    r"(?<!not )(?<!n't )(?<!n’t )\b(?:meets?|met|clears?|cleared|satisf(?:y|ies|ied))\b[^.;]{0,40}\bminimums?\b(?!\s+(?:is\s+)?not\b)|"
+    r"\bminimums?\b[^.;]{0,30}\b(?:(?:is|are)\s+(?:met|cleared|covered)|accepts?)\b|\b(?:only|any)\s+one\s+of\b|\bone\s+or\s+more\b|"
+    r"\b(?:if|be\s+(?:able|ready)|should\s+be\s+able)\b[^.;]*\bminimums?\b|\bbelow\s+(?:principal|your)\b|\b(?:hands-on|junior)\s+role\b", re.I)
+
+
+def unmet_minimum(text: str) -> str:
+    """The sentence of a job's notes that names a minimum the posting states and your record doesn't meet, or "" (#944). Read
+    from the gaps and from what the notes say to settle before applying, both of which list only what you may lack: never from
+    the line that quotes the posting's minimums. One the record is only silent on isn't known to be unmet."""
+    for gap in parse(text):
+        rest = gap.text.removeprefix(gap.name).lstrip(" .:;,")
+        if gap.kind != "silent" and (_MARKED_MINIMUM.search(rest) or _says_unmet(rest)):
+            return _shortened(gap.name, MAX_NAME)
+    for said in deadline.from_notes(text)[1]:
+        if _says_unmet(said):
+            return said
+    return ""
+
+
+def _says_unmet(said: str) -> bool:
+    return any(_MINIMUM.search(sentence) and not _NO_MINIMUM.search(sentence) for sentence in FIRST_SENTENCE.split(said))
+
+
+_unmet: dict[Path, tuple[FileStamp, str]] = {}
+
+
+def unmet_in(folder: Path) -> str:
+    """unmet_minimum for a folder's notes.md, read again only when the file changes."""
+    path = folder / NOTES
+    try:
+        now = path.stat()
+        stamp: FileStamp = (str(path), now.st_mtime, now.st_size)
+        if (kept := _unmet.get(path)) is None or kept[0] != stamp:
+            kept = _unmet[path] = (stamp, unmet_minimum(path.read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        return ""
+    return kept[1]
 
 
 def _title(text: str) -> str:

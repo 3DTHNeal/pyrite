@@ -304,10 +304,6 @@ def edited_by_hand(conn, jobs) -> set[int]:
     return {job["id"] for job in jobs if job["status"] == "needs_fix" and handedit.edited(conn, job)}
 
 
-# The fits a run writes first. Anything else, a stretch or no verdict yet, comes after them.
-TAILOR_FIT_ORDER = {"strong": 0, "good": 1}
-
-
 def written_last(job: dict[str, Any], run_cfg: dict[str, Any]) -> str | None:
     """Why a draft goes after the rest of the line, or None: "score", under `tailor_min_score`, which doesn't count for
     one you added (#539), or "stretch", a stretch fit. A job you picked is never last. Neither keeps a job from being
@@ -324,7 +320,7 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
                 unchecked: set[int] | frozenset[int] = frozenset()) -> tuple[list[dict[str, Any]], dict[int, str]]:
     """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
     own picks first, the latest ahead, then postings you added, then any whose deadline leaves just enough time to
-    tailor, then strong fits before good, then the best of the rest, with a far one's deadline moving it only past
+    tailor, then strong fits before good or unjudged ones, as they're sent (_fit_place), then the best of the rest, with a far one's deadline moving it only past
     others outside your area (#848), and after all of those the ones written_last() names, in the same order among
     themselves. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
     `fix_attempts` times, which takes no place until you ask for it again; "edited", a blocked draft in `edited`, one
@@ -360,11 +356,11 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
             line.append(job)
     def ahead(j: dict[str, Any]) -> tuple[int, bool, bool, bool]:
         return -j["priority"], bool(written_last(j, run_cfg)), not j.get("added"), not (j["decide_soon"] and not (_far(j, cfg) and not _yours(j)))
-    line.sort(key=lambda j: (*ahead(j), TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
+    line.sort(key=lambda j: (*ahead(j), _fit_place(j), -j["rank"]))
     return _far_deadlines(line, cfg, ahead), left
 
 
-# The fits a draft ready to send goes by, best first. One with no verdict ("") goes with the good ones: you had it
+# The fits a draft goes by, best first, both to be written and to be sent. One with no verdict ("") goes with the good ones: you had it
 # tailored before any run judged its posting, and no verdict is no doubt about it.
 SEND_FIT_ORDER = {"strong": 0, "good": 1, "": 1, "stretch": 2, "skip": 3}
 
@@ -854,6 +850,18 @@ def note_no_job(folder: Path, report: dict[str, Any]) -> None:
         end = b"\r\n" if b"\r\n" in notes else b"\n"
         line = f"- **No job in this posting:** {report[NO_JOB]['said']}".rstrip().encode("utf-8")
         util.write_bytes_atomic(path, line + end + (end + notes if notes else b""))
+
+
+def forget_no_job(folder: Path) -> bool:
+    """Take the line that says the posting holds no job out of a draft's notes, once you've written the draft to the text it
+    has now (#944), as a new draft leaves it out. True when one was there. The rest of the notes stays as it is."""
+    path = folder / "notes.md"
+    rows = path.read_bytes().splitlines(keepends=True) if path.is_file() else []
+    kept = [row for row in rows if deadline.no_job(row.removeprefix(codecs.BOM_UTF8).decode("utf-8", errors="replace")) is None]
+    if len(kept) == len(rows):
+        return False
+    util.write_bytes_atomic(path, b"".join(kept))
+    return True
 
 
 def posting_digest(job) -> str:
