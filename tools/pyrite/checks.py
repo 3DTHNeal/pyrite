@@ -8525,11 +8525,12 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
             licensed = any(_comparable(fields) <= licence for licence in licences)
             if not any(_comparable(fields) <= role for role in held) and not (listed and licensed):
                 errors.append(f"Employer, title or dates differ from your record: {line!r}" + (
+    own_rows = {row.strip() for row in reference.splitlines()}
                     ". Your master resume lists it as a licence, so put it under a heading for them, such as "
                     "## Certifications, where it doesn't read as a role." if licensed
                     else FACT_BANK_LICENCE + ("it passes here." if listed else "put it under one here too.")
                     if any(_comparable(fields) <= licence for licence in banked)
-                    else _dates_wrong(line, roles, dates, employed) or ""))
+                    else _dates_wrong(line, roles, dates, employed) or (NO_ROLE_OF_YOURS if line in own_rows else "")))
             continue
         # In a sentence too, a title named with an employer has to be one held there: "As Principal Firmware Engineer
         # at Lakeshore Instruments, I built ..." is a role the record doesn't hold, though each half is on it (#312).
@@ -8614,6 +8615,10 @@ def _role_text(line: str) -> str:
     "to" read as one with a dash, a month as its first three letters, and a full stop after the last date dropped."""
     line = re.sub(r"^(?:#{1,6}|[-+~=])\s+", "", line.replace("*", "").strip().translate(ROLE_CHARACTERS))
     line = RANGE_WORD.sub("–", RANGE_DASH.sub("–", line))
+# What a block for a line shaped like a role adds where the master resume has that very line, but heads no role with it.
+ADD_THE_JOB = " If it was a job, add it under Work history. If it wasn't, such as volunteer work, write"
+NO_ROLE_OF_YOURS = (". Your master resume has this line, set out as a role, but heads no role with it."
+                    f'{ADD_THE_JOB} it as a sentence, as in "Volunteer usher at the Riverside Theatre in 2021".')
     line = MONTH_WORD.sub(lambda m: m.group(1)[:3], line)
     return re.sub(r"(?:(?<=\d)|(?<=present)|(?<=current)|(?<=today)|(?<=now))\.$", "", line, flags=re.I)
 
