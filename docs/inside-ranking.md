@@ -94,7 +94,7 @@ The mark itself costs nothing, though age and reposts already have. In the READM
 
 ## Pay: reading it and comparing it
 
-**Reading.** [`sources.py`](../tools/pyrite/sources.py) `find_comp()` finds the pay text and [`pay.py`](../tools/pyrite/pay.py) `parse()` turns the first range into a year's pay, scaling `k` and `M` and converting by `PER_YEAR`: 2,080 hours, 260 days, 52 weeks or 12 months. The period is the one written beside the range, so "37.5 hours per week" after a salary doesn't make it weekly (#411), and a bare figure under 500 is hourly. The rest of the rules exist because a wrong number is worse than none:
+**Reading.** [`sources.py`](../tools/pyrite/sources.py) `find_comp()` finds the pay text and [`pay.py`](../tools/pyrite/pay.py) `parse()` turns the first range into a year's pay, once `said_once()` has written what follows both figures after the last alone ("186,400 USD - 291,300 USD" is "186,400 - 291,300 USD"), scaling `k` and `M` and converting by `PER_YEAR`: 2,080 hours, 260 days, 52 weeks or 12 months. The period is the one written beside the range, so "37.5 hours per week" after a salary doesn't make it weekly (#411), and a bare figure under 500 is hourly. The rest of the rules exist because a wrong number is worse than none:
 
 - A top more than `MAX_SPREAD` (5) times the bottom isn't read, since one end is a typo.
 - A range with no currency, or one not in `CODES`, isn't read: "unread is better than taken for dollars".

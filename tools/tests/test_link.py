@@ -55,6 +55,17 @@ class StructuredData(unittest.TestCase):
         self.assertEqual(link.parse(page({**POSTING, "jobLocation": {"address": {"addressLocality": "Remote"}},
                                           "jobLocationType": "TELECOMMUTE"}))["location"], "Remote")
 
+    def test_a_remote_job_only_one_country_may_apply_for_says_which(self):
+        def place(*asked, **more):
+            job = {**POSTING, "jobLocation": None, "jobLocationType": "TELECOMMUTE", "applicantLocationRequirements": list(asked), **more}
+            return link.parse(page(job))["location"]
+        india, us = {"@type": "Country", "name": "India"}, {"@type": "Country", "name": "USA"}
+        self.assertEqual(place(india), "Remote (India)")
+        for asked in ((us,), (india, us), (), ({"@type": "State", "name": "Georgia"},)):
+            with self.subTest(asked):
+                self.assertEqual(place(*asked), "Remote")
+        self.assertEqual(place(india, jobLocation=POSTING["jobLocation"]), "Madison, WI | Remote")
+
     def test_a_description_escaped_twice_is_still_read_as_html(self):
         job = {**POSTING, "description": "&lt;p&gt;Builds motor controllers.&lt;/p&gt;&lt;p&gt;Ships them.&lt;/p&gt;"}
         self.assertEqual(link.parse(page(job))["description"], "Builds motor controllers.\n\nShips them.")
@@ -110,6 +121,116 @@ class PlainPage(unittest.TestCase):
     def test_a_very_long_page_is_cut_to_what_a_posting_could_be(self):
         found = link.parse(page(body="<h1>Test Technician</h1><p>" + "word " * 30_000 + "</p>"))
         self.assertEqual(len(found["description"]), link.MAX_DESCRIPTION)
+
+
+class WhichPosting(unittest.TestCase):
+    """A page that describes several jobs, or a link that leads on to another page, never gives another job's text."""
+    HERE = "https://jobs.example.com/staff-firmware-engineer"
+    SALES = {**POSTING, "title": "Account Executive", "description": "<p>Sells to factories.</p>", "url": "https://jobs.example.com/account-executive",
+             "jobLocation": {"address": {"addressLocality": "Denver", "addressRegion": "CO"}}}
+    OWN = {**POSTING, "title": "Staff Firmware Engineer", "url": HERE}
+    LONG = "<p>" + "Careful work on small machines. " * 30 + "</p>"
+
+    @staticmethod
+    def without(job, *keys):
+        return {key: value for key, value in job.items() if key not in keys}
+
+    def read(self, asked, markup, landed=""):
+        return link.read(asked, fetch=lambda url: link.Page(markup, landed or url), workday=self.fail)
+
+    def test_the_entry_the_page_is_about_is_read(self):
+        sales, own = self.SALES, self.OWN
+        h1, bare = "<h1>Staff Firmware Engineer</h1>", self.without(own, "url")
+        for name, asked, entries, body in (
+                ("by its address", self.HERE, (sales, own), ""),
+                ("by its address, first as before", self.HERE, (own, sales), ""),
+                ("with what the link was shared with", self.HERE + "/?utm_source=mail&gh_src=x", (sales, own), ""),
+                ("an address given without its site", self.HERE, (sales, {**own, "url": "/staff-firmware-engineer"}), ""),
+                ("told apart by its number", "https://jobs.example.com/job?id=2&src=x",
+                 ({**sales, "url": "https://jobs.example.com/job?id=1"}, {**own, "url": "https://jobs.example.com/job?id=2"}), ""),
+                ("by its heading", self.HERE, (self.without(sales, "url"), bare), h1),
+                ("by its heading, where each gives the page's address", self.HERE, ({**sales, "url": self.HERE}, own), h1),
+                ("by its heading, with more in it", self.HERE, (sales, bare), "<h1>Staff  firmware engineer (Acme Robotics)</h1>"),
+                ("the longest title in the heading", self.HERE, ({**sales, "title": "Firmware Engineer"}, bare), h1)):
+            with self.subTest(name):
+                self.assertEqual(self.read(asked, page(*entries, body=body))["title"], "Staff Firmware Engineer")
+
+    def test_the_page_s_own_title_names_the_entry_when_it_has_no_heading(self):
+        markup = page(self.SALES, self.without(self.OWN, "url")).replace("<title>Careers", "<title>Staff Firmware Engineer | Acme Robotics careers")
+        self.assertEqual(self.read(self.HERE, markup)["title"], "Staff Firmware Engineer")
+
+    def test_one_job_listed_once_for_each_town_is_one_job_with_every_town(self):
+        there = {**self.OWN, "jobLocation": self.SALES["jobLocation"]}
+        for entries in ((self.OWN, there), (self.SALES, self.OWN, there)):
+            with self.subTest(len(entries)):
+                found = self.read(self.HERE, page(*entries))
+                self.assertEqual((found["title"], found["location"]), ("Staff Firmware Engineer", "Madison, WI | Denver, CO"))
+
+    def test_a_page_of_several_jobs_none_of_them_its_own_isnt_guessed_at(self):
+        other = {**self.OWN, "url": "https://jobs.example.com/other", "description": "<p>Another team's.</p>"}
+        for name, entries, body in (
+                ("a page of its own words", (self.SALES, self.without(POSTING, "url")), "<h1>Come and build with us</h1>" + self.LONG),
+                ("a longer title than any of them", (self.SALES, self.without(POSTING, "url")), "<h1>Senior Firmware Engineer, Drives</h1>" + self.LONG),
+                ("no heading", (self.SALES, POSTING), ""),
+                ("a title inside a longer word", (self.SALES, {**POSTING, "title": "Cook"}), "<h1>Cookware Buyer</h1>" + self.LONG),
+                ("two of the same title", ({**other, "url": ""}, self.without(self.OWN, "url")), "<h1>Staff Firmware Engineer</h1>")):
+            with self.subTest(name), self.assertRaises(link.Unreadable) as caught:
+                self.read(self.HERE, page(*entries, body=body))
+            self.assertEqual(str(caught.exception),
+                             "That page describes several jobs, and Pyrite can't tell which one the link is for. Paste the description in yourself.")
+
+    def test_a_page_of_one_posting_is_read_whatever_it_calls_itself(self):
+        for entry in (POSTING, {**POSTING, "url": "https://contoso.example/elsewhere"}):
+            self.assertEqual(self.read(self.HERE, page(entry, body="<h1>Join us</h1>"))["title"], "Firmware Engineer")
+
+    def test_a_link_that_leads_to_the_list_of_jobs_says_the_posting_may_be_closed(self):
+        listing = page(body="<h1>Current openings at Contoso</h1>" + self.LONG)
+        one_left = page(self.SALES, body="<h1>Current openings at Contoso</h1>" + self.LONG)
+        for asked, landed in (("https://boards.example.com/contoso/jobs/4412", "https://job-boards.example.com/contoso?error=true"),
+                              ("https://apply.example.com/contoso/j/0A1B2C3D/", "https://apply.example.com/contoso/?not_found=true"),
+                              ("https://jobs.example.com/Contoso/743999-firmware-engineer", "https://jobs.example.com/Contoso"),
+                              ("https://contoso.example/careers/firmware-engineer", "https://contoso.example/careers/"),
+                              ("https://contoso.example/en/job/firmware-engineer", "https://contoso.example/en/careers.html"),
+                              ("https://contoso.example/job/firmware-engineer", "https://contoso.example/")):
+            for markup in (listing, one_left):
+                with self.subTest(asked, markup=len(markup)), self.assertRaises(link.Unreadable) as caught:
+                    self.read(asked, markup, landed)
+                self.assertEqual(str(caught.exception), "That link leads to the company's list of jobs, so the posting may be closed. "
+                                                        "Paste the description in yourself.")
+
+    def test_a_link_that_leads_on_to_the_posting_is_read(self):
+        posting = page(body="<h1>Test Technician</h1>" + self.LONG)
+        for asked, landed in (("https://click.example.net/r/8Hq2", "https://contoso.example/careers/test-technician"),
+                              ("https://click.example.net/r/8Hq2", "https://contoso.example/careers?job=4412"),
+                              ("https://click.example.net/r/8Hq2", "https://contoso.example/careers/#/job/4412"),
+                              ("https://boards.example.com/contoso/jobs/4412", "https://job-boards.example.com/contoso/jobs/4412"),
+                              ("https://jobs.example.com/contoso/jobs/4412/apply", "https://jobs.example.com/contoso/jobs/4412"),
+                              ("https://jobs.example.com/test-technician/apply", "https://jobs.example.com/test-technician"),
+                              ("http://jobs.example.com/jobs/4412", "https://www.jobs.example.com/jobs/4412/"),
+                              ("https://contoso.example/careers", "https://contoso.example/careers/")):
+            with self.subTest(landed):
+                self.assertEqual(self.read(asked, posting, landed)["title"], "Test Technician")
+        # The posting's own data on a page whose address reads as a list's.
+        for entry in (POSTING, {**POSTING, "url": "https://contoso.example/careers"}):
+            self.assertEqual(self.read("https://click.example.net/r/8Hq2", page(entry), "https://contoso.example/careers")["title"], "Firmware Engineer")
+
+    def test_a_board_that_sends_you_to_the_page_embedding_it_is_read_from_the_board(self):
+        asked = []
+
+        def request(url, payload=None, retries=3):
+            asked.append(url)
+            return EmbeddedBoard.GREENHOUSE
+        with mock.patch.object(sources, "_request", request):
+            found = self.read("https://boards.greenhouse.io/kestrel/jobs/4412", page(body=EmbeddedBoard.PITCH),
+                              "https://kestrelcontrols.example/careers?gh_jid=4412")
+        self.assertEqual((found["title"], found["description"]), ("Firmware Engineer", "Writes C++."))
+        self.assertEqual(asked, ["https://boards-api.greenhouse.io/v1/boards/kestrel/jobs/4412"])
+
+    def test_the_address_a_link_ended_at_is_kept(self):
+        landed = net.Response(b"<p>Hi</p>", "text/html", "utf-8", {}, "https://contoso.example/careers")
+        with mock.patch.object(net, "fetch", return_value=landed), addresses("93.184.216.34"):
+            read = link.fetch_page("https://jobs.example.com/1")
+        self.assertEqual((read, read.url), ("<p>Hi</p>", "https://contoso.example/careers"))
 
 
 class PublicAddressesOnly(unittest.TestCase):

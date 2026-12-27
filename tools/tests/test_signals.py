@@ -431,6 +431,47 @@ class Pay(unittest.TestCase):
         self.assertEqual(pay.parse("Monthly salary: €4.000 - €5.000").low, 48000)
         self.assertEqual(pay.parse("Monthly salary (2026): €4.000 - €5.000").low, 48000)
 
+    def test_a_range_with_its_currency_or_period_after_each_figure(self):
+        # None of these was read, though large employers write pay the first way.
+        for text, want, parsed in (
+                ("The base salary range is 186,400 USD - 291,300 USD.", "186,400 - 291,300 USD", (186400, 291300, "USD")),
+                ("$120,000 USD - $150,000 USD", "$120,000 - $150,000 USD", (120000, 150000, "USD")),
+                ("Pay: $120,000 CAD to $150,000 CAD", "$120,000 to $150,000 CAD", (120000, 150000, "CAD")),
+                ("Gehalt: 60.000 EUR - 80.000 EUR", "60.000 - 80.000 EUR", (60000, 80000, "EUR")),
+                ("£50,000 GBP – £60,000 GBP per annum", "£50,000 – £60,000 GBP per annum", (50000, 60000, "GBP")),
+                ("Pay is $45 per hour - $60 per hour.", "$45 - $60 per hour", (93600, 124800, "USD")),
+                ("$120,000 per year - $150,000 per year", "$120,000 - $150,000 per year", (120000, 150000, "USD")),
+                ("$45/hr. - $60/hr.", "$45 - $60/hr", (93600, 124800, "USD")),
+                ("$120,000.00/Yr. - $150,000.00/Yr.", "$120,000.00 - $150,000.00/Yr", (120000, 150000, "USD")),
+                ("$8,000 USD per month - $10,000 USD per month", "$8,000 - $10,000 USD per month", (96000, 120000, "USD")),
+                ("Pay is $45 hourly - $60 hourly", "$45 - $60 hourly", (93600, 124800, "USD")),
+                ("Pay is between $45 per hour and $60 per hour.", "$45 - $60 per hour", (93600, 124800, "USD")),
+                ("Pay is between 120,000 USD and 150,000 USD.", "120,000 - 150,000 USD", (120000, 150000, "USD"))):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), want)
+                for each in (text, want):
+                    found = pay.parse(each)
+                    self.assertEqual((found.low, found.high, found.currency), parsed)
+        # Read as they were, word for word, so a job's stored pay is still what its posting gives.
+        for text in ("$45/hr - $60/hr", "120,000 - 150,000 USD", "USD 120,000 - USD 150,000", "$38.46/hr to $48.08/hr", "60.000 € - 80.000 € per year"):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), text)
+
+    def test_a_figure_with_other_words_after_it_isnt_the_other_end_of_the_range(self):
+        for text, low, high in (("$45 per hour - 40 hours per week", 93600, 93600), ("$45 per hour and $60 per hour on Sundays", 93600, 93600),
+                                ("$120,000 per year and 401k", 120000, 120000), ("$45 per hour - $500 per month allowance", 93600, 93600)):
+            with self.subTest(text):
+                found = pay.parse(text)
+                self.assertEqual((found.low, found.high), (low, high))
+                self.assertEqual(sources.find_comp(text), "")
+        for text in ("Salary: $120,000", "Work 20 hours per week - 30 hours per week", "Travel 2 days a week - 3 days a week",
+                     "Revenue of 2,000,000 USD - 4,000,000 USD", "A 10,000 USD - 20,000 USD sign-on bonus", "Grade 12 per hour - 14 per hour"):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), "")
+        for words in ("186,400 USD - ", "$45 per hour - ", "1 000", "between $45 per hour and "):
+            with self.subTest(words):
+                assert_linear(self, lambda times, words=words: sources.find_comp(words * times), 2000)
+
     def test_lever_pay_in_any_currency_is_read_in_it_or_not_at_all(self):
         for currency in ("SEK", "NOK", "DKK", "PLN", "CZK", "ZAR", "CHF", "JPY", "INR"):
             with self.subTest(currency):

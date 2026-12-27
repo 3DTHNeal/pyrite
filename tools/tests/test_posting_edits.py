@@ -72,6 +72,26 @@ class OnABoardThatSendsTheText(Edits):
         self.check(self.posting(text=PAID.replace(". ", ".\n\n  • ").replace(" ", "  "), title=TITLE.replace(" ", "  ")))
         self.assertEqual((self.changes(had), self.said("posting_changed")), (set(), []))
 
+    def test_a_table_an_older_version_ran_together_is_read_again_and_is_no_news(self):
+        # The print kept of the text goes with the reading it was of, so the update that keeps one finds none.
+        table = "<table><tr><td>Level</td><td>3</td><td>$120,000 - $150,000</td></tr><tr><td>Languages</td><td>Python</td></tr></table>"
+        now_ = sources.html_to_text(table)
+        for status, folder, text in (("new", None, now_), ("ready", "applications/2026-11-acme", "Level3$120,000 - $150,000\n\nLanguagesPython")):
+            with self.subTest(status):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                self.found(text="Level3$120,000 - $150,000\n\nLanguagesPython", comp="")
+                self.conn.execute("UPDATE jobs SET status = ?, app_folder = ?", (status, folder))
+                self.conn.execute("UPDATE listings SET listed_text = NULL")
+                self.conn.commit()
+                self.check(self.posting(text=now_))
+                self.assertEqual((self.job()["description"], self.said("posting_changed")), (text, []))
+        self.assertEqual(sources.find_comp(now_), "$120,000 - $150,000")
+
+    def test_a_country_an_older_version_left_out_is_no_news(self):
+        self.found(location="Remote", workplace="remote")
+        self.check(self.posting(text=PAID, location="Remote (India)", workplace="remote"))
+        self.assertEqual((self.job()["location"], self.job()["left_out"], self.said("posting_changed")), ("Remote (India)", "location", []))
+
     def test_pay_that_only_pyrite_reads_otherwise_is_no_news(self):
         self.found()
         self.conn.execute("UPDATE jobs SET comp = 'as an older version read it'")
@@ -152,6 +172,20 @@ class OnABoardThatSendsTheText(Edits):
         self.assertIn("130,000", now["board_text"])
         self.assertEqual(now["board_closes_on"], closes.isoformat())
         self.assertEqual(len(self.said("posting_changed", job)), 1)
+
+    def test_a_deadline_the_board_says_it_extended_keeps_the_job(self):
+        # The new text names both dates, and the old one was read, so the job was passed on, or never stored.
+        spelled = lambda day: f"{day:%B} {day.day}, {day.year}"
+        old, new = date.today() + timedelta(days=2), date.today() + timedelta(days=30)
+        self.found(text=f"{PAID} Application deadline: {spelled(old)}.")
+        self.check(self.posting(text=f"{PAID} Application deadline extended from {spelled(old)} to {spelled(new)}."))
+        self.assertEqual(self.said("closing_moved"), [f"The board moved it from {old:%b} {old.day} to {new:%b} {new.day}"])
+        discover.settle_expired(self.conn, old + timedelta(days=1), SETTINGS)
+        self.assertEqual(self.job()["status"], "new")
+        gone = date.today() - timedelta(days=7)
+        self.check(self.posting(text=f"{PAID} You will also write tests. Application deadline: {spelled(gone)} (extended to {spelled(new)}).",
+                                title=f"Lead {TITLE}", sid="2"), self.posting(text=f"{PAID} Application deadline extended from {spelled(old)} to {spelled(new)}."))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 2)
 
     def test_the_closing_date_says_so_once_and_yours_wins(self):
         first, then = date.today() + timedelta(days=9), date.today() + timedelta(days=40)

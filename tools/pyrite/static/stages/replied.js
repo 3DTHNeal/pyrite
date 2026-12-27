@@ -297,7 +297,7 @@ function repliedPrep(ctx, job, detail) {
       job.fit_reason ? [" ", job.fit_reason] : null)) : null,
     repliedBlock("Pay", pay ? h("p", { class: "replied-pay" }, short) : h("p", { class: "muted" }, "The posting gives none. They may ask what you expect, so have a number ready."),
       pay && short !== pay ? h("p", { class: "muted" }, pay) : null),
-    repliedBlock("Where", h("p", {}, shortPlace(job.location), milesTag(job))),
+    repliedBlock("Where", h("p", {}, shortPlace(job.location, job.near_place), milesTag(job))),
     repliedSent(job, detail),
   ];
   const employer = repliedEmployer(detail);

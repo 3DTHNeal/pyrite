@@ -954,6 +954,20 @@ class Floor426(Dashboard):
         self.assertEqual(soon, "callout")
         self.assertEqual(tone, "callout")
 
+    def test_a_closing_date_with_no_year_gone_by_isnt_called_a_floor(self):
+        # The day after "Applications close Dec 31." the pill said the job was still open.
+        pill, why, block, floor, line, floor_line = self.js("""() => {
+          const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+          const job = { status: 'ready', deadline: day, days_to_deadline: -1, deadline_firm: false, deadline_gone: true, decide_soon: false };
+          const shown = deadlinePill(job), floor = { ...job, deadline_gone: false, decide_soon: true };
+          return [shown.textContent, shown.title, beforeApplyBlock(job).textContent, deadlinePill(floor).textContent,
+                  tailoringAtRisk(job, { run: 2 }, null, false), tailoringAtRisk(floor, { run: 2 }, null, false)]; }""")
+        self.assertRegex(pill, r"^Deadline \w+ \d+ passed$")
+        self.assertNotIn("still open", why)
+        self.assertIn("has passed", block)
+        self.assertNotIn("at least until", block)
+        self.assertEqual((floor, line, floor_line), ("May close any day", False, True))
+
 
 def workspace_told():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \

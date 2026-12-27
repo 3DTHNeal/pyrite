@@ -144,10 +144,11 @@ function tailoringLine(jobs, settings) {
 }
 
 // The place a row gives.
-const tailoringWhere = (job) => (job.location_kind === "remote" ? "Remote" : job.location ? shortPlace(job.location) : "");
+const tailoringWhere = (job) => (job.location_kind === "remote" ? "Remote" : job.location ? shortPlace(job.location, job.near_place) : "");
 
-// A date the posting took applications at least until, now past: it's still up, but may close any day.
-const tailoringFloorPassed = (job) => job.days_to_deadline < 0 && job.deadline_firm === false;
+// A date the posting took applications at least until, now past: it's still up, but may close any day. Not a closing date
+// with no year that has gone by, which leaves nothing to be in time for.
+const tailoringFloorPassed = (job) => job.days_to_deadline < 0 && job.deadline_firm === false && !job.deadline_gone;
 
 // Whether the posting closes before the run that would write it. Without the schedule, the next run is taken to be
 // tomorrow, so a deadline is never missed by guessing late. One past its floor date counts as closing today. A job no

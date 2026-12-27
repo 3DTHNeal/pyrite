@@ -1443,6 +1443,9 @@ function deadlinePill(job) {
   const days = job.days_to_deadline;
   if (days === null || days === undefined || !NOT_SENT.includes(job.status)) return null;
   const on = shortDate(job.deadline);
+  if (days < 0 && job.deadline_gone) {
+    return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed. It gives no year, so no board check passes on it. Check it's still up.");
+  }
   if (days < 0 && job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
   }
@@ -2024,7 +2027,7 @@ function renderRadar() {
           h("span", { class: "fold-track muted" }, [j.track, managesTag(j)].filter(Boolean).join(" · ")),
           h("span", { class: "fold-posted muted", title: postedOn }, posted ? `Posted ${posted}` : added || "Posting date unknown"),
           signals(j, "signals fold-signals")),
-        h("td", {}, h("span", { class: "place", title: j.location || "" }, shortPlace(j.location)), milesTag(j)),
+        h("td", {}, h("span", { class: "place", title: j.location || "" }, shortPlace(j.location, j.near_place)), milesTag(j)),
         h("td", { class: "col-track" }, j.track, managesTag(j) ? h("small", { class: "manages muted" }, managesTag(j)) : null),
         payCell(j.comp),
         h("td", { class: "col-posted nowrap", title: postedOn }, posted || added || "Unknown"),
@@ -2138,10 +2141,12 @@ function milesTag(job) {
     ` · ${milesAway(job.miles)}`);
 }
 
-// A posting can list dozens of places. Show the first few and keep the rest in the tooltip.
-function shortPlace(location) {
+// A posting can list dozens of places. Show the first few and keep the rest in the tooltip. `near` is the one that makes
+// the job local (score.near_place), which comes first, since the others are no reason to look at it.
+function shortPlace(location, near = "") {
   if (!location) return "Not stated";
-  const places = [...new Set(placesOf(location))];
+  const listed = placesOf(location);
+  const places = [...new Set(listed.includes(near) ? [near, ...listed] : listed)];
   if (places.length <= 3) return places.join(" | ");
   return `${places.slice(0, 3).join(" | ")} and ${places.length - 3} more`;
 }
@@ -5174,7 +5179,7 @@ function beforeApplyBlock(job) {
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined) {
     const on = dayName(job.deadline);
-    lines.push(days < 0 && job.deadline_firm === false ? `It took applications at least until ${on}, so it may close any day.`
+    lines.push(days < 0 && job.deadline_firm === false && !job.deadline_gone ? `It took applications at least until ${on}, so it may close any day.`
       : days < 0 ? `The posting's stated deadline, ${on}, has passed. Check it's still up before you spend time on it.`
         : job.deadline_firm === false ? `It takes applications at least until ${on}${days === 0 ? ", today" : days === 1 ? ", tomorrow" : `, in ${days} days`}. That's a floor, not a closing date, so applying by then is safest.`
         : days === 0 ? `Apply today. The posting gives ${on} as its deadline.`
@@ -7851,11 +7856,13 @@ $("add-open").addEventListener("click", () => { $("add-error").textContent = "";
 $("add-cancel").addEventListener("click", () => $("add-dialog").close());
 
 // A link put in the Add a posting form is read for the posting it leads to. Only boxes still empty are filled, so
-// nothing typed is replaced, and a link that can't be read just says so: the posting can still be added by hand.
+// nothing typed is replaced, and a link that can't be read just says so: the posting can still be added by hand. What an
+// earlier link filled in and nobody changed is that posting's, so another link empties it first, whatever it gives.
 const ADD_FILLS = ["company", "title", "location", "description"];
 const listed = (names) => (names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 let addReads = 0;  // Counts the reads asked for, so an answer to an earlier link is dropped.
 let addLinkRead = "";  // The link last read, so leaving the box doesn't read it again.
+let addFilled = {};  // What a link filled in, by box, as the box has it.
 
 async function readAddLink() {
   const url = $("add-url").value.trim();
@@ -7864,6 +7871,10 @@ async function readAddLink() {
   const mine = ++addReads;
   const note = $("add-read");
   note.textContent = "Reading the posting at that link…";
+  for (const [name, value] of Object.entries(addFilled)) {
+    if ($(`add-${name}`).value === value) $(`add-${name}`).value = "";
+  }
+  addFilled = {};
   try {
     const found = await api("/api/jobs/read", { url });
     if (mine !== addReads) return;
@@ -7871,6 +7882,7 @@ async function readAddLink() {
       const box = $(`add-${name}`);
       if (box.value.trim() || !found[name]) return false;
       box.value = found[name];
+      addFilled[name] = box.value;
       return true;
     });
     const missing = ["company", "title"].filter((name) => !$(`add-${name}`).value.trim());
@@ -7931,7 +7943,7 @@ $("add-title").addEventListener("input", forgetSameRole);
 $("add-url").addEventListener("change", readAddLink);
 // The pasted text isn't in the box until the paste has finished.
 $("add-url").addEventListener("paste", () => setTimeout(readAddLink));
-$("add-form").addEventListener("reset", forgetAddLink);
+$("add-form").addEventListener("reset", () => { forgetAddLink(); addFilled = {}; });
 $("add-dialog").addEventListener("close", () => { if (!$("add-url").value.trim()) forgetAddLink(); });
 // A form, so Enter in any one-line box adds the posting, and Company and Title are asked for before anything is sent.
 $("add-form").addEventListener("submit", async (e) => {

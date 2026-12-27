@@ -106,13 +106,15 @@ def alone(cfg: dict[str, Any], today: date) -> Context:
 def comp_for(job: dict[str, Any]) -> str:
     """The job's pay text. The one stored when it was found, unless reading its description now finds more: a range
     that was missed then, or the same range with the period or currency that came after it, which older code dropped.
-    A stored range too big to be anyone's pay gives way to what the description says, or to none."""
+    A stored range too big to be anyone's pay gives way to what the description says, or to none, and so does a board's
+    "Offers Equity", which names no pay, where the description does."""
     stored = (job.get("comp") or "").strip()
     found = _find_comp(job.get("description") or "", job.get("title") or "")
     read = pay.parse(stored)
     if read and read.implausible:
         return found  # Revenue or funding that older code took for the pay, as "$2,000,000 - $4,000,000".
-    return found if found and (not stored or found.startswith(stored)) else stored
+    unsaid = not stored or (stored.startswith("Offers ") and not any(letter.isdigit() for letter in stored))
+    return found if found and (unsaid or found.startswith(stored)) else stored
 
 
 def rarity(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str, Any]:
@@ -287,7 +289,9 @@ def markings(job: dict[str, Any], cfg: dict[str, Any] | None = None) -> list[str
     if job.get("deadline"):
         when = deadline.label(job["deadline"])
         days = job.get("days_to_deadline")
-        if not job.get("deadline_firm", True):
+        if job.get("deadline_gone"):
+            lines.append(f"- Deadline: the posting gives {when}, with no year, as its closing date, and that has gone by")
+        elif not job.get("deadline_firm", True):
             lines.append(f"- Deadline: applications accepted at least until {when}, a floor rather than a closing date")
         elif days is not None and days >= 0:
             lines.append(f"- Deadline: {when}, " + ("today" if days == 0 else f"in {days} day{'' if days == 1 else 's'}"))
