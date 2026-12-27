@@ -540,6 +540,7 @@ textarea { width: 100%; resize: vertical; }
 /* A radio or checkbox with its words beside it, not stretched across the line as a text box is. */
 .dialog label.choice { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; }
 .dialog label.choice input { width: auto; margin-top: 3px; }
+#setup-form > p + p { margin-top: 8px; }
 
 /* Go to: one box over the page, near the top so its list has room to grow downward. */
 .palette-open { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; color: var(--ink-2); }
