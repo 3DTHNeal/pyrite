@@ -1267,7 +1267,8 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
     # A board that says nothing of the workplace has taken nothing back, unless the place is another.
     there = _same_words(job["location"] if listing["location"] is None else listing["location"], posting.location)
     place = {"location": posting.location, "workplace": posting.workplace or (listing["workplace"] if there else "")}
-    placed = bool(posting.location.strip()) and not (there and (not posting.workplace or listing["workplace"] in (None, posting.workplace)))
+    placed = bool(posting.location.strip()) and not (
+        there and (not posting.workplace or listing["workplace"] is None or scoring.workplace_kind(listing["workplace"]) == posting.workplace))
     if placed:
         conn.execute("UPDATE listings SET location = ?, workplace = ? WHERE source_key = ? AND source_id = ?", (*place.values(), key, source_id))
     if same:

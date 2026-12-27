@@ -113,6 +113,13 @@ class OnABoardThatSendsTheText(Edits):
         self.assertEqual(self.said("posting_changed"), [f"Place is now {REMOTE}"])
         self.assertEqual(self.conn.execute("SELECT location, workplace FROM listings").fetchone()[:], (REMOTE, "remote"))
 
+    def test_a_workplace_an_older_version_kept_in_the_boards_words_is_no_change(self):
+        self.found(location=REMOTE, workplace="remote")
+        self.conn.execute("UPDATE listings SET workplace = 'Fully Remote'")
+        self.conn.commit()
+        self.check(self.posting(text=PAID, location=REMOTE, workplace="remote"))
+        self.assertEqual(self.said("posting_changed"), [])
+
     def test_an_edit_made_before_an_older_version_kept_the_list_shows_too(self):
         self.found()
         self.conn.execute("UPDATE listings SET " + ", ".join(f"{name} = NULL" for name, _ in store.CHOICES_AND_LISTINGS["listings"]))
