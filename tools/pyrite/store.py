@@ -881,6 +881,7 @@ def source_text(path: Path) -> str:
 
 
 FACTS = "profile/facts.md"
+BLANK_PROFILE = Path(__file__).parent / "blank"  # The profile files `pyrite init --blank` writes.
 CONFIG = "profile/search.toml"
 # What every draft is judged by under [guard], and how a new workspace writes each. The patterns are any or none of them.
 GUARD_RULES = {"approved_sources": "['profile/facts.md', 'profile/approved-terms.txt', 'profile/resume.md', 'profile/cover-letter.md']",
@@ -942,6 +943,13 @@ def _name_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
         return [GuardProblem(f"name under [candidate] in {CONFIG} is {_as_text(held['name'])}, which needs to be your name in quotes.",
                              'Write it as name = "Your Name".')]
     return []
+
+
+def masters(cfg: dict[str, Any]) -> dict[str, str]:
+    """Your master resume and letter, by the name a draft made from each has: the resume every draft's headings are held to,
+    which [guard] names, and the letter Master resume and letter keeps."""
+    held = _table(cfg, "guard").get("heading_source")
+    return {"resume.md": held if isinstance(held, str) and held else "profile/resume.md", "cover-letter.md": "profile/cover-letter.md"}
 
 
 def guard_read(guard: dict[str, Any]) -> dict[str, Any]:

@@ -65,7 +65,7 @@ Read `posting.md` first. When the posting describes no job, such as a careers pa
 
 ### `resume.md`
 
-Start from the model resume named in `run-notes.md`. Check `tools/build_resume.py` for the syntax. Then:
+Start from the model resume named in `run-notes.md`, or from the copy of the master resume where it names none. Check `tools/build_resume.py` for the syntax. Then:
 
 - **Keep exactly:** the name and contact lines, and every `###` and `####` heading (employers, titles, places, dates).
 - **The top third decides.** The headline names the title family of this job, in words that are true of the candidate. Any title, on the headline or anywhere else, is one the candidate held as their role headings write it, or that one with words left out. Never put a new title together from true words. The summary is two or three lines with one scope statement and one hard number, and the posting's three to five must-haves appear above the fold in its own words where they're true.

@@ -27,7 +27,8 @@ ANTHROPIC = "Anthropic"
 BASE_URL = "ANTHROPIC_BASE_URL"
 CLOUDS = {"CLAUDE_CODE_USE_BEDROCK": "Amazon Bedrock", "CLAUDE_CODE_USE_VERTEX": "Google Vertex AI", "CLAUDE_CODE_USE_FOUNDRY": "Microsoft Foundry"}
 
-_PROFILE = "your fact bank, run notes, approved terms and the model documents your run notes name"
+_PROFILE = ("your fact bank, run notes, approved terms and the model documents your run notes name, or your master resume and letter "
+            "where they name none")
 _AI = "your AI usage review's lines when the posting asks for AI skills"
 WEB = "It searches the web, so its searches and the pages it opens go to search providers and those sites"
 SKILLS = "With skill ages on, the skill names new postings ask years of go to a web search too"
