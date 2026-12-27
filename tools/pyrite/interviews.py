@@ -18,8 +18,8 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from . import util
 from .store import ACTIVE, ONE_NAME_FROM, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job, get_meta, local_day, log_event, now, set_meta
-from .util import company_key
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -122,7 +122,7 @@ def employer_key(name: str | None, day: str = "", since: str = "") -> str:
     """An employer's name to match on, or with `day` and one_name_from() as `since`, to match on for the work search record
     of that day: "Contoso, Inc." and "Contoso" are one employer, as in My companies. It groups, finds and asks, and never
     joins two postings."""
-    return company_key(name) if day >= since and company_key(name) else spelled(name)
+    return util.employer_key(name) if day >= since else spelled(name)
 
 
 def _day_rows(conn, round_id: int, day: str) -> list[Any]:
@@ -547,10 +547,10 @@ def people(conn, job_id: int) -> list[dict[str, Any]]:
 
 
 def addresses(conn) -> dict[str, set[str]]:
-    """The addresses of the people on your applications, by employer in lower case, for reply detection."""
+    """The addresses of the people on your applications, by employer (util.employer_key), for reply detection."""
     found: dict[str, set[str]] = {}
     for row in conn.execute("SELECT j.company, p.email FROM people p JOIN jobs j ON j.id = p.job_id WHERE p.email != ''"):
-        found.setdefault(row["company"].strip().lower(), set()).add(row["email"].lower())
+        found.setdefault(util.employer_key(row["company"]), set()).add(row["email"].lower())
     return found
 
 

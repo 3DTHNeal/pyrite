@@ -84,10 +84,10 @@ An app password opens the whole mailbox as far as Google is concerned. The read-
 
 **What counts as a match:**
 
-- Mail from the company's own domain, including subdomains. If an employer uses a domain that doesn't match its name, add it under `[inbox.domains]` in `search.toml`.
+- Mail from the company's own domain, including subdomains. If an employer uses a domain that doesn't match its name, add it under `[inbox.domains]` in `search.toml`, by any spelling of the employer's name: `"Contoso"` counts for a job at Contoso, Inc.
 - Mail from an applicant tracking system such as Greenhouse or Workday, if the company is named as a whole word in the sender name or subject. One Pyrite doesn't read boards from, such as Paylocity, may name no company: then the mail shows, with no label, on an application posted there when its subject names the title or is about your application.
 - Mail from a service employers schedule, test or sign through, such as Calendly, HackerRank or DocuSign, if the sender name or subject names the employer in full and the subject is about an interview, a test or an offer. Anyone can have an account on one, so it has no label. On a mailing list, only a subject about your own application will do. Through Gmail, one whose answers would go to an address that isn't the employer's, a service's or a hiring system's is a scam warning alone when it has two weak signs. The list is `SERVICES` in `tools/pyrite/hosts.py`.
-- Mail from an address under **People** on one of your applications there, such as an outside recruiter's or a personal address, whatever its domain ([Interviews and the people on a job](applying.md#interviews-and-the-people-on-a-job)). This holds for both IMAP and the Gmail connector.
+- Mail from an address under **People** on one of your applications there, however the employer's name is spelled on each, such as an outside recruiter's or a personal address, whatever its domain ([Interviews and the people on a job](applying.md#interviews-and-the-people-on-a-job)). This holds for both IMAP and the Gmail connector.
 
 **What it can miss or get wrong:**
 

@@ -30,7 +30,7 @@ profileStep("companies", {
       profileShowReview(review, result, err);
       if (result) {
         const now = result.preview.pasted || null;
-        if (now && now.ok && (!lastPasted || lastPasted.key !== now.key || lastPasted.kind !== now.kind)) memo.pasteName = now.name;
+        if (now && now.ok && (!lastPasted || lastPasted.key !== now.key || lastPasted.kind !== now.kind || lastPasted.site !== now.site)) memo.pasteName = now.name;
         lastPasted = now;
         showPasted();
       }
@@ -97,7 +97,9 @@ profileStep("companies", {
         return;
       }
       const board = { kind: found.kind, key: found.key, wd: found.wd || "", site: found.site || "", eu: Boolean(found.eu), name: memo.pasteName };
-      const already = form.boards.find((b) => !b.going && b.kind === board.kind && b.key === board.key);
+      // A company can have several Workday sites, each a board of its own.
+      const already = form.boards.find((b) => !b.going && b.kind === board.kind && b.key === board.key
+        && (b.kind !== "workday" || b.site.toLowerCase() === board.site.toLowerCase()));
       const name = h("input", { type: "text", value: memo.pasteName, "aria-label": "The company's name" });
       name.addEventListener("input", () => { memo.pasteName = name.value; board.name = name.value.trim(); });
       const result = h("div");
@@ -159,7 +161,8 @@ profileStep("companies", {
           eu.addEventListener("change", () => { b.eu = eu.checked; changed(true); redraw(); });
           keyInputs.push(h("label", { class: "profile-choice", title: "On Lever's EU site, jobs.eu.lever.co" }, eu, "EU site"));
         }
-        const label = b.going ? `Keep ${b.name || b.key}` : `Stop watching ${b.name || b.key}`;
+        const which = `${b.name || b.key}${b.kind === "workday" && b.site ? `, ${b.site}` : ""}`;  // One company can have several sites.
+        const label = b.going ? `Keep ${which}` : `Stop watching ${which}`;
         fill(row,
           h("span", { class: "profile-board-kind" }, kinds[b.kind]),
           input(b.name, "Company name", (v) => { b.name = v; }, { placeholder: "Company name", disabled: off || b.going }),

@@ -589,6 +589,17 @@ def fetch_ashby(board: str, company: str) -> list[Posting]:
     return postings
 
 
+def workday_tenant(ident: str) -> str:
+    """The tenant in a Workday board's key under [watch.workday]: "contoso", a company's first site, or "contoso/Campus",
+    another of its sites, by name."""
+    return ident.partition("/")[0]
+
+
+def workday_spec(ident: str, spec: dict[str, Any]) -> dict[str, Any]:
+    """A [watch.workday] entry with what its key says: the board it is, and the tenant its address needs."""
+    return {**spec, "board": ident, "tenant": workday_tenant(ident)}
+
+
 def workday_base(spec: dict[str, Any]) -> tuple[str, str]:
     host = f"{spec['tenant']}.{spec['wd']}.myworkdayjobs.com"
     return (
@@ -603,7 +614,7 @@ def workday_detail(spec: dict[str, Any], company: str, path: str) -> Posting:
     places = [info.get("location", "")] + (info.get("additionalLocations") or [])
     description = html_to_text(info.get("jobDescription", ""))
     return Posting(
-        f"workday:{spec['tenant']}", path, company, info.get("title", "").strip(),
+        f"workday:{spec.get('board') or spec['tenant']}", path, company, info.get("title", "").strip(),
         " | ".join(filter(None, places)), (info.get("remoteType") or "").lower(),
         info.get("externalUrl") or f"{site}{path}", description, find_comp(description, info.get("title", "")),
         info.get("startDate"),

@@ -359,7 +359,7 @@ lookback_days = 14
 # model = "claude-sonnet-5-5"
 
 # Mail from a domain matching the company's name is matched already. List employers
-# here only when their mail comes from some other domain.
+# here only when their mail comes from some other domain. Any spelling of the name will do.
 [inbox.domains]
 "Hooli Autonomy" = ["hooli-mail.example"]
 
@@ -385,6 +385,8 @@ why = "Its terms forbid automated collection, so this stays manual"
 
 [watch.workday]
 # acme = { name = "Acme", wd = "wd1", site = "External" }
+# Another of its sites is named after a slash, the same as its site:
+# "acme/Campus" = { name = "Acme", wd = "wd1", site = "Campus" }
 
 [watch.oracle]
 # The address up to .oraclecloud.com, a slash, and the part after /sites/.

@@ -38,6 +38,7 @@ from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
 from .store import ACTIVE, REPLY_DETECTED, SETTLES_NOTHING, STATUSES, get_meta, log_event, mail_read_back, mail_was_read_back, now, set_meta
+from .util import employer_key
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -397,11 +398,13 @@ def _names_company(text: str, core: str) -> bool:
 
 
 def employer_domains(job, cfg: dict[str, Any], contacts: dict[str, set[str]] | None = None) -> set[str]:
-    """Domains known to belong to this employer: from search.toml, and the posting's own link. With them go the whole
-    addresses of the people on your applications there (interviews.py), which match only themselves."""
-    listed = cfg.get("inbox", {}).get("domains", {}).get(job["company"], [])
-    domains = {registrable(domain) for domain in listed}
-    domains |= (contacts or {}).get(job["company"].strip().lower(), set())
+    """Domains known to belong to this employer: from search.toml, under any spelling of its name, and the
+    posting's own link. With them go the whole addresses of the people on your applications there (interviews.py), which
+    match only themselves."""
+    employer = employer_key(job["company"])
+    domains = {registrable(domain) for name, listed in cfg.get("inbox", {}).get("domains", {}).items() if employer_key(name) == employer
+               for domain in listed}
+    domains |= (contacts or {}).get(employer, set())
     host = urlparse(job["url"] or "").hostname or ""
     if host and DOMAIN_SHAPE.fullmatch(host.lower()) and not _within(host.lower(), ATS_DOMAINS + JOB_BOARDS):
         domains.add(registrable(host))
@@ -430,7 +433,7 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
         return False
     names = spelt(core)
     if _within(message.domain, ATS_DOMAINS):
-        board = job["source_key"].partition(":")[2].lower()
+        board = job["source_key"].partition(":")[2].partition("/")[0].lower()  # A Workday one's tenant, whichever its site.
         return (_names_company(message.name, core) or _names_company(message.subject, core)
                 or message.local in {*names, board} or own_part(job["company"], message.domain)
                 or registrable(message.domain) in domains)  # One you listed in search.toml, since its postings never are.

@@ -45,6 +45,7 @@ from .store import (
     set_meta,
     set_status,
 )
+from .util import dedupe_key, employer_key
 
 # How much of a posting's vocabulary must match for an edited repost to count as the same job.
 NEAR_TWIN_OVERLAP = 0.85
@@ -107,23 +108,18 @@ WORDING_AGAIN = "wording_read_again"
 # "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours, and so is
 # "limit_cut", a try your limit left for the next run, and a posting Claude gave no clear verdict on or had no text of.
 MOVED = "listing_moved"  # A job's own listing came down, or a better place turned up, so it follows another of its listings.
+OTHER_SPELLING = "other_spelling"  # A listing of the job gives its employer's name another way (#769).
 CLOSING_MOVED = "closing_moved"  # Its board gives another closing date than the text it was found with, or none (#764).
 # The best place first: a job open in several is the one nearest what you want.
 BEST_PLACE = ("local", "remote", "unknown", scoring.ELSEWHERE)
-UNPROMPTED_EVENTS = ("found", LEFT_OUT, LET_IN, MOVED, CLOSING_MOVED, "linked", "reposted", "redated", "posting_down", "posting_up", "seen", REPLY_DETECTED,
-                     "triage_failed", "tailor_failed", "limit_cut", store.NO_VERDICT, store.NO_TEXT)
+UNPROMPTED_EVENTS = ("found", LEFT_OUT, LET_IN, MOVED, CLOSING_MOVED, OTHER_SPELLING, "linked", "reposted", "redated", "posting_down", "posting_up",
+                     "seen", REPLY_DETECTED, "triage_failed", "tailor_failed", "limit_cut", store.NO_VERDICT, store.NO_TEXT)
 
 
 # How many postings stored or left out without their text a day's board checks ask for, and where they keep their place:
 # the day, how many were asked for in it, the last one, and when this began.
 TEXTS_A_DAY = 25
 TEXTS_READ = "texts_read"
-
-
-def dedupe_key(company: str, title: str, description: str) -> str:
-    """The same posting often appears once per city, with identical text."""
-    norm = re.sub(r"\W+", " ", f"{company}|{title}|{description[:600]}").lower()
-    return hashlib.sha1(norm.encode(), usedforsecurity=False).hexdigest()
 
 
 def _watchlist(cfg: dict[str, Any]) -> list[tuple[str, str, Any]]:
@@ -193,11 +189,17 @@ def watch_problem(kind: str, ident: str, spec) -> str:
         return f"[watch.{kind}] in profile/search.toml: {board_problem(kind, ident)}"
     if kind == "workday":
         if isinstance(spec, dict) and all(isinstance(spec.get(key), str) and spec[key].strip() for key in ("name", "wd", "site")):
-            if not WORKDAY_TENANT.fullmatch(ident) or not WORKDAY_WD.fullmatch(spec["wd"]):
-                return board_problem(kind, ident, spec["wd"], spec["site"])
+            tenant, another, site = ident.partition("/")
+            if not WORKDAY_TENANT.fullmatch(tenant) or not WORKDAY_WD.fullmatch(spec["wd"]):
+                return board_problem(kind, tenant, spec["wd"], spec["site"])
+            # The key is what tells one site's jobs from another's, so it can't name a site that isn't the one read.
+            if another and site.casefold() != spec["site"].strip().casefold():
+                return (f'[watch.workday] "{ident}" in profile/search.toml names the site {site or "nothing"}, and its site is '
+                        f'{spec["site"].strip()}. Write the same one in both.')
             return ""
+        written = f'"{ident}"' if "/" in ident else ident
         return (f"[watch.workday] {ident} in profile/search.toml needs a name, wd and site, written as "
-                f'{ident} = {{ name = "Company", wd = "wd1", site = "External" }}, with the wd and site from its careers page address.')
+                f'{written} = {{ name = "Company", wd = "wd1", site = "External" }}, with the wd and site from its careers page address.')
     if isinstance(spec, str) and spec.strip():
         return ""
     if kind == "lever":
@@ -259,7 +261,9 @@ ASHBY_BOARD = re.compile(r"[^\W_](?:[\w .,&'()+!-]{0,98}[\w.,&'()+!-])?")
 # a request to every watched Workday site, for every search.
 WORKDAY_PAGES = (1, 10)
 DEFAULT_WORKDAY_PAGES = 2
-# A Workday tenant is the first label of its host, <tenant>.<wdN>.myworkdayjobs.com, so it's a host label and no more.
+# A Workday tenant is the first label of its host, <tenant>.<wdN>.myworkdayjobs.com, so it's a host label and no more. A
+# company's first site is watched under its tenant alone, as every one was before it could have two, and another under
+# "tenant/Site" (#796): its own board, as an Oracle site is, so changing or removing one says nothing of the other's jobs.
 WORKDAY_TENANT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 WORKDAY_WD = re.compile(r"wd\d{1,3}")
 WORKDAY_SITE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
@@ -558,7 +562,7 @@ def check_source(kind: str, ident: str, spec) -> dict[str, Any]:
         return {"source": f"{kind}:{ident}", "company": name, "ok": False, "error": problem}
     try:
         if kind == "workday":
-            api, _ = sources.workday_base({**spec, "tenant": ident})
+            api, _ = sources.workday_base(sources.workday_spec(ident, spec))
             page = cast(dict[str, Any], sources._request(f"{api}/jobs", {"limit": 1, "offset": 0, "searchText": "", "appliedFacets": {}}, retries=0))
             count = page.get("total", 0)
         else:
@@ -739,7 +743,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         if kind == "workday":
             # Workday lists are search results, so absence doesn't mean a posting closed.
             result["complete"] = False
-            spec = {**spec, "tenant": ident}
+            spec = sources.workday_spec(ident, spec)
             # A search.toml written by hand may have no [workday] table, which searches for nothing, as no queries do.
             searches = cfg.get("workday") or {}
             hits = sources.workday_search(spec, searches.get("queries") or [], searches.get("max_pages", DEFAULT_WORKDAY_PAGES))
@@ -1140,7 +1144,7 @@ def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts:
     changed = conn.execute(
         "UPDATE jobs SET description = ?, comp = COALESCE(NULLIF(comp, ''), ?), dedupe_key = ? WHERE source_key = ? AND source_id = ? "
         f"AND TRIM(description) = '' AND (status IN ({','.join('?' * len(NOT_SENT))}) OR left_out IS NOT NULL)",
-        (posting.description, posting.comp, dedupe_key(posting.company, posting.title, posting.description), key, source_id,
+        (posting.description, posting.comp, dedupe_key(posting.title, posting.description), key, source_id,
          *NOT_SENT)).rowcount
     row = conn.execute(f"SELECT * FROM jobs WHERE source_key = ? AND source_id = ? AND {_JUDGED}", (key, source_id)).fetchone()
     if changed and row and not put_off:
@@ -1713,7 +1717,7 @@ def _fill_in(conn, row, cfg: dict[str, Any]) -> None:
         return
     if not row["dedupe_key"] and row["source_key"] != "manual":
         conn.execute("UPDATE jobs SET dedupe_key = ? WHERE id = ?",
-                     (dedupe_key(row["company"], row["title"], row["description"]), row["id"]))
+                     (dedupe_key(row["title"], row["description"]), row["id"]))
     if row["score"]:
         return
     verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"],
@@ -1750,12 +1754,13 @@ def _requisition_twin(conn, key: str, posting):
     wanted = requisition(key, posting.source_id)
     if not wanted:
         return None
-    words = set(norm_title(posting.title).split())
+    words, board = set(norm_title(posting.title).split()), f"workday:{sources.workday_tenant(key.partition(':')[2])}"
+    # On any of the tenant's sites, since they share its requisitions. LIKE takes either case, as Workday does.
     for row in conn.execute(
-        "SELECT jobs.*, listings.source_id AS listed_id FROM listings JOIN jobs ON jobs.id = listings.job_id WHERE listings.source_key = ?",
-        (key,),
+        "SELECT jobs.*, listings.source_key AS listed_on, listings.source_id AS listed_id FROM listings JOIN jobs ON jobs.id = listings.job_id "
+        "WHERE listings.source_key LIKE ? OR listings.source_key LIKE ?", (board, f"{board}/%"),
     ).fetchall():
-        if row["listed_id"] == posting.source_id or requisition(key, row["listed_id"]) != wanted:
+        if (row["listed_on"], row["listed_id"]) == (key, posting.source_id) or requisition(key, row["listed_id"]) != wanted:
             continue
         others = set(norm_title(row["title"]).split())
         if words and others and len(words & others) / len(words | others) >= SAME_REQUISITION_TITLE_OVERLAP:
@@ -1775,13 +1780,23 @@ _IN_PLAY = "(status IN (" + ",".join(f"'{status}'" for status in ACTIVE) + f") O
 _ADDED_AND_OVER = f"{_ADDED} AND NOT {_IN_PLAY}"
 
 
+def _spellings(conn, rows: str, company: str) -> tuple[str, list[str]]:
+    """The part of a query that finds one employer however `rows`, a table and any condition, spell its name, with its
+    values. The names are compared here, each once, since a check asks this for every posting."""
+    wanted = employer_key(company)
+    found = [name for (name,) in conn.execute(f"SELECT DISTINCT company FROM {rows}") if employer_key(name) == wanted]
+    return f"company IN ({','.join('?' * len(found))})", found
+
+
 def _listed_as(conn, company: str, title: str) -> set[tuple[str, str]]:
-    """Every listing with this company and title that's up as far as anyone knows: one a job has, and one the filters
-    left out."""
+    """Every listing with this company, however its name is spelled, and title that's up as far as anyone knows: one a
+    job has, and one the filters left out."""
+    ours, names = _spellings(conn, "jobs", company)
+    theirs, others = _spellings(conn, "rejected", company)
     rows = [*conn.execute("SELECT listings.source_key, listings.source_id, jobs.title FROM listings JOIN jobs ON jobs.id = listings.job_id "
-                          "WHERE jobs.company = ? AND listings.closed_at IS NULL", (company,)),
-            *conn.execute("SELECT source_key, source_id, title FROM rejected WHERE company = ? AND title IS NOT NULL AND COALESCE(listed, ts) >= ?",
-                          (company, _days_ago(LEFT_OUT_DAYS)))]
+                          f"WHERE jobs.{ours} AND listings.closed_at IS NULL", names),
+            *conn.execute(f"SELECT source_key, source_id, title FROM rejected WHERE {theirs} AND title IS NOT NULL AND COALESCE(listed, ts) >= ?",
+                          (*others, _days_ago(LEFT_OUT_DAYS)))]
     return {(row["source_key"], row["source_id"]) for row in rows if norm_title(row["title"]) == norm_title(title)}
 
 
@@ -1792,13 +1807,17 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool = False, how: 
     in the same one, whatever the filters make of it, since you chose that job. Where either names none, as for a job
     added without its place or a remote listing, it's linked once it has passed the filters (`passes`). `how` links by
     one thing alone, whatever the filters make of it: "link", the job's own; "town"; or "alone", for a job with no place,
-    nor a link to another posting on that site, whose company lists that title once, among the board's `fresh` postings and all that Pyrite has met."""
+    nor a link to another posting on that site, whose company lists that title once, among the board's `fresh` postings and all that Pyrite has met.
+
+    Where you spelled the company's name another way than the board, the two texts have to agree too, unless the link is
+    the job's own (#769)."""
     from . import postings  # Here, since postings adds a job through this module.
 
-    for row in conn.execute(
-        f"SELECT * FROM jobs WHERE company = ? AND {_ADDED} AND {_IN_PLAY}", (posting.company,)
-    ).fetchall():
+    company, names = _spellings(conn, f"jobs WHERE {_ADDED}", posting.company)
+    for row in conn.execute(f"SELECT * FROM jobs WHERE {company} AND {_ADDED} AND {_IN_PLAY}", names).fetchall():
         if norm_title(row["title"]) != norm_title(posting.title):
+            continue
+        if row["company"] != posting.company and how != "link" and not _same_text(posting.description, _text(row)):
             continue
         # One closed for a dead page may be another opening's title by now, so its text has to agree, or it has to be recent.
         if row["status"] == "closed" and not (_same_text(posting.description, _text(row)) if posting.description.strip() and _text(row).strip()
@@ -1822,14 +1841,15 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool = False, how: 
 
 
 def meet_again(conn, company: str, title: str, location: str, url: str = "") -> None:
-    """Forget the postings your filters left out that are this one, which you've just added: the same company and title,
-    and its town or its link. With no place, the only one the company lists. The next board check then meets its listing
-    as a new one, and _attach_to_existing links the two, so Pyrite sees it come down (#771). The same title in another
-    town is another opening, and stays left out."""
+    """Forget the postings your filters left out that are this one, which you've just added: the same company, however
+    its name is spelled, and title, and its town or its link. With no place, the only one the company lists. The next
+    board check then meets its listing as a new one, and _attach_to_existing links the two, so Pyrite sees it come down
+    (#771). The same title in another town is another opening, and stays left out."""
     alone = not location.strip() and len(_listed_as(conn, company, title)) == 1
     # A posting left out kept no link of its own, but a board's links hold the posting's id.
+    spelled, names = _spellings(conn, "rejected", company)
     same = [(row["source_key"], row["source_id"]) for row in conn.execute(
-        "SELECT source_key, source_id, title, location FROM rejected WHERE company = ? AND title IS NOT NULL", (company,)).fetchall()
+        f"SELECT source_key, source_id, title, location FROM rejected WHERE {spelled} AND title IS NOT NULL", names).fetchall()
         if norm_title(row["title"]) == norm_title(title) and (
             alone or nearby.same_town(location, row["location"] or "")
             or re.search(rf"(?<![\w-]){re.escape(row['source_id'])}(?![\w-])", url))]
@@ -1851,8 +1871,9 @@ def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
     )
     record_listing(conn, row["id"], key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
     log_event(conn, row["id"], "linked", "Matched to the live posting, so the sweep now watches whether it stays up")
+    _note_spelling(conn, row, posting)
     if posting.description.strip():
-        fingerprint = dedupe_key(posting.company, posting.title, posting.description)
+        fingerprint = dedupe_key(posting.title, posting.description)
         board_text = None if not row["description"] or _same_text(posting.description, row["description"]) else posting.description
         conn.execute("UPDATE jobs SET dedupe_key = ?, board_text = ? WHERE id = ?", (fingerprint, board_text, row["id"]))
     if row["status"] == "closed":
@@ -1860,6 +1881,14 @@ def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
         conn.execute("UPDATE jobs SET url = COALESCE(NULLIF(?, ''), url) WHERE id = ?", (posting.url, row["id"]))
         _up_again(conn, get_job(conn, row["id"]), ts)
     _fill_in(conn, get_job(conn, row["id"]), cfg)
+
+
+def _note_spelling(conn, job, posting) -> None:
+    """Say once on a job's timeline that a listing of it gives its employer's name another way."""
+    detail = f"This job is at {job['company']} here, and a board lists it under {posting.company}"
+    if posting.company != job["company"] and not conn.execute(
+            "SELECT 1 FROM events WHERE job_id = ? AND kind = ? AND detail = ?", (job["id"], OTHER_SPELLING, detail)).fetchone():
+        log_event(conn, job["id"], OTHER_SPELLING, detail)
 
 
 def _text(row) -> str:
@@ -1876,25 +1905,34 @@ def _same_text(one: str, other: str) -> bool:
     return len(words & others) / len(words | others) >= NEAR_TWIN_OVERLAP
 
 
-def _exact_twin(conn, posting, fingerprint: str):
-    """A job with the same opening text. The fingerprint reads only the first 600 characters, which many
+def _one_employer(conn, job, posting, key: str) -> bool:
+    """Whether a job and a posting on the board `key` are one employer's: by its name, however each spells it, or by the
+    board, which knows its own jobs after the company's name is changed. The name alone joins no two postings (#769)."""
+    return (employer_key(job["company"]) == employer_key(posting.company) or job["source_key"] == key
+            or conn.execute("SELECT 1 FROM listings WHERE job_id = ? AND source_key = ?", (job["id"], key)).fetchone() is not None)
+
+
+def _exact_twin(conn, posting, fingerprint: str, key: str):
+    """One employer's job with the same title and opening text. The fingerprint reads only the first 600 characters, which many
     employers fill with the same paragraph about themselves, so the rest of the text has to agree too."""
     for row in conn.execute(f"SELECT * FROM jobs WHERE dedupe_key = ? AND NOT ({_ADDED_AND_OVER})", (fingerprint,)).fetchall():
-        if _same_text(posting.description, _text(row)):
+        if _same_text(posting.description, _text(row)) and _one_employer(conn, row, posting, key):
             return row
     return None
 
 
-def _near_twin(conn, posting, started: str, pan: dict[str, Any] | None = None) -> tuple[Any, bool]:
+def _near_twin(conn, posting, key: str, started: str, pan: dict[str, Any] | None = None) -> tuple[Any, bool]:
     """Reposts often come back lightly edited. A job that's still listed doesn't count, since two live ones may be two
     openings: one this pan has seen, or one on a board that couldn't be read. Returns the job, or None, and whether
     that waits on a board this pan hasn't read yet, which only the end of the pan can tell (see _still_listed)."""
     if not posting.description.strip():
         return None, False
+    # One employer's, as _one_employer tells it: by its name, however it's spelled, or by the board `key`.
+    company, names = _spellings(conn, "jobs", posting.company)
     for row in conn.execute(
-        f"SELECT * FROM jobs WHERE company = ? AND last_seen < ? AND COALESCE(NULLIF(board_text, ''), description) != '' "
-        f"AND NOT ({_ADDED_AND_OVER})",
-        (posting.company, started),
+        f"SELECT * FROM jobs WHERE ({company} OR source_key = ? OR id IN (SELECT job_id FROM listings WHERE source_key = ?)) "
+        f"AND last_seen < ? AND COALESCE(NULLIF(board_text, ''), description) != '' AND NOT ({_ADDED_AND_OVER})",
+        (*names, key, key, started),
     ).fetchall():
         if norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, _text(row)):
             listed = _still_listed(conn, row, started, pan)
@@ -1943,6 +1981,7 @@ def _add_listing(conn, job, posting, fingerprint: str, ts: str, key: str, starte
     if listed is None or (not listed and _deciding_later(pan)):
         return False
     record_listing(conn, job["id"], key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
+    _note_spelling(conn, job, posting)
     if listed:
         if job["posting_closed_at"]:
             _up_again(conn, job, ts)  # As when an employer moves to another board, whose first look counts no reposts.
@@ -2239,12 +2278,12 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
         )
         return
 
-    fingerprint = dedupe_key(posting.company, posting.title, posting.description)
+    fingerprint = dedupe_key(posting.title, posting.description)
     # One requisition is one job, on the first look at a board too, so its postings for other places don't list it twice.
-    twin = _exact_twin(conn, posting, fingerprint) or _requisition_twin(conn, key, posting)
+    twin = _exact_twin(conn, posting, fingerprint, key) or _requisition_twin(conn, key, posting)
     undecided = False
     if not twin and not baseline:
-        twin, undecided = _near_twin(conn, posting, started, pan)
+        twin, undecided = _near_twin(conn, posting, key, started, pan)
     if twin and twin["left_out"]:
         # One your filters left out, listed again in a way they take: a prospect again, as this listing has it (#815).
         conn.execute("UPDATE jobs SET source_key = ?, source_id = ?, dedupe_key = ?, title = ?, location = ?, workplace = ?, url = ?, "
@@ -2252,6 +2291,7 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
                      (key, posting.source_id, fingerprint, posting.title, posting.location, posting.workplace, posting.url,
                       posting.description, posting.comp, ts, twin["id"]))
         record_listing(conn, twin["id"], key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
+        _note_spelling(conn, twin, posting)
         _score(conn, twin["id"], verdict)
         _let_in(conn, get_job(conn, twin["id"]), f"Listed again: {posting.location or 'no place given'}")
         return

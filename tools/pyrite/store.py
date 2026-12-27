@@ -1362,14 +1362,52 @@ def _add_board_record(conn) -> None:
     _rekey_companies(conn)
 
 
+# What step 6 adds, each NULL until something sets it.
+CHOICES_AND_LISTINGS = {
+    # `kept_anyway`: the reason a posting's wording would have it left out, "not_open", "scam" or "expired", which you
+    # overruled with Keep it, so nothing drops the job for its wording again (#775).
+    # `joined_to`: the number of the job this one is a second record of, once you've said the two were one application. It
+    # then counts nowhere, and keeps its folder, sent copy and timeline (#942).
+    # `reason_held`: why Claude's reason for its verdict isn't shown, as the check found it. `fit_reason` is then empty, and
+    # `fit` stands (#873).
+    "jobs": (("kept_anyway", "TEXT"), ("joined_to", "INTEGER"), ("reason_held", "TEXT")),
+    # What the board's own list said of the listing at the last check, in its words, for one that says more only when each
+    # posting is asked for: compared with what it says now, never with the job, which has the posting's own words (#764).
+    # NULL means no list's word was kept yet, which isn't a change. "" means the list gave none.
+    "listings": (("listed_title", "TEXT"), ("listed_location", "TEXT"), ("listed_workplace", "TEXT"), ("listed_date", "TEXT"),
+                 ("listed_comp", "TEXT")),
+    # A posting left out for its wording, as jobs has one, so it can be shown, judged again and kept (#775): its text,
+    # link, pay and posted date, when a check first met it, and `sentence`, the words of the text that left it out. `ts` is
+    # when it was last judged, and `listed` when a board last had it.
+    "rejected": (("description", "TEXT"), ("url", "TEXT"), ("comp", "TEXT"), ("posted_at", "TEXT"), ("first_seen", "TEXT"),
+                 ("sentence", "TEXT")),
+}
+
+
+def _add_choices_and_listings(conn) -> None:
+    """The columns of CHOICES_AND_LISTINGS, and each posting's fingerprint as it's worked out now, without its employer's
+    name (util.dedupe_key, #769), from the text that tells its listings (discover._text). A job with none still has none."""
+    for table, columns in CHOICES_AND_LISTINGS.items():
+        have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for column, kind in columns:
+            if column not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+    for row in conn.execute("SELECT id, title, COALESCE(NULLIF(board_text, ''), description, '') AS text, dedupe_key FROM jobs "
+                            "WHERE dedupe_key IS NOT NULL").fetchall():
+        fingerprint = util.dedupe_key(row["title"], row["text"])
+        if fingerprint != row["dedupe_key"]:
+            conn.execute("UPDATE jobs SET dedupe_key = ? WHERE id = ?", (fingerprint, row["id"]))
+
+
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
 # file, as its `PRAGMA user_version`: 0 for a new one, and for any made before versions were kept. To change the
 # database, add a step at the end and raise DB_VERSION to its number. A step that people have run never changes, and
 # none commits: they all go in one transaction.
 MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
-    (1, _up_to_versions), (2, _add_companies), (3, _add_left_out), (4, _add_gone_by), (5, _add_board_record))
+    (1, _up_to_versions), (2, _add_companies), (3, _add_left_out), (4, _add_gone_by), (5, _add_board_record),
+    (6, _add_choices_and_listings))
 # On a line of its own, since a dashboard whose code was updated under it reads it from the file (_code_on_disk).
-DB_VERSION = 5
+DB_VERSION = 6
 
 
 def version(conn) -> int:
