@@ -87,6 +87,11 @@ class OnABoardThatSendsTheText(Edits):
                 self.assertEqual((self.job()["description"], self.said("posting_changed")), (text, []))
         self.assertEqual(sources.find_comp(now_), "$120,000 - $150,000")
 
+    def test_a_country_an_older_version_left_out_is_no_news(self):
+        self.found(location="Remote", workplace="remote")
+        self.check(self.posting(text=PAID, location="Remote (India)", workplace="remote"))
+        self.assertEqual((self.job()["location"], self.job()["left_out"], self.said("posting_changed")), ("Remote (India)", "location", []))
+
     def test_pay_that_only_pyrite_reads_otherwise_is_no_news(self):
         self.found()
         self.conn.execute("UPDATE jobs SET comp = 'as an older version read it'")

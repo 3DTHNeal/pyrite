@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import net
 from .postings import workday_posting
-from .sources import Posting, _Text, fetch_ashby, find_comp, greenhouse_detail, html_to_text, is_workday_closed, strip_invisible, workday_detail
+from .sources import Posting, _Text, fetch_ashby, find_comp, greenhouse_detail, html_to_text, is_workday_closed, remote_in, strip_invisible, workday_detail
 
 TIMEOUT = 20  # Seconds per connection and per read. Someone is waiting on the dialog.
 MAX_BYTES = 3_000_000  # A posting page is tens of kilobytes. Past this it's something else.
@@ -151,6 +151,13 @@ def _location(job: dict[str, Any]) -> str:
     unique = list(dict.fromkeys(filter(None, named)))
     if _line(job.get("jobLocationType")).upper() == "TELECOMMUTE" and not any("remote" in place.lower() for place in unique):
         unique.append("Remote")
+    if unique == ["Remote"]:
+        # Who may apply, where the page's data says it's one country, not a state or several.
+        asked = job.get("applicantLocationRequirements")
+        asked = asked if isinstance(asked, list) else [asked]
+        countries = [each for each in asked if not isinstance(each, dict) or each.get("@type") in (None, "Country")]
+        if len(asked) == len(countries) == 1:
+            unique = [remote_in("Remote", "remote", countries[0], job["description"] if isinstance(job.get("description"), str) else "-")]
     return " | ".join(unique)[:MAX_FIELD]
 
 

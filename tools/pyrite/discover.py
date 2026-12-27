@@ -1302,8 +1302,10 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
         if not linked or _same_words(job["location"], listing["location"]):
             changed.update(place)
         how = "" if posting.workplace in posting.location.lower() else f", {posting.workplace}"
-        news.append(f"place is now {posting.location}{how}")
-        what.append("place")
+        # The country an older version left out (sources.remote_in) is no news of the posting.
+        if not re.fullmatch(re.escape(job["location"] or "Remote") + r" \([^()]+\)", posting.location):
+            news.append(f"place is now {posting.location}{how}")
+            what.append("place")
 
     # The text itself, whose closing date and pay are named apart.
     before = _text(job)

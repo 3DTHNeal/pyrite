@@ -5,6 +5,7 @@
 - The day after "Applications close Dec 31.", with no year, the job says its deadline has passed. It said the job was still open, and put it first to send.
 - Pay with its currency or its period after each figure is read, as in "186,400 USD - 291,300 USD" and "$45 per hour - $60 per hour". Such a posting showed no pay.
 - Words in a posting's table or list of terms are kept apart. "Pay range$120,000 - $150,000" and "LanguagesPython" lost the pay and the skill.
+- A remote job that its Lever, Workday, Recruitee or Oracle board files under one country abroad says so, as "Remote (India)", and your places are judged by that. It counted as open to you. It's left as it was where its text says it's open in the US or to anyone.
 - A SmartRecruiters job that's still up is no longer closed when its board's list moves up while it's being read.
 - An Ashby job whose pay summary says only "Offers Equity" shows the salary its text gives.
 - **Add a posting** no longer mixes two postings when you replace its link. What the first link filled in goes, and what you typed stays.

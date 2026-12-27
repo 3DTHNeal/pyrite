@@ -55,6 +55,17 @@ class StructuredData(unittest.TestCase):
         self.assertEqual(link.parse(page({**POSTING, "jobLocation": {"address": {"addressLocality": "Remote"}},
                                           "jobLocationType": "TELECOMMUTE"}))["location"], "Remote")
 
+    def test_a_remote_job_only_one_country_may_apply_for_says_which(self):
+        def place(*asked, **more):
+            job = {**POSTING, "jobLocation": None, "jobLocationType": "TELECOMMUTE", "applicantLocationRequirements": list(asked), **more}
+            return link.parse(page(job))["location"]
+        india, us = {"@type": "Country", "name": "India"}, {"@type": "Country", "name": "USA"}
+        self.assertEqual(place(india), "Remote (India)")
+        for asked in ((us,), (india, us), (), ({"@type": "State", "name": "Georgia"},)):
+            with self.subTest(asked):
+                self.assertEqual(place(*asked), "Remote")
+        self.assertEqual(place(india, jobLocation=POSTING["jobLocation"]), "Madison, WI | Remote")
+
     def test_a_description_escaped_twice_is_still_read_as_html(self):
         job = {**POSTING, "description": "&lt;p&gt;Builds motor controllers.&lt;/p&gt;&lt;p&gt;Ships them.&lt;/p&gt;"}
         self.assertEqual(link.parse(page(job))["description"], "Builds motor controllers.\n\nShips them.")

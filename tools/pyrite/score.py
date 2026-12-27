@@ -581,6 +581,11 @@ def _country_at_end(words: list[str]) -> tuple[list[str], str] | None:
     return None
 
 
+def country_of(said: str) -> str:
+    """The country COUNTRIES lists by one of its codes, in capitals, or its names: "India" for "IN". "" for one it doesn't."""
+    return _BY_CODE.get(said) or _BY_NAME.get(said.lower(), "")
+
+
 def _country_name(name: str) -> str:
     """A country's code in capitals only, or a name in any case, as a pattern."""
     return rf"(?-i:{re.escape(name)})" if name.isupper() else _words(re.findall(r"[^\s,\-–.()]+", name))
@@ -949,6 +954,16 @@ def names_no_town(location: str, loc_cfg: dict[str, Any]) -> bool:
                and (bool(parts) or (not away and bool(US_MARKER.search(place)))) for place, parts in zip(places, said, strict=True))
 
 
+def _home_abroad(loc_cfg: dict[str, Any]) -> list[tuple[str, ...]]:
+    """The names of each country your places are in, or none when one of them is in the US, whose remote roles the built-in
+    reading is for."""
+    yours = _your_places(loc_cfg)
+    if any(towns for towns in _your_towns(yours).values()):
+        return []
+    countries = {found[1] for place in yours if (words := _place_words(place)) and (found := _country_at_end(words))}
+    return [(country, *(name for name in COUNTRIES[country] if not name.isupper() or name == "UK")) for country in sorted(countries)]
+
+
 def _onsite(location: str) -> str:
     """The places a posting lists, less those that are only remote in a state, as "US, WI, Remote" is."""
     return "|".join(place for place in nearby._LISTED.split(location)
@@ -1000,6 +1015,8 @@ def placed(location: str, workplace: str, cfg: dict[str, Any], description: str 
                 return "remote"
             return "out" if any(_any(elsewhere or [], each) for each in seen) else "remote"
         listed = [place for place in re.split(r"[|;]", text) if place.strip()]
+        if any(re.search(rf"\b(?:{'|'.join(map(re.escape, names))})\b", place) for names in _home_abroad(loc_cfg) for place in listed):
+            return "remote"  # Your own country, when none of your places is in the US.
         if US_MARKER.search(text) and not all(_state_closed(place, loc_cfg) for place in listed):
             return "remote"
         # Out only when every place it names is: "San Francisco | Toronto" or "Chicago, IL or Hamburg, DE" is open from
