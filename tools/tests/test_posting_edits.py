@@ -72,6 +72,21 @@ class OnABoardThatSendsTheText(Edits):
         self.check(self.posting(text=PAID.replace(". ", ".\n\n  • ").replace(" ", "  "), title=TITLE.replace(" ", "  ")))
         self.assertEqual((self.changes(had), self.said("posting_changed")), (set(), []))
 
+    def test_a_table_an_older_version_ran_together_is_read_again_and_is_no_news(self):
+        # The print kept of the text goes with the reading it was of, so the update that keeps one finds none.
+        table = "<table><tr><td>Level</td><td>3</td><td>$120,000 - $150,000</td></tr><tr><td>Languages</td><td>Python</td></tr></table>"
+        now_ = sources.html_to_text(table)
+        for status, folder, text in (("new", None, now_), ("ready", "applications/2026-11-acme", "Level3$120,000 - $150,000\n\nLanguagesPython")):
+            with self.subTest(status):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                self.found(text="Level3$120,000 - $150,000\n\nLanguagesPython", comp="")
+                self.conn.execute("UPDATE jobs SET status = ?, app_folder = ?", (status, folder))
+                self.conn.execute("UPDATE listings SET listed_text = NULL")
+                self.conn.commit()
+                self.check(self.posting(text=now_))
+                self.assertEqual((self.job()["description"], self.said("posting_changed")), (text, []))
+        self.assertEqual(sources.find_comp(now_), "$120,000 - $150,000")
+
     def test_pay_that_only_pyrite_reads_otherwise_is_no_news(self):
         self.found()
         self.conn.execute("UPDATE jobs SET comp = 'as an older version read it'")

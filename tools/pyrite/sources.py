@@ -105,7 +105,11 @@ _SHORT_LABEL = re.compile(r"\s*(?:[-*•]\s*)?[^\W\d][^:\n]{0,40}:\s*")
 LEVEL_WORDS = {"intern", "junior", "associate", "mid", "senior", "staff", "principal", "lead", "distinguished", "fellow",
                "manager", "director", "head", "vp", "ii", "iii", "iv"}
 LEVEL_ALIASES = {"sr": "senior", "jr": "junior", "snr": "senior"}
-BLOCK_TAGS = {"p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table", "section"}
+BLOCK_TAGS = {"p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table", "section", "article", "main", "header",
+              "footer", "aside", "nav", "blockquote", "pre", "address", "figure", "figcaption", "caption", "dl", "details", "summary"}
+# What stays on its row's line, or its term's, apart from what's before it, so "Pay range" and "$120,000 - $150,000" in two
+# cells aren't one word.
+CELL_TAGS = {"td", "th", "dd"}
 VOID_TAGS = {"br", "img", "hr", "input", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr"}
 # Inline styles that hide text from a reader but not from a model. Whitespace and CSS comments are removed first, so
 # "display:\tnone" and "display:/**/none" count. Text too small or faint to read, and text the color of its own
@@ -190,14 +194,16 @@ class _Text(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         if tag in VOID_TAGS:
-            if tag == "br" and not self.hidden_stack:
+            if tag in ("br", "hr") and not self.hidden_stack:
                 self.parts.append("\n")
             return
         if self.hidden_stack or self._is_hidden(tag, attrs):
             self.hidden_stack.append(tag)
             return
-        if tag in BLOCK_TAGS:
+        if tag in BLOCK_TAGS or tag == "dt":
             self.parts.append("\n")
+        elif tag in CELL_TAGS:
+            self.parts.append(" ")
         if tag == "li":
             self.parts.append("- ")
 
@@ -581,7 +587,9 @@ def fetch_ashby(board: str, company: str) -> list[Posting]:
         workplace = job.get("workplaceType") or ("remote" if job.get("isRemote") else "")
         description = html_to_text(job.get("descriptionHtml", "")) or plain_text(job.get("descriptionPlain", ""))
         title = _text(job.get("title"))
-        comp = (job.get("compensation") or {}).get("compensationTierSummary") or find_comp(description, title)
+        # "Offers Equity" alone says nothing of the pay the text may give.
+        comp = (job.get("compensation") or {}).get("compensationTierSummary") or ""
+        comp = comp if pay.parse(comp) else find_comp(description, title) or comp
         postings.append(Posting(
             key, job.get("id") or job["jobUrl"], company, title, location, workplace.lower(),
             job.get("jobUrl", ""), description, comp, job.get("publishedAt"),
@@ -760,31 +768,32 @@ def fetch_smartrecruiters(company_id: str, company: str) -> Listing:
     smartrecruiters_detail, for candidates only."""
     key = f"smartrecruiters:{company_id}"
     base = f"https://api.smartrecruiters.com/v1/companies/{_segment(company_id)}/postings"
-    postings: list[Posting] = []
-    offset = 0
+    postings: dict[str, Posting] = {}
+    offset = most = unnamed = 0
     for _ in range(MAX_PAGES):
         data = cast(dict[str, Any], _request(f"{base}?limit=100&offset={offset}"))
         content = data.get("content") or []
         total = data.get("totalFound")
         for job in content:
             if not job.get("id"):
+                unnamed += 1
                 continue
             location = job.get("location") or {}
-            postings.append(Posting(
+            postings.setdefault(str(job["id"]), Posting(
                 key, str(job["id"]), company, str(job.get("name") or "").strip(), _sr_location(location),
                 _sr_workplace(location), f"https://jobs.smartrecruiters.com/{_segment(company_id)}/{_segment(str(job['id']))}",
                 "", "", job.get("releasedDate"),
             ))
         offset += len(content)
         if isinstance(total, int) and not isinstance(total, bool):
-            if offset >= total:
-                return Listing(postings)
-            if not content:
-                # An empty page short of the total: the rest weren't read, so they aren't taken as closed.
-                return Listing(postings, complete=False)
+            most = max(most, total)
+            if offset >= total or not content:
+                # The most it said it had is held against the postings read and not the rows, as fetch_oracle does: when the list
+                # moves up between two pages, one is never sent. Short of it, none is taken as closed.
+                return Listing(postings.values(), complete=len(postings) + unnamed >= most)
         elif len(content) < 100:
-            return Listing(postings)
-    return Listing(postings, complete=False)
+            return Listing(postings.values())
+    return Listing(postings.values(), complete=False)
 
 
 def smartrecruiters_detail(company_id: str, company: str, job_id: str) -> Posting:

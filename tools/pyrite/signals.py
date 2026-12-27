@@ -106,13 +106,15 @@ def alone(cfg: dict[str, Any], today: date) -> Context:
 def comp_for(job: dict[str, Any]) -> str:
     """The job's pay text. The one stored when it was found, unless reading its description now finds more: a range
     that was missed then, or the same range with the period or currency that came after it, which older code dropped.
-    A stored range too big to be anyone's pay gives way to what the description says, or to none."""
+    A stored range too big to be anyone's pay gives way to what the description says, or to none, and so does a board's
+    "Offers Equity", which names no pay, where the description does."""
     stored = (job.get("comp") or "").strip()
     found = _find_comp(job.get("description") or "", job.get("title") or "")
     read = pay.parse(stored)
     if read and read.implausible:
         return found  # Revenue or funding that older code took for the pay, as "$2,000,000 - $4,000,000".
-    return found if found and (not stored or found.startswith(stored)) else stored
+    unsaid = not stored or (stored.startswith("Offers ") and not any(letter.isdigit() for letter in stored))
+    return found if found and (unsaid or found.startswith(stored)) else stored
 
 
 def rarity(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str, Any]:

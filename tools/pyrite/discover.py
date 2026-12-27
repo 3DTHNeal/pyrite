@@ -1237,6 +1237,10 @@ def _print(text: str) -> str:
     return hashlib.sha256(re.sub(r"(?<!\d)[\W_]+|[\W_]+(?!\d)", "", " ".join(text.split())).encode()).hexdigest()[:24]
 
 
+def _letters(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text)
+
+
 def _note_lists(conn, key: str, result: dict[str, Any]) -> None:
     """Keep what the board's list says of each listing, to tell an edit by. One it says something else of, whose posting
     couldn't be read again, keeps what was kept, so the next check asks for it."""
@@ -1304,7 +1308,12 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
     # The text itself, whose closing date and pay are named apart.
     before = _text(job)
     printed = listing["listed_text"] or (_print(before) if before.strip() and (linked or (alone and not wrote["Description"])) else None)
-    reworded = bool(same and printed and same != printed)
+    # Nothing kept, and the same words apart only by their spaces and marks: an older version read the posting's tables run
+    # together, as "Pay range$120,000". A job with no draft takes them as they're read now, which is no news of the posting.
+    respaced = bool(same and printed and not listing["listed_text"] and _letters(before) == _letters(posting.description))
+    if respaced and not linked and not job["app_folder"] and not _same_words(before, posting.description):
+        changed["description"] = posting.description
+    reworded = bool(same and printed and same != printed and not respaced)
     if reworded:
         if not wrote["Description"] or _print(job["description"] or "") == printed:
             changed["description"] = posting.description
