@@ -2400,7 +2400,7 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(connect()) as conn:
                     run = tasks.latest(conn).get(tasks.GENERIC)
                     why = tasks.refusal(conn, tasks.GENERIC)
-                return self._json({"leanings": generic.leanings(), "made": generic.listing(), "run": run,
+                return self._json({"leanings": generic.leanings(), **_generic_made(generic), "run": run,
                                    "not_ready": tasks.not_ready(tasks.GENERIC), "refusal": why})
             if path == "/api/ai-usage":
                 # Profile › AI usage review: the review, where it stands, and the latest run of the kind.
@@ -3370,6 +3370,8 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so no line can be confirmed. In your own workspace, this adds the line to "
                          "your fact bank as one you confirmed is honest.")
+    if "generic" in body:
+        return _confirm_generic_line(body)
     job_id, kind, line, based_on = body.get("job"), body.get("kind"), body.get("line"), body.get("based_on")
     if not isinstance(job_id, int) or isinstance(job_id, bool) or kind not in drafts.FILES or not isinstance(line, str):
         raise ValueError("Say which job, which document and which line to confirm.")
@@ -3384,17 +3386,8 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
             job = get_job(conn, job_id)
         except store.JobNotFound as err:
             raise ValueError(str(err)) from None
-        offered = drafts.confirmable(job, cfg).get(kind, [])
-        # The same words may stand at two places, each its own line to confirm (#433): the one asked for, by its place
-        # when the request names one.
-        where = body.get("where")
-        entry = next((found for found in offered if found["text"] == line.strip()
-                      and (not isinstance(where, str) or found.get("where") == where)), None)
-        if entry is None:
-            raise ValueError(f"That line isn't blocked for a title, a role or a win in {drafts.FILES[kind]} now, so there's "
-                             "nothing to confirm. Reload the job to see where its draft stands.")
-        if entry.get("refused"):
-            raise ValueError(entry["refused"])
+        entry = _line_offered(drafts.confirmable(job, cfg).get(kind, []), line, body.get("where"), drafts.FILES[kind],
+                              "Reload the job to see where its draft stands.")
         # Tied to where it sits: the same words under another role are another claim (#433).
         updated = confirmed.add(current, entry["text"], entry.get("where"))
         confirm.require({"facts": updated}, {"facts": current}, based_on, body.get("request_id"), body.get("code"))
@@ -3406,6 +3399,59 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
         conn.commit()
         check = _checked_after(conn, cfg, job_id, job["status"])
     return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts")), "check": check}
+
+
+def _line_offered(offered: list[dict[str, Any]], line: str, where: Any, name: str, look: str) -> dict[str, Any]:
+    """The line asked for, of the ones offered to confirm. The same words may stand at two places, each its own line to
+    confirm (#433): the one asked for, by its place when the request names one."""
+    entry = next((found for found in offered if found["text"] == line.strip()
+                  and (not isinstance(where, str) or found.get("where") == where)), None)
+    if entry is None:
+        raise ValueError(f"That line isn't blocked for a title, a role or a win in {name} now, so there's nothing to confirm. {look}")
+    if entry.get("refused"):
+        raise ValueError(entry["refused"])
+    return entry
+
+
+def _confirm_generic_line(body: dict[str, Any]) -> dict[str, Any]:
+    """The same for a line of a generic resume (#839), which has no job. It's confirmed as a generic resume's, so it clears
+    no job's draft. Then the resume is checked again, and built if it passes."""
+    from . import generic
+
+    rel, line, based_on = body.get("generic"), body.get("line"), body.get("based_on")
+    if not isinstance(rel, str) or body.get("kind") != "resume" or not isinstance(line, str) or not isinstance(based_on, dict):
+        raise ValueError("Say which generic resume and which line to confirm.")
+    current = profile.read("facts")
+    profile.refuse_stale({"facts": current}, based_on)
+    cfg = load_config()
+    if rel not in [made["folder"] for made in generic.listing(cfg)]:
+        raise ValueError("That generic resume isn't there now. Reload the page to see the ones there are.")
+    entry = _line_offered(generic.confirmable(rel, cfg), line, body.get("where"), "resume.md", "Reload the page to see where it stands.")
+    updated = confirmed.add(current, entry["text"], entry["where"])
+    confirm.require({"facts": updated}, {"facts": current}, based_on, body.get("request_id"), body.get("code"))
+    with closing(connect()) as conn:
+        tasks.note_generic_confirmed(conn, entry["stored"])
+        profile.write({"facts": updated}, based_on, "Confirmed a line of a generic resume as honest")
+        conn.commit()
+    report = generic.finish(cfg, rel)
+    return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts")),
+            "check": {"ok": report["ok"], "errors": report["errors"]}}
+
+
+def _generic_made(generic) -> dict[str, Any]:
+    """The generic resumes made, each blocked one with the lines of it you could confirm as honest, and what asking
+    about one needs, as a job's panel has them (#839)."""
+    cfg: dict[str, Any] | None = None
+    try:
+        cfg = load_config()
+    except (OSError, ValueError):  # They're still listed, with no line offered: none can be checked.
+        pass
+    made = generic.listing(cfg)
+    for item in made:
+        item["confirmable"] = generic.confirmable(item["folder"], cfg) if cfg and item["verdict"] == "blocked" else []
+    any_line = any(item["confirmable"] for item in made)
+    return {"made": made, "facts_version": profile.version(profile.read("facts")) if any_line else "",
+            "record_titles": list(profile.known_titles(cfg)) if cfg and any_line else [], "confirm_needs_code": confirm.asks()}
 
 
 def _found_job(conn, job_id) -> dict[str, Any]:

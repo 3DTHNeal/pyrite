@@ -435,13 +435,11 @@ def fix_now(conn, job, cfg: dict[str, Any]) -> str | None:
 _OFFERED: dict[int, tuple[tuple[Any, ...], dict[str, list[dict[str, Any]]]]] = {}
 
 
-def confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """confirmable(), read again only when something it reads has changed since: the job, its draft or posting, the
-    settings, a source, the facts, or the AI usage review. The state and the job's panel both ask here (#792)."""
-    row = get_job(conn, job["id"])
-    files = [ROOT / (row["app_folder"] or "") / name for name in (*FILES.values(), "posting.md")]
-    files += [ROOT / rel for rel in cfg["guard"]["approved_sources"]] + [ROOT / str(cfg["guard"].get("heading_source") or "")]
-    files += [ROOT / checks.FACTS_FILE, *(ROOT / aiusage.FOLDER / name for name in (aiusage.REVIEW, aiusage.EVIDENCE, aiusage.SEAL, aiusage.HIDDEN))]
+def stamps(cfg: dict[str, Any], files: list[Path], root: Path) -> tuple[Any, ...]:
+    """When each of these files, and each a check is judged by, last changed: the sources, the facts and the AI usage review."""
+    guard = cfg["guard"]
+    files = [*files, *(root / rel for rel in guard["approved_sources"]), root / str(guard.get("heading_source") or ""), root / checks.FACTS_FILE,
+             *(root / aiusage.FOLDER / name for name in (aiusage.REVIEW, aiusage.EVIDENCE, aiusage.SEAL, aiusage.HIDDEN))]
 
     def stamp(path):
         try:
@@ -449,8 +447,16 @@ def confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, 
         except OSError:
             return None
         return found.st_mtime_ns, found.st_size
+    return tuple(stamp(path) for path in files)
+
+
+def confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """confirmable(), read again only when something it reads has changed since: the job, its draft or posting, the
+    settings, a source, the facts, or the AI usage review. The state and the job's panel both ask here (#792)."""
+    row = get_job(conn, job["id"])
+    files = [ROOT / (row["app_folder"] or "") / name for name in (*FILES.values(), "posting.md")]
     read = [row[name] for name in ("status", "applied_at", "app_folder", "company", "title", "description", "source_key", "source_id")]
-    key = (str(ROOT), seal.value_digest([read, row["check_result"], cfg]), *(stamp(path) for path in files))
+    key = (str(ROOT), seal.value_digest([read, row["check_result"], cfg]), *stamps(cfg, files, ROOT))
     kept = _OFFERED.get(job["id"])
     if kept is None or kept[0] != key:
         try:

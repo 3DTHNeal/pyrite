@@ -10883,7 +10883,7 @@ def review_use_warnings(drafts: dict[str, str], cfg: dict[str, Any]) -> list[str
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
                       source_key: str = "", source_id: str = "", names: bool = True,
                       rebuilding: bool = False, ai: bool | None = None, sent: bool | None = None,
-                      location: str = "", today: date | None = None) -> dict[str, Any]:
+                      location: str = "", today: date | None = None, generic: bool = False) -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
 
     `names` says whether `company` is the one the job has on record and its documents can still be rebuilt, so a
@@ -10906,7 +10906,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     no job, holding a sent copy says so. A draft can hold one too, left from before an older database was put back.
 
     `location` is the job's location field, for the town a letter may name (check_text). `today` is as in
-    check_drafts."""
+    check_drafts. `generic` says it's a generic resume's folder, which a line confirmed in one counts for."""
     errors, warnings = [], []
     copies = [] if sent is False else sent_copies(folder)
     confirmed: set[str] = set()
@@ -10918,6 +10918,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     posting = description or saved
     called = review_called_for(title, posting) if ai is None else ai
     sources, heading_source, checked_sources = _sealed_sources(cfg, confirmed, ai=called)
+    if generic:
+        confirmed = confirmations.in_generic(confirmed)
     warnings += [f"approved_sources under [guard] in profile/search.toml names {rel!r}, which isn't in your workspace, "
                  "so nothing in it counts as a source." for rel in missing_sources(cfg)]
     broken = aiusage.seal_warning(ROOT)  # Only a note: a broken review is no source, so nothing else here uses it.

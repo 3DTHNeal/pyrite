@@ -60,6 +60,8 @@ Each one gets a folder of its own under `applications/generic/`, named for the d
 
 The folder's `generic.json` keeps the lean and the assay's last verdict, which Pyrite writes, never Claude. A resume or built document changed after that verdict, or a change to your fact bank, your `[guard]` rules or the assay since, lists it as **Changed since it was checked**, and the dashboard stops linking its documents. After editing one by hand, `pyrite generic --finish applications/generic/<folder>` checks it again, builds it if it passes and records the new verdict. Documents built from an earlier draft move into its `superseded/` folder rather than being deleted.
 
+A blocked one lists each line you could confirm as honest, with **This line is honest** under it and the same code and limits as in a job's draft ([The assay](assay.md)). Confirming one checks the resume again, and builds it if it passes. It clears that line in a generic resume only: the same line in a job's draft is asked about there.
+
 To build a document without the assay, run the builder yourself, and confirm a resume is two pages:
 
 ```bash
