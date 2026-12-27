@@ -5628,6 +5628,11 @@ function replyStrip(job) {
     reply.excerpt ? keptFold(job.id, "reply", {}, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null);
 }
 
+// Mail naming the company that looked like a scam, at the top of the panel on every tab, whether or not there's a possible
+// reply to read: what it warns of matters most when you're about to act on the job.
+const scamWarning = (job) => (job.scam_alert ? h("div", { class: "callout bad scam-warning" }, pill("bad", "Possible scam"),
+  ` Mail naming ${job.company} looked like a scam: ${job.scam_alert.reasons.join("; ")}.`) : null);
+
 function replyBlock(job) {
   const reply = replyShown(job);
   if (!reply) return null;
@@ -5654,8 +5659,6 @@ function replyBlock(job) {
   return h("div", { class: "callout" },
     gone ? h("p", { class: "muted" }, "The email you opened was settled already. This is another one.") : null,
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
-    job.scam_alert ? h("p", { class: "reply-scam" }, pill("bad", "Possible scam"),
-      ` Mail naming ${job.company} looked like a scam: ${job.scam_alert.reasons.join("; ")}.`) : null,
     h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), replyAlso(reply),
     h("div", { class: "row reply-actions" }, quick, replyPresses(job, reply).map((press) => replyGuard(h("button", { class: "btn", type: "button", title: press.title,
       onclick: () => tryAct(job.id, press.body, undefined, [], { landed: (answer) => {
@@ -6954,6 +6957,7 @@ async function openJob(id, list, advance = false, still = () => true) {
         h("span", { class: "job-number", title: `The number pyrite commands take, as in pyrite status ${job.id}` }, `Job ${job.id}`))),
       h("button", { class: "btn", type: "button", onclick: closeDrawer }, "Close")),
     navBar(id),
+    job.application ? null : scamWarning(job),
     job.application ? null : jobActions(job, noteEl),
     ...drawerTabs(id, blocks),
   );
