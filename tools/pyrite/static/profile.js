@@ -492,14 +492,28 @@ function profileSuggestions(ctx, memo, send, off) {
     if (!found) { fill(box); return; }
     const dropped = found.dropped ? h("small", { class: "muted" },
       `${profileCount(found.dropped, "line")} Claude offered ${found.dropped === 1 ? "was" : "were"} left out: one that doesn't quote your text word for word, says more than its quote (a number, name or term it doesn't have), or that your fact bank has already isn't shown.`) : null;
+    // What to read a line against: the sentence it rests on, whether or not something in it is marked.
+    const source = (s, text) => (s.warning ? h("div", { class: "callout" }, h("b", {}, s.warning), h("p", {}, `From: “${s.quote}”`))
+      // Said only where it differs from the line, which would otherwise read twice (#681).
+      : profileSameWords(s.quote, text) ? null : h("small", { class: "muted" }, `From: “${s.quote}”`));
+    // Lines that say nothing their quote doesn't, in other words. More often than not they're true, so each can be added (#847).
+    const loose = found.loose || [];
+    const others = loose.length ? on(h("details", { class: "profile-loose", open: found.looseOpen },
+      h("summary", {}, loose.length === 1 ? "1 left out: it shares few words with what you said" : `${loose.length} left out: they share few words with what you said`),
+      h("div", { class: "stack" }, loose.map((s, i) => h("section", { class: "panel stack", "aria-label": s.text }, h("p", {}, s.text), source(s, s.text),
+        h("div", { class: "part-actions" }, h("button", { class: "btn small", type: "button", disabled: off, "aria-label": `Add: ${s.text}`, onclick: () => {
+          loose.splice(i, 1);
+          memo.kept[found.suggestions.push(s) - 1] = { text: s.text, section: s.section || titles[0] || "" };
+          draw();
+          changed(true);
+          const added = [...box.querySelectorAll(":scope > .going")].pop().querySelector("textarea, input");
+          added.focus();
+        } }, "Add")))))), "toggle", (e) => { found.looseOpen = e.target.open; }) : null;
     const many = found.suggestions.length;
     const head = h("h3", { class: "profile-sub profile-suggested", tabindex: "-1" }, many ? `${profileCount(many, "line")} to look at` : "No lines to suggest from that");
     fill(box, head, dropped, ...found.suggestions.map((s, i) => {
       const kept = memo.kept[i];
-      // Said only where it differs from the line, which would otherwise read twice (#681).
-      const same = profileSameWords(s.quote, kept ? kept.text : s.text);
-      const quote = s.warning ? h("div", { class: "callout" }, h("b", {}, s.warning), h("p", {}, `From: “${s.quote}”`))
-        : same ? null : h("small", { class: "muted" }, `From: “${s.quote}”`);
+      const quote = source(s, kept ? kept.text : s.text);
       if (!kept) {
         return h("section", { class: "panel stack", "aria-label": s.text }, h("p", {}, s.text), quote,
           h("div", { class: "part-actions" },
@@ -528,7 +542,7 @@ function profileSuggestions(ctx, memo, send, off) {
           draw();
           changed(true);
         } }, "Don't keep")));
-    }), h("datalist", { id: "profile-fact-sections" }, titles.map((t) => h("option", { value: t }))));
+    }), others, h("datalist", { id: "profile-fact-sections" }, titles.map((t) => h("option", { value: t }))));
   };
   draw();
   changed(true);

@@ -4,12 +4,14 @@ Import reads a resume or letter the person already has. Interview me reads their
 role or kind of work. Either way Claude runs with no tools at all, from an empty folder outside the workspace, and the
 only thing it's given is that text, fenced as data. It must hand back one JSON object in a fixed shape. An answer of
 any other shape is refused whole and nothing is shown. Each line it proposes must quote, word for word, the passage of
-the text it rests on, and the line may say no more than its quote: a number, name or specialist term the quote
-doesn't have, or a quote too short to tie the line to anything, and the line is dropped. A line whose words are the
-quote's may still turn them round. Where the sentence it rests on seems to deny it, only hope or plan for it, give it to someone else or have its
-two numbers the other way round, it's shown with a warning (#787). Those are a few plain rules, so the page asks the person to
-read each line against its quote. Nothing is written here. Keeping lines is an ordinary save of facts.md on the Profile tab,
-with its diff and History, and the assay still judges every draft against what was saved.
+the text it rests on, and the line may say no more than its quote: a number, name or specialist term the quote doesn't
+have, or a quote too short to tie the line to anything, and the line is dropped. One that adds none of those but
+shares few words with its quote is handed back apart, for the person to add (#847). A line whose words are the quote's
+may still turn them round. Where the sentence it rests on seems to deny it, only hope or plan for it, give it to
+someone else or have its two numbers the other way round, it's shown with a warning (#787). Those are a few plain
+rules, so the page asks the person to read each line against its quote. Nothing is written here. Keeping lines is an
+ordinary save of facts.md on the Profile tab, with its diff and History, and the assay still judges every draft
+against what was saved.
 """
 import itertools
 import json
@@ -103,13 +105,16 @@ def says_more(text: str, source: str) -> bool:
     return bool(number_errors("line", text, source, "not in the source") or checks._novel_terms(text, set(_known(source)), set()))
 
 
+def _adds_nothing(text: str, quote: str) -> bool:
+    """Whether every number and every name or specialist term of a line is its quote's, and the quote is long enough to tie
+    it to anything. A line that adds a team size, a result or a tool the quote doesn't have isn't shown, whatever the
+    quote is."""
+    return len(quote.split()) >= MIN_QUOTE_WORDS and not says_more(text, quote)
+
+
 def _rests_on(text: str, quote: str) -> bool:
-    """Whether a line says no more than its quote: every number and every name or specialist term in it is the quote's,
-    and most of its longer words are too. A line that adds a team size, a result or a tool the quote doesn't have
-    isn't shown, whatever the quote is."""
-    if len(quote.split()) < MIN_QUOTE_WORDS:
-        return False
-    if says_more(text, quote):
+    """Whether a line says no more than its quote: it adds nothing, and most of its longer words are the quote's too."""
+    if not _adds_nothing(text, quote):
         return False
     known = _known(quote)
     words = set(CONTENT_WORD.findall(text.lower()))
@@ -536,25 +541,34 @@ def _section(raw: str | None, source: str, facts: str) -> str:
 
 def vet(answer: str, source: str, facts: str) -> dict[str, Any]:
     """The suggestions to show: each a line, the passage of `source` it quotes, a section, and what to check
-    in it, if anything, with the whole sentence it rests on. Raises ClaudeFailed when
-    the answer isn't the agreed JSON. A line is dropped, and counted, when its quote isn't in the source, when it can't
-    be a single line of facts.md, or when the fact bank or an earlier suggestion already has it."""
+    in it, if anything. The passage is out to the ends of its sentence, so words left out of the quote that turn it round
+    are read too (#847). Raises ClaudeFailed when the answer isn't the agreed JSON. A line is dropped, and counted, when its
+    quote isn't in the source, when it says more than its quote, when it can't be a single line of facts.md, or when the
+    fact bank or an earlier suggestion already has it. One that only shares few words with its quote is true more often
+    than not, so it's in `loose`, for the person to add."""
     items = _parse(answer)
     haystack = _plain(source)
     doc = factsdoc.Doc(facts)
     have = {_plain(factsdoc.split_id(item.text)[0]) for section in doc.sections() for item in doc.items(section)}
     kept: list[dict[str, Any]] = []
+    loose: list[dict[str, Any]] = []
     dropped = 0
     for item in items:
         text, quote = _line(item["text"]), _plain(item["quote"])
-        if text is None or not quote or quote not in haystack or not _rests_on(text, item["quote"]) \
-                or _plain(text) in have or len(kept) >= MAX_SUGGESTIONS:
+        if text is None or not quote or quote not in haystack or not _adds_nothing(text, item["quote"]) \
+                or _plain(text) in have:
+            dropped += 1
+            continue
+        found = kept if _rests_on(text, item["quote"]) else loose
+        if len(found) >= MAX_SUGGESTIONS:
             dropped += 1
             continue
         have.add(_plain(text))
         shown, warning = caution(text, item["quote"], source)
-        kept.append({"text": text, "quote": shown, "section": _section(item.get("section"), source, facts), "warning": warning})
-    return {"suggestions": kept, "dropped": dropped}
+        if not warning:
+            shown = SPACE.sub(" ", _passages(item["quote"], source)[0]).strip()
+        found.append({"text": text, "quote": shown, "section": _section(item.get("section"), source, facts), "warning": warning})
+    return {"suggestions": kept, "loose": loose, "dropped": dropped}
 
 
 def roles(facts: str, titles: tuple[str, ...] = ()) -> list[str]:
