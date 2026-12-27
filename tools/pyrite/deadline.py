@@ -694,9 +694,24 @@ def says_abroad(codes: frozenset[str], text: str, link: str) -> bool:
     # A bare .co is any company's.
     if any(host.endswith(f".{code.lower()}") for code in codes - {"CO"}):
         return True
+    return _names_one(codes, text)
+
+
+def _names_one(codes: frozenset[str], text: str, before: str = "") -> bool:
+    """Whether a text has one of these countries by name, right after a pattern `before` where that's given."""
     names = {name for code in codes if (country := score._BY_CODE.get(code))
              for name in (country, *score.COUNTRIES[country]) if name == "UK" or not name.isupper()}
-    return bool(names) and re.search(rf"\b(?:{'|'.join(map(re.escape, sorted(names)))})\b", text) is not None
+    return bool(names) and re.search(rf"{before}\b(?:{'|'.join(map(re.escape, sorted(names)))})\b", text) is not None
+
+
+_WORK_IN = r"(?i:\b(?:right|eligible|entitled|authori[sz]ed)\s+to\s+(?:live\s+and\s+)?work\s+in\s+(?:the\s+)?(?:republic\s+of\s+)?)"
+_WORK_IN_US = re.compile(_WORK_IN + r"(?:United\s+States|USA?\b|U\.\s?S\.)")
+
+
+def asks_to_work_abroad(town: str, text: str) -> bool:
+    """Whether a posting in a town known abroad (known_abroad) asks for the right to work in its country, and not in the US as
+    well: "right to work in Ireland" for "Dublin". An office there, or a team, says nothing of where the job is (#944)."""
+    return _names_one(known_abroad(town), text, _WORK_IN) and not _WORK_IN_US.search(text)
 
 
 def _pay_hits(text: str) -> Iterator[re.Match[str]]:

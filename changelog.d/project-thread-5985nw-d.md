@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- A job in a town the US has too, such as "Dublin", that an industry of yours keeps anywhere is left out as abroad when its posting asks for the right to work in Ireland.
 - **Before you apply** no longer says the next board check passes on a job whose closing date you kept it in spite of.
 - A posting left out for its wording is judged again at every board check by the rules of the day, with no request to its board, so one Pyrite was wrong about, or whose closing date moved, comes back.
 - A fill sheet made before the resume, the paste sheet or your answers changed is no longer offered. **Make fill sheet** takes its place.
