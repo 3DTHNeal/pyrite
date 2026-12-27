@@ -265,10 +265,15 @@ def _clock(at: str) -> str:
     return moment.strftime("%I:%M %p").lstrip("0")
 
 
+def _day_words(at: str) -> str:
+    """A round's day, with its year when that isn't this one: "Thu Dec 10", "Tue Jan 6, 2026"."""
+    on = date.fromisoformat(at[:10])
+    return f"{on:%a %b} {on.day}" + ("" if on.year == date.today().year else f", {on.year}")
+
+
 def _at_words(at: str) -> str:
     """A round's day, and its time if it has one: "Thu Dec 10, 9:00 AM"."""
-    on = date.fromisoformat(at[:10])
-    return f"{on:%a %b} {on.day}" + (f", {_clock(at)}" if "T" in at else "")
+    return _day_words(at) + (f", {_clock(at)}" if "T" in at else "")
 
 
 def label(row, clock: bool = True, day: bool = False) -> str:
@@ -278,8 +283,7 @@ def label(row, clock: bool = True, day: bool = False) -> str:
     if row["with_whom"]:
         text += f" with {row['with_whom']}"
     if day and row["at"]:
-        on = date.fromisoformat(row["at"][:10])
-        text += f", {on:%a %b} {on.day}"
+        text += f", {_day_words(row['at'])}"
     if clock and "T" in row["at"]:
         text += f", {_clock(row['at'])}"
     return text

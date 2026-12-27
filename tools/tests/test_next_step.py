@@ -294,3 +294,92 @@ class ToldOfTheOffer(Stepped):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class TheOldYear(Stepped):
+    """A round typed with last year's number, as in January: it reads right but for the weekday."""
+
+    def setUp(self):
+        super().setUp()
+        self.job = self.sent("Contoso", ago=4)
+        self.applied = date.today() - timedelta(days=4)
+        self.conn.commit()
+
+    def page_day(self, day):
+        return f"{day:%b} {day.day}, {day.year}"
+
+    def pressed(self, answer, *steps):
+        """What was asked, what the last of `steps` found and the job's rounds, as they're done on the job's panel."""
+        def look(page):
+            page.wait_for_selector("#drawer .rounds-block")
+            page.evaluate("(yes) => { window.wasAsked = []; window.confirm = (said) => { window.wasAsked.push(said); return yes; }; }", answer)
+            found = [step(page) for step in steps]
+            return page.evaluate("() => window.wasAsked"), found[-1]
+        asked, last = self.browse(look, f"#job-{self.job}")
+        return asked, last, [row["at"] for row in interviews.rounds(self.conn, self.job)]
+
+    FOCUSED = "() => [document.activeElement.getAttribute('aria-label'), document.activeElement.value]"
+
+    def test_one_before_the_day_you_applied_is_asked_about_and_kept_if_you_say_so(self):
+        early = (self.applied - timedelta(days=355)).isoformat()
+        question = (f"That round is on {self.page_day(date.fromisoformat(early))}, before the day you applied, {self.page_day(self.applied)}. "
+                    "Check the year. Add it anyway?")
+
+        def add(page):
+            if not page.locator("#drawer .add-round[open]").count():
+                page.click("#drawer .add-round summary")
+            page.fill("#drawer .add-round input[type=date]", early)
+            page.click("#drawer .add-round button:text-is('Add round')")
+
+        def focused(page):
+            return page.evaluate(self.FOCUSED)
+
+        def shown(page):
+            page.wait_for_selector("#drawer li.round")
+        self.assertEqual(self.pressed(False, add, focused), ([question], ["Round's day", early], []))
+        asked, _, at = self.pressed(True, add, shown)
+        self.assertEqual((asked, at), ([question], [early]))
+
+    def test_moving_one_there_asks_too_and_a_day_since_doesnt(self):
+        number = interviews.add_round(self.conn, self.job, {"at": self.day(0), "kind": "onsite"})
+        self.conn.commit()
+        early = (date.today() - timedelta(days=360)).isoformat()
+
+        def move(to):
+            def step(page):
+                if not page.locator("#drawer [aria-label=\"Round's new day\"]").is_visible():
+                    page.click("#drawer li.round button:text-is('Edit time')")
+                page.fill("#drawer [aria-label=\"Round's new day\"]", to)
+                page.click("#drawer li.round button:text-is('Save time')")
+                return page.evaluate(self.FOCUSED)
+            return step
+
+        def closed(page):
+            page.locator("#drawer [aria-label=\"Round's new day\"]").wait_for(state="hidden")
+            return ""
+        asked, focused, at = self.pressed(False, move(early))
+        self.assertEqual((focused, at), (["Round's new day", early], [self.day(0)]))
+        self.assertRegex(asked[0], r"^That round is on .+, before the day you applied, .+\. Check the year\. Move it there anyway\?$")
+        for to in (self.applied.isoformat(), self.day(3)):
+            with self.subTest(to=to):
+                self.assertEqual(self.pressed(False, move(to), closed), ([], "", [to]))
+        # One already there is asked about as it's moved, not each time its time is set.
+        self.conn.execute("UPDATE rounds SET at = ? WHERE id = ?", (early, number))
+        self.conn.commit()
+
+        def timed(page):
+            page.click("#drawer li.round button:text-is('Edit time')")
+            page.fill("#drawer [aria-label=\"Round's new time (optional)\"]", "10:00")
+            page.click("#drawer li.round button:text-is('Save time')")
+        self.assertEqual(self.pressed(False, timed, closed), ([], "", [f"{early}T10:00"]))
+
+    def test_a_day_in_another_year_says_so_on_the_page_and_the_timeline(self):
+        for year in (date.today().year - 1, date.today().year, date.today().year + 1):
+            at = f"{year}-06-09"
+            said = "" if year == date.today().year else str(year)
+            row = {"kind": "onsite", "with_whom": "", "at": f"{at}T10:00"}
+            with self.subTest(year=year):
+                words = f"{date.fromisoformat(at):%a} Jun 9{said and ', '}{said}, 10:00 AM"
+                self.assertEqual((interviews.label(row, day=True), interviews._at_words(row["at"])), (f"Onsite, {words}", words))
+                self.assertEqual(self.browse(lambda page, at=at: page.evaluate(f"() => dayName('{at}')"), "#today").endswith(str(year)), bool(said))
+        self.assertEqual(interviews.label({"kind": "onsite", "with_whom": "", "at": "2099-06-09T10:00"}), "Onsite, 10:00 AM")

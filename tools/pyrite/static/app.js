@@ -1435,7 +1435,8 @@ const fitPill = (job, why = "") => h("span", { class: `pill ${FIT_TONE[job.fit] 
 const CARD_REASON = 300;
 const TABLE_REASON = 160;
 const NOT_SENT = ["new", "shortlisted", "needs_fix", "ready"];
-const dayName = (iso) => toDate(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+// With its year when that isn't this one, as shortDate has it, so a day typed with the wrong year doesn't look right.
+const dayName = (iso) => toDate(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: toDate(iso).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 
 // When the posting stops taking applications. Only worth showing until you've sent one.
 function deadlinePill(job) {
@@ -7022,6 +7023,15 @@ async function removeRound(job, r) {
   toast(`${job.company}: took off ${roundSaid(job, r)}.`, () => api(`/api/job/${job.id}/action`, { action: "undo_round", id: r.id }));
 }
 
+// What to ask before a round goes on a day before the one you applied, or "". In January the old year is an easy slip, so
+// both days are said with theirs. It asks and doesn't refuse, since some employers talk to you before you apply.
+function beforeApplied(job, day, ask) {
+  const applied = job.applied_day || job.applied_at;
+  const year = (iso) => toDate(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return !applied || toDate(day) >= new Date(toDate(applied).getFullYear(), toDate(applied).getMonth(), toDate(applied).getDate()) ? ""
+    : `That round is on ${year(day)}, before the day you applied, ${year(applied)}. Check the year. ${ask}`;
+}
+
 // A round moved to another day or time keeps its notes. The boxes keep what's picked through a redraw, as its notes do.
 function roundMover(job, r) {
   const [wasDay, wasTime = ""] = r.at.split("T");
@@ -7034,6 +7044,11 @@ function roundMover(job, r) {
   const save = async () => {
     if (!day.value) {
       error.textContent = "Pick the round's day first. The time can stay empty.";
+      day.focus();
+      return;
+    }
+    const early = day.value === wasDay ? "" : beforeApplied(job, day.value, "Move it there anyway?");
+    if (early && !window.confirm(early)) {
       day.focus();
       return;
     }
@@ -7111,6 +7126,11 @@ function roundsBlock(job) {
   const add = async () => {
     if (!day.value) {
       roundError.textContent = "Pick the round's day first: the day box is empty or holds only part of a date. The time can stay empty.";
+      day.focus();
+      return;
+    }
+    const early = beforeApplied(job, day.value, "Add it anyway?");
+    if (early && !window.confirm(early)) {
       day.focus();
       return;
     }
