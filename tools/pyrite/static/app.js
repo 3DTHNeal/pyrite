@@ -779,6 +779,7 @@ function signedOutOver() {
 let signInWas = "";
 function signInMoved() {
   if (keptAt) return;
+  profileCanDoMoved();
   const now = signInNow();
   const at = now ? now.state : "";
   const was = signInWas;

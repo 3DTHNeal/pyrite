@@ -708,6 +708,53 @@ class OnTheDashboard(OnThePage, SignIn):
         self.assertNotIn("auth login", pop + source)
         self.assertIn("auth login", connection)
 
+    def setup_done(self, look):
+        """What the page says as setup ends, and what `look` finds after."""
+        def ended(page, dialogs):
+            page.evaluate("location.hash = '#profile'")
+            page.wait_for_selector(".profile-top")
+            page.evaluate("() => { profileDone = true; renderProfile(); }")
+            page.wait_for_function("() => { const says = document.querySelector('.profile-setup.done'); return says && !says.textContent.includes('Checking whether'); }")
+            return page.text_content(".profile-setup.done"), look(page)
+        with mock.patch.object(options, "_claude_seen", None):
+            return self.on_page(ended, cfg=GMAIL)
+
+    def test_setup_ends_by_saying_what_needs_a_sign_in_and_offers_it(self):
+        self.says = status(False)  # Someone who has never used Claude in Pyrite, so nothing else on the page says so.
+
+        def look(page):
+            button = ".profile-setup.done button.sign-in"
+            if not page.locator(button).count():
+                return None
+            page.focus(button)
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".profile-setup.done >> text=Approve the page that opened in your browser.")
+            kept = page.evaluate("(button) => document.activeElement.matches(button)", button)
+            self.says = status(until=ends(days=28))
+            signin._put(self.conn, self.token(), state=signin.WORKED, at=store.now(), again=[], account="")
+            claude_code._login_seen = None
+            page.evaluate("refresh()")
+            page.wait_for_selector(".profile-setup.done >> text=Pyrite can find, rank and draft for you now.")
+            return kept, page.locator(button).count()
+        said, pressed = self.setup_done(look)
+        self.assertNotIn("draft for you now", said)
+        self.assertIn("Pyrite can find and rank jobs for you now. It can't judge postings or write drafts until you sign in to Claude.", said)
+        self.assertEqual(pressed, (True, 0))
+
+    def test_setup_ends_by_saying_how_to_get_claude_code_when_it_isnt_here(self):
+        self.patch(claude_code, "find_claude", lambda: None)
+        with mock.patch("pyrite.doctor.find_claude", lambda: None):
+            said, buttons = self.setup_done(lambda page: page.locator(".profile-setup.done button.sign-in").count())
+        self.assertNotIn("draft for you now", said)
+        self.assertIn("It can't judge postings or write drafts until Claude Code works on this computer.", said)
+        self.assertIn("Install Claude Code", said)
+        self.assertEqual(buttons, 0)
+
+    def test_setup_ends_ready_when_claude_is_signed_in(self):
+        said, buttons = self.setup_done(lambda page: page.locator(".profile-setup.done button.sign-in").count())
+        self.assertIn("Pyrite can find, rank and draft for you now.", said)
+        self.assertEqual(buttons, 0)
+
     def test_the_keyboards_place_stays_on_the_button(self):
         self.says = status(False)
         self.mail_failed(ago=5)

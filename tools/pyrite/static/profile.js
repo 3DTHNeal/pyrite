@@ -1090,6 +1090,57 @@ function profileByItself() {
       item.done ? null : h("button", { class: "btn small", type: "button", onclick: () => { profileDoneSeen(); location.hash = `#${item.open}`; } }, "Set it up")))));
 }
 
+// What Pyrite can do for you once setup is done. Finding and ranking need no Claude. Judging and drafting do, so whether
+// it's signed in is asked first, and signed out it has the button that signs in.
+let profileClaude = null;  // What was last heard, so a redraw starts from it.
+let profileClaudeBox = null;
+let profileClaudeAt = "";
+function profileCanDo() {
+  profileClaudeBox = h("div", { class: "profile-can-do", role: "status" });
+  drawProfileCanDo("");
+  loadProfileCanDo();
+  return profileClaudeBox;
+}
+
+function drawProfileCanDo(error) {
+  const claude = profileClaude;
+  if (claude && claude.ok && !error) {
+    fill(profileClaudeBox, h("p", {}, "Pyrite can find, rank and draft for you now."));
+    return;
+  }
+  const signIn = !error && claude && claude.sign_in;
+  const rest = error ? `Whether it can draft too couldn't be checked: ${error}`
+    : !claude ? "Checking whether it can draft too…"
+      : signIn ? "It can't judge postings or write drafts until you sign in to Claude."
+        : "It can't judge postings or write drafts until Claude Code works on this computer.";
+  fillKeepingSignIn(profileClaudeBox, h("p", {}, `Pyrite can find and rank jobs for you now. ${rest}`),
+    signIn ? signInControl(claude.sign_in) : null,
+    !error && claude && !signIn && claude.fix ? h("p", { class: "muted" }, withCode(claude.fix)) : null);
+}
+
+async function loadProfileCanDo(fresh = false) {
+  const box = profileClaudeBox;
+  let error = "";
+  try {
+    const found = (await api(`/api/settings/status${fresh ? "?fresh=1" : ""}`)).claude;
+    if (box !== profileClaudeBox) return;
+    profileClaude = found;
+  } catch (err) {
+    if (box !== profileClaudeBox) return;
+    error = err.message;
+  }
+  drawProfileCanDo(error);
+}
+
+// Called at each look at the dashboard: asked again once a sign-in begins or ends, by whichever way.
+function profileCanDoMoved() {
+  const now = signInNow();
+  const at = now ? `${now.out} ${now.state}` : "";
+  if (at === profileClaudeAt) return;
+  profileClaudeAt = at;
+  if (profileClaudeBox && profileClaudeBox.isConnected) loadProfileCanDo(!(now && now.out));
+}
+
 // While a new workspace is set up, the hub opens on where setup has got to and the section to do next. Once it's
 // done, it says so once, with the first board check a button away.
 function profileSetupPanel() {
@@ -1098,8 +1149,8 @@ function profileSetupPanel() {
     const blocked = typeof state !== "undefined" && state && state.not_ready ? state.not_ready.sweep : null;
     return h("section", { class: "panel profile-setup done", "aria-label": "Setup" },
       h("div", { class: "profile-setup-head" }, pill("good", "Setup done"), h("h2", {}, "Every required section is set")),
-      h("p", {}, "Pyrite can find, rank and draft for you now. Everything you set up stays here on Profile, which is also where "
-        + "Pyrite asks when it needs a decision. From here on, a change that lets drafts say more asks for a code sent to "
+      profileCanDo(),
+      h("p", {}, "Everything you set up stays here on Profile, which is also where Pyrite asks when it needs a decision. From here on, a change that lets drafts say more asks for a code sent to "
         + "this computer's notifications."),
       profileByItself(),
       h("div", { class: "row" },

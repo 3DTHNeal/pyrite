@@ -843,6 +843,7 @@ textarea { width: 100%; resize: vertical; }
 .profile-setup-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
 .profile-setup-head h2 { font-size: 17px; }
 .profile-setup p { max-width: 80ch; }
+.profile-can-do { display: grid; gap: 6px; }
 .profile-stage-head .eyebrow { font: 600 11px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
 .profile-writes p { margin: 6px 0 2px; font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .profile-progress i { transition: none; } }
