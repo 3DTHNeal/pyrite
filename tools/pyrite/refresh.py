@@ -389,7 +389,7 @@ def prompt(job, folder: str, feedback: str = "", polish: str = "", missing: str 
     text += about + skillage.prompt_section(skillage.signals(job["description"] or "", today))
     text += myroles.prompt_section(job, ROOT)
     # The AI usage review's fact lines, only when the job asks for AI skills: otherwise they aren't a source for it.
-    posting = job["description"] or checks.saved_posting(ROOT / folder)
+    posting = checks.posting_text(job, ROOT / folder)
     text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)
     if ask:
         text += _your_line(ask)

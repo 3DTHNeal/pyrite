@@ -568,6 +568,7 @@ def changed_since_check(job: dict[str, Any], cfg: dict[str, Any], root: Path) ->
         return []
     changed = checks.changed_since(root / job["app_folder"], checked) + checks.sources_changed(cfg, result.get("checked_sources")) if checked else []
     if checked:
+        changed += checks.posting_changed(root / job["app_folder"], result)
         changed += checks.renamed_said(checks.renamed(root / job["app_folder"], cfg, result, job))
     # A pass from before its sources were recorded can't show that one changed, and no draft is ready while one can't be read (#767).
     return changed + [rel for rel in store.unread_sources(cfg) if rel not in changed]
@@ -854,7 +855,7 @@ def note_no_job(folder: Path, report: dict[str, Any]) -> None:
 
 def posting_digest(job) -> str:
     """A hash of what a verdict reads of a job besides its folder and the sources."""
-    posting = job["description"] or checks.saved_posting(store.ROOT / job["app_folder"])
+    posting = checks.posting_text(job, store.ROOT / job["app_folder"])
     # The folder as it was first made: one that's been tidied into another place is the same draft.
     judged = {**{key: job[key] or "" for key in JUDGED_BY}, "app_folder": places.as_first_made(job["app_folder"] or "")}
     return seal.value_digest([judged[key] for key in JUDGED_BY if key != "description"] + [posting])
@@ -865,11 +866,21 @@ def _judged_on(cfg: dict[str, Any], job) -> dict[str, Any]:
     as changed since, rather than as one the check read."""
     folder = store.ROOT / job["app_folder"]
     sources = checks.source_fingerprints(cfg)
-    if checks.review_called_for(job["title"], job["description"] or checks.saved_posting(folder)):
+    if checks.review_called_for(job["title"], checks.posting_text(job, folder)):
         items = aiusage.fact_items(cfg, store.ROOT)
         if items:
             sources[checks.AI_REVIEW_KEY] = aiusage.lines_digest(items)
-    return {"files": _files_now(folder), "sources": sources, "posting": posting_digest(job)}
+    return {"files": _files_now(folder), "sources": sources, "posting": posting_digest(job), **_posting_read(folder)}
+
+
+def _posting_read(folder: Path) -> dict[str, str]:
+    """posting.md as a check is about to read it, as a pass keeps it: apart from the posting_digest, so that a block from before
+    this, which has none, is still told from one whose posting changed."""
+    try:
+        found = checks.posting_print(checks.saved_posting(folder))
+    except OSError:
+        found = ""
+    return {checks.WRITTEN_FROM: found} if found else {}
 
 
 def _files_now(folder: Path, drafts: bool = True) -> dict[str, str]:
@@ -1159,7 +1170,7 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source:
         if not result.get("ok") or not checked or not recorded or recorded.get(source) != was:
             continue
         folder = store.ROOT / row["app_folder"]
-        if not folder.is_dir() or checks.changed_since(folder, checked) \
+        if not folder.is_dir() or checks.changed_since(folder, checked) or checks.posting_changed(folder, result) \
                 or set(checks.sources_changed(cfg, recorded)) - {checks.CHECKER_KEY} != {source}:
             continue
         if seconds is not None and found["checked"] and time.monotonic() - begun >= seconds:

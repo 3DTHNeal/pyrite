@@ -13,6 +13,7 @@ from pyrite import allowed, checks, drafts
 LIMITED = "may say more than you did"
 NEVER = "may claim what you've ruled out"
 ELSEWHERE = "may credit the wrong employer"
+OTHER_ROLE = "may put a line under the wrong role"
 USED = "may say you've used"
 
 
@@ -310,6 +311,69 @@ class TheWrongEmployer(Warned):
         rows, read = ["At Lakeshore Instruments I led a team of 7 engineers. " * 200], []
         checks.employer_warnings(rows, corpus.RIVERA.record, SOURCES, "", "Letter", lambda text: read.append(text) or text)
         self.assertEqual(len(read), 200)
+
+
+class TheWrongRole(unittest.TestCase):
+    """#910: a bullet your record gives one role, under another at the same employer, is worth a look, and both are named."""
+    MANAGER, SENIOR, PRINCIPAL = "Firmware Engineering Manager", "Senior Firmware Engineer", "Principal Firmware Engineer"
+    # A line, the role a draft puts it under, and the record's line and role it is.
+    MOVED = (
+        ("Cut motion-controller boot time from 42 s to 9 s.", PRINCIPAL, "Cut motion-controller boot time from 42 s to 9 s.", SENIOR),
+        ("Built a hardware-in-the-loop bench with 212 automated tests.", SENIOR,
+         "Built a hardware-in-the-loop bench with 212 automated tests, run on every merge.", MANAGER),
+        ("Led a team of 7 firmware and test engineers.", PRINCIPAL, "Scope: a team of 7 firmware and test engineers.", MANAGER),
+        ("Built a simulation of drive, battery and wheel slip.", MANAGER,
+         "Built a simulation of drive, battery and wheel slip, compared against 60 logged runs.", PRINCIPAL),
+    )
+    STAYS = (
+        ("Cut motion-controller boot time from 42 s to 9 s.", SENIOR),
+        ("Reviewed motor drivers for the launch robots.", MANAGER),
+        ("Reviewed firmware and test plans.", PRINCIPAL),
+        ("Worked with 3 vendors on test rigs.", SENIOR),  # A small count is anyone's.
+        ("Measured review time over 6 weeks and cut settling time on the test rig.", PRINCIPAL),
+    )
+
+    def found(self, line, role, sources=SOURCES, record=corpus.RIVERA.record):
+        """The warnings of a resume with this line first under that role."""
+        rows = [row for row in RESUME.split("\n") if row.strip("- ") != line]
+        at = next(i for i, row in enumerate(rows) if row.startswith(f"#### {role}"))
+        draft = "\n".join([*rows[:at + 1], f"- {line}", *rows[at + 1:]])
+        errors, warnings = checks.check_drafts({"resume.md": draft}, CFG, sources, record, *corpus.RIVERA.resume_role)["resume.md"]
+        self.assertEqual(errors, [])
+        return [warning for warning in warnings if OTHER_ROLE in warning]
+
+    def test_a_moved_bullet_warns_and_names_both(self):
+        for line, role, said, whose in self.MOVED:
+            with self.subTest(line):
+                found = self.found(line, role)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(f"{OTHER_ROLE}, {role}, in {line!r}, but your sources say {said!r} under {whose}.", found[0])
+
+    def test_a_line_where_the_record_has_it_or_of_no_role_has_none(self):
+        for line, role in self.STAYS:
+            with self.subTest(line):
+                self.assertEqual(self.found(line, role), [])
+
+    def test_what_a_source_gives_that_role_is_its_own(self):
+        line = "Cut motion-controller boot time from 42 s to 9 s."
+        for fact in (f"- As {self.PRINCIPAL}, cut motion-controller boot time from 42 s to 9 s",
+                     f"## {self.PRINCIPAL}\n- Cut motion-controller boot time from 42 s to 9 s"):
+            with self.subTest(fact):
+                self.assertEqual(self.found(line, self.PRINCIPAL, f"{SOURCES}\n{fact}"), [])
+
+    def test_a_line_the_record_has_under_both_is_eithers(self):
+        line = "Cut motion-controller boot time from 42 s to 9 s."
+        rows = corpus.RIVERA.record.split("\n")
+        at = next(i for i, row in enumerate(rows) if row.startswith(f"#### {self.PRINCIPAL}"))
+        both = "\n".join([*rows[:at + 1], f"- {line}", *rows[at + 1:]])
+        self.assertEqual(self.found(line, self.PRINCIPAL, record=both), [])
+
+    def test_only_a_bullet_under_a_role_is_judged(self):
+        line = "- Cut motion-controller boot time from 42 s to 9 s."
+        for rows in ([line], ["## Projects", line], ["### Northbridge Robotics | Jun 2017 – Oct 2026", line],
+                     ["### Northbridge Robotics", "#### Principal Firmware Engineer | Madison, WI", "## Projects", line]):
+            with self.subTest(rows):
+                self.assertEqual(checks.role_warnings(rows, corpus.RIVERA.record, "", "Resume", str), [])
 
 
 class TheEmployersOwnProduct(unittest.TestCase):
