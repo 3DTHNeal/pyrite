@@ -142,9 +142,13 @@ DRAFTER_VERSION = "3"
 # sources give only in a date (#915) are worth a look.
 # 23: what only the master resume or letter gives, a language the fact for that work doesn't name, and a bullet no source says
 # anything like are worth a look; "5 medium issues" are the "5 medium findings" of a fact. Nothing blocks that didn't.
+# 24: a draft is held to its posting.md as well as the job's text, so a skill copied from either blocks, and a pass covers that
+# file (#782). Worth a look: a figure the number check reads past, "x8" or "2/3" (#285), a bullet under another role at the
+# same employer (#910), a lesser win on a line confirmed for its title (#734), another tool where a fact names one, and a long
+# bullet that only shares a few words with a fact (#944).
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "23"  # 23: warns of what only the master resume says
+CHECKS_VERSION = "24"  # 24: holds a draft to its posting.md too
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
