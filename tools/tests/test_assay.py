@@ -754,10 +754,19 @@ class BriefChecker(unittest.TestCase):
     SAID = ("## What to say", "## Don't just say", "## Don't forget to say", "## Avoid saying no to", "## What they don't say", "## If they don't say why",
             "## Strengths")
     LISTED = ("- ISO 26262.", "- ISO 26262 experience", "- **ISO 26262.**", "- That you've worked under ISO 26262.", "- You led ISO 26262 audits.",
-              "- \"I ran the ISO 26262 work.\"", "- ISO 26262: the record has none.", "- ISO 26262, or any safety certification.", "ISO 26262.")
+              "- \"I ran the ISO 26262 work.\"", "- ISO 26262: the record has none.", "- ISO 26262, or any safety certification.", "ISO 26262.",
+              "- ISO 26262, IEC 61508 or any other certification.", "- ISO 26262 (or IEC 61508).", "- ISO 26262 (the record has none).",
+              "- ISO 26262 - you haven't worked under it.", "- ISO 26262. The record has none, and they may ask. It isn't yours to claim.",
+              "- ISO 26262: unsupported.", "- ISO 26262: never claim it.", "- ISO 26262.\n  The record is silent.")
     TURNED = ("- Too little about ISO 26262, since you led it.", "- Don't forget your ISO 26262 work.", "- Anything less than ISO 26262 lead.",
               "- OpenCL. You led ISO 26262 audits.", "- ISO 26262 is a gap, but you led the audits at Lakeshore, so say so.",
-              "- ISO 26262. You did it at Lakeshore, so you know it well.", "- OpenCL; lead with ISO 26262 instead.")
+              "- ISO 26262. You did it at Lakeshore, so you know it well.", "- OpenCL; lead with ISO 26262 instead.",
+              # Anything after its first words that isn't a denial or more of the list (#944).
+              "- ISO 26262: strongest card, lead with it.", "- ISO 26262: your audits at Lakeshore are your best story.",
+              "- ISO 26262 (you ran the audits at Lakeshore, tell them that)", "- ISO 26262, strongest card.", "- ISO 26262, Lead with it.",
+              "- ISO 26262 - strongest card.", "- ISO 26262! Best story.", "- ISO 26262: the record has none, but your audits are the best story.",
+              "- ISO 26262: don't be shy, the audits are the best story.", "- ISO 26262: the record has none. Your audits at Lakeshore are a story.",
+              "- ISO 26262.\n  Strongest card, lead with it.", "- ISO 26262: nobody else has it.")
 
     def test_a_list_of_what_not_to_say_claims_none_of_it(self):
         """The prompt asks for one, "Don't say", and it was blocked for claiming what it lists (#944)."""

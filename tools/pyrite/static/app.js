@@ -1177,7 +1177,7 @@ function renderOrders() {
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
         title: o.tab ? `Opens the ${railLabel(o.tab)} tab` : null,
-        onclick: () => (o.job_id ? openOrder(o, sluiceIds) : o.tab ? showTab(o.tab, true) : null) },
+        onclick: () => (o.job_id ? openOrder(o, sluiceIds) : o.show ? showProspects(o.show) : o.tab ? showTab(o.tab, true) : null) },
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
@@ -1679,6 +1679,7 @@ const RADAR_SHOWS = {
   // A pick overrides its dealbreakers, so it counts as without one.
   "no-dealbreaker": (j) => !(j.dealbreakers || []).length || Boolean(j.priority),
   dealbreaker: (j) => (j.dealbreakers || []).length && !j.priority,
+  "no-text": (j) => j.judge_skip === "text" && Boolean(j.judge_said),
 };
 
 // What a job manages, by manages.py's word for it. A track is a subject, so it holds engineers and their managers alike.
@@ -1906,6 +1907,15 @@ function showAllProspects() {
   RADAR_NARROWING.forEach(([id]) => { $(id).value = ""; });
   saveRadarFilters();
   renderRadar();
+}
+
+// Prospects on the postings a To do item counts. Your own filters aren't overwritten, so they're back when the page next loads.
+function showProspects(show) {
+  RADAR_NARROWING.forEach(([id]) => { $(id).value = ""; });
+  $("radar-show").value = show;
+  radarOut = false;
+  renderRadar();
+  showTab("radar", true);
 }
 
 // What Prospects says with nothing to list: that there's nothing yet and what fills it, that you've been through them

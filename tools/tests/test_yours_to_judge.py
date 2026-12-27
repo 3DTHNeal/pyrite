@@ -3,11 +3,13 @@ line, so they don't take another posting's place every morning, and are left to 
 import json
 import subprocess
 import unittest
+from datetime import date, timedelta
 from typing import Any
 from unittest import mock
 
 from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
 
+import test_announce
 from pyrite import claude_code, daily, discover, pipeline, score, server, store, tracking, words
 
 ONE = '{"fit": "skip", "reason": "Wrong field."}'
@@ -87,6 +89,23 @@ class YoursToJudge(Base):
         state = server.build_state(self.conn, CFG)
         self.assertEqual(next(o for o in state["orders"] if o["kind"] == "Judge")["text"], "4 postings not judged yet")
         self.assertTrue(server.INBOX_CAUSES["Your call"])
+
+    def test_several_with_no_text_are_one_item(self):
+        # Each was an item of its own, so sixty of them were sixty things to do (#851).
+        self.run_it()
+        self.run_it()
+        blank = [self.add(source_id=f"blank{n}", company=f"Blank{n}", description="", score=70 + n) for n in range(4)]
+        soon = self.add(source_id="soon", company="Soon", description="", closes_on=(date.today() + timedelta(days=1)).isoformat())
+        state = server.build_state(self.conn, CFG)
+        calls = [order for order in state["orders"] if order["kind"] == "Your call"]
+        whole, = [order for order in calls if order["job_id"] is None]
+        self.assertEqual((whole["text"], whole["tab"], whole["show"]), ("5 postings have no text to judge", "radar", "no-text"))
+        self.assertIn("Paste", whole["detail"])
+        self.assertEqual(whole["badge"], "now")
+        # One with text is still an item of its own, since each is a separate thing to read, and so is one closing soon.
+        self.assertEqual({order["job_id"] for order in calls} - {None}, set(self.best))
+        self.assertEqual([order["kind"] for order in state["orders"] if order["job_id"] == soon], ["Closing soon"])
+        self.assertEqual([order for order in state["orders"] if order["job_id"] in blank], [])
 
     def test_a_posting_with_no_text_takes_no_place_even_when_picked_or_added(self):
         for job_id, change in ((self.best[0], "priority = 1"), (self.best[1], "source_key = 'manual'")):
@@ -191,6 +210,36 @@ class YoursToJudge(Base):
         data = {"hours_since_sweep": None, "failing_sources": [], "to_triage": [], "to_tailor": [], "stopped_retrying": [],
                 "left_to_you": [blank]}
         self.assertIn(f"Left to you to judge: #{blank}.", words.queue(json.loads(json.dumps(data))))
+
+
+class NoTextOnThePage(test_announce.InTheBrowser):
+    """The one item for the postings with no text opens Prospects on them, whatever filters you left there (#851)."""
+
+    def test_the_item_lists_them_and_your_own_filters_are_kept(self):
+        for n in range(3):
+            self.add(status="new", source_id=f"blank{n}", company=f"Blank{n}", title="Controls Engineer", description="", score=60 + n)
+        self.add(status="new", source_id="full", company="Full", title="Firmware Engineer", description="Firmware for drives.", score=90)
+        self.conn.commit()
+        rows = "() => [...document.querySelectorAll('#radar tbody tr[data-id] td:nth-child(4)')].map((el) => el.innerText)"
+
+        def look(page):
+            page.set_default_timeout(8000)
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            page.fill("#radar-search", "Full")
+            page.select_option("#radar-show", "unseen")
+            page.click(".rail [data-tab=todo]")
+            page.focus("#orders .order:has-text('3 postings have no text to judge')")
+            page.keyboard.press("Enter")
+            page.wait_for_selector("#view-radar:not([hidden])")
+            listed = page.evaluate(rows), page.inner_text("#radar-count"), page.input_value("#radar-show"), self.focused(page)["text"]
+            page.reload()
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            return *listed, page.input_value("#radar-show")
+
+        listed, count, show, focused, after = self.browse(look, "#radar")
+        self.assertEqual((sorted(listed), show, after), (["Blank0", "Blank1", "Blank2"], "no-text", "unseen"))
+        self.assertIn("3 of 4 postings, filtered by listing.", count)
+        self.assertIn("Prospects", focused)
 
 
 if __name__ == "__main__":

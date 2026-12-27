@@ -255,9 +255,9 @@ class Report(NearBase):
         self.post("last")
         self.assertIn("Of those, 1 was in your area.", daily.run(self.conn, config(triage_per_day=8), claude="claude"))
 
-    def test_it_says_nothing_with_the_setting_at_0(self):
-        self.probe()
-        self.assertNotIn("in your area", daily.run(self.conn, config(0, triage_per_day=50), claude="claude"))
+    def test_it_counts_them_with_the_setting_at_0_too(self):
+        self.probe()  # 0 takes the points away, not the place (#851).
+        self.assertIn("Of those, 6 were in your area.", daily.run(self.conn, config(0, triage_per_day=50), claude="claude"))
 
     def test_it_counts_only_the_ones_a_cut_run_reached(self):
         self.probe()

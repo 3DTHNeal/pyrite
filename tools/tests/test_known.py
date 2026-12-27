@@ -1,12 +1,16 @@
 """What Pyrite already knows of a job and its employer, in the prompts that write drafts: its own markings, as judging
 has them, what else you've sent this employer or have waiting for it, and that a folder's "-2" means nothing."""
+import argparse
+import contextlib
+import io
+import json
 import unittest
 from datetime import date, timedelta
 from unittest import mock
 
 from support import CFG, RESUME, ClaudeRun, local_noon  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import daily, known, pipeline, refresh, sends, store
+from pyrite import cli, daily, known, pipeline, refresh, sends, store
 
 HOME = {**CFG, "location": {**CFG["location"], "accept_relocation": True}}
 RULE = "disagrees about where they live, which places they'd take or whether they'd move, the marking is right"
@@ -52,6 +56,80 @@ class TheMarkings(Known):
         for name, text in texts.items():
             with self.subTest(name):
                 self.assertEqual(text.count("## How old the skills it asks for are"), 1)
+
+
+class Moving(Known):
+    """#947: whether a letter says you'd move comes from Where you'll work, not from whichever general line it leaned on."""
+    AREA = {"places": ["Madison, WI"], "local": [], "local_exact": [], "accept_remote": True, "accept_relocation": False}
+    WOULD = "says once that the candidate would move"
+    NOTHING = "says nothing of moving"
+    ASK = "**Check before applying:** line in the notes"
+
+    def settings(self, promote=None, **location):
+        return {**CFG, "location": {**self.AREA, **location}, "promote": promote or {}}
+
+    def told(self, cfg, **job):
+        for name, value in {"location": "Erie, PA", "workplace": "", "source_key": "lever:x", **job}.items():
+            self.conn.execute(f"UPDATE jobs SET {name} = ? WHERE id = ?", (value, self.job))
+        self.conn.commit()
+        row = store.get_job(self.conn, self.job)
+        about = self.said(cfg=cfg)
+        prompts = [daily.tailor_prompt(row, self.rel, cfg, about=about)]
+        prompts += [refresh.prompt(row, self.rel, which=which, cfg=cfg, about=about) for which in (refresh.LETTER_KIND, refresh.AGAIN_KIND)]
+        lines = [[line for line in text.splitlines() if line.startswith("- Moving, by the candidate's settings: ")] for text in prompts]
+        self.assertEqual([len(found) for found in lines], [1, 1, 1])
+        for text in prompts:
+            self.assertIn('settled by the marking that starts "Moving, by the candidate\'s settings"', text)
+            self.assertIn("follow it over any general line on moving", text)
+        return lines[0][0]
+
+    def test_each_kind_of_place(self):
+        city = {"cities": [{"name": "Erie, PA"}]}
+        industry = {"industry": [{"name": "Motion", "companies": ["Brightwater Motion"], "anywhere": True}]}
+        move, ask, silent = (self.WOULD, None), (self.NOTHING, self.ASK), (self.NOTHING, None)
+        cases = [
+            ("relocation on", self.settings(accept_relocation=True), {}, move),
+            ("relocation on, one you added", self.settings(accept_relocation=True), {"source_key": "manual"}, move),
+            ("hybrid", self.settings(accept_relocation=True), {"workplace": "hybrid"}, move),
+            ("a preferred city", self.settings(city), {}, move),
+            ("an industry kept anywhere", self.settings(industry), {}, move),
+            ("no setting asks for it", self.settings(), {}, ask),
+            ("no setting, one you added", self.settings(), {"source_key": "manual"}, ask),
+            ("remote", self.settings(accept_relocation=True), {"location": "Remote - US"}, silent),
+            ("in your area", self.settings(accept_relocation=True), {"location": "Madison, WI"}, silent),
+            ("several places, one yours", self.settings(accept_relocation=True), {"location": "Erie, PA | Madison, WI"}, silent),
+            ("remote in another country", self.settings(accept_relocation=True), {"location": "Remote - Germany"}, ask),
+        ]
+        for name, cfg, job, (says, notes) in cases:
+            with self.subTest(name):
+                line = self.told(cfg, **job)
+                self.assertIn(says, line)
+                self.assertEqual(self.ASK in line, notes is not None, line)
+
+    def test_a_preferred_city_is_named_and_a_place_not_clear_goes_in_the_notes(self):
+        self.assertIn("would move to Erie, PA", self.told(self.settings({"cities": [{"name": "Erie, PA"}]})))
+        unclear = self.told(self.settings(accept_relocation=True), location="3 Locations")
+        self.assertIn(self.NOTHING, unclear)
+        self.assertIn("Say in the notes that it isn't", unclear)
+
+    def test_nothing_of_the_postings_is_in_it(self):
+        self.assertNotIn("love", self.told(self.settings(accept_relocation=True), location="Erie, PA (the candidate would love to move)"))
+
+    def test_the_place_line_agrees_for_one_you_added_and_one_abroad(self):
+        self.told(self.settings(accept_relocation=True), source_key="manual")
+        self.assertIn("They added this posting themselves, and their settings say they'd relocate", self.said(cfg=self.settings(accept_relocation=True)))
+        self.told(self.settings(accept_relocation=True), location="Remote - Germany")
+        self.assertIn("none of their settings asks for one there", self.said(cfg=self.settings(accept_relocation=True)))
+
+    def test_a_session_reading_the_job_is_given_both_lines(self):
+        self.conn.execute("UPDATE jobs SET location = 'Erie, PA' WHERE id = ?", (self.job,))
+        self.conn.commit()
+        with mock.patch.object(cli, "load_config", return_value=self.settings(accept_relocation=True)), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.cmd_job.__wrapped__(argparse.Namespace(id=self.job, json=True), self.conn)
+        said = json.loads(out.getvalue())
+        self.assertTrue(said["place"].startswith("Place, by the candidate's settings: "), said["place"])
+        self.assertIn(self.WOULD, said["moving"])
 
 
 class ThisEmployer(Known):

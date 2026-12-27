@@ -1054,6 +1054,13 @@ def near_place(location: str, kind: str, cfg: dict[str, Any]) -> str:
     return min(near, key=lambda place: float("inf") if (far := away[place]) is None else far)
 
 
+@lru_cache(maxsize=20000)
+def _near_alone(place: str, loc: str, _places: FileStamp, _zips: FileStamp) -> bool:
+    """Whether one place a posting lists is in your area by itself, by the settings under [location] (`loc`, as JSON).
+    Kept, since postings list the same places over and over, and each refresh measures every posting (#851)."""
+    return placed(place, "", {"location": json.loads(loc)}) == "local"
+
+
 def miles(location: str, kind: str, cfg: dict[str, Any]) -> float | None:
     """How far a job is from home, or None for one with nothing to measure, as a remote one. A local job is as far as the
     nearest of its places that make it local, so a posting also open far away never shows those miles (#762)."""
@@ -1063,7 +1070,8 @@ def miles(location: str, kind: str, cfg: dict[str, Any]) -> float | None:
     location = _as_listed((location or "")[:nearby.MAX_READ])
     places = nearby._LISTED.split(location)
     if kind == "local" and len(places) > 1 and loc_cfg.get("home"):
-        near = [place for place in places if placed(place, "", cfg) == "local"]
+        read = json.dumps(loc_cfg, sort_keys=True, default=str), nearby._stamp("place"), nearby._stamp("zcta")
+        near = [place for place in places if _near_alone(place, *read)]
         if near:
             return min((far for place in near if (far := nearby.distance(place, loc_cfg)) is not None), default=None)
     return nearby.distance(location, loc_cfg)

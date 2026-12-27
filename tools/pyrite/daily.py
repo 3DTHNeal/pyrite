@@ -34,7 +34,6 @@ from . import (
     recheck,
     refresh,
     runstop,
-    signals,
     skillage,
     stretch,
     whyfailed,
@@ -502,8 +501,7 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     in line when the run had to stop, so it doesn't say nothing was. `dealbroken` is what your dealbreakers held back,
     as dealbreakers.held_said() puts it (#606). `unclear` are the postings Claude gave no clear verdict on that the next
     run asks about again, and `yours` the prospects no run can judge, which are left to you (#808). `near` is how many
-    of those it judged are in your area, whichever place each took in the line, or 0 when you've turned off what being
-    there adds (#756). `not_reached` is how many drafts the run's time, or a change to your profile, left for the next run
+    of those it judged are in your area, whichever place each took in the line (#756, #851). `not_reached` is how many drafts the run's time, or a change to your profile, left for the next run
     (#780), which the first sentence counts. `unchecked` are the blocked drafts still to be checked again after an update
     to the fact check, which the run left alone (#895)."""
     parts = []
@@ -693,7 +691,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
             worked += 1
         if fit:
             judged[fit] += 1
-            near += job["location_kind"] == "local" and signals.near_points(cfg) > 0
+            near += job["location_kind"] == "local"
         else:
             unjudged += 1
 
