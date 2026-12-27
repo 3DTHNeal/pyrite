@@ -236,7 +236,10 @@ def cmd_folder(args, conn):
 
     pipeline.ensure_folder(conn, args.id)
     moves = tidy.before_work(conn, args.id, load_config())
-    folder = ROOT / get_job(conn, args.id)["app_folder"]
+    job = get_job(conn, args.id)
+    folder = ROOT / job["app_folder"]
+    if not (folder / "resume.md").exists() and discover.posting_is_old(conn, job):
+        pipeline.write_posting(folder, job)  # Nothing is written from the posting as it was (#764).
     masters = {"resume.md": load_config()["guard"]["heading_source"], "cover-letter.md": "profile/cover-letter.md"}
     copied = []
     for name, rel in masters.items():

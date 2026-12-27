@@ -522,8 +522,9 @@ class ItsClosingDateMoved(Boards):
                 self.assertEqual(len(self.said("closing_moved")), 1)
                 for day in (self.first, self.later):
                     self.assertIn(f"{day:%b} {day.day}", self.said("closing_moved")[0])
-                # A ready draft is checked against the text it was written from.
-                self.assertEqual({name for name in self.had if self.job()[name] != self.had[name]}, {"board_closes_on", "last_seen"})
+                # The job has its posting as it is now, and what its draft was written from is in its folder.
+                self.assertEqual({name for name in self.had if self.job()[name] != self.had[name]},
+                                 {"board_closes_on", "last_seen", "title", "description", "dedupe_key", "score_reasons"})
         # Said once, and passed on once that day has gone by too.
         self.assertEqual((self.check(self.closing(self.later))["expired"], len(self.said("closing_moved"))), (0, 1))
         self.wait(70)
@@ -803,9 +804,11 @@ class AWorkplaceReadByOlderRules(Boards):
         self.older(self.posting())
         self.check(TimeoutError("timed out"))
         self.assertEqual(self.workplaces(), ("hybrid", "hybrid"))
-        for says in ("Remote; not hybrid", "On-site"):
-            self.check(self.says(says))
-            self.assertEqual(self.workplaces(), ("remote", "remote"))
+        self.check(self.says("Remote; not hybrid"))
+        self.assertEqual((self.workplaces(), self.said("posting_changed")), (("remote", "remote"), []))
+        # From then on it's the board that changed it (#764).
+        self.check(self.says("On-site"))
+        self.assertEqual((self.workplaces(), len(self.said("posting_changed"))), (("onsite", "onsite"), 1))
 
     def test_one_you_added_keeps_the_workplace_you_gave_it(self):
         job = postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE, location=HOME)

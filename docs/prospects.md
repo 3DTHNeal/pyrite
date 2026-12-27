@@ -104,6 +104,14 @@ Prospects, the to-do list and the daily run put the newest listings first, ahead
 
 **Only listings that look real**, under Show on Prospects, hides possible ghosts, scams and listings not rechecked. To keep possible ghosts from being judged and tailored at all, make them a [dealbreaker](#dealbreakers).
 
+### When a posting is edited
+
+A board check gives a job you haven't sent what its posting says now: a new title, place, pay, closing date or text. The job is scored again, and its timeline says what changed. One you've acted on is never left out for an edit, one you sent keeps what it was sent for, and the closing date, pay and text you wrote in stay yours. A draft that's ready to send stays ready, and says what changed since it was written, with **Draft again** beside it ([Ready to send](dashboard.md#ready-to-send)).
+
+Greenhouse, SmartRecruiters, Oracle and Workday list postings without their text, so Pyrite reads one again only when its title, place or date in the list has changed. An edit of the text or pay alone on those four can't be seen, so look at the posting itself before you apply.
+
+### Postings that aren't openings
+
 Some postings aren't openings at all, and a board check drops them as it drops a title or place you don't want: a "General Application", "Expression of Interest" or "Talent Community", or a posting that says it has no open position right now. So does a posting with a scam's tells. A rescore leaves out ones already on your list that you haven't acted on. These checks were tried against about 9,000 postings from real boards, and ordinary phrases that share a word, such as "evergreen content", "building a talent pipeline" or "applications are reviewed on a rolling basis", don't count.
 
 ### Left out for what the posting says

@@ -57,6 +57,7 @@ from .pipeline import (
     ready_to_send,
     text_read,
     worth_a_look,
+    write_posting,
 )
 from .store import NO_TEXT, NO_VERDICT, ROOT, UnreadableFile, get_job, log_event, now, shorten, unclear_verdicts
 
@@ -311,6 +312,10 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             budget: calllimit.Budget | None = None) -> bool:
     files = [ROOT / path for path in tailor_files(folder, cfg)]
     row = get_job(conn, job_id)
+    # A whole draft is written from the posting as it is today, put back with the draft where a try fails (#764).
+    anew = discover.posting_is_old(conn, row)
+    if anew:
+        files.append(ROOT / folder / checks.POSTING_FILE)
     ai = checks.review_called_for(row["title"], checks.posting_text(row, ROOT / folder))
     profile = claude_code.profile_snapshot(ROOT, ai)
     about, feedback = known.prompt_section(conn, cfg, row, folder), ""
@@ -339,11 +344,13 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             conn.commit()
         say(f"writing draft {attempt}")
         # The draft from before this try stays on disk until the try is judged, so a stop at any point loses nothing (#779).
-        there = any(path.exists() for path in files)
+        there = any(path.exists() for path in files if path.name != checks.POSTING_FILE)
         stopped = (TAILOR_FAILED, "The run stopped before it finished writing this draft, so "
                                   + ("the draft is back as it was." if there else "nothing it wrote was kept as the draft."))
         with keepdraft.writing(conn, ROOT / folder, [path.name for path in files], job_id=job_id, settles=True, said=(stopped,)) as keep:
             kept = keep.was
+            if anew:
+                write_posting(ROOT / folder, job)
             try:
                 _ask(conn, job_id, "tailor", cmd, tailor_prompt(job, folder, cfg, feedback, about=about), deadline)
             except ClaudeFailed:
@@ -357,6 +364,8 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             say(f"checking draft {attempt}")
             # What you allowed on an earlier draft is no reason to write the line again.
             report = allowed.sort_out(finish_job(conn, cfg, job_id, read=text_read(job)), job_id)
+        discover.drafted_anew(conn, job_id)
+        conn.commit()
         if report["ok"]:
             polish(conn, cfg, job_id, folder, cmd, report, deadline, profile, say, budget)
             # A polish that failed puts this draft back, which is ready again unless its documents couldn't be (#748).

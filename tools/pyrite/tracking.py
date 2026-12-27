@@ -225,17 +225,21 @@ def _clean(field: str, value: Any) -> str | None:
     return value
 
 
+def written_in(conn, job_id: int, label: str) -> bool:
+    """Whether you've changed this part of a job, by its name in EDITABLE."""
+    return conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE ?", (job_id, f"{label}:%")).fetchone() is not None
+
+
 def pay_is_yours(conn, job) -> bool:
     """Whether a board's posting's pay is missing, or is what you wrote in for it, which you can change again."""
-    return not job["comp"] or conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Pay:%'",
-                                           (job["id"],)).fetchone() is not None
+    return not job["comp"] or written_in(conn, job["id"], EDITABLE["comp"])
 
 
 def text_is_yours(conn, job) -> bool:
     """Whether a board's posting came with no text, or with text that holds no job, as its draft's verdict says, or has what
     you pasted in for it, which you can change again (#808)."""
-    return not (job["description"] or "").strip() or bool(json.loads(job["check_result"] or "{}").get("no_posting")) or conn.execute(
-        "SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Description:%'", (job["id"],)).fetchone() is not None
+    return not (job["description"] or "").strip() or bool(json.loads(job["check_result"] or "{}").get("no_posting")) or written_in(
+        conn, job["id"], EDITABLE["description"])
 
 
 def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway: Any = None) -> list[str]:

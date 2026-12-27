@@ -5372,10 +5372,18 @@ function stretchGap(advice) {
       `: ${advice.unsupported.map(quotedFact).join(", ")}. Don't claim it; say plainly you haven't done it.`) : null];
 }
 
+// What the board changed in the posting after this draft was written, with what writes it from the posting as it is now (#764).
+function postingChanged(job) {
+  const found = job.posting_changed;
+  if (!found || refreshing(job)) return null;
+  return h("p", { class: "posting-changed" }, `The posting changed on ${shortDate(found.at)}, after this was written: ${listed(found.what)}. `,
+    h("button", { class: "btn small", type: "button", disabled: inDemo(), title: demoTitle(), onclick: () => startRefresh(job, "again") }, REWRITES.again.label));
+}
+
 function beforeSendBlock(job) {
   if (job.status !== "ready") return null;
   const items = ["Read it through: you'll be asked about every line.", ...state.before_send];
-  return h("div", { class: "callout checklist" }, h("strong", {}, "Before you send"),
+  return h("div", { class: "callout checklist" }, h("strong", {}, "Before you send"), postingChanged(job),
     h("ul", {}, items.map((item) => h("li", {}, h("label", {}, h("input", { type: "checkbox" }), " ", item)))));
 }
 
@@ -6197,7 +6205,7 @@ function rewriteWaits(job) {
   return run ? `The ${run} may be rewriting this draft now. Rewrite it once that run is done.` : "";
 }
 
-const rewriteRefused = (kind, why) => panelRefused(`Couldn't start ${kind.label}`, why);
+const rewriteRefused = (kind, why, id) => panelRefused(`Couldn't start ${kind.label}`, why, id);
 
 // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569). For
 // the question of any rewrite, here and on Being tailored.
@@ -6207,7 +6215,7 @@ const editsLost = (job) => (job.hand_edited
 async function startRefresh(job, which, askEl) {
   const kind = REWRITES[which];
   const waits = rewriteWaits(job);
-  if (waits) return rewriteRefused(kind, waits);
+  if (waits) return rewriteRefused(kind, waits, job.id);
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
   // A new letter can't clear a resume's findings, so on a draft blocked for its resume the question says that first and
@@ -6224,7 +6232,7 @@ async function startRefresh(job, which, askEl) {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"],
       { shown: () => { if (focusLost() || ($("drawer").contains(document.activeElement) && !typingIn($("drawer")))) goToFix(job, "#drawer .refresh-going"); } });
   } catch (err) {
-    rewriteRefused(kind, err.message);
+    rewriteRefused(kind, err.message, job.id);
   }
 }
 
