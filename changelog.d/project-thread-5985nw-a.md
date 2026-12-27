@@ -1,3 +1,7 @@
+### Added
+
+- You can watch several Workday sites of one company, such as its main one and one for students. Paste the second into **Companies to watch** as you did the first. A job on both is one job, and changing or removing a site closes nothing found on the other.
+
 ### Fixed
 
 - A posting with no text, or whose text holds no job, such as a careers page's footer, is no longer tailored to and called ready to send. **Tailor a resume next** asks for the posting's text first, a draft already ready stops being so at its next check, or when **Draft again** or a refresh finds it, and each says why.

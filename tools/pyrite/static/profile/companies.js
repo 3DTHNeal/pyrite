@@ -30,7 +30,7 @@ profileStep("companies", {
       profileShowReview(review, result, err);
       if (result) {
         const now = result.preview.pasted || null;
-        if (now && now.ok && (!lastPasted || lastPasted.key !== now.key || lastPasted.kind !== now.kind)) memo.pasteName = now.name;
+        if (now && now.ok && (!lastPasted || lastPasted.key !== now.key || lastPasted.kind !== now.kind || lastPasted.site !== now.site)) memo.pasteName = now.name;
         lastPasted = now;
         showPasted();
       }
@@ -97,7 +97,9 @@ profileStep("companies", {
         return;
       }
       const board = { kind: found.kind, key: found.key, wd: found.wd || "", site: found.site || "", eu: Boolean(found.eu), name: memo.pasteName };
-      const already = form.boards.find((b) => !b.going && b.kind === board.kind && b.key === board.key);
+      // A company can have several Workday sites, each a board of its own.
+      const already = form.boards.find((b) => !b.going && b.kind === board.kind && b.key === board.key
+        && (b.kind !== "workday" || b.site.toLowerCase() === board.site.toLowerCase()));
       const name = h("input", { type: "text", value: memo.pasteName, "aria-label": "The company's name" });
       name.addEventListener("input", () => { memo.pasteName = name.value; board.name = name.value.trim(); });
       const result = h("div");

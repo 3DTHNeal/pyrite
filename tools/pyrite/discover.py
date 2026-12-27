@@ -188,11 +188,17 @@ def watch_problem(kind: str, ident: str, spec) -> str:
         return f"[watch.{kind}] in profile/search.toml: {board_problem(kind, ident)}"
     if kind == "workday":
         if isinstance(spec, dict) and all(isinstance(spec.get(key), str) and spec[key].strip() for key in ("name", "wd", "site")):
-            if not WORKDAY_TENANT.fullmatch(ident) or not WORKDAY_WD.fullmatch(spec["wd"]):
-                return board_problem(kind, ident, spec["wd"], spec["site"])
+            tenant, another, site = ident.partition("/")
+            if not WORKDAY_TENANT.fullmatch(tenant) or not WORKDAY_WD.fullmatch(spec["wd"]):
+                return board_problem(kind, tenant, spec["wd"], spec["site"])
+            # The key is what tells one site's jobs from another's, so it can't name a site that isn't the one read.
+            if another and site.casefold() != spec["site"].strip().casefold():
+                return (f'[watch.workday] "{ident}" in profile/search.toml names the site {site or "nothing"}, and its site is '
+                        f'{spec["site"].strip()}. Write the same one in both.')
             return ""
+        written = f'"{ident}"' if "/" in ident else ident
         return (f"[watch.workday] {ident} in profile/search.toml needs a name, wd and site, written as "
-                f'{ident} = {{ name = "Company", wd = "wd1", site = "External" }}, with the wd and site from its careers page address.')
+                f'{written} = {{ name = "Company", wd = "wd1", site = "External" }}, with the wd and site from its careers page address.')
     if isinstance(spec, str) and spec.strip():
         return ""
     if kind == "lever":
@@ -254,7 +260,9 @@ ASHBY_BOARD = re.compile(r"[^\W_](?:[\w .,&'()+!-]{0,98}[\w.,&'()+!-])?")
 # a request to every watched Workday site, for every search.
 WORKDAY_PAGES = (1, 10)
 DEFAULT_WORKDAY_PAGES = 2
-# A Workday tenant is the first label of its host, <tenant>.<wdN>.myworkdayjobs.com, so it's a host label and no more.
+# A Workday tenant is the first label of its host, <tenant>.<wdN>.myworkdayjobs.com, so it's a host label and no more. A
+# company's first site is watched under its tenant alone, as every one was before it could have two, and another under
+# "tenant/Site" (#796): its own board, as an Oracle site is, so changing or removing one says nothing of the other's jobs.
 WORKDAY_TENANT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 WORKDAY_WD = re.compile(r"wd\d{1,3}")
 WORKDAY_SITE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
@@ -553,7 +561,7 @@ def check_source(kind: str, ident: str, spec) -> dict[str, Any]:
         return {"source": f"{kind}:{ident}", "company": name, "ok": False, "error": problem}
     try:
         if kind == "workday":
-            api, _ = sources.workday_base({**spec, "tenant": ident})
+            api, _ = sources.workday_base(sources.workday_spec(ident, spec))
             page = cast(dict[str, Any], sources._request(f"{api}/jobs", {"limit": 1, "offset": 0, "searchText": "", "appliedFacets": {}}, retries=0))
             count = page.get("total", 0)
         else:
@@ -734,7 +742,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         if kind == "workday":
             # Workday lists are search results, so absence doesn't mean a posting closed.
             result["complete"] = False
-            spec = {**spec, "tenant": ident}
+            spec = sources.workday_spec(ident, spec)
             # A search.toml written by hand may have no [workday] table, which searches for nothing, as no queries do.
             searches = cfg.get("workday") or {}
             hits = sources.workday_search(spec, searches.get("queries") or [], searches.get("max_pages", DEFAULT_WORKDAY_PAGES))
@@ -1745,12 +1753,13 @@ def _requisition_twin(conn, key: str, posting):
     wanted = requisition(key, posting.source_id)
     if not wanted:
         return None
-    words = set(norm_title(posting.title).split())
+    words, board = set(norm_title(posting.title).split()), f"workday:{sources.workday_tenant(key.partition(':')[2])}"
+    # On any of the tenant's sites, since they share its requisitions. LIKE takes either case, as Workday does.
     for row in conn.execute(
-        "SELECT jobs.*, listings.source_id AS listed_id FROM listings JOIN jobs ON jobs.id = listings.job_id WHERE listings.source_key = ?",
-        (key,),
+        "SELECT jobs.*, listings.source_key AS listed_on, listings.source_id AS listed_id FROM listings JOIN jobs ON jobs.id = listings.job_id "
+        "WHERE listings.source_key LIKE ? OR listings.source_key LIKE ?", (board, f"{board}/%"),
     ).fetchall():
-        if row["listed_id"] == posting.source_id or requisition(key, row["listed_id"]) != wanted:
+        if (row["listed_on"], row["listed_id"]) == (key, posting.source_id) or requisition(key, row["listed_id"]) != wanted:
             continue
         others = set(norm_title(row["title"]).split())
         if words and others and len(words & others) / len(words | others) >= SAME_REQUISITION_TITLE_OVERLAP:

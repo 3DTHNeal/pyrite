@@ -385,6 +385,8 @@ why = "Its terms forbid automated collection, so this stays manual"
 
 [watch.workday]
 # acme = { name = "Acme", wd = "wd1", site = "External" }
+# Another of its sites is named after a slash, the same as its site:
+# "acme/Campus" = { name = "Acme", wd = "wd1", site = "Campus" }
 
 [watch.oracle]
 # The address up to .oraclecloud.com, a slash, and the part after /sites/.

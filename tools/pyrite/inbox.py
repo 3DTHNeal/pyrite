@@ -430,7 +430,7 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
         return False
     names = spelt(core)
     if _within(message.domain, ATS_DOMAINS):
-        board = job["source_key"].partition(":")[2].lower()
+        board = job["source_key"].partition(":")[2].partition("/")[0].lower()  # A Workday one's tenant, whichever its site.
         return (_names_company(message.name, core) or _names_company(message.subject, core)
                 or message.local in {*names, board} or own_part(job["company"], message.domain)
                 or registrable(message.domain) in domains)  # One you listed in search.toml, since its postings never are.
