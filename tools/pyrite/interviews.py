@@ -374,7 +374,7 @@ def reply_known(job) -> bool:
 
 
 # What says whether a round happened: the round's own columns, and its job's, as ROUND_STATE reads them.
-WITH_JOBS = """SELECT r.*, j.company, j.title, j.status, j.applied_at, j.closed_out_at, j.closed_out_day FROM rounds AS r
+WITH_JOBS = """SELECT r.*, j.company, j.title, j.status, j.applied_at, j.offer_at, j.closed_out_at, j.closed_out_day FROM rounds AS r
                JOIN jobs AS j ON j.id = r.job_id ORDER BY r.at, r.id"""
 HELD, AHEAD, CALLED_OFF = "held", "ahead", "called off"
 

@@ -112,6 +112,31 @@ class Activities(Base):
         contact = next(item for item in worksearch.activities(self.conn) if item["kind"] == "contact")
         self.assertEqual((contact["day"], contact["contact"], contact["employer"]), (day, "the hiring manager. Asked about the team", "Acme"))
 
+    def test_a_note_that_names_no_one_is_a_note_and_not_who_was_contacted(self):
+        job = self.applied("2026-11-03")
+        today = datetime.now()
+        store.log_outreach(self.conn, job, on=(today - timedelta(days=2)).date().isoformat(), to="", note="Told them about an offer.")
+        store.log_outreach(self.conn, job, on=(today - timedelta(days=1)).date().isoformat(), to="", note="")
+        told, bare = [item for item in worksearch.activities(self.conn) if item["kind"] == "contact"]
+        self.assertEqual((told["contact"], told["note"]), ("", "Told them about an offer"))
+        self.assertEqual((bare["contact"], bare["note"]), ("", ""))
+
+    def test_an_offer_turned_down_says_so_and_not_that_you_withdrew(self):
+        offered = self.applied("2026-11-03")
+        dropped = self.applied("2026-11-04", company="Initech", title="Test Engineer", source_id="2")
+        round_id = interviews.add_round(self.conn, offered, {"at": "2026-11-10T14:00", "kind": "phone_screen"})
+        store.set_status(self.conn, offered, "offer")
+
+        def results():
+            found = {item["id"]: item["result"] for item in worksearch.activities(self.conn)}
+            return found[f"applied-{offered}"], found[f"round-{round_id}"], found[f"applied-{dropped}"]
+        self.assertEqual(results(), ("Offer", "Offer", "Waiting to hear"))
+        for job in (offered, dropped):
+            store.set_status(self.conn, job, "withdrawn")
+        self.assertEqual(results(), ("Offer, declined", "Offer, declined", "Withdrew"))
+        rows = list(csv.DictReader(io.StringIO(worksearch.csv_text(self.conn, config(claim_start="2026-11-01"), date.today()))))
+        self.assertEqual({row["Employer or event"]: row["Result"] for row in rows}, {"Acme": "Offer, declined", "Initech": "Withdrew"})
+
     def test_a_reached_out_note_is_read_in_the_year_before_it_was_logged(self):
         self.assertEqual(worksearch._outreach("On Dec 30, to Sam.", date(2027, 1, 2)), (date(2026, 12, 30), "Sam."))
         self.assertEqual(worksearch._outreach("On Jan 2", date(2027, 1, 2)), (date(2027, 1, 2), ""))

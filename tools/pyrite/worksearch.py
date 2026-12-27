@@ -72,10 +72,13 @@ RESULTS = {
     "applied": "Waiting to hear", "responded": "They replied", "interviewing": "Interviewing", "offer": "Offer", "accepted": "Hired",
     "rejected": "Not selected", "ghosted": "No reply", "withdrawn": "Withdrew", "closed": "Posting closed",
 }
+# Withdrawing once there was an offer, which a state asks about: whether you turned work down (Decline this offer).
+DECLINED = "Offer, declined"
 # Days before a week ends that a week still short of the rule goes on the to-do list, and days into the next week that
 # one that ended short stays there, which is when most states ask you to claim it.
 REMIND_DAYS = 2
 OUTREACH = re.compile(r"^On ([A-Z][a-z]{2}) (\d{1,2})(?:, (\d{4}))?(?:, to )?(.*)$", re.S)
+TO_SOMEONE = re.compile(r"On \w+ \d{1,2}(?:, \d{4})?, to ")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 # ---------- The rule ----------
@@ -231,6 +234,11 @@ def _local_day(stamp: str | None) -> date | None:
     return score.parse_date(stamp) if stamp else None
 
 
+def _result(job) -> str:
+    """How an application came out, to write down."""
+    return DECLINED if job["status"] == "withdrawn" and job["offer_at"] else RESULTS.get(job["status"], "")
+
+
 def _outreach(detail: str, logged: date) -> tuple[date, str] | None:
     """The day a Reached out note names, as "On Nov 3, 2026", and what the note said after it: who it went to, and anything
     you wrote. One from before the year was kept is in the year that puts it on or before the day it was logged."""
@@ -296,7 +304,7 @@ def _round_activities(conn, today: date, now: datetime) -> list[dict[str, Any]]:
                       "employer_key": employer, "employer": "; ".join(names.values()),
                       "position": "; ".join(dict.fromkeys(row["title"] for row in rows)),
                       "method": "", "contact": "; ".join(dict.fromkeys(row["with_whom"] for row in rows if row["with_whom"])),
-                      "result": RESULTS.get(first["status"], ""),
+                      "result": _result(first),
                       "note": "; ".join(dict.fromkeys(interviews.KINDS.get(row["kind"], "Interview") for row in rows))})
     return found
 
@@ -327,12 +335,12 @@ def _from_jobs(conn, today: date | None = None, by_hand: bool = True, now: datet
     you logged by hand on the same day at the same employer, unless `by_hand` is False."""
     today, now = _clock(today, now)
     found: list[dict[str, Any]] = []
-    for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at, applied_day FROM jobs "
+    for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at, applied_day, offer_at FROM jobs "
                             f"WHERE {store.SENT}"):
         base = {"source": "pyrite", "job_id": job["id"], "employer": job["company"], "position": job["title"], "note": ""}
         found.append({**base, "id": f"applied-{job['id']}", "kind": "application", "day": store.day_applied(job),
                       "method": "Online" if job["source_key"] not in ("manual", "seed") else "",
-                      "contact": job["url"] or "", "result": RESULTS.get(job["status"], "")})
+                      "contact": job["url"] or "", "result": _result(job)})
     logged, employer_of = _by_hand(conn) if by_hand else set(), _employer_of(conn)
     found += [item for item in _round_activities(conn, today, now)
               if (item["kind"], item["day"].isoformat(), employer_of(item)) not in logged]
@@ -342,9 +350,11 @@ def _from_jobs(conn, today: date | None = None, by_hand: bool = True, now: datet
         read = _outreach(event["detail"], logged_on) if logged_on else None
         if not read:
             continue
+        # With no one named, what the note says isn't who was contacted.
+        went_to = bool(TO_SOMEONE.match(event["detail"]))
         found.append({"source": "pyrite", "job_id": event["job_id"], "id": f"outreach-{event['id']}", "kind": "contact",
                       "day": read[0], "employer": event["company"], "position": event["title"], "method": "",
-                      "contact": read[1].rstrip("."), "result": "", "note": ""})
+                      "contact": read[1].rstrip(".") if went_to else "", "result": "", "note": "" if went_to else read[1].rstrip(".")})
     off = {(row["activity"], row["day"]) for row in conn.execute(f"SELECT activity, day FROM {TAKEN_OFF_TABLE}")}
     return [item for item in found if (item["id"], item["day"].isoformat()) not in off]
 
