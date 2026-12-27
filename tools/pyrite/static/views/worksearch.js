@@ -189,7 +189,8 @@ function workRulePanel(data) {
   const others = number(r.other_activities || null, "Activities not with employers a week");
   const starts = h("select", { disabled: off, "aria-label": "The week starts on" },
     data.weekdays.map((day) => h("option", { value: day, selected: day === r.week_starts }, capitalized(day))));
-  const claim = h("input", { type: "date", value: r.claim_start || "", max: data.today, disabled: off, "aria-label": "The first day of your claim" });
+  const claim = h("input", { type: "date", value: r.claim_start || "", disabled: off, "aria-label": "The first day of your claim" });
+  dayDone(claim);
   const field = (label, input, hint) => h("label", { class: "work-field" }, h("span", { class: "work-label" }, label), input, hint ? h("span", { class: "muted hint" }, hint) : null);
   const boxes = { state, perWeek, contacts, others, starts, claim };
   const save = h("button", { class: "btn primary", type: "button", disabled: off, title: off ? "The demo can't save the rule" : null, onclick: async () => {
@@ -330,11 +331,11 @@ function workLogPanel(data) {
   const off = !data.editable;
   // One the weeks no longer list, as one from before a claim's new first day, stays open with what you typed.
   const editing = workEditing && (data.weeks.flatMap((w) => w.activities).find((a) => a.id === workEditing) || workChanging);
-  const item = editing || { day: data.today, kind: "application", employer: "", position: "", method: "", contact: "", result: "", note: "" };
+  const item = editing || { day: localToday(), kind: "application", employer: "", position: "", method: "", contact: "", result: "", note: "" };
   const error = h("p", { class: "error", role: "alert" });
   const said = h("p", { class: "muted", "aria-live": "polite" });
   const text = (value, label, max, attrs = {}) => h("input", { type: "text", value, maxlength: String(max), disabled: off, "aria-label": label, ...attrs });
-  const day = h("input", { type: "date", value: item.day, max: data.today, disabled: off, "aria-label": "When" });
+  const day = dayDone(h("input", { type: "date", value: item.day, disabled: off, "aria-label": "When" }), !editing);
   const kind = h("select", { disabled: off, "aria-label": "What you did" },
     data.kinds.map((k) => h("option", { value: k.id, selected: k.id === item.kind }, k.label)));
   const employer = text(item.employer, "Employer or event", 150);

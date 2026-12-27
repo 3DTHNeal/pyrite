@@ -4,11 +4,12 @@ import time
 import unittest
 import unittest.mock as mock
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
-from support import Base
+from support import CFG, Base, local_noon
 
 from pyrite import export, interviews, outreach, server, store, tracking, worksearch
+from test_job_panel import Panel
 from test_upkeep import zone
 
 HOME, EAST, WEST = "PST8PDT,M3.2.0,M11.1.0", "EST5EDT,M3.2.0,M11.1.0", "HST10"
@@ -118,6 +119,69 @@ class AContactsYear(Base):
                            ("On Jan 21.", (date(2026, 1, 21), ""))):
             with self.subTest(line):
                 self.assertEqual(worksearch._outreach(line, logged), read)
+
+
+class PastMidnight(Panel):
+    """A page left open past midnight kept yesterday as today: what you did went under yesterday, and the real day was refused."""
+
+    def setUp(self):
+        super().setUp()
+        self.today = date.today()
+        self.last_night = datetime.combine(self.today - timedelta(days=1), datetime.min.time().replace(hour=23, minute=58))
+
+    def look(self, page, do):
+        """The tab drawn just before midnight, and `do`, just after it."""
+        def drawn(route):
+            answer = route.fetch()
+            route.fulfill(response=answer, json={**answer.json(), "today": (self.today - timedelta(days=1)).isoformat()})
+        page.route("**/api/work-search", drawn)
+        page.clock.set_fixed_time(self.last_night)
+        page.evaluate("() => { closeDrawer(); showTab('worksearch'); }")
+        page.wait_for_selector("#work-log-panel")
+        self.assertEqual(page.input_value("#work-log-panel [aria-label='When']"), (self.today - timedelta(days=1)).isoformat())
+        page.fill("#work-log-panel [aria-label='Employer or event']", "Dane job fair")
+        page.select_option("#work-log-panel [aria-label='What you did']", "job_fair")
+        page.clock.set_fixed_time(self.last_night + timedelta(minutes=5))
+        do(page)
+        page.click("#work-log-panel button:text-is('Log it')")
+        page.wait_for_function("() => !document.querySelector(\"#work-log-panel [aria-label='Employer or event']\").value")
+        page.unroute_all(behavior="ignoreErrors")
+
+    def logged(self, do=lambda page: None) -> list[str]:
+        with mock.patch.object(server, "load_config", return_value={**CFG, "work_search": {**RULE["work_search"], "claiming": True, "claim_start": None}}):
+            self.panel(lambda page, _dialogs: self.look(page, do), "Overview")
+        return [row["day"] for row in self.conn.execute("SELECT day FROM work_search ORDER BY id")]
+
+    def test_an_activity_left_on_today_goes_under_the_day_you_press(self):
+        self.assertEqual(self.logged(), [self.today.isoformat()])
+
+    def test_the_new_day_can_be_picked(self):
+        def pick(page):
+            page.fill("#work-log-panel [aria-label='When']", self.today.isoformat())
+        self.assertEqual(self.logged(pick), [self.today.isoformat()])
+
+    def test_a_day_you_picked_stays(self):
+        def pick(page):
+            page.fill("#work-log-panel [aria-label='When']", (self.today - timedelta(days=3)).isoformat())
+            page.fill("#work-log-panel [aria-label='When']", (self.today - timedelta(days=1)).isoformat())
+        self.assertEqual(self.logged(pick), [(self.today - timedelta(days=1)).isoformat()])
+
+    def test_reached_out_is_on_the_day_you_press(self):
+        job = self.add(source_id="sent", company="Contoso", status="applied", applied_at=local_noon(self.today - timedelta(days=2)))
+        self.conn.commit()
+
+        def look(page, _dialogs):
+            page.clock.set_fixed_time(self.last_night)
+            page.evaluate(f"() => openJob({job})")
+            page.wait_for_selector("#reaching-out input[type=date]")
+            before = page.input_value("#reaching-out input[type=date]")
+            page.clock.set_fixed_time(self.last_night + timedelta(minutes=3))
+            page.click("#reaching-out button:text-is('Reached out')")
+            page.wait_for_selector("#reaching-out p:has-text('Logged in the timeline')")
+            return before
+        self.assertEqual(self.panel(look, "Overview"), (self.today - timedelta(days=1)).isoformat())
+        note, = outreach._sent(self.conn, job)
+        self.assertEqual(outreach._sent_day(note), self.today)
 
 
 if __name__ == "__main__":

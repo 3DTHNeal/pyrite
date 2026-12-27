@@ -397,7 +397,7 @@ function companySign(c, sign, job) {
 const companySignBoxes = (kind) => ({
   kind: fill(h("select", { "aria-label": "What they did" }), Object.entries((state && state.company_signs) || {}).map(([id, label]) =>
     h("option", { value: id, selected: id === kind }, label))),
-  day: h("input", { type: "date", max: localToday(), "aria-label": "The day they did", value: localToday() }),
+  day: dayDone(h("input", { type: "date", "aria-label": "The day they did", value: localToday() }), true),
   note: h("input", { placeholder: "Who, or what they said (optional)", "aria-label": "Note on the sign", maxlength: String(LIMITS.note) }),
 });
 
