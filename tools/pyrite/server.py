@@ -1011,7 +1011,7 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
     last = runs.get(tasks.CLAUDE) or {}
     after = "What it writes shows under Send when it's done, and the field report says what it did."
     if last.get("state") == "running":
-        doing = (last.get("detail") or "").strip().rstrip(".")
+        doing = (last.get("stopping") or last.get("detail") or "").strip().rstrip(".")
         started = datetime.fromisoformat(last["started_at"]).astimezone() if last.get("started_at") else None
         clock = f", started {started.strftime('%I:%M %p').lstrip('0')}" if started else ""
         return [{"rank": TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar", "busy": True,
@@ -2520,6 +2520,14 @@ class Handler(BaseHTTPRequestHandler):
             # Before the database is opened, since either may be what it needs: newer code has moved it on (#246).
             try:
                 return self._restart() if path == "/api/restart" else self._update(load_config(), body.get("switch") is True)
+            except ValueError as err:
+                return self._json({"error": str(err)}, 400)
+        if path == "/api/run/stop":
+            # Before search.toml is read, which may be broken, and with nothing written to the database, which the run may hold.
+            try:
+                with closing(connect()) as conn:
+                    tasks.stop(conn, body.get("id"))
+                return self._json({"ok": True}, 202)
             except ValueError as err:
                 return self._json({"error": str(err)}, 400)
         conn = connect()

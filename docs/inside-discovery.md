@@ -20,6 +20,8 @@ The mail check comes next, and last of all `settle_gone()`: a sent application w
 
 Each board check is a row in `runs`, with its counts. Step 4 uses only three workers because, the code's comment says, heavier loads caused DNS failures across whole sources. A board not reached within `max_minutes` (45 unless the command says otherwise) fails with "Not reached before the board check's time limit." One still being read `MARGIN_MINUTES` (6) after that fails the same way, and the board check goes on without it: the workers (`_as_read()`) are threads a hung read can't keep the process alive with (#820). A board check that's stopped or crashes still closes its row, marked partial, and only a full board check counts as a fresh look at the boards (`last_full_sweep()`).
 
+One you stop on the dashboard (#790) ends at step 4: it keeps the boards it has saved, gives up the ones it's reading, and leaves every later step to the next check, so it closes no job and marks no board it didn't get to as failing. Its row is marked partial too. Stopped during step 6, it takes no link's answer and settles no job, and stopped after that, it skips the mail and so `settle_gone()` as well.
+
 Then [`tasks.py`](../tools/pyrite/tasks.py) `_sweep()` checks mail ([How reply detection works](inside-mail.md)), where trouble never fails the board check. The 07:00 Claude run waits for a board check that's going, so it judges this morning's postings ([How Claude runs work](inside-claude-runs.md)).
 
 ## Which boards are read, and how

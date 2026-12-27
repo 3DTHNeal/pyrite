@@ -110,6 +110,13 @@ The status pop-up ends with the last 7 days of Claude calls and **See Claude usa
 
 A run goes on in the background, shows its progress in the status line while the crystal beside the name throws sparks, and refuses to start while one of its kind is already going. The Claude run and the tailoring batch also refuse to start while the other is going, since both write drafts. The demo starts none of them.
 
+**Stop** sits beside the progress of a board check, a Claude run or a tailoring batch: in the status pop-up, on **Being tailored** and on To do's **Judge** item. The run ends once the step it's on is done, and a step with Claude can take up to 15 minutes.
+
+- No draft is left half written. The run says that you stopped it and what waits, and the next one picks that up.
+- A board check you stop keeps what it read, closes no job, and says nothing of the boards it didn't get to.
+- It isn't counted as a failed run, and nothing starts it again but you or the next day's schedule.
+- A rewrite of one draft has no Stop: it ends by itself, with 20 minutes for Claude in all.
+
 When the tailoring batch ends, the page says how many drafts are ready to send and how many are blocked, by name when there's only one, and Being tailored, once empty, has **Ready to send**.
 
 A run that stopped because a file under `profile/` changed while it wrote offers **I made this change** in the status line: [When your profile changes during a run](schedule.md#when-your-profile-changes-during-a-run) says what it does.

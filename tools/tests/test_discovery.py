@@ -1433,7 +1433,7 @@ class BoardHiccups(Discovery):
         sources.FEEDS["lever"] = lambda board, company: self.on_lever
         self.order = ["greenhouse:acme", "lever:acme"]
         # Boards are saved as they finish, so a test sets the order they finish in.
-        patcher = mock.patch.object(discover, "_as_read", lambda items, read, until: sorted(
+        patcher = mock.patch.object(discover, "_as_read", lambda items, read, until, stop: sorted(
             map(read, items), key=lambda result: self.order.index(result["source_key"])))
         patcher.start()
         self.addCleanup(patcher.stop)

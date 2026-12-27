@@ -270,8 +270,12 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
                 return _found(check_id, label, OK, f"Set for {at} each day. Last ran {_when(last, now)}.", "set")
     if last is None:
         return _found(check_id, label, OFF, "Hasn't run yet.", "never")
+    fine = _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
+    if latest and latest["by_you"] and (ended := _at(latest["finished_at"])) and not any(at > ended for at in starts):
+        # No fault, and no sign that one before it is mended either, so nobody is told it's back to normal (#790).
+        fine = _found(check_id, label, OK, f"You stopped the last {name} {_when(ended, now)}.", "stopped")
     if planned is not None:
-        return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
+        return fine
     # Not one Pyrite set up, or no scheduler to ask: a run that has been starting most days is taken to be daily, as
     # one set up by hand or with cron would be.
     # Counted back from the last start, so a run that has stopped stays judged daily however long it stays stopped.
@@ -281,7 +285,7 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
                                             f"Last ran {_when(last, now)}.", "unscheduled")
     if now - (counted or last) > timedelta(days=1) + GRACE:
         return _found(check_id, label, FAIL, f"Hasn't run since {_since(last, now)}, though it had been running daily.", "overdue")
-    return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
+    return fine
 
 
 def _timer(check_id: str, own: dict[str, Any] | None) -> dict[str, str]:
@@ -500,7 +504,7 @@ def record(conn, found: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
                              (check["state"], check["detail"], row["id"]))
         elif row is not None and check["cause"] != UNCHECKED and not (check["cause"] == GOING and row["notified_at"]):
             conn.execute("UPDATE health_incidents SET resolved_at = ? WHERE id = ?", (ts, row["id"]))
-            if row["notified_at"] and check["state"] == OK and check["cause"] != "set":  # Moved, it hasn't run again yet.
+            if row["notified_at"] and check["state"] == OK and check["cause"] not in ("set", "stopped"):  # It hasn't run in full again yet.
                 recovered.append(check)
     # Each failure open and untold: a new one, one a warning turned into, and one a notification couldn't show
     # before. An overdue run waits until it has been overdue a while, since a computer that has just woken starts it.

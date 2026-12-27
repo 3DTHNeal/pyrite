@@ -483,7 +483,7 @@ function tailoringNotices(ctx, line, settings, next, risky) {
   for (const kind of ["tailor", "claude"]) {
     const task = tasks[kind];
     if (task && task.state === "running") {
-      notices.push(h("div", { class: "callout info" }, h("strong", {}, `${RUNS[kind].name}, started ${ago(task.started_at)}`), h("p", {}, task.detail)));
+      notices.push(h("div", { class: "callout info" }, h("strong", {}, `${RUNS[kind].name}, started ${ago(task.started_at)}`), h("p", {}, `${task.detail} `, runStop(kind))));
     }
   }
   const toSettings = tailoringToSettings();

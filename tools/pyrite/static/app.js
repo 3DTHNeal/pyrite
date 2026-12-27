@@ -837,7 +837,7 @@ function renderSweep() {
 }
 
 // A board check you started reports the same numbers as the line above once it's done, so it isn't said twice.
-const sweepShownAbove = (task) => Boolean(task.state === "done" && state.last_run && state.last_run.finished_at
+const sweepShownAbove = (task) => Boolean(task.state === "done" && !task.by_you && state.last_run && state.last_run.finished_at
   && toDate(state.last_run.finished_at).getTime() >= toDate(task.started_at).getTime());
 
 // The key numbers, on one line beside To do. Each one's detail is in its tooltip.
@@ -1185,6 +1185,8 @@ function renderOrders() {
         title: o.rework ? "Keeps this draft as it is and takes the Rework mark off." : "Keeps this draft as it is and takes it off the list.",
         onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
       o.action === "run-claude" && !state.demo ? runClaudeHere() : null,
+      // Once it's pressed, the item's own words say so.
+      o.kind === "Judge" && o.busy && ((state.tasks || {}).claude || {}).stoppable ? runStop("claude") : null,
       o.action === "sign-in" && state.sign_in ? signInControl(state.sign_in) : null,
       o.action === "pick-resume" ? h("button", { class: "btn primary dismiss", type: "button", onclick: profilePickResume }, "Pick a resume…") : null);
   };
@@ -3342,6 +3344,29 @@ function tailorWhy() {
 const LIMIT_REACHED = " (limit reached)";
 const runHeld = (kind) => (["claude", "tailor"].includes(kind) && !state.demo && state.spend && state.spend.held) || "";
 
+// Stop, for beside a run's progress wherever that shows, or once it's pressed, what the run waits for (#790). Null for a
+// run that has none.
+function runStop(kind) {
+  const task = (state.tasks || {})[kind] || {};
+  if (task.stopping) return h("span", { class: "run-stopping", tabindex: "-1" }, task.stopping);
+  return task.stoppable ? h("button", { class: "btn small dismiss", type: "button", "aria-label": `Stop, ${RUNS[kind].name}`,
+    onclick: (event) => stopRun(task.id, event.currentTarget) }, "Stop") : null;
+}
+
+// Pressed twice, it asks the same again, so nothing disables the button, which would lose focus. Focus goes to the words
+// that take its place.
+async function stopRun(id, button) {
+  const box = button.closest("#runs, #stage-page");
+  try {
+    await api("/api/run/stop", { id });
+  } catch (err) {
+    toast(err.message);
+  }
+  await refresh();
+  const said = box && box.querySelector(".run-stopping");
+  if (said) said.focus({ preventScroll: true });
+}
+
 // The scheduled runs waiting their turn behind a pan or the other writing run, by kind, and not going yet.
 function waitingRuns() {
   const tasks = state ? state.tasks || {} : {};
@@ -3387,7 +3412,7 @@ function renderRuns() {
     }
     if (!task || (kind === "sweep" && sweepShownAbove(task))) continue;
     const ended = task.finished_at || task.started_at;
-    if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: ${task.detail}`));
+    if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: ${task.detail} `, runStop(kind)));
     else if (task.state === "failed") {
       lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${failedSaid(task)}`));
       // The Claude run's detail is under its field report. A batch leaves none, so its own is folded here.
@@ -3400,7 +3425,7 @@ function renderRuns() {
         lines.push(h("span", {}, `${run.name} stopped ${ago(ended)} for a change to profile/ you said was yours.`));
       }
     } else if (Date.now() - toDate(ended).getTime() < RUN_RESULT_SHOWN_FOR) {
-      lines.push(h("span", {}, `${run.name} finished ${ago(ended)}. ${kind === "claude" ? "Its field report is on the To do page." : task.detail}`));
+      lines.push(h("span", {}, `${run.name} ${task.by_you ? "stopped" : "finished"} ${ago(ended)}. ${kind === "claude" ? "Its field report is on the To do page." : task.detail}`));
     }
   }
   refillFold($("runs"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
@@ -3645,10 +3670,11 @@ function runEnded(kind, task, focusWas) {
   }
   const report = state.briefing;
   const ours = kind === "claude" && report && task.started_at && toDate(report.ts) >= toDate(task.started_at);
-  if (kind === "claude") announce(`${run.name} finished${ours && report.said ? `: ${report.said}` : ""}. The field report is on To do.`);
+  const ended = task.by_you ? "stopped" : "finished";
+  if (kind === "claude") announce(`${run.name} ${ended}${ours && report.said ? `: ${report.said}` : ""}. The field report is on To do.`);
   else {
     const said = kind === "tailor" ? batchSaid(task, state.jobs) : "";
-    announce(said || `${run.name} finished: ${task.detail}`);
+    announce(said || `${run.name} ${ended}: ${task.detail}`);
     if (said) toastInTurn(said, false);
   }
   if (!focusWas) return;
@@ -6159,7 +6185,8 @@ function refreshBlock(job) {
   const kind = rewriteOf(job);
   if (result.state === "running") {
     return h("div", { class: "callout refresh-going", tabindex: "-1" }, h("strong", {}, `Claude is rewriting this ${kind.noun}`),
-      h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. The current version stays until the new one passes the assay."));
+      h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. The current version stays until the new one passes the assay."
+        + `${result.ends ? ` ${result.ends}` : ""}`));
   }
   if (result.state === "failed") {
     return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), detailLines(result.detail));

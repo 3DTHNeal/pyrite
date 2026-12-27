@@ -138,7 +138,9 @@ A scheduled run waits its turn (#289). `wait_turn()` waits up to `WAIT_MINUTES` 
 
 Each run stores its process id and that process's start time, so `_died()` can tell a run whose process is gone, or whose id another program took, from one still going after a laptop slept through it.
 
-Stopping a run stops Claude too. `stop_on_signals()` in [`cli.py`](../tools/pyrite/cli.py) turns SIGTERM, SIGHUP or SIGBREAK into an exception, and `run_process()` ends the whole process tree on that or on a timeout (`taskkill /T` on Windows, the process group elsewhere). A worker the dashboard starts goes in a systemd scope of its own where it can (`_scope()`), so restarting the dashboard's unit doesn't end a run halfway (#340).
+**Stop** on the dashboard (#790) asks for a run to end after the step in hand. `tasks.stop()` leaves a file for it in `data/`, named for that one run ([`runstop.py`](../tools/pyrite/runstop.py)), since the run may be holding the database. `Budget.allows()` looks for it before each Claude call, and a board check before each board, its links and its mail. The run is then recorded as done, with `stopped_by_you` in its `problem`, so no notification or health check takes it for a failure.
+
+Ending a run's process stops Claude too. `stop_on_signals()` in [`cli.py`](../tools/pyrite/cli.py) turns SIGTERM, SIGHUP or SIGBREAK into an exception, and `run_process()` ends the whole process tree on that or on a timeout (`taskkill /T` on Windows, the process group elsewhere). A worker the dashboard starts goes in a systemd scope of its own where it can (`_scope()`), so restarting the dashboard's unit doesn't end a run halfway (#340).
 
 ## Pausing and the schedule
 

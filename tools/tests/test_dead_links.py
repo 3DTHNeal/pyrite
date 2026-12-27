@@ -227,7 +227,7 @@ class DeadLinks(Checked):
             with self.subTest(name):
                 job = self.add(source_key="manual", source_id=name, url="https://x.test/m")
 
-                def asked(urls, deadline, job=job, change=change):
+                def asked(urls, deadline, stop, job=job, change=change):
                     change(job)
                     self.conn.commit()
                     return dict.fromkeys(urls, link.GONE)
