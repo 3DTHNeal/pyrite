@@ -10,4 +10,5 @@
 
 ### Fixed
 
+- With Claude Code pointed at another service, such as Amazon Bedrock or a gateway of your own, each Claude button names that service. It said "Sends to Anthropic".
 - After a lost disk, a new job no longer has a warning allowed that you allowed for another job which had its number (#938).

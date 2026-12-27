@@ -2290,7 +2290,7 @@ function spendShort(key) {
   return run ? run.short : "";
 }
 
-// What a Claude run sends to Anthropic, as sends.py words it for this workspace (#542): at the end of its question, in
+// What a Claude run sends and to whom, as sends.py words it for this workspace (#542): at the end of its question, in
 // one short sentence where the whole of it is long, with any note true only now and the Help page that has the full
 // list (#574); and beside a button that starts its run without asking, whole. A copy of the state kept from an older
 // Pyrite has none, and then nothing is added.

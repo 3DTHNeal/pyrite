@@ -995,8 +995,9 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
              "tab": "profile/where" if most == "location" else "profile/roles"}]
 
 
-# What Run Claude now sends, in the words its question says it in, with where the whole of it is (sends.py, #542, #574).
-JUDGE_SENDS = f"{sends.LEAD}{sends.BRIEF[tasks.CLAUDE]}. Help › {sends.TITLE} has the full list."
+def judge_sends() -> str:
+    """What Run Claude now sends, in the words its question says it in, with where the whole of it is (sends.py, #542, #574)."""
+    return f"{sends.LEAD.format(sends.goes_to(ROOT))}{sends.BRIEF[tasks.CLAUDE]}. Help › {sends.TITLE} has the full list."
 
 
 def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
@@ -1045,7 +1046,7 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         room = (estimate or {}).get("room")
         stops = f", which your limit stops at {room}" if room and estimate and estimate["high"] > room else ""
         size = f": about {estimate['low']} to {estimate['high']} calls" if estimate and estimate["high"] else ","
-        detail = f"Claude judges {them} and drafts the best{size} on your plan{stops}.{first} {JUDGE_SENDS}"
+        detail = f"Claude judges {them} and drafts the best{size} on your plan{stops}.{first} {judge_sends()}"
     capped = bool(not IS_EXAMPLE and not why and estimate and estimate.get("room") == 0)
     if capped:
         # Your own limit on the week's calls is reached, so a run would make none, and the item offers none (#562).
@@ -1446,7 +1447,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "usage": claude_code.usage(conn),
         # What each Claude button would spend, said in its question, and Settings › Daily run's worst case (spend.py).
         "spend": spent,
-        # What each Claude button's run sends to Anthropic, said in its question or beside it (sends.py, #542).
+        # What each Claude button's run sends and to whom, said in its question or beside it (sends.py, #542).
         "sends": sends.view(cfg, ROOT),
         # The same in short for the daily run and Tailor these now, as their questions say it, after the estimate (#574).
         "sends_brief": sends.brief(cfg, ROOT),

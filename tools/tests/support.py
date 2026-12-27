@@ -139,6 +139,8 @@ with (WORKSPACE / "profile" / "search.toml").open("a", encoding="utf-8", newline
     _settings.write("\n[tidy]\nby_itself = false\n")
 # A run that a test makes fail would tell of it on this computer's real screen. Whatever a test starts inherits this.
 os.environ["PYRITE_NO_NOTIFICATIONS"] = "1"
+for _name in [name for name in os.environ if name == "ANTHROPIC_BASE_URL" or name.startswith("CLAUDE_CODE_USE_")]:
+    del os.environ[_name]  # Whoever runs the tests may have Claude Code pointed elsewhere, which its buttons say (sends.py).
 os.environ["PYRITE_HOME"] = str(WORKSPACE)  # Before anything loads: this decides where every path below points.
 
 # A few lines of the Census Bureau's list of places and of ZIP code areas, as nearby.py keeps them, so distances from
