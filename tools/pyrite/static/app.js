@@ -7830,11 +7830,13 @@ $("add-open").addEventListener("click", () => { $("add-error").textContent = "";
 $("add-cancel").addEventListener("click", () => $("add-dialog").close());
 
 // A link put in the Add a posting form is read for the posting it leads to. Only boxes still empty are filled, so
-// nothing typed is replaced, and a link that can't be read just says so: the posting can still be added by hand.
+// nothing typed is replaced, and a link that can't be read just says so: the posting can still be added by hand. What an
+// earlier link filled in and nobody changed is that posting's, so another link empties it first, whatever it gives.
 const ADD_FILLS = ["company", "title", "location", "description"];
 const listed = (names) => (names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 let addReads = 0;  // Counts the reads asked for, so an answer to an earlier link is dropped.
 let addLinkRead = "";  // The link last read, so leaving the box doesn't read it again.
+let addFilled = {};  // What a link filled in, by box, as the box has it.
 
 async function readAddLink() {
   const url = $("add-url").value.trim();
@@ -7843,6 +7845,10 @@ async function readAddLink() {
   const mine = ++addReads;
   const note = $("add-read");
   note.textContent = "Reading the posting at that link…";
+  for (const [name, value] of Object.entries(addFilled)) {
+    if ($(`add-${name}`).value === value) $(`add-${name}`).value = "";
+  }
+  addFilled = {};
   try {
     const found = await api("/api/jobs/read", { url });
     if (mine !== addReads) return;
@@ -7850,6 +7856,7 @@ async function readAddLink() {
       const box = $(`add-${name}`);
       if (box.value.trim() || !found[name]) return false;
       box.value = found[name];
+      addFilled[name] = box.value;
       return true;
     });
     const missing = ["company", "title"].filter((name) => !$(`add-${name}`).value.trim());
@@ -7910,7 +7917,7 @@ $("add-title").addEventListener("input", forgetSameRole);
 $("add-url").addEventListener("change", readAddLink);
 // The pasted text isn't in the box until the paste has finished.
 $("add-url").addEventListener("paste", () => setTimeout(readAddLink));
-$("add-form").addEventListener("reset", forgetAddLink);
+$("add-form").addEventListener("reset", () => { forgetAddLink(); addFilled = {}; });
 $("add-dialog").addEventListener("close", () => { if (!$("add-url").value.trim()) forgetAddLink(); });
 // A form, so Enter in any one-line box adds the posting, and Company and Title are asked for before anything is sent.
 $("add-form").addEventListener("submit", async (e) => {
