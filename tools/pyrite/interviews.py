@@ -547,10 +547,10 @@ def people(conn, job_id: int) -> list[dict[str, Any]]:
 
 
 def addresses(conn) -> dict[str, set[str]]:
-    """The addresses of the people on your applications, by employer in lower case, for reply detection."""
+    """The addresses of the people on your applications, by employer (util.employer_key), for reply detection."""
     found: dict[str, set[str]] = {}
     for row in conn.execute("SELECT j.company, p.email FROM people p JOIN jobs j ON j.id = p.job_id WHERE p.email != ''"):
-        found.setdefault(row["company"].strip().lower(), set()).add(row["email"].lower())
+        found.setdefault(util.employer_key(row["company"]), set()).add(row["email"].lower())
     return found
 
 

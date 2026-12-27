@@ -163,6 +163,7 @@ from .store import (
     set_status,
     shorten,
 )
+from .util import employer_key
 
 STATIC = Path(__file__).parent / "static"
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
@@ -545,7 +546,7 @@ def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     for mail_ in sorted(emails.values(), key=lambda one: (bool(one["kind"]) or one["jobs"][0]["interviewed"], store.reply_date(one["detail"])), reverse=True):
         jobs, looks = mail_["jobs"], REPLY_LOOKS.get(mail_["kind"], "")
         one = jobs[0] if len(jobs) == 1 else None
-        at = list({job["company"].strip().lower(): job["company"] for job in jobs}.values())
+        at = list({employer_key(job["company"]): job["company"] for job in jobs}.values())
         who = f"{', '.join(at[:-1])} or {at[-1]}" if 1 < len(at) < 4 else at[0] if len(at) == 1 else f"{len(at)} employers"
         orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": one["id"] if one else None, "drawer": "overview",
                        "text": f"{one['company']}: {one['title']}" if one else f"{who}: may be about {len(jobs)} jobs",
