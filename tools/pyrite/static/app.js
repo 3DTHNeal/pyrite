@@ -5923,7 +5923,7 @@ function othersChecked(rechecked) {
 let verdictIds = 0;
 // The word "assay" in a verdict is a way to what it means, and says it in one line on hover and focus (#572).
 function assayLinked(text) {
-  const means = (state.means || {}).assay;
+  const means = ((state && state.means) || {}).assay;  // Profile can be drawn before the state is in.
   const at = means ? text.search(/\bassay\b/) : -1;
   if (at < 0) return text;
   return [text.slice(0, at), h("a", { class: "term", href: "#help/words/drafts-and-the-assay", "data-means": means, "aria-description": means }, "assay"), text.slice(at + 5)];

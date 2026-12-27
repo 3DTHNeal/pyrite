@@ -1132,9 +1132,12 @@ class GenericResume(Dashboard):
                 asked, broke = [], []
                 page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))
                 page.on("pageerror", lambda err: broke.append(str(err)))
+                state = support.Held(page, "**/api/state")  # Which the section must not wait for, nor fail without.
                 page.goto(f"http://127.0.0.1:{self.httpd.server_address[1]}/#profile/generic")
                 mine = page.locator(f".generic-made > li[data-folder='{self.rel}']")
                 button = mine.locator("button:text-is('This line is honest')")
+                button.first.wait_for()
+                state.go()
                 for left in (1, 0):
                     button.first.wait_for()
                     button.first.focus()
