@@ -393,7 +393,7 @@ function emptyPage() {
 
 const NO_ANSWER = "Pyrite didn't answer";
 // What sends something and saves nothing: a preview, or a check of what's typed.
-const ONLY_ASKS = /\/(?:preview|test-board|draft-check|jobs\/read|suggest-(?:facts|picks))$/;
+const ONLY_ASKS = /\/(?:preview|test-board|draft-check|jobs\/read|suggest-(?:facts|picks)|profile\/(?:draft|import-resume|backup\/there)|gaps\/chat)$/;
 
 async function api(path, body) {
   let res;

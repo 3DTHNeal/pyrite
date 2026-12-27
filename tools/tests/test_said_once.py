@@ -14,6 +14,8 @@ assert support
 
 WHY = "applications/ternbase/posting.md can't be read, since it isn't saved as UTF-8 text."
 NO_ANSWER = "Pyrite didn't answer."
+# What sends something typed and saves nothing.
+ASKS = ("/api/settings/dealbreakers/preview", "/api/profile/draft", "/api/profile/import-resume", "/api/profile/backup/there", "/api/gaps/chat")
 UNSURE = "Pyrite didn't answer, so this may not be saved. Look again once it's back."
 # The page has drawn what the server has, not the copy it keeps.
 DRAWN = "() => typeof state !== 'undefined' && state && !keptAt && stateDrawn === stateAsked"
@@ -84,12 +86,12 @@ class OpeningAJob(test_announce.InTheBrowser):
             page.wait_for_selector("#drawer h2")
             said = {}
             page.route("**/api/**", lambda route: route.abort())
-            for path, body in (("/api/settings", {}), ("/api/settings/dealbreakers/preview", {}), ("/api/settings", None)):
+            for path, body in (("/api/settings", {}), *((path, {}) for path in ASKS), ("/api/settings", None)):
                 said[path, body is None] = page.evaluate("([path, body]) => api(path, body || undefined).catch((err) => [err.message, err.status])", [path, body])
             page.evaluate("(job) => tryAct(job, { action: 'undo' })", job)
             return said, page.inner_text("#refresh-error")
         said, panel = self.browse(look, "#pipeline")
-        self.assertEqual(said, {("/api/settings", False): [UNSURE, None], ("/api/settings/dealbreakers/preview", False): [NO_ANSWER, None],
+        self.assertEqual(said, {("/api/settings", False): [UNSURE, None], **{(path, False): [NO_ANSWER, None] for path in ASKS},
                                 ("/api/settings", True): [NO_ANSWER, None]})
         self.assertEqual(panel.split("\n", 1)[0], "No answer")
         self.assertIn(UNSURE, panel)
