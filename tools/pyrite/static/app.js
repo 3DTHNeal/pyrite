@@ -391,14 +391,23 @@ function emptyPage() {
   document.title = APP_NAME;
 }
 
+const NO_ANSWER = "Pyrite didn't answer";
+// What sends something and saves nothing: a preview, or a check of what's typed.
+const ONLY_ASKS = /\/(?:preview|test-board|draft-check|jobs\/read|suggest-(?:facts|picks))$/;
+
 async function api(path, body) {
-  const res = await fetch(path, body ? {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  } : undefined);
+  let res;
   let data;
   try {
+    res = await fetch(path, body ? {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    } : undefined);
     data = await res.json();
   } catch (err) {
+    // A TypeError is no answer, or half of one, so whether a save went through isn't known (#938). It has no status.
+    if (err instanceof TypeError) {
+      throw new Error(body && !ONLY_ASKS.test(path) ? `${NO_ANSWER}, so this may not be saved. Look again once it's back.` : `${NO_ANSWER}.`);
+    }
     const none = new Error(`The server gave no usable answer (${res.status}).`);
     none.status = res.status;
     throw none;
@@ -497,7 +506,7 @@ async function sendAction(id, body) {
   } catch (err) {
     // No answer, or half of one, leaves it unknown whether the server had recorded it by then (#734).
     if (!applied || err.status || err.cancelled) throw err;
-    throw Object.assign(new Error("Pyrite didn't answer, so this may not be recorded. Look at the job once it's back."), { unsure: true });
+    throw new Error(`${NO_ANSWER}, so this may not be recorded. Look at the job once it's back.`);
   }
 }
 
@@ -837,7 +846,7 @@ function renderSweep() {
 }
 
 // A board check you started reports the same numbers as the line above once it's done, so it isn't said twice.
-const sweepShownAbove = (task) => Boolean(task.state === "done" && state.last_run && state.last_run.finished_at
+const sweepShownAbove = (task) => Boolean(task.state === "done" && !task.by_you && state.last_run && state.last_run.finished_at
   && toDate(state.last_run.finished_at).getTime() >= toDate(task.started_at).getTime());
 
 // The key numbers, on one line beside To do. Each one's detail is in its tooltip.
@@ -1185,6 +1194,8 @@ function renderOrders() {
         title: o.rework ? "Keeps this draft as it is and takes the Rework mark off." : "Keeps this draft as it is and takes it off the list.",
         onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
       o.action === "run-claude" && !state.demo ? runClaudeHere() : null,
+      // Once it's pressed, the item's own words say so.
+      o.kind === "Judge" && o.busy && ((state.tasks || {}).claude || {}).stoppable ? runStop("claude") : null,
       o.action === "sign-in" && state.sign_in ? signInControl(state.sign_in) : null,
       o.action === "pick-resume" ? h("button", { class: "btn primary dismiss", type: "button", onclick: profilePickResume }, "Pick a resume…") : null);
   };
@@ -1337,7 +1348,10 @@ function renderStatus(error = "") {
   else if (kept) text = `Loading the latest. ${kept}`;
   else if (busy) text = RUNS[busy].busy;
   else text = run ? `Boards checked ${ago(run.finished_at)}` : "Boards not checked yet";
-  if (!error && !kept && !busy && problems) text += ` · ${plural(problems, "problem")}`;
+  // A run that may be stuck is one of them while it's going, and nothing else would say so (#915).
+  const stuck = ["pan", "run", "jobs"].some((id) => mayBeStuck(healthCheck(id)));
+  const wrong = problems && (!busy || stuck);
+  if (!error && !kept && wrong) text += ` · ${plural(problems, "problem")}`;
   // A scheduled run waiting its turn hasn't started, and would otherwise look as if it never will (#345).
   if (!error && !kept) text += waitingRuns().map((kind) => ` · ${RUNS[kind].name} waiting`).join("");
   // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
@@ -1351,8 +1365,8 @@ function renderStatus(error = "") {
     statusSaid = news;
     $("status-text").textContent = text;
   }
-  $("status-icon").src = `/static/icons/${busy === "sweep" ? "pan" : busy ? "anvil" : problems ? "tarnished" : "pan"}-24.png`;
-  $("status").classList.toggle("problem", Boolean(problems) && !busy);
+  $("status-icon").src = `/static/icons/${wrong ? "tarnished" : busy === "sweep" ? "pan" : busy ? "anvil" : "pan"}-24.png`;
+  $("status").classList.toggle("problem", Boolean(wrong));
   $("status").title = problems ? "Something needs a look. Click for the details." : "Click for the details and the run buttons.";
 }
 
@@ -3342,6 +3356,35 @@ function tailorWhy() {
 const LIMIT_REACHED = " (limit reached)";
 const runHeld = (kind) => (["claude", "tailor"].includes(kind) && !state.demo && state.spend && state.spend.held) || "";
 
+// Stop, for beside a run's progress wherever that shows, or once it's pressed, what the run waits for (#790). Null for a
+// run that has none.
+function runStop(kind) {
+  const task = (state.tasks || {})[kind] || {};
+  if (task.stopping) return h("span", { class: "run-stopping", tabindex: "-1" }, task.stopping);
+  return task.stoppable ? h("button", { class: "btn small dismiss", type: "button", "aria-label": `Stop, ${RUNS[kind].name}`,
+    onclick: (event) => stopRun(task.id, event.currentTarget) }, "Stop") : null;
+}
+
+// What a run is doing, a sentence of its own once what it waits for follows, and its Stop.
+const runDoing = (kind) => {
+  const { detail, stopping } = state.tasks[kind];
+  return [stopping ? `${detail.replace(/[.\s]*$/, "")}. ` : `${detail} `, runStop(kind)];
+};
+
+// Pressed twice, it asks the same again, so nothing disables the button, which would lose focus. Focus goes to the words
+// that take its place.
+async function stopRun(id, button) {
+  const box = button.closest("#runs, #stage-page");
+  try {
+    await api("/api/run/stop", { id });
+  } catch (err) {
+    toast(err.message);
+  }
+  await refresh();
+  const said = box && box.querySelector(".run-stopping");
+  if (said) said.focus({ preventScroll: true });
+}
+
 // The scheduled runs waiting their turn behind a pan or the other writing run, by kind, and not going yet.
 function waitingRuns() {
   const tasks = state ? state.tasks || {} : {};
@@ -3387,7 +3430,7 @@ function renderRuns() {
     }
     if (!task || (kind === "sweep" && sweepShownAbove(task))) continue;
     const ended = task.finished_at || task.started_at;
-    if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: ${task.detail}`));
+    if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: `, runDoing(kind)));
     else if (task.state === "failed") {
       lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${failedSaid(task)}`));
       // The Claude run's detail is under its field report. A batch leaves none, so its own is folded here.
@@ -3400,7 +3443,7 @@ function renderRuns() {
         lines.push(h("span", {}, `${run.name} stopped ${ago(ended)} for a change to profile/ you said was yours.`));
       }
     } else if (Date.now() - toDate(ended).getTime() < RUN_RESULT_SHOWN_FOR) {
-      lines.push(h("span", {}, `${run.name} finished ${ago(ended)}. ${kind === "claude" ? "Its field report is on the To do page." : task.detail}`));
+      lines.push(h("span", {}, `${run.name} ${task.by_you ? "stopped" : "finished"} ${ago(ended)}. ${kind === "claude" ? "Its field report is on the To do page." : task.detail}`));
     }
   }
   refillFold($("runs"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
@@ -3493,8 +3536,11 @@ function healthCheck(id) {
   return ((state && state.health && state.health.checks) || []).find((check) => check.id === id);
 }
 
+// Whether a check says that a run has gone on past its limit and its process is still there.
+const mayBeStuck = (check) => check && check.cause === "silent";
+
 // Pyrite's own health, in the status pop-up: a line for each check that warns or fails. A failure counts as a problem
-// on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice, nor
+// on the status line, as a failed run does, and so does a run that may be stuck, since it holds up what comes next (#915). A run that failed is said by the runs line above, so it isn't said twice, nor
 // are the calls to Claude that failed it (#600). Calls that failed since, or for one job, are another's to say (#618).
 function renderHealth() {
   const saidAbove = (check) => Object.keys(RUNS).some((kind) => {
@@ -3504,7 +3550,7 @@ function renderHealth() {
   const checks = ((state.health && state.health.checks) || []).filter((check) =>
     ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed")
     && !(check.id === "claude" && (saidAbove(check) || (signInNow() && signInNow().out))));
-  const lines = checks.map((check) => h("span", { class: check.state === "fail" ? "alert" : "caution" },
+  const lines = checks.map((check) => h("span", { class: check.state === "fail" || mayBeStuck(check) ? "alert" : "caution" },
     `${check.label}: ${check.detail}${check.since ? ` Noticed ${ago(check.since)}.` : ""}`));
   // A fold's contents may be a control you're about to press, so it's drawn again only when what it says has changed.
   const out = signInNow() && signInNow().out && (signInNow().used || signedOutMet) ? signInNow() : null;
@@ -3645,10 +3691,11 @@ function runEnded(kind, task, focusWas) {
   }
   const report = state.briefing;
   const ours = kind === "claude" && report && task.started_at && toDate(report.ts) >= toDate(task.started_at);
-  if (kind === "claude") announce(`${run.name} finished${ours && report.said ? `: ${report.said}` : ""}. The field report is on To do.`);
+  const ended = task.by_you ? "stopped" : "finished";
+  if (kind === "claude") announce(`${run.name} ${ended}${ours && report.said ? `: ${report.said}` : ""}. The field report is on To do.`);
   else {
     const said = kind === "tailor" ? batchSaid(task, state.jobs) : "";
-    announce(said || `${run.name} finished: ${task.detail}`);
+    announce(said || `${run.name} ${ended}: ${task.detail}`);
     if (said) toastInTurn(said, false);
   }
   if (!focusWas) return;
@@ -3878,10 +3925,8 @@ async function refresh(byItself = false) {
   } catch (err) {
     // One older than the answer drawn failed before that answer came, so it says nothing about now.
     if (asked < stateDrawn) return;
-    // fetch throws a TypeError when nothing answered. Anything else is the server saying what's wrong.
-    const said = err instanceof TypeError ? "Can't reach the server. Is Pyrite still running?" : err.message;
-    $("sweep").textContent = said;
-    renderStatus(said);
+    $("sweep").textContent = err.message;
+    renderStatus(err.message);
     // Newer code has moved the database on, so the button that restarts onto it is looked for now, not in an hour (#246).
     if (err.data && err.data.newer) checkUpdate();
     // With nothing to draw until a copy of the database is put back, the page opens where that's done, once (#797).
@@ -4185,6 +4230,7 @@ function refusedElsewhere(id, why, el = null) {
 // A refusal, shown in the open panel and read out: its box isn't a live region, and focus is somewhere else (#726, #729).
 function panelRefused(what, why, id = openJobId) {
   if (refusedElsewhere(id, why)) return;
+  if (why.startsWith(NO_ANSWER)) what = "No answer";  // It may have gone through.
   fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, why)));
   $("refresh-error").scrollIntoView({ block: "nearest" });
   announce(`${what}. ${why}`);
@@ -4594,7 +4640,7 @@ async function moveWithUndo(job, body) {
   } catch (err) {
     if (asks) roundAsked = focusOnOpen = null;
     if (err.status === 409) await showWhatChanged(job.id);
-    panelRefused(err.unsure ? "No answer" : "That didn't go through", err.message, job.id);
+    panelRefused("That didn't go through", err.message, job.id);
     return;
   }
   if (!told) tell((state.jobs.find((j) => j.id === job.id) || {}).status);
@@ -6159,7 +6205,8 @@ function refreshBlock(job) {
   const kind = rewriteOf(job);
   if (result.state === "running") {
     return h("div", { class: "callout refresh-going", tabindex: "-1" }, h("strong", {}, `Claude is rewriting this ${kind.noun}`),
-      h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. The current version stays until the new one passes the assay."));
+      h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. The current version stays until the new one passes the assay."
+        + `${result.ends ? ` ${result.ends}` : ""}`));
   }
   if (result.state === "failed") {
     return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), detailLines(result.detail));
@@ -6630,7 +6677,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     if (dropped()) return undefined;
     if (err.status === 404) return null;  // Gone, which each caller says in its own words, or needn't.
     // Said here, once, so no click on a job does nothing (#811). One that needs the key has its own dialog.
-    if (err.status !== 401) toast(err instanceof TypeError ? "Can't reach the server. Is Pyrite still running?" : err.message);
+    if (err.status !== 401) toast(err.message);
     return false;
   }
   if (dropped()) return undefined;
@@ -7784,7 +7831,17 @@ async function checkUpdate(fresh = false) {
     ? `Pyrite's code folder changed from ${moved.from} to ${moved.to} after the dashboard started, so it still runs ${moved.from}.`
     : updateInfo.available ? `GitHub's main has ${commits(updateInfo.behind)} this copy of Pyrite doesn't.` : "";
   if (helpIndex) drawHelpPages();  // Help's foot says whether this copy can update, and why not.
+  renderLacks();
   return true;
+}
+
+// Under the status line, and counted there as a problem: an update that couldn't install a package went on without it (#938).
+// The page a dashboard is updated from says why. After one that updated by itself, nothing did.
+function renderLacks() {
+  const said = updateInfo.lacks ? "Pyrite was updated, but a package it needs couldn't be installed. Run `pip install -r tools/requirements.txt`, then restart the dashboard." : "";
+  if ($("update-lacks").textContent === said) return;
+  fill($("update-lacks"), said ? h("span", { class: "alert" }, said) : null);
+  if (state && !keptAt) renderStatus();
 }
 
 let updateSwitches = false;  // Whether the update the dialog is offering switches the code folder to main first.
@@ -7808,7 +7865,6 @@ function showRestart(info) {
   $("update-title").textContent = "Restart Pyrite";
   $("update-summary").textContent = `Pyrite's code folder changed from ${from} to ${to} after the dashboard started, so the `
     + `dashboard still runs ${from} until it restarts.`;
-  fill($("update-changes"));
   $("update-changes").hidden = true;
   // An update that can't be done from here is still worth knowing about, though it isn't this dialog's to do.
   const further = info.available && info.why_not ? ` GitHub's main is ahead of it too. ${info.why_not}` : "";
@@ -7831,6 +7887,27 @@ function updateTouches(info) {
   return `In your workspace, it ${does.length ? `${does.join(", ")} and ${last}` : last}.`;
 }
 
+const NEWS_LINES = 20;  // How much of what's new shows before you ask for the rest.
+
+// What an update brings: the notes written for you, by heading (#803), or what its commits say when it has none.
+function whatsNew(info, all = false) {
+  if (!(info.notes || []).length) {
+    const shown = info.changes.slice(0, NEWS_LINES);
+    return [h("ul", {}, shown.map((subject) => h("li", {}, subject)), info.changes.length > shown.length ? h("li", { class: "muted" }, "and more") : null)];
+  }
+  let room = all ? Infinity : NEWS_LINES;
+  const groups = info.notes.map(({ heading, entries }) => {
+    const shown = entries.slice(0, room);
+    room -= shown.length;
+    return shown.length ? [h("h3", {}, heading), h("ul", {}, shown.map((entry) => h("li", { tabindex: "-1" }, entry)))] : null;
+  });
+  const left = all ? 0 : info.notes.reduce((sum, { entries }) => sum + entries.length, 0) - NEWS_LINES;
+  return [groups, left > 0 ? h("button", { class: "linkish", type: "button", onclick: () => {
+    fill($("update-changes"), whatsNew(info, true));
+    $("update-changes").querySelectorAll("li")[NEWS_LINES].focus();  // The first of those that weren't there.
+  } }, `and ${left} more`) : null].flat(Infinity);
+}
+
 function showUpdate(info) {
   updateRestarts = restartOnly(info);
   if (updateRestarts) {
@@ -7839,14 +7916,15 @@ function showUpdate(info) {
   }
   $("update-title").textContent = "Update Pyrite";
   const span = `${info.current} to ${info.latest}`;
-  const shown = info.changes.slice(0, 20);
   // Merges aren't listed, so a main that is ahead only by merging what this copy already has lists nothing.
-  $("update-summary").textContent = shown.length
+  const listed = Boolean((info.notes || []).length || info.changes.length);
+  $("update-summary").textContent = listed
     ? `GitHub's main is ahead of this copy of Pyrite (${span}). What's new:`
     : `GitHub's main is ahead of this copy of Pyrite (${span}), but only by merges of work this copy already has.`;
-  fill($("update-changes"), shown.map((subject) => h("li", {}, subject)),
-    info.changes.length > shown.length ? h("li", { class: "muted" }, "and more") : null);
-  $("update-changes").hidden = !shown.length;
+  // The dialog is drawn again once the code folder has been read. The same update is left as it is, with your place in it.
+  if ($("update-changes").dataset.span !== span) fill($("update-changes"), whatsNew(info));
+  $("update-changes").dataset.span = span;
+  $("update-changes").hidden = !listed;
   const does = "tries the new code on a copy of your database first. If that works, it moves its code forward to match, installs its packages again if they changed, and restarts the dashboard";
   updateSwitches = Boolean(info.switch) && !info.why_not;
   let note = info.why_not || `Pyrite ${does}. ${updateTouches(info)}`;

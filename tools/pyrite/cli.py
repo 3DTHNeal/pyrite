@@ -89,12 +89,13 @@ def cmd_discover(args, conn):
     started, cfg = store.now(), load_config()
     try:
         with stop_on_signals():
-            stats = tasks.discover_now(conn, cfg, lambda: discover.run(conn, only=args.only, fresh=args.fresh, cfg=cfg,
-                                                                       max_minutes=args.max_minutes))
+            stats = tasks.discover_now(conn, cfg, lambda stop: discover.run(conn, only=args.only, fresh=args.fresh, cfg=cfg,
+                                                                            max_minutes=args.max_minutes, stop=stop))
     except tasks.Refused as err:
         sys.exit(str(err))
     # The dashboard's own board check settles these after it reads mail. This one reads none, so their line says so.
-    stats["ghosted"] = len(discover.settle_gone(conn, cfg, unread=mail.unread_said(conn, cfg, started)))
+    # Nor does one you stopped: settling them is the last step of a whole check.
+    stats["ghosted"] = 0 if stats.get("stopped") else len(discover.settle_gone(conn, cfg, unread=mail.unread_said(conn, cfg, started)))
     new_ids = stats.pop("new_ids")
     if _as_json(args):
         # Inside the JSON, so a script reading stdout gets one document it can parse.

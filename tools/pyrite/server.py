@@ -1012,7 +1012,7 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
     last = runs.get(tasks.CLAUDE) or {}
     after = "What it writes shows under Send when it's done, and the field report says what it did."
     if last.get("state") == "running":
-        doing = (last.get("detail") or "").strip().rstrip(".")
+        doing = (last.get("stopping") or last.get("detail") or "").strip().rstrip(".")
         started = datetime.fromisoformat(last["started_at"]).astimezone() if last.get("started_at") else None
         clock = f", started {started.strftime('%I:%M %p').lstrip('0')}" if started else ""
         return [{"rank": TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar", "busy": True,
@@ -2523,6 +2523,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._restart() if path == "/api/restart" else self._update(load_config(), body.get("switch") is True)
             except ValueError as err:
                 return self._json({"error": str(err)}, 400)
+        if path == "/api/run/stop":
+            # Before search.toml is read, which may be broken, and with nothing written to the database, which the run may hold.
+            try:
+                with closing(connect()) as conn:
+                    tasks.stop(conn, body.get("id"))
+                return self._json({"ok": True}, 202)
+            except ValueError as err:
+                return self._json({"error": str(err)}, 400)
         conn = connect()
         cfg = load_config()
         try:
@@ -2819,14 +2827,16 @@ def update_state(cfg: dict[str, Any], fresh: bool = False) -> dict[str, Any]:
     GitHub is asked at most once an hour, or now with `fresh`, as when you look again after an update that didn't work.
 
     `moved` says the code folder has changed since this dashboard started, which only a restart picks up, with why
-    that can't be done from here, if it can't. It reads only the folder, so it's there with check_updates = false too."""
+    that can't be done from here, if it can't. It reads only the folder, so it's there with check_updates = false too, and so
+    is `lacks`, when the last update went on without a package it couldn't install."""
     since = update.moved()
     moved = {**since, "why_not": RESTART_DEMO if IS_EXAMPLE else None} if since else None
     if IS_EXAMPLE:
         return {"available": False, "demo": True, "moved": moved}
+    lacks = {"lacks": True} if update.lacks() else {}
     if not updates_on(cfg):
-        return {"available": False, "off": True, "moved": moved}
-    found = {**update.check(fresh=fresh), "moved": moved}
+        return {"available": False, "off": True, "moved": moved, **lacks}
+    found = {**update.check(fresh=fresh), "moved": moved, **lacks}
     if found.get("available") and not found.get("why_not"):
         running = _going()
         if running:

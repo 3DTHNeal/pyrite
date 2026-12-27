@@ -33,6 +33,7 @@ from . import (
     prompts,
     recheck,
     refresh,
+    runstop,
     signals,
     skillage,
     stretch,
@@ -327,8 +328,8 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             if attempt > 1:
                 # Checked and blocked, it waits for the next run's try, which costs you nothing more to ask for.
                 budget.cut += 1
-                log_event(conn, job_id, LIMIT_CUT, f"Your limit on Claude calls stopped the run before try {attempt} of "
-                                                   f"{ATTEMPTS}, so the next run tries this draft again.")
+                log_event(conn, job_id, LIMIT_CUT, f"{'You' if budget.by_you else 'Your limit on Claude calls'} stopped the run "
+                                                   f"before try {attempt} of {ATTEMPTS}, so the next run tries this draft again.")
                 conn.commit()
             return False
         if attempt > 1:
@@ -431,7 +432,8 @@ def _count(number: int, one: str, many: str | None = None) -> str:
 
 
 TRIAGE_FAILED, TAILOR_FAILED = "triage_failed", "tailor_failed"
-# A draft blocked on a try, whose next try your limit on Claude calls (#562) or the run's time (#780) left for the next run.
+# A draft blocked on a try, whose next try your limit on Claude calls (#562), the run's time (#780) or your Stop (#790) left for
+# the next run.
 LIMIT_CUT = "limit_cut"
 
 
@@ -610,8 +612,9 @@ def _research_skills(conn, cfg: dict[str, Any], waiting: list[dict[str, Any]], c
     return queue(conn, cfg)["to_triage"]
 
 
-def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None = None) -> str:
-    """Judge the new postings, tailor the best, and leave a briefing. Returns the briefing."""
+def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None = None, stop: runstop.Asked = runstop.never) -> str:
+    """Judge the new postings, tailor the best, and leave a briefing. Returns the briefing. `stop` says whether you've
+    stopped it (#790), and is asked before each Claude call."""
     claude = claude or find_claude()
     if not claude:
         missing = _failed("Claude Code wasn't found on this PC.", "", worked=False)
@@ -619,7 +622,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         raise missing
     began = now()  # The field report ends with what the run's own calls used since (#555).
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
-    budget = calllimit.Budget(conn, cfg, RUN_KINDS)
+    budget = calllimit.Budget(conn, cfg, RUN_KINDS, stop)
     judged, unjudged, near = dict.fromkeys(FITS, 0), 0, 0
     # The Claude runs that failed, by what each said, and how many jobs Claude got through without failing.
     errors: list[str] = []
@@ -765,7 +768,8 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written,
              worth_a_look(can_go[0])) if can_go else None
     # Some of the work, but not all of it: what Claude's failures cost opens the report, marked (#622).
-    failing_all = bool(halted or (errors and not worked))
+    # One you stopped hadn't had its last try, so what Claude failed on until then is only what it cost.
+    failing_all = bool(halted or (errors and not worked and not budget.by_you))
     lost = None if failing_all else _lost(len(not_written), len(ready) + len(blocked) + len(retrying) + len(not_written),
                                           not_judged, len(waiting) - held_back - unasked, errors)
     edited = [f"{job['company']} ({job['title']})" for job in map(functools.partial(get_job, conn), found["edited"])]
@@ -775,8 +779,8 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
                     len(drafts) if halted else 0, rewriting, held["line"] if held else "", unclear, [_named(job) for job in found["yours"]], near,
                     late_drafts + waits, [_named(get_job(conn, job_id)) for job_id in found["unchecked"]])
     if budget.why:
-        # First, so the morning's report says at once that your limit, not a failure, ended it (#562).
-        text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut, calllimit.until(conn, cfg))} {text}"
+        # First, so the morning's report says at once that your limit, or you, and not a failure ended it (#562, #790).
+        text = f"{budget.said(cfg, held_back, not_reached + budget.cut)} {text}"
     up = f"Stopped after {_run_time()}, the longest a run may take" if late or late_drafts else ""
     if up:
         text = f"{calllimit.stopped(up, late, late_drafts)} {text}"
@@ -829,7 +833,7 @@ BATCH_NAME = "The tailoring batch"
 BATCH_LIMIT = 1000  # a batch takes everything that's waiting, not the daily share
 
 
-def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None = None) -> str:
+def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None = None, stop: runstop.Asked = runstop.never) -> str:
     """Write every draft in line under Being tailored, and say how it went.
 
     The Tailor these now button. It judges nothing and leaves no briefing: the drafts land as ready
@@ -840,7 +844,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         raise _failed("Claude Code wasn't found on this PC.", "", worked=False, name=BATCH_NAME)
     began = now()
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
-    budget = calllimit.Budget(conn, cfg, ("tailor",))
+    budget = calllimit.Budget(conn, cfg, ("tailor",), stop)
     keepdraft.mend_all(conn)
     recheck.before_a_run(conn, cfg, report)
     found = queue(conn, cfg, limit=BATCH_LIMIT)
@@ -914,15 +918,15 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         parts.append(f"{waits} {'waits' if waits == 1 else 'wait'} for the next run")
     from . import spend  # Here, since spend reads this module's limits.
 
-    stop = f"{calllimit.stopped(budget.why, 0, held_back + budget.cut, calllimit.until(conn, cfg))} " if budget.why else ""
+    cut_short = f"{budget.said(cfg, 0, held_back + budget.cut)} " if budget.why else ""
     asked = len(drafts) - left - held_back - waits - len(rewriting)
     tailored = asked - len(not_written)
     if rewriting:
         skipped = f" {left_to_rewrites(rewriting)}{skipped}"
-    failing_all = bool(halted or (not_written and len(not_written) == asked))
+    failing_all = bool(halted or (not_written and len(not_written) == asked and not budget.by_you))
     lost = None if failing_all else _lost(len(not_written), asked, 0, 0, errors)
     errors_said = first_failure(_unsaid(errors, lost))
-    said = ((f"{lost['line']} {lost['next']} " if lost else "") + stop + f"Tailored {tailored} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}"
+    said = ((f"{lost['line']} {lost['next']} " if lost else "") + cut_short + f"Tailored {tailored} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}"
             + (": " + ", ".join(parts) if parts else "") + "." + (f" {errors_said}" if errors_said else "") + skipped
             + f" {spend.run_said(conn, began, ('tailor',))}")
     if stopped:

@@ -17,7 +17,7 @@ from typing import Any, cast
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import backup, checks, deadline, drafthold, link, nearby, net, quality, sources, store, tracking, words
+from . import backup, checks, deadline, drafthold, link, nearby, net, quality, runstop, sources, store, tracking, words
 from . import score as scoring
 from .store import (
     ACTIVE,
@@ -829,14 +829,15 @@ BOARDS_AT_ONCE = 3  # Light on purpose: heavier loads caused DNS failures across
 MARGIN_MINUTES = 6
 
 
-def _as_read(items: list[Any], read: Callable[[Any], dict[str, Any]], until: float) -> Iterator[dict[str, Any]]:
+def _as_read(items: list[Any], read: Callable[[Any], dict[str, Any]], until: float, stop: runstop.Asked = runstop.never) -> Iterator[dict[str, Any]]:
     """What `read` makes of each board, as each finishes."""
-    return _as_finished(items, read, until)
+    return _as_finished(items, read, until, stop)
 
 
-def _as_finished(items: list[Any], read: Callable[[Any], dict[Any, Any]], until: float) -> Iterator[dict[Any, Any]]:
-    """What `read` makes of each item, as each finishes, until `until`, when the ones still being read are given up on.
-    A read that never ends is left behind on a thread that doesn't keep the process from ending, as a pool's would (#820)."""
+def _as_finished(items: list[Any], read: Callable[[Any], dict[Any, Any]], until: float, stop: runstop.Asked = runstop.never) -> Iterator[dict[Any, Any]]:
+    """What `read` makes of each item, as each finishes, until `until` or you `stop` it, when the ones still being read are
+    given up on: a board can take minutes, and the next check reads it whole. A read that never ends is left behind on a
+    thread that doesn't keep the process from ending, as a pool's would (#820)."""
     waiting: queue.SimpleQueue[Any] = queue.SimpleQueue()
     done: queue.SimpleQueue[Any] = queue.SimpleQueue()
     over = threading.Event()
@@ -844,7 +845,7 @@ def _as_finished(items: list[Any], read: Callable[[Any], dict[Any, Any]], until:
         waiting.put(item)
 
     def work() -> None:
-        while not over.is_set():
+        while not (over.is_set() or stop()):
             try:
                 item = waiting.get_nowait()
             except queue.Empty:
@@ -864,7 +865,7 @@ def _as_finished(items: list[Any], read: Callable[[Any], dict[Any, Any]], until:
                     found = done.get(timeout=max(0.01, min(1, left)))  # A second at a time, so Ctrl+C is heard on Windows.
                     break
                 except queue.Empty:
-                    if left <= 0:
+                    if left <= 0 or stop():
                         return
             if isinstance(found, BaseException):
                 raise found
@@ -879,9 +880,13 @@ CUT_SHORT = json.dumps({"partial": True, "unfinished": True})
 RUN_PROCESS = "board_check_process"
 
 
-def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minutes: float = 45) -> dict[str, Any]:
+def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minutes: float = 45, stop: runstop.Asked = runstop.never) -> dict[str, Any]:
     """Read the boards. Applications whose posting is gone are left for settle_gone(), which the caller runs once mail
-    has been read, so an invitation that came this morning is seen before its job is marked ghosted (#747)."""
+    has been read, so an invitation that came this morning is seen before its job is marked ghosted (#747).
+
+    Once you `stop` it (#790), what it read is kept and it ends there, with `stopped` in what it returns. It closes no job,
+    since one that's gone from a board it read may be up on one it didn't, marks no board it didn't get to as failing, and
+    counts as a partial look, so nothing goes by it as the latest."""
     cfg = cfg or load_config()
     check_patterns(cfg)
     # The Census list that measures miles from home, downloaded the first time home and radius_miles are both set.
@@ -963,7 +968,13 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             return _fetch_one(item, cfg, known.get(key, set()), rejected.get(key, set()), deadline, open_links.get(key, {}),
                               textless.get(key, ()), overdue.get(key, ()))
 
-        for result in _as_read(items, read, deadline + MARGIN_MINUTES * 60):
+        def stopped() -> dict[str, Any]:
+            stats.update(partial=True, stopped=True, reached=len(items) - len(pan["pending"]))
+            conn.execute("UPDATE runs SET finished_at = ?, stats = ? WHERE id = ?", (now(), json.dumps(stats), run_id))
+            conn.commit()
+            return stats
+
+        for result in _as_read(items, read, deadline + MARGIN_MINUTES * 60, stop):
             before, counted = _pan_copy(pan), _counts(stats)
             try:
                 _save_result(conn, result, cfg, started, stats, pan)
@@ -975,6 +986,9 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
                 stats.clear()
                 stats.update(counted)
                 _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats, pan)
+        if stop():
+            # The listings left until every board is read are left to the next check, which meets each as one it hasn't seen.
+            return stopped()
         for item in items:
             if f"{item[0]}:{item[1]}" in pan["pending"]:
                 _save_result(conn, _unread(item, NOT_REACHED), cfg, started, stats, pan)
@@ -998,7 +1012,9 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
                 conn.rollback()
         if not only:
             _close_left_ready(conn, stats)
-            _check_links(conn, saved, stats, started, run_id, min(deadline, net.clock() + LINK_MINUTES * 60))
+            _check_links(conn, saved, stats, started, run_id, min(deadline, net.clock() + LINK_MINUTES * 60), stop)
+        if stop():  # The listings marked down are settled by the next check, as after one that was interrupted.
+            return stopped()
         _settle(conn, cfg, pan["watched"], started, stats)
 
         read_today = {(result["source_key"], source_id): posting for result in saved for source_id, posting in result.get("closing", {}).items()}
@@ -2463,14 +2479,16 @@ def _close_left_ready(conn, stats: dict[str, Any]) -> None:
             conn.rollback()
 
 
-def _check_links(conn, saved: list[dict[str, Any]], stats: dict[str, Any], started: str, run_id: int, deadline: float) -> None:
+def _check_links(conn, saved: list[dict[str, Any]], stats: dict[str, Any], started: str, run_id: int, deadline: float,
+                 stop: runstop.Asked = runstop.never) -> None:
     """Ask the link of each job you haven't sent whether its page is still there, and mark the listing gone when the site
     says it isn't: the only way to tell for a job you added, for one on a board that's no longer watched, or for one a
     board goes on listing. What that makes of the job is _settle's to say, as for a listing its board took down: with
     another still up the job follows that, once that one's own link has been asked too, and with none it closes. A job
     closed for a dead page is asked about for a while longer, and is back where it was once the page is.
 
-    A posting this check met for the first time isn't asked about, nor one Workday just answered for."""
+    A posting this check met for the first time isn't asked about, nor one Workday just answered for. Once you `stop` the
+    check no answer counts, since what says that a whole site's links look dead for its own reasons is asked last."""
     answered = {(result["source_key"], source_id) for result in saved for source_id in result.get("live", [])}
     urls = {(result["source_key"], source_id): url for result in saved if not result["error"]
             for source_id, (url, _) in result.get("links", {}).items()}
@@ -2509,11 +2527,13 @@ def _check_links(conn, saved: list[dict[str, Any]], stats: dict[str, Any], start
         elif own["closed_at"]:
             first += rest  # The one it followed is down, so it's about to follow one of these.
     first.sort(key=lambda ask: _by_chance(run_id, ask["url"]))
-    found = _ask_listings(first, deadline)
+    found = _ask_listings(first, deadline, stop)
     more = [ask for asked, answer in found if answer == link.GONE for ask in others.get(asked["job"]["id"], ())]
-    found += _ask_listings(more, deadline)
+    found += _ask_listings(more, deadline, stop)
 
-    doubted = _whole_sites(found, urls, saved, run_id, deadline)
+    doubted = _whole_sites(found, urls, saved, run_id, deadline, stop)
+    if stop():
+        return
     if doubted:
         stats["links_doubted"] = sorted({result["company"] for result in saved if result["source_key"] in doubted})
     for asked, answer in found:
@@ -2543,7 +2563,7 @@ def _by_chance(run_id: int, url: str) -> str:
 
 
 def _whole_sites(found: list[tuple[dict[str, Any], str]], urls: dict[tuple[str, str], str], saved: list[dict[str, Any]],
-                 run_id: int, deadline: float) -> set[str]:
+                 run_id: int, deadline: float, stop: runstop.Asked = runstop.never) -> set[str]:
     """The boards whose every link asked about is dead for what looks like the site's own reasons."""
     answers: dict[str, list[bool]] = {}
     for asked, answer in found:
@@ -2554,7 +2574,7 @@ def _whole_sites(found: list[tuple[dict[str, Any], str]], urls: dict[tuple[str, 
     had = {asked["url"] for asked, _ in found} | {asked["board_url"] for asked, _ in found}
     more = {key: sorted((url for (at, _), url in urls.items() if at == key and url and url not in had), key=lambda url: _by_chance(run_id, url))[:OTHERS_ASKED]
             for key in dead}
-    said = _ask_links([url for asked in more.values() for url in asked], deadline + LINK_MINUTES_AGAIN * 60) if dead else {}
+    said = _ask_links([url for asked in more.values() for url in asked], deadline + LINK_MINUTES_AGAIN * 60, stop) if dead else {}
     doubted = set()
     for key, count in dead.items():
         others = [said[url] for url in more[key] if said.get(url)]
@@ -2610,31 +2630,31 @@ def _follow_link(conn, job, row) -> None:
         _move(conn, job, {**{name: row[name] or "" for name in FOLLOWED if name != "location"}, "location": row["location"] or job["location"]})
 
 
-def _ask_listings(asked: list[dict[str, Any]], deadline: float) -> list[tuple[dict[str, Any], str]]:
+def _ask_listings(asked: list[dict[str, Any]], deadline: float, stop: runstop.Asked = runstop.never) -> list[tuple[dict[str, Any], str]]:
     """Each listing with what its link answers. One that's gone is asked about again at its board's own link, where that's
     another one, and again once the other links have been, so it's gone only when the site has said so twice."""
-    answers = _ask_links([ask["url"] for ask in asked], deadline)
+    answers = _ask_links([ask["url"] for ask in asked], deadline, stop)
     moved = [ask for ask in asked if answers.get(ask["url"]) == link.GONE and ask["board_url"] not in ("", ask["url"])]
-    answers |= _ask_links([ask["board_url"] for ask in moved], deadline)
+    answers |= _ask_links([ask["board_url"] for ask in moved], deadline, stop)
     ends = {id(ask): ask["url"] for ask in asked}
     for ask in moved:
         there = answers.get(ask["board_url"], "")
         ask["moved"] = there in (link.UP, link.MOVED) or (not there and ask["seen"])
         ends[id(ask)] = ask["board_url"]
     gone = [url for url in ends.values() if answers.get(url) == link.GONE]
-    again = _ask_links(gone, deadline + LINK_MINUTES_AGAIN * 60)
+    again = _ask_links(gone, deadline + LINK_MINUTES_AGAIN * 60, stop)
     answers |= {url: again.get(url, "") for url in gone}
     return [(ask, answers.get(ends[id(ask)], "")) for ask in asked]
 
 
-def _ask_links(urls: Iterable[str], deadline: float) -> dict[str, str]:
+def _ask_links(urls: Iterable[str], deadline: float, stop: runstop.Asked = runstop.never) -> dict[str, str]:
     """What each link answers. A few sites are asked at a time and each one's links one after another, so no site is
     hurried."""
     sites: dict[str, list[str]] = {}
     for url in dict.fromkeys(url for url in urls if url):
         sites.setdefault(_site(url), []).append(url)
     found: dict[str, str] = {}
-    for site in _as_finished(list(sites.values()), lambda asked: _ask_site(asked, deadline), deadline + link.TIMEOUT):
+    for site in _as_finished(list(sites.values()), lambda asked: _ask_site(asked, deadline), deadline + link.TIMEOUT, stop):
         found |= site
     return found
 

@@ -12,13 +12,13 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from support import Base, called_soon
+from support import Base, ClaudeRun, OnThePage, called_soon
 
 from pyrite import dashkey, launch, server, store, tasks, update
 
 
 @unittest.skipUnless(shutil.which("git"), "needs git")
-class Updating(unittest.TestCase):
+class Clones(unittest.TestCase):
     """A copy of Pyrite cloned from an "origin", and another clone standing in for whoever pushes to GitHub."""
 
     def git(self, repo, *args):
@@ -51,6 +51,8 @@ class Updating(unittest.TestCase):
     def check(self, **kw):
         return update.check(self.copy, fresh=True, **kw)
 
+
+class Updating(Clones):
     def test_a_copy_matching_github_has_nothing_to_update(self):
         found = self.check()
         self.assertFalse(found["available"])
@@ -65,6 +67,44 @@ class Updating(unittest.TestCase):
         self.assertEqual(found["behind"], 2)
         self.assertEqual(found["changes"], ["Add b", "Add a"])
         self.assertIsNone(found["why_not"])
+
+    def test_whats_new_is_what_the_notes_say_that_this_copy_hasnt_got(self):
+        # #803: commit subjects say nothing to whoever runs Pyrite. These are written for them.
+        had = "### Fixed\n\n- A posting with no pay is read (#12).\n"
+        self.push("changelog.d/had.md", had, "One this copy has")
+        self.push("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-11-02\n\n### Added\n\n- The first.\n", "Release")
+        self.git(self.copy, "pull", "-q")
+        self.push("changelog.d/had.md", had + "- **I applied** asks which day.\n", "More")
+        self.push("changelog.d/README.md", "### Added\n\n- Not a note.\n", "About")
+        self.push("changelog.d/later.md", """\
+### Fixed
+
+- **A figure in brackets is read.** It wasn't (#13, #14).
+
+### Added
+
+- **Stop** ends a run after the step it's on ([how](docs/dashboard.md)). "Contoso" ran on.
+  No draft is left half written.
+- `pyrite status` takes `--on 2026-12-01`, as "e.g. yesterday" can't be told
+""", "Later")
+        # A release folds the first note into the changelog, where this copy has never seen it.
+        self.git(self.upstream, "rm", "-q", "changelog.d/had.md")
+        self.push("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-12-09\n\nA summary.\n\n" + had
+                  + "- **I applied** asks which day.\n\n## [0.1.0] - 2026-11-02\n\n### Added\n\n- The first.\n", "Release")
+        found = self.check()
+        self.assertEqual(found["notes"], [
+            {"heading": "Added", "entries": ["Stop ends a run after the step it's on (how).", 'pyrite status takes --on 2026-12-01, as "e.g. yesterday" can\'t be told']},
+            {"heading": "Fixed", "entries": ["I applied asks which day.", "A figure in brackets is read."]}])
+        self.assertEqual(len(found["changes"]), 4)
+
+    def test_an_update_with_no_notes_has_its_commits(self):
+        self.push("tools/a.py", "### Added\n\n- Not a note.\n", "Add a")
+        for setting in ("grep.lineNumber", "grep.column"):  # A person's own, which would put more on each line.
+            self.git(self.copy, "config", setting, "true")
+        found = self.check()
+        self.assertEqual((found["notes"], found["changes"]), ([], ["Add a"]))
+        self.push("changelog.d/a.md", "### Added\n\n- A note.\n", "Note a")
+        self.assertEqual(self.check()["notes"], [{"heading": "Added", "entries": ["A note."]}])
 
     def test_the_update_fast_forwards_to_github(self):
         self.push("tools/a.py", "a = 1\n", "Add a")
@@ -704,6 +744,105 @@ class AutoUpdate(unittest.TestCase):
         with mock.patch.object(server, "auto_update") as looked:
             server._auto_updates("httpd", stop)
         looked.assert_not_called()
+
+
+class LacksAPackage(Clones):
+    """An update that went on without a package it couldn't install says so until a dashboard starts with it (#938)."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.copy.parent / "workspace"
+        (self.home / "data").mkdir(parents=True)
+
+    def updated(self, why="", asks="contoso-paper>=1.2,<2"):
+        self.push(update.REQUIREMENTS, f"# What the documents need\n{asks}\n", "Ask for a package")
+        with mock.patch.object(update, "_install", return_value=why):
+            update.apply(self.copy, self.home)
+
+    def starts(self, have=None):
+        """What a dashboard that has just started says, with this version of the package there, or none."""
+        update._lacks.clear()
+        self.addCleanup(update._lacks.clear)
+        found = {"return_value": have} if have else {"side_effect": update.metadata.PackageNotFoundError}
+        with mock.patch.object(update.metadata, "version", **found):
+            return update.lacks(self.copy, self.home)
+
+    def test_its_said_until_a_dashboard_starts_with_the_package(self):
+        self.updated(why="pip isn't there.")
+        self.assertTrue(self.starts())
+        self.assertTrue(self.starts("1.1.9"))
+        self.assertTrue(self.starts("2.0"))
+        self.assertFalse(self.starts("1.2"))
+        self.assertFalse(self.starts(), "It's over once one has started with it.")
+
+    def test_one_installed_while_the_dashboard_runs_is_there_from_its_next_start(self):
+        self.updated(why="pip isn't there.")
+        self.assertTrue(self.starts())
+        with mock.patch.object(update.metadata, "version", return_value="1.2.0"):
+            self.assertTrue(update.lacks(self.copy, self.home))
+        self.assertFalse(self.starts("1.2.0"))
+
+    def test_an_update_that_installed_it_or_a_computer_that_never_had_it_says_nothing(self):
+        self.assertFalse(self.starts())
+        self.updated()
+        self.assertFalse(self.starts())
+        self.updated(why="No network.", asks="contoso-paper>=1.3")
+        self.updated(asks="contoso-paper>=1.4")
+        self.assertFalse(self.starts())
+
+    def test_the_page_hears_of_it_with_updates_on_or_off(self):
+        for cfg in ({}, {"dashboard": {"check_updates": False}}):
+            for lacks in (True, False):
+                with self.subTest(cfg=cfg, lacks=lacks), mock.patch.object(update, "lacks", return_value=lacks), \
+                        mock.patch.object(update, "moved", return_value=None), mock.patch.object(update, "check", return_value={"available": False}):
+                    self.assertEqual(server.update_state(cfg).get("lacks", False), lacks)
+
+
+class OnTheDashboard(OnThePage, ClaudeRun):
+    BEHIND = {**AutoUpdate.BEHIND, "workspace": [], "moved": None}
+
+    def opened(self, page, **info):
+        page.route("**/api/update*", lambda route: route.fulfill(json={**self.BEHIND, **info}))
+        page.evaluate("checkUpdate()")
+        page.click("#update-open")
+        page.wait_for_function("() => !document.getElementById('update-go').disabled")
+
+    def test_whats_new_shows_twenty_lines_and_the_rest_when_asked(self):
+        notes = [{"heading": "Added", "entries": [f"Thing {n}." for n in range(12)]},
+                 {"heading": "Fixed", "entries": ["<b>Fault</b> 0 <img src=x>", *(f"Fault {n}." for n in range(1, 22))]}]
+
+        def look(page, _dialogs):
+            self.opened(page, notes=notes)
+            first = page.locator("#update-changes li").all_inner_texts()
+            headings = page.locator("#update-changes h3").all_inner_texts()
+            page.focus("#update-changes button")
+            self.assertEqual(page.inner_text("#update-changes button"), "and 14 more")
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => document.activeElement.textContent === 'Fault 8.'")
+            page.evaluate("showUpdate(updateInfo)")  # As when the code folder has been read again.
+            return first, headings, page.locator("#update-changes li").all_inner_texts(), page.evaluate("document.activeElement.textContent")
+        first, headings, every, focus = self.on_page(look)
+        said = [entry for each in notes for entry in each["entries"]]
+        self.assertEqual((first, headings, every), (said[:20], ["Added", "Fixed"], said))
+        self.assertEqual(focus, "Fault 8.")
+
+    def test_one_with_no_notes_lists_its_commits(self):
+        def look(page, _dialogs):
+            self.opened(page, notes=[])
+            return page.locator("#update-changes li").all_inner_texts(), page.locator("#update-changes button").count()
+        self.assertEqual(self.on_page(look), (["Add b", "Add a"], 0))
+
+    def test_a_package_it_couldnt_install_is_under_the_status_line_and_counted(self):
+        def look(page, _dialogs):
+            page.wait_for_function("() => document.getElementById('status-text').textContent.includes('Boards')")
+            before = page.locator("#status-pop .alert").count()
+            page.route("**/api/update*", lambda route: route.fulfill(json={"available": False, "off": True, "moved": None, "lacks": True}))
+            page.evaluate("checkUpdate()")
+            page.wait_for_function("(n) => document.getElementById('status-text').textContent.includes(`${n} problem`)", arg=before + 1)
+            page.click("#status")
+            return page.inner_text("#update-lacks")
+        self.assertEqual(self.on_page(look), "Pyrite was updated, but a package it needs couldn't be installed. "
+                         "Run `pip install -r tools/requirements.txt`, then restart the dashboard.")
 
 
 class Restart(unittest.TestCase):

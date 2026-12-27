@@ -8,7 +8,7 @@ Text from a job board can carry terminal control codes, so every string that cam
 import re
 from typing import Any
 
-from . import checks
+from . import checks, runstop
 
 # Everything below a space except tab and newline, and DEL with the C1 codes after it. That covers ESC and CSI,
 # which start the sequences that move the cursor, clear the screen or retitle the window.
@@ -108,8 +108,19 @@ def boards_missed(boards: list[dict[str, Any]]) -> str:
     return " ".join([*said, TRIED_AGAIN])
 
 
+def check_stopped(stats: dict[str, Any]) -> str:
+    """What a board check you stopped (#790) says of the boards, and of your prospects if it scored them again first. Nothing
+    of what the filters leave out or what came down, which it can't know."""
+    said = (f"{runstop.SAID}, with {stats['reached']:,} of {plural(stats['sources'], 'board')} read: {plural(stats['postings'], 'posting')}, "
+            f"{stats['new']:,} new" + (f", {stats['failed']:,} failing" if stats["failed"] else "") + ". The next check reads them all.")
+    return " ".join(filter(None, (said, drafts_closed(stats["drafts_closed"]) if stats.get("drafts_closed") else "",
+                                  rescored(stats.get("rescored")), stats.get("rescore_put_off"))))
+
+
 def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     """A board check in two or three lines, then the best of what it found. `new_jobs` holds each new job's id, company, title and score."""
+    if stats.get("stopped"):
+        return "\n".join([check_stopped(stats), *_best_new(new_jobs)])
     read = f"Read {stats['postings']:,} postings from {plural(stats['sources'], 'source')}"
     if stats.get("partial"):
         read += " picked with --only"
@@ -148,11 +159,13 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
         lines.append(stats["rescore_put_off"])
     if stats.get("unmeasured"):
         lines.append(f"{stats['unmeasured']} Places were judged by name alone, and the next check tries again.")
-    best = sorted(new_jobs, key=lambda job: (-(job["score"] or 0), job["id"]))
-    lines += [f"New: #{job['id']} {plain(job['company'])}, {plain(job['title'])} (score {job['score']})" for job in best[:NAMED]]
-    if len(best) > NAMED:
-        lines.append(f"And {len(best) - NAMED:,} more. `pyrite queue` lists what's waiting, best first.")
-    return "\n".join(lines)
+    return "\n".join(lines + _best_new(new_jobs))
+
+
+def _best_new(jobs: list[dict[str, Any]]) -> list[str]:
+    best = sorted(jobs, key=lambda job: (-(job["score"] or 0), job["id"]))
+    more = [f"And {len(best) - NAMED:,} more. `pyrite queue` lists what's waiting, best first."] if len(best) > NAMED else []
+    return [f"New: #{job['id']} {plain(job['company'])}, {plain(job['title'])} (score {job['score']})" for job in best[:NAMED]] + more
 
 
 def again(stats: dict[str, Any]) -> list[str]:

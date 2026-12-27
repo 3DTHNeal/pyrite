@@ -27,17 +27,18 @@ _STARTS = {"Interview prep": ((prep.STARTED,), prep.STALE_MINUTES), "Draft answe
 
 
 @dataclass
-class Silent:
-    """A run on one job that's still going past its limit. It says nothing between its start and its end."""
+class OnAJob:
+    """A run on one job that's going. It says nothing between its start and its end."""
     name: str
     since: datetime
+    limit: timedelta  # How long it may take, by the time this computer was awake.
     pid: int
     mark: str  # The same for as long as it's the same run.
 
 
-def silent(conn, now: datetime) -> list[Silent]:
-    """The runs on one job whose process is there though their time is up, the longest going first (#906). One whose
-    process nobody can name counts as over by then, so it holds nothing up."""
+def on_a_job(conn) -> list[OnAJob]:
+    """The runs on one job whose process is there, the longest going first, for health.py to say which are past their limit
+    (#906). One whose process nobody can name counts as over by then, so it holds nothing up."""
     rewrites, held = refresh.states(conn), drafthold.notes(conn, drafthold.REWRITE)
     going = [(refresh.KINDS[run["which"]].label, job_id, run, tuple(kind.started for kind in refresh.KINDS.values()), refresh.STALE_MINUTES)
              for job_id, run in rewrites.items()]
@@ -45,13 +46,12 @@ def silent(conn, now: datetime) -> list[Silent]:
               for job_id, run in states(conn).items()]
     found = []
     for name, job_id, run, kinds, limit in going:
-        since = datetime.fromisoformat(run["at"])
-        if run["state"] == "running" and now - since > timedelta(minutes=limit):
+        if run["state"] == "running":
             pid = claude_code.process_of(conn, job_id, kinds)
             if not pid and run in rewrites.values() and held.get(job_id, {}).get("going"):
                 pid = int(held[job_id]["pid"])  # A rewrite started in a terminal is known only by its hold on the draft.
             if pid:
-                found.append(Silent(name, since, pid, f"{job_id} {run['at']}"))
+                found.append(OnAJob(name, datetime.fromisoformat(run["at"]), timedelta(minutes=limit), pid, f"{job_id} {run['at']}"))
     return sorted(found, key=lambda run: run.since)
 
 

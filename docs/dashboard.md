@@ -35,7 +35,7 @@ On a narrow screen the rail becomes a strip of views across the top. When a wind
 
 On a phone's width each posting is a block instead: its title, then company, place and pay, its marks, and its Priority beside **Tailor** and **Pass**. Search and Sort stay on top there, and **Filters** beside Sort holds the rest, with how many are set. A short window, such as a laptop's at 200% zoom, keeps the filters there too. **How these work**, among the filters, says what each limit keeps.
 
-The bar along the top holds one line of status, **Go to**, **Add a posting**, and **Update available** when there is one, or **Restart to update** when the code has changed since the dashboard started ([Updating Pyrite](#updating-pyrite)). The status line says what's running, or when the boards were last read and how many problems there are, such as a failing source or a run that failed.
+The bar along the top holds one line of status, **Go to**, **Add a posting**, and **Update available** when there is one, or **Restart to update** when the code has changed since the dashboard started ([Updating Pyrite](#updating-pyrite)). The status line says what's running, or when the boards were last read and how many problems there are, such as a failing source, a run that failed or one that may be stuck.
 
 When the page loads, it shows at once what it showed last time in this browser, and the status line says **Loading the latest** and how old that copy is, until the dashboard has worked out the page anew. That takes a few seconds after a restart. The copy is kept in the browser's storage for the dashboard's address, for one workspace at a time, and clearing that site's data removes it. A search too large for that storage, at about 1,000 jobs, isn't kept.
 
@@ -109,6 +109,13 @@ Every other Claude button, such as **Refresh resume** or **Interview prep**, ask
 The status pop-up ends with the last 7 days of Claude calls and **See Claude usage**, which opens the table on the **Sources** tab.
 
 A run goes on in the background, shows its progress in the status line while the crystal beside the name throws sparks, and refuses to start while one of its kind is already going. The Claude run and the tailoring batch also refuse to start while the other is going, since both write drafts. The demo starts none of them.
+
+**Stop** sits beside the progress of a board check, a Claude run or a tailoring batch: in the status pop-up, on **Being tailored** and on To do's **Judge** item. The run ends once the step it's on is done, and a step with Claude can take up to 15 minutes.
+
+- No draft is left half written. The run says that you stopped it and what waits, and the next one picks that up.
+- A board check you stop keeps what it read, closes no job, and says nothing of the boards it didn't get to.
+- It isn't counted as a failed run, and nothing starts it again but you or the next day's schedule.
+- A rewrite of one draft has no Stop: it ends by itself, with 20 minutes for Claude in all.
 
 When the tailoring batch ends, the page says how many drafts are ready to send and how many are blocked, by name when there's only one, and Being tailored, once empty, has **Ready to send**.
 
@@ -633,7 +640,11 @@ Nothing in Settings can let drafts say more. The patterns under `[guard]`, the f
 
 This needs a copy cloned with git, as [Get Pyrite](../README.md#get-pyrite) says, and git installed. A copy downloaded as a ZIP, or one without git, never shows **Update available**: the foot of **Help** and the Profile tab's **Tools check** say why, and what to do. The foot of Help also says when the check is off, and when this is the newest Pyrite on GitHub.
 
-Once an hour while the page is open, the dashboard fetches GitHub's `main` into Pyrite's code folder and compares it with the copy you're running. When GitHub's is ahead, an **Update available** button appears at the top, beside **Add a posting**. It lists what the new commits say, leaving out merges, and **Update and restart** tries the new code first, then moves the code forward to match, runs `pip install -r tools/requirements.txt` with the Python running Pyrite if that file changed, and restarts the dashboard so it runs the new code. The page reloads on its own once the new one answers.
+Once an hour while the page is open, the dashboard fetches GitHub's `main` into Pyrite's code folder and compares it with the copy you're running. When GitHub's is ahead, an **Update available** button appears at the top, beside **Add a posting**.
+
+It lists what's new since your copy, from the changelog's notes: the first sentence of each, under Added, Changed and Fixed, 20 at first and the rest behind **and 14 more**. An update with no notes lists what its commits say, leaving out merges.
+
+**Update and restart** tries the new code first, then moves the code forward to match, runs `pip install -r tools/requirements.txt` with the Python running Pyrite if that file changed, and restarts the dashboard so it runs the new code. The page reloads on its own once the new one answers.
 
 The dialog says what the update changes in your workspace, if anything:
 
@@ -643,7 +654,7 @@ The dialog says what the update changes in your workspace, if anything:
 
 The try is what keeps a bad update from taking Pyrite down. The new code is unpacked in a temporary folder. There it brings a copy of your database up to date, with every job still in it, and starts a dashboard on it. When any of that fails, or takes more than three minutes, nothing has moved: the dashboard, its code, its packages and your database are as they were. The dialog says why until GitHub's `main` moves on or six hours have passed.
 
-The copy stays in your workspace's `data/` while it's used, and is deleted either way. A database that's damaged or missing doesn't hold an update up, since the update may be the way out. Nor do packages that can't be installed, as where Python has no pip, when the new code works without them: the page then says what to run, or the dashboard's own output does after an automatic update.
+The copy stays in your workspace's `data/` while it's used, and is deleted either way. A database that's damaged or missing doesn't hold an update up, since the update may be the way out. Nor do packages that can't be installed, as where Python has no pip, when the new code works without them: the page then says what to run, and the status line counts it as a problem until a dashboard starts with the package.
 
 It only ever moves forward, so it never merges or throws work away. A code folder on another branch, with every commit of that branch already in GitHub's `main`, such as the branch of a pull request that has since been merged, gets **Switch to main and update** instead: it switches the folder to `main` first and keeps the branch.
 

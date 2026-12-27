@@ -1380,6 +1380,13 @@ class Open(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(bool(launch.SERVE.search(line)), ours)
 
+    def test_a_dashboard_in_a_folder_with_an_accent_is_still_told_by_its_command_line(self):
+        # PowerShell answers in the console's code page, where the byte for this letter may stand for nothing in the one
+        # Python reads by.
+        said = b"D:\\B\x81cher\\pyrite\\tools\\pyrite.py serve --port 8787"
+        found = launch._output([sys.executable, "-c", f"import sys; sys.stdout.buffer.write({said!r})"])
+        self.assertRegex(found, launch.SERVE)
+
     def test_the_listener_is_read_from_netstat_whatever_the_systems_language(self):
         text = ("\nActive Connections\n\n  Proto  Local Address          Foreign Address        State           PID\n"
                 "  TCP    0.0.0.0:135            0.0.0.0:0              ABHÖREN         1656\n"

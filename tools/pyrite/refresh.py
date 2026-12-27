@@ -74,6 +74,8 @@ PREVIOUS_OF = keepdraft.PREVIOUS_OF
 PREVIOUS = PREVIOUS_OF[DRAFT]
 ATTEMPTS = 3
 TIME_LIMIT_MINUTES = 20
+# Said while one goes, in place of a Stop: three tries at most share that time.
+ENDS = f"It ends by itself: Claude gets {TIME_LIMIT_MINUTES} minutes for it in all."
 # Claude is never started with less than a minute of the time limit left, but the documents may still be built after
 # it: once for the last rewrite, and once more to put the passing one back after a failed polish, each up to five
 # minutes. Only past all of that has a run died.
@@ -181,7 +183,8 @@ def states(conn) -> dict[int, dict[str, Any]]:
     for row in rows:
         if row["job_id"] in found:
             run, which = found[row["job_id"]], _which(row["kind"])
-            run.update(which=which, unchanged=run["state"] == "done" and run["detail"] == left_as_it_was(which))
+            run.update(which=which, unchanged=run["state"] == "done" and run["detail"] == left_as_it_was(which),
+                       ends=ENDS if run["state"] == "running" else "")
     return found
 
 

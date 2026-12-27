@@ -377,7 +377,7 @@ class ByItself(SignIn):
         self.call(True, ago=600)
         task = self.begin(tasks.CLAUDE)
 
-        def refused(conn, cfg, report):
+        def refused(conn, cfg, report, stop):
             claude_code.record(conn, None, "triage", {}, 1, ok=False, said=SIGNED_OUT)
             err = RuntimeError("x")
             err.problem = whyfailed.outcome(SIGNED_OUT, datetime.now())
@@ -403,7 +403,7 @@ class ByItself(SignIn):
         self.call(True, ago=600)
         task = self.begin(tasks.SWEEP)
 
-        def sweep(conn, cfg, task_id):
+        def sweep(conn, cfg, task_id, stop):
             self.mail_failed()
             return "Read."
         self.says = status(False)

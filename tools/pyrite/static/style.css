@@ -573,8 +573,12 @@ textarea { width: 100%; resize: vertical; }
 .setup-start label.choice { margin-top: 6px; }
 /* Stands out from the run buttons beside it without outshining Add a posting. */
 .btn.update { border-color: var(--accent); color: var(--accent-ink); }
-.update-changes { margin: 8px 0 10px; padding-left: 20px; max-height: 40vh; overflow-y: auto; font-size: 13px; }
+.update-changes { margin: 8px 0 10px; max-height: 40vh; overflow-y: auto; font-size: 13px; }
+.update-changes h3 { margin: 10px 0 4px; font-size: 13px; }
+.update-changes h3:first-child { margin-top: 0; }
+.update-changes ul { margin: 0; padding: 0 4px 2px 20px; }
 .update-changes li + li { margin-top: 3px; }
+.update-changes > button { margin: 8px 0 2px; }
 /* With nothing listed, the note would sit hard under the summary. */
 .update-changes[hidden] + p { margin-top: 8px; }
 .error { color: var(--bad); font-size: 13px; }
