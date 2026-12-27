@@ -1416,6 +1416,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "places": _places(),
         "alerts": alerts,
         "sources": source_rows,
+        # What was left out for its wording, for Sources to list with Keep it (#775).
+        "left_out_for_wording": [{**each, "url": safe_url(each["url"])} for each in discover.left_out_for_wording(conn, cfg)],
         "manual_check": cfg.get("manual_check", []),
         "last_run": last_run,
         "briefing": briefing,
@@ -2623,6 +2625,11 @@ class Handler(BaseHTTPRequestHandler):
                 answer = companies.act(conn, body)
                 conn.commit()
                 return self._json(answer)
+            if path == "/api/left-out/keep":
+                # Keep it, on a posting left out for what it says (#775). Undo is the job's own.
+                kept = discover.keep_anyway(conn, cfg, _text(body, "source_key", "The board", MAX_LINK), _text(body, "source_id", "The posting", MAX_LINK))
+                conn.commit()
+                return self._json(kept)
             if path == "/api/jobs/bulk":
                 done = bulk_action(conn, body, cfg)
                 conn.commit()

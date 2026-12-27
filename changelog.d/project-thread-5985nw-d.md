@@ -1,3 +1,7 @@
+### Added
+
+- **Sources** lists the postings left out for what they say, as no opening, a scam or past their closing date, each with the sentence that did it. **Keep it** makes one a prospect that nothing it says leaves out again, and **Undo** takes that back.
+
 ### Changed
 
 - **Ready to send** has **Make fill sheet** itself for a Workday job, in place of a line that sent you to the job's panel for it, and says nothing of a sheet when none can be made.
@@ -6,6 +10,7 @@
 
 ### Fixed
 
+- A posting left out for its wording is judged again at every board check by the rules of the day, with no request to its board, so one Pyrite was wrong about, or whose closing date moved, comes back.
 - A fill sheet made before the resume, the paste sheet or your answers changed is no longer offered. **Make fill sheet** takes its place.
 - The resume and letter of two drafts waiting for the same employer download under names that tell them apart by the job's title. The files in their folders keep their names, and the fill sheet says which folder has the ones to attach.
 - The dashboard and Profile open sooner in a workspace with many notes: the list of gaps is worked out again only when the notes, your facts or an answer change.

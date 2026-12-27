@@ -20,7 +20,10 @@ REJECTED = {"title": "by title", "location": "by location", "score": "below the 
 
 
 # The same for one prospect your filters stopped taking, after "Left out by your filters: ".
-LEFT_OUT = {"title": "title", "location": "location", "score": "score", "not_open": "not an opening", "scam": "a scam's tells"}
+LEFT_OUT = {"title": "title", "location": "location", "score": "score", "not_open": "not an opening", "scam": "a scam's tells",
+            "expired": "past its closing date"}
+# What the posting of one left out for its wording reads as, after "reads as ", for the list on Sources (#775).
+READS_AS = {"not_open": "no opening", "scam": "a scam", "expired": "past its closing date"}
 
 
 def left_out_by(reason: str) -> str:
@@ -311,6 +314,7 @@ STATUS_NAMES = {"new": "Prospect", "shortlisted": "Being tailored", "needs_fix":
 # The dashboard's panel is sent these with each event. A kind not here reads as its own name, without the underscores.
 EVENT_NAMES = {
     "new": "Back among prospects", "left_out": "Left out by your filters", "let_in": "Your filters take it again",
+    "kept_anyway": "You kept it",
     "found": "Found", "shortlisted": "Picked to tailor", "needs_fix": "Needs a fix",
     "ready": "Ready to send", "applied": "Applied", "responded": "Replied", "interviewing": "Interviewing", "offer": "Offer",
     "accepted": "Accepted", "rejected": "Rejected", "ghosted": "Ghosted", "withdrawn": "Withdrew", "passed": "Passed",

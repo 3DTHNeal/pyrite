@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from . import hosts, nearby, pay, score
-from .util import PER_POSTING, FileStamp
+from .util import PER_POSTING, FileStamp, sentence_at
 
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
@@ -974,16 +974,24 @@ def in_posting(description: str, today: date | None = None, place: str = "",
     has gone by it counts as a floor: it never passes on a job by itself. `place`, where the job is, and `places`, the
     places you list, say whether 02/04/2027 is 2 April or 4 February, as `day_first` reads them with the posting's
     `link`."""
-    return _in_posting(description, today, place, nearby._stamp("place"), tuple(places), link or "")
+    return _in_posting(description, today, place, nearby._stamp("place"), tuple(places), link or "")[:2]
+
+
+def sentence(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = (), link: str = "") -> str:
+    """The sentence that gives the closing date `in_posting` finds, or "" where it finds none."""
+    at = _in_posting(description, today, place, nearby._stamp("place"), tuple(places), link or "")[2]
+    return sentence_at(description, *at) if at else ""
 
 
 # The dashboard reads every job's deadline on each refresh, from text that rarely changes. The Census list's time is
 # part of the key, as `day_first` reads it.
 @lru_cache(maxsize=PER_POSTING)
 def _in_posting(description: str, today: date | None, place: str, _places: FileStamp,
-                yours: tuple[str, ...] = (), link: str = "") -> tuple[str | None, bool]:
+                yours: tuple[str, ...] = (), link: str = "") -> tuple[str | None, bool, tuple[int, int] | None]:
+    """What `in_posting` says, and where the words that give the date are."""
     by_day: bool | None = None
     earlier: date | None = None  # The first floor, which a later firm date beats.
+    at: tuple[int, int] | None = None
     for cue in _CUE.finditer(description or ""):
         after = description[cue.end():cue.end() + _CUE_REACH]
         stop = _CUE_STOP.search(after)
@@ -1027,11 +1035,11 @@ def _in_posting(description: str, today: date | None, place: str, _places: FileS
                 and (earlier is not None or _NOT_THE_POSTING.search(_LABEL_BREAK.split(sentences[-1])[-1]))):
             continue
         if not floor and (earlier is None or when > earlier):
-            return when.isoformat(), True
+            return when.isoformat(), True, (cue.start(), cue.end() + _date_end(near))
         # A floor keeps the scan going: a later firm date, as "Applications close March 1" after a priority date of
         # January 15, is the real closing date.
-        earlier = earlier or when
-    return (earlier.isoformat(), False) if earlier else (None, True)
+        earlier, at = earlier or when, at or (cue.start(), cue.end() + _date_end(near))
+    return (earlier.isoformat(), False, at) if earlier else (None, True, None)
 
 
 def _own_and_next(rest: str) -> tuple[str, str]:
@@ -1200,16 +1208,19 @@ def for_stored(job: dict[str, Any], folder: Path | None, today: date, places: tu
     job's `board_closes_on` has the new one, or "" for a posting that gives none any more (#764). It wins over the notes and
     the stored text, both read from the posting as it was, and the date you set wins over it."""
     yours, board = job.get("closes_on"), job.get("board_closes_on")
+    # Keep it overruled the posting's own words, and the date is among them, so only one you set passes on the job (#775).
+    kept = bool(job.get("kept_anyway")) and not yours
     found = for_job(job.get("description") or "", folder, today, yours or board, job.get("location") or "", places, job.get("url") or "")
     if board == "" and not yours:
         found.update(deadline=None, deadline_firm=True, days_to_deadline=None)
-    return found
+    return {**found, "deadline_kept": kept}
 
 
 def expired(info: dict[str, Any]) -> bool:
-    """Whether a job's firm deadline has passed, which makes it a pass. A floor that has passed doesn't."""
+    """Whether a job's firm deadline has passed, which makes it a pass. A floor that has passed doesn't, nor does the
+    date of a posting you kept in spite of what it says."""
     days = info.get("days_to_deadline")
-    return days is not None and days < 0 and bool(info.get("deadline_firm", True))
+    return days is not None and days < 0 and bool(info.get("deadline_firm", True)) and not info.get("deadline_kept")
 
 
 def decide_soon(info: dict[str, Any], window: int = DECIDE_DAYS) -> bool:

@@ -122,6 +122,23 @@ def dedupe_key(title: str, description: str) -> str:
 _FORMULA = tuple("=+-@＝＋－＠")
 
 
+_SENTENCE_BREAK = re.compile(r"[.!?](?=[\s\"”’')]|$)|\n")
+
+
+def sentence_at(text: str, start: int, end: int, most: int = 160) -> str:
+    """The sentence of `text` around the words from `start` to `end`, to quote: on one line, and cut with "…" where it runs
+    on for more than `most` characters either side of them. No more of the text than that is read."""
+    low, high = max(0, start - most), min(len(text), end + most)
+    opened = [found.end() for found in _SENTENCE_BREAK.finditer(text, low, start)]
+    closed = _SENTENCE_BREAK.search(text, max(start, end - 1), high)
+    said = " ".join(text[opened[-1] if opened else low:closed.end() if closed else high].split()).lstrip("\"”’')•*- ")
+    if low and not opened:
+        said = "…" + said.partition(" ")[2]
+    if high < len(text) and not closed:
+        said = said.rpartition(" ")[0].rstrip(" ,;:") + "…"
+    return said
+
+
 def sheet_cell(value: Any) -> str:
     """A cell a spreadsheet won't run as a formula. An employer's or a page's text can start with =, +, - or @. Where a
     comma is the decimal point, Excel splits a CSV file at semicolons instead, and a line break ends its row there, so

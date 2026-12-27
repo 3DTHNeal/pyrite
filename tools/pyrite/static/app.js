@@ -1443,6 +1443,7 @@ function deadlinePill(job) {
   if (days < 0 && job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
   }
+  if (days < 0 && job.deadline_kept) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed. You kept it anyway, so no board check passes on it.");
   if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next board check passes on it. Undo the pass if it's still up.");
   // A floor to come, such as a priority date, isn't when it closes, so it isn't "Apply by" and never turns red.
   if (job.deadline_firm === false) {
@@ -2219,7 +2220,50 @@ function renderSources() {
       // One whose list was read and none of its texts, which `about` names, was read, so it's never said not to have been.
       h("td", {}, r.unread ? "Not yet" : r.last_error && r.about ? `${ago(r.last_run)}, its list only` : ago(r.last_ok) || "Never")))));
   if (lookOn) lookSources(rows);
+  renderWorded();
   renderUsage();
+}
+
+// The postings left out for what they say, each with the sentence that did it, to open or keep (#775). Drawn again only when
+// it has changed, so a refresh doesn't take the focus off a button in it.
+let wordedDrawn = "";
+function renderWorded() {
+  const rows = state.left_out_for_wording || [];
+  const now = JSON.stringify(rows);
+  if (now === wordedDrawn) return;
+  wordedDrawn = now;
+  const box = $("left-out-wording");
+  box.hidden = !rows.length;
+  box.querySelector("summary").textContent = `Left out for what the posting says (${rows.length})`;
+  fill(box.querySelector("ul"), rows.map((row) => {
+    const name = row.title || "A posting with no title";
+    return h("li", {},
+      h("div", {}, safeHref(row.url) ? h("a", { href: row.url, target: "_blank", rel: "noopener noreferrer" }, name) : name,
+        `, ${row.company}: reads as ${row.said}. `, h("span", { class: "muted" }, row.sentence ? `“${row.sentence}”` : "Its title names no particular job.")),
+      h("button", { class: "btn small", type: "button", "aria-label": `Keep it: ${name}, ${row.company}`, onclick: (event) => keepAnyway(row, event.currentTarget) }, "Keep it"));
+  }));
+}
+
+async function keepAnyway(row, button) {
+  const at = [...button.closest("ul").children].indexOf(button.closest("li"));
+  button.disabled = true;
+  let kept;
+  try {
+    kept = await api("/api/left-out/keep", { source_key: row.source_key, source_id: row.source_id });
+  } catch (err) {
+    toast(err.message);
+    button.disabled = false;
+    await refresh();
+    return;
+  }
+  await refresh();
+  const name = `${row.company}: ${row.title}`;
+  const job = state.jobs.find((j) => j.id === kept.id);
+  if (kept.already) toast(`You already have ${name}, as job ${kept.id}${job ? `. It's under ${jobStatus(job)}` : ""}.`);
+  else toast(`${name} is now among your prospects.`, () => api(`/api/job/${kept.id}/action`, { action: "undo" }));
+  const left = $("left-out-wording").querySelectorAll("button");
+  if (left.length) left[Math.min(at, left.length - 1)].focus();
+  else $("source-summary").focus();
 }
 
 // What a Claude run would spend, as the server works it out (spend.py): its calls from the limits and what's waiting,

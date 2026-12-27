@@ -101,8 +101,14 @@ LEFT_OUT_VERSION = "left_out_version"
 # or "done". So many a day at most, since each may cost a board a request.
 PLACES_AGAIN = "places_read_again"
 PLACES_AGAIN_A_DAY = 100
-# The same for postings dropped for their wording before the rules for it were mended (#775). The two share the day's number.
+# The last day some of the postings dropped for their wording before their text was kept were read again (#775). The two share
+# the day's number.
 WORDING_AGAIN = "wording_read_again"
+# The reasons that come from a sentence of the posting's rather than from your filters. One left out for these keeps its text,
+# is listed on Sources with the sentence and Keep it, and is forgotten once no board has listed it for this many days (#775).
+WORDING = ("not_open", "scam", "expired")
+WORDING_DAYS = 90
+_WORDING = "IN ('not_open', 'scam', 'expired')"
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
 # dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
 # "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours, and so is
@@ -706,7 +712,8 @@ def _missed(fits: list[tuple[str, Exception | None]], of: int) -> dict[str, Any]
 
 
 def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str], rejected: set[str], deadline: float,
-               open_links: dict[str, str | None] | None = None, textless: Iterable[str] = (), overdue: Iterable[str] = ()) -> dict[str, Any]:
+               open_links: dict[str, str | None] | None = None, textless: Iterable[str] = (), overdue: Iterable[str] = (),
+               worded: Iterable[str] = ()) -> dict[str, Any]:
     kind, ident, spec = item
     source_key = f"{kind}:{ident}"
     # One entry written the wrong way fails only its own source, saying how to write it.
@@ -801,6 +808,8 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 take(posting.title, partial(getattr(sources, sources.DETAILS[kind]), ident, company, posting.source_id))
         result["missed"] = _missed(unread, in_all((posting.source_id, posting.title, posting.location, posting.workplace) for posting in postings))
         listed = {posting.source_id: posting for posting in postings}
+        # What a board that sends every text says now of the ones left out for theirs, to judge them by (_worded_again).
+        result["sent"] = {source_id: listed[source_id] for source_id in worded if source_id in listed}
 
         def read(source_id: str) -> sources.Posting:
             whole = bool(listed[source_id].description) or kind not in sources.DETAILS
@@ -896,8 +905,9 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
     store.set_meta(conn, RUN_PROCESS, json.dumps({"run": run_id, **drafthold.this_process()}))
     conn.commit()  # So the check is seen to have begun, and nothing else waits on this one's write (#822).
     try:
+        conn.execute(f"DELETE FROM rejected WHERE reason {_WORDING} AND COALESCE(listed, ts) < ?", (_days_ago(WORDING_DAYS),))
         if fresh:
-            conn.execute("DELETE FROM rejected")
+            conn.execute(f"DELETE FROM rejected WHERE COALESCE(reason, '') NOT {_WORDING}")
         _places_measured(conn, unmeasured, started)
         mended = _read_newer_scoring(conn, cfg)
         read_again = _let_in_again(conn, cfg)
@@ -910,7 +920,8 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         # Before reading the boards, so a listing that matches one this leaves out is judged by its own place.
         rescored = rescore_if_outdated(conn, cfg)
         places = _read_places_again(conn, cfg)
-        mended |= {*places, *_read_wording_again(conn, PLACES_AGAIN_A_DAY - len(places))}
+        worded = _read_wording_again(conn, PLACES_AGAIN_A_DAY - len(places))
+        mended |= {*places, *worded}
         conn.commit()
 
         known_rows = conn.execute(
@@ -925,8 +936,13 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             if not job["closes_on"]:  # The date you set needs no asking.
                 overdue.setdefault(job["source_key"], []).append(job["source_id"])
         rejected: dict[str, set[str]] = {}
-        for row in conn.execute("SELECT source_key, source_id FROM rejected"):
-            if row["source_id"] not in unread.get(row["source_key"], ()):
+        said: dict[str, list[str]] = {}
+        for row in conn.execute("SELECT source_key, source_id, reason FROM rejected"):
+            if row["reason"] in WORDING:
+                said.setdefault(row["source_key"], []).append(row["source_id"])
+            # One left out for its wording stays on record while it's read again, with the day it was first met.
+            if not (row["source_id"] in unread.get(row["source_key"], ()) or (row["source_key"], row["source_id"]) in worded
+                    or (fresh and row["reason"] in WORDING)):
                 rejected.setdefault(row["source_key"], set()).add(row["source_id"])
 
         # Postings each source should still have up. Workday is asked about the ones its search doesn't return.
@@ -966,7 +982,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         def read(item: tuple[str, str, Any]) -> dict[str, Any]:
             key = f"{item[0]}:{item[1]}"
             return _fetch_one(item, cfg, known.get(key, set()), rejected.get(key, set()), deadline, open_links.get(key, {}),
-                              textless.get(key, ()), overdue.get(key, ()))
+                              textless.get(key, ()), overdue.get(key, ()), said.get(key, ()))
 
         def stopped() -> dict[str, Any]:
             stats.update(partial=True, stopped=True, reached=len(items) - len(pan["pending"]))
@@ -1188,20 +1204,18 @@ def _read_places_again(conn, cfg: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _read_wording_again(conn, most: int) -> list[tuple[str, str]]:
-    """Forget the newest postings dropped as no opening, a scam or past their date before now, so this pan reads them again as
-    new ones: `most` of them, which is what _read_places_again leaves of the day's number, until each has been read once.
-    Returns them. Their text wasn't kept, so only the board can say whether today's rules still drop them. One whose
-    title alone says it's no opening stays as it is."""
-    since, _, last = (get_meta(conn, WORDING_AGAIN) or now()).partition(" ")
+    """The postings dropped as no opening, a scam or past their date before Pyrite kept the text of those, for this pan to
+    read again: the newest `most` of them, which is what _read_places_again leaves of the day's number, until each has
+    been read once. Read, one is a prospect, or left out with its text, which every check from then on judges it by
+    (_worded_again). One whose title alone says it's no opening stays as it is."""
     today = now()[:10]
-    if since == "done" or today in (last, (get_meta(conn, PLACES_AGAIN) or "").partition(" ")[2]):
-        set_meta(conn, WORDING_AGAIN, f"{since} {last}".strip())  # So one dropped later today isn't among them tomorrow.
+    if today in (get_meta(conn, WORDING_AGAIN), (get_meta(conn, PLACES_AGAIN) or "").partition(" ")[2]):
         return []
     waiting = [(row["source_key"], row["source_id"]) for row in conn.execute(
-        "SELECT source_key, source_id, title FROM rejected WHERE reason IN ('not_open', 'scam', 'expired') AND ts < ? "
-        "ORDER BY ts DESC, rowid DESC", (since,)) if not quality.not_an_opening(row["title"] or "", "")]
-    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", waiting[:most])
-    set_meta(conn, WORDING_AGAIN, f"{since} {today}" if len(waiting) > most else "done")
+        f"SELECT source_key, source_id, title FROM rejected WHERE reason {_WORDING} AND description IS NULL "
+        "ORDER BY COALESCE(listed, ts) DESC, ts DESC, rowid DESC") if not quality.not_an_opening(row["title"] or "", "")]
+    if waiting:
+        set_meta(conn, WORDING_AGAIN, today)
     return waiting[:most]
 
 
@@ -1235,10 +1249,10 @@ def _take_in_deferred(conn, pan: dict[str, Any], items, cfg: dict[str, Any], sta
     pan["pending"], pan["final"] = set(), True
     order = {f"{kind}:{ident}": at for at, (kind, ident, _) in enumerate(items)}
     deferred, pan["deferred"] = sorted(pan["deferred"], key=lambda entry: order.get(entry[1], len(order))), []
-    for posting, key, ts, baseline in deferred:
+    for posting, key, ts, baseline, first in deferred:
         counted = _counts(stats)
         try:
-            _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan)
+            _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan, first)
             conn.commit()
         except Exception:
             conn.rollback()
@@ -1484,7 +1498,10 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     for source_id, posting in result.get("texts", {}).items():
         with _by_itself(conn, posting, stats, lost):
             _take_text(conn, key, source_id, posting, cfg, ts, "rescore_put_off" in stats)
-    # One left out before that was read again is judged as a new one.
+    # One left out before that was read again is judged as a new one, and so is one that what it says no longer leaves out.
+    result = {**result, "postings": [*result["postings"], *_worded_again(conn, key, result, cfg, ts)]}
+    first = {row["source_id"]: row["first_seen"] or row["ts"] for row in
+             conn.execute(f"SELECT source_id, first_seen, ts FROM rejected WHERE source_key = ? AND reason {_WORDING}", (key,))}
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?",
                      [(key, posting.source_id) for posting in result["postings"]])
 
@@ -1499,7 +1516,7 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     for posting in result["postings"]:
         if posting.source_id not in lost:
             with _by_itself(conn, posting, stats, lost):
-                _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan)
+                _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan, first.get(posting.source_id, ""))
     if lost:
         if len(lost) >= count:  # Every posting it lists, so it isn't one posting's fault.
             raise next(iter(lost.values()))[1]
@@ -1519,6 +1536,123 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     elif result.get("nothing"):
         conn.execute("UPDATE source_status SET empty_since = COALESCE(empty_since, ?) WHERE source_key = ?", (ts, key))
     conn.commit()
+
+
+def _wording(title: str, description: str, place: str, link: str, cfg: dict[str, Any]) -> tuple[str, str]:
+    """Which of WORDING a posting's own words leave it out for, and the sentence that does, or two empties. A title that names no
+    particular job is the reason with no sentence."""
+    if reason := quality.rejection(title, description):
+        return reason, quality.sentence(reason, description)
+    places = deadline.your_places(cfg)
+    if gate(description, place=place, places=places, link=link):
+        return "expired", deadline.sentence(description, date.today(), place, places, link)
+    return "", ""
+
+
+def _worded_again(conn, key: str, result: dict[str, Any], cfg: dict[str, Any], ts: str) -> list[sources.Posting]:
+    """Judge again each posting on a board that was left out for its wording, by today's rules and day: with the text the board
+    sent now, or the one kept with it, so nothing is asked for. Returns the ones it's no longer left out for, to take in as
+    new. The others keep what they say now."""
+    listed, asked = {*result["seen"], *result.get("live", [])}, {posting.source_id for posting in result["postings"]}
+    again = []
+    for row in conn.execute(f"SELECT * FROM rejected WHERE source_key = ? AND reason {_WORDING} AND description IS NOT NULL", (key,)).fetchall():
+        if row["source_id"] not in listed or row["source_id"] in asked:
+            continue
+        sent = result.get("sent", {}).get(row["source_id"])
+        posting = sent if sent and sent.description.strip() else _as_posting(row)
+        reason, sentence = _wording(posting.title, posting.description, posting.location, posting.url, cfg)
+        if not reason:
+            again.append(posting)
+        elif (reason, sentence, posting) != (row["reason"], row["sentence"], _as_posting(row)):
+            _leave_worded(conn, posting, key, ts, reason, sentence)
+    return again
+
+
+def _as_posting(row) -> sources.Posting:
+    """A posting left out for its wording, as its board had it."""
+    return sources.Posting(row["source_key"], row["source_id"], row["company"] or "", row["title"] or "", row["location"] or "",
+                           row["workplace"] or "", row["url"] or "", row["description"] or "", row["comp"] or "", row["posted_at"])
+
+
+def _leave_worded(conn, posting, key: str, ts: str, reason: str, sentence: str = "", first: str = "") -> None:
+    """Record a posting the filters leave out for `reason`. One left out for its wording keeps its text and the `sentence`, as it
+    can be judged again and kept. The day it was `first` met stays through every time it's judged again."""
+    words_too = (posting.description, posting.url, posting.comp, posting.posted_at, sentence) if reason in WORDING else (None,) * 5
+    conn.execute(
+        "INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace, description, url, comp, "
+        "posted_at, sentence, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source_key, source_id) DO UPDATE "
+        "SET reason = excluded.reason, ts = excluded.ts, company = excluded.company, title = excluded.title, location = excluded.location, "
+        "workplace = excluded.workplace, description = excluded.description, url = excluded.url, comp = excluded.comp, "
+        "posted_at = excluded.posted_at, sentence = excluded.sentence, first_seen = COALESCE(first_seen, rejected.ts)",
+        (key, posting.source_id, reason, ts, posting.company, posting.title, posting.location, posting.workplace, *words_too, first or ts))
+
+
+def left_out_for_wording(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """The postings left out for what they say, newest first, each with the sentence that did it, for Sources to list with Keep
+    it (#775): the ones that never became a job, and the prospects a later rule left out, whose number is `job`. A posting
+    from before its text was kept isn't among them until it's been read again."""
+    since, found = _days_ago(WORDING_DAYS), []
+    for row in conn.execute("SELECT source_key, source_id, company, title, url, reason, sentence, COALESCE(first_seen, ts) AS first FROM rejected "
+                            f"WHERE reason {_WORDING} AND description IS NOT NULL AND COALESCE(listed, ts) >= ?", (since,)):
+        found.append({**dict(row), "job": None})
+    for row in conn.execute(f"SELECT * FROM jobs WHERE left_out {_WORDING} AND posting_closed_at IS NULL AND last_seen >= ?", (since,)):
+        said = (deadline.sentence(row["description"] or "", date.today(), row["location"] or "", deadline.your_places(cfg), row["url"] or "")
+                if row["left_out"] == "expired" else quality.sentence(row["left_out"], row["description"] or ""))
+        found.append({**{name: row[name] for name in ("source_key", "source_id", "company", "title", "url")}, "reason": row["left_out"],
+                      "sentence": said, "first": row["first_seen"], "job": row["id"]})
+    for entry in found:
+        entry["said"] = words.READS_AS[entry["reason"]]
+    return sorted(found, key=lambda entry: (entry["first"], entry["title"]), reverse=True)
+
+
+def keep_anyway(conn, cfg: dict[str, Any], key: str, source_id: str) -> dict[str, Any]:
+    """Keep it: make a posting left out for what it says a prospect, scored as any other, that no rule for its wording leaves
+    out or passes on again (`jobs.kept_anyway`). A scam's marks stay on it. Answers the job's number, and `already` when
+    it turned out to be one you have, which stays as it is. Undo leaves it out again, still listed on Sources."""
+    row = conn.execute(f"SELECT * FROM rejected WHERE source_key = ? AND source_id = ? AND reason {_WORDING} AND description IS NOT NULL",
+                       (key, source_id)).fetchone()
+    job_id = _job_id_for_listing(conn, key, source_id)
+    if job_id is None:
+        if row is None:
+            raise ValueError("That posting isn't among the ones left out any more. The next board check may bring it back.")
+        job_id = _job_left_out(conn, row, cfg)
+    conn.execute("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", (key, source_id))
+    job = get_job(conn, job_id)
+    if job["left_out"] not in WORDING:
+        return {"id": job_id, "already": True}
+    before, ts = tracking.before_change(conn, job_id), now()
+    conn.execute("UPDATE jobs SET kept_anyway = left_out, left_out = NULL, status = 'new', status_changed_at = ?, closed_out_at = NULL WHERE id = ?",
+                 (ts, job_id))
+    log_event(conn, job_id, store.KEPT_ANYWAY, f"Its posting reads as {words.READS_AS[job['left_out']]}, and you kept it anyway")
+    tracking.keep_undo(conn, job_id, before)
+    score_returned(conn, job_id, cfg)
+    return {"id": job_id, "already": False}
+
+
+def _job_left_out(conn, row, cfg: dict[str, Any]) -> int:
+    """The job of a posting left out for its wording: one you have already, by _ingest's rules for it, or a new one, left out as
+    a rescore leaves a prospect out."""
+    posting, ts, key, since = _as_posting(row), now(), row["source_key"], row["first_seen"] or row["ts"]
+    if _attach_to_existing(conn, posting, ts, key, cfg, passes=True):
+        return cast(int, _job_id_for_listing(conn, key, posting.source_id))
+    fingerprint = dedupe_key(posting.title, posting.description)
+    twin = _exact_twin(conn, posting, fingerprint, key) or _requisition_twin(conn, key, posting)
+    if twin:
+        record_listing(conn, twin["id"], key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
+        _note_spelling(conn, twin, posting)
+        return twin["id"]
+    judged = {"title": posting.title, "location": posting.location, "workplace": posting.workplace, "description": posting.description,
+              "company": posting.company, "url": posting.url}
+    job_id = _new_job(conn, posting, key, fingerprint, _in_full(judged, cfg, ""), since, row["listed"] or row["ts"])
+    _leave_out(conn, get_job(conn, job_id), row["reason"])
+    return job_id
+
+
+def _kept_twin(conn, posting, key: str) -> bool:
+    """Whether a posting is another listing of one you kept in spite of what it says, so its wording says nothing new."""
+    return any(norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, _text(row))
+               and _one_employer(conn, row, posting, key)
+               for row in conn.execute("SELECT * FROM jobs WHERE kept_anyway IS NOT NULL").fetchall())
 
 
 def _read_workplaces_again(conn, key: str, links: dict[str, tuple[str, str]], cfg: dict[str, Any], put_off: bool) -> None:
@@ -2049,7 +2183,14 @@ def judge(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
     Profile tab's Roles you want previews a change to search.toml with this, so its preview is what a rescore does."""
     verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"], cfg, row["company"],
                                link=row["url"] or "")
-    return verdict, quality.rejection(row["title"], row["description"] or "") if verdict.keep else verdict.reason
+    if not verdict.keep:
+        return verdict, verdict.reason
+    if row["kept_anyway"]:
+        return verdict, ""  # Keep it overruled what the posting says (#775).
+    # Only one already left out for its date is held to it here: the sweep passes on any other instead (settle_expired).
+    late = row["left_out"] == "expired" and gate(row["description"] or "", place=row["location"] or "", places=deadline.your_places(cfg),
+                                                 link=row["url"] or "")
+    return verdict, quality.rejection(row["title"], row["description"] or "") or late or ""
 
 
 def _unmeasured_place(reason: str, row, cfg: dict[str, Any]) -> bool:
@@ -2272,7 +2413,9 @@ def copy_first(conn, kind: str = "auto") -> dict[str, Any] | None:
     return backup.make(store.ROOT, kind)
 
 
-def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str, Any] | None = None):
+def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str, Any] | None = None, first: str = ""):
+    """Take in a posting this pan met: a job of its own, another listing of one, or left out, with why. `first` is the day it
+    was first met, for one left out for its wording until now."""
     if _job_id_for_listing(conn, key, posting.source_id) is not None:
         return
 
@@ -2280,18 +2423,17 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
                                link=posting.url)
     # A posting can pass every filter and still be no opening: a talent pool, or a scam on a board you added. Or it can
     # be one too late to apply for.
-    reason = verdict.reason if not verdict.keep else (
-        quality.rejection(posting.title, posting.description)
-        or gate(posting.description, place=posting.location, places=deadline.your_places(cfg), link=posting.url))
-    if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason):
+    reason, sentence = (verdict.reason, "") if not verdict.keep else _wording(posting.title, posting.description, posting.location, posting.url, cfg)
+    overruled = reason in WORDING and _kept_twin(conn, posting, key)
+    if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason or overruled):
         return
-    if reason:
+
+    def leave_out() -> None:
         stats["rejected"][reason] = stats["rejected"].get(reason, 0) + 1
-        conn.execute(
-            "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (key, posting.source_id, reason, ts, posting.company, posting.title, posting.location, posting.workplace),
-        )
+        _leave_worded(conn, posting, key, ts, reason, sentence, first)
+
+    if reason and not overruled:
+        leave_out()
         return
 
     fingerprint = dedupe_key(posting.title, posting.description)
@@ -2319,9 +2461,20 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
         return
     if twin or undecided:
         # A repost, or one that may be, waiting on a board this pan hasn't read yet: taken in once every board is.
-        cast(dict[str, Any], pan)["deferred"].append((posting, key, ts, baseline))
+        cast(dict[str, Any], pan)["deferred"].append((posting, key, ts, baseline, first))
+        return
+    if reason:
+        leave_out()  # Like one you kept, and not a listing of it: another opening, with words of its own to overrule.
         return
 
+    job_id = _new_job(conn, posting, key, fingerprint, verdict, first or ts, ts)
+    stats["new"] += 1
+    stats["new_ids"].append(job_id)
+
+
+def _new_job(conn, posting, key: str, fingerprint: str, verdict: scoring.Verdict, first_seen: str, last_seen: str) -> int:
+    """Add a board's posting as a prospect, and return its number."""
+    ts = now()
     cursor = conn.execute(
         f"""INSERT INTO jobs (id, source_key, source_id, dedupe_key, company, title, location, location_kind, workplace,
                url, description, comp, posted_at, first_posted_at, first_seen, last_seen, score, score_reasons, track, flags,
@@ -2329,13 +2482,12 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
            VALUES ({NEW_JOB_ID}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)""",
         (key, posting.source_id, fingerprint, posting.company, posting.title, posting.location,
          verdict.location_kind, posting.workplace, posting.url, posting.description, posting.comp,
-         posting.posted_at, posting.posted_at, ts, ts, verdict.score, json.dumps(verdict.reasons), verdict.track,
+         posting.posted_at, posting.posted_at, first_seen, last_seen, verdict.score, json.dumps(verdict.reasons), verdict.track,
          json.dumps(verdict.flags), ts),
     )
-    record_listing(conn, cursor.lastrowid, key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
+    record_listing(conn, cursor.lastrowid, key, posting.source_id, posting.location, posting.posted_at, last_seen, posting.url, posting.workplace)
     log_event(conn, cursor.lastrowid, "found", f"score {verdict.score}")
-    stats["new"] += 1
-    stats["new_ids"].append(cursor.lastrowid)
+    return cast(int, cursor.lastrowid)
 
 
 def _close_missing(conn, result, cfg: dict[str, Any], started: str) -> None:

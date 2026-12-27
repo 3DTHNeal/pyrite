@@ -1982,6 +1982,10 @@ def record_listing(conn, job_id: int, source_key: str, source_id: str, location:
     )
 
 
+# The event of Keep it, on a posting left out for what it says (discover.keep_anyway, #775).
+KEPT_ANYWAY = "kept_anyway"
+
+
 # What a listing's `gone_by` says of its page: you found it gone, its own link answered that it is, or you put the job
 # back after either, which stands until the link is found up and can be taken at its word again. A listing marked with
 # one of the first two is down whatever its board lists, until the board has dropped it and lists it anew.

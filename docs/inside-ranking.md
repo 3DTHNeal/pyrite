@@ -26,7 +26,7 @@ A board's posting
   8. Claude      the daily run's verdict: strong, good, stretch or skip
 ```
 
-Steps 1 to 3 are `evaluate()`. Step 4 is [`quality.py`](../tools/pyrite/quality.py) `rejection()` and step 5 is [`discover.py`](../tools/pyrite/discover.py) `gate()`, both called from `_ingest()` only for a posting that passed the first three. A dropped posting goes into the `rejected` table with its reason, so later board checks pass over it.
+Steps 1 to 3 are `evaluate()`. Step 4 is [`quality.py`](../tools/pyrite/quality.py) `rejection()` and step 5 is [`discover.py`](../tools/pyrite/discover.py) `gate()`, both called from `_ingest()` only for a posting that passed the first three. A dropped posting goes into the `rejected` table with its reason, so later board checks pass over it. One dropped by step 4 or 5 keeps its text there, is judged by them again at each check, and can be kept from **Sources**.
 
 ## Matching the title
 
@@ -65,7 +65,8 @@ The code doesn't explain the particular numbers, but it guards against a limit n
 
 | Check | Effect |
 |---|---|
-| Title, place, `min_score`, not an opening, scam's tells, firm deadline gone | Dropped |
+| Title, place, `min_score` | Dropped |
+| Not an opening, scam's tells, firm deadline gone | Dropped with its text, and listed on **Sources** with the sentence and **Keep it** (#775) |
 | `[scoring]` flags | Lower the score, or raise it with points below 0, or only mark at 0; can be made a dealbreaker |
 | Age, reposts, preferred city or industry, in your area, pay, rarity, outside your area, turned down before | Move the priority |
 | Possible ghost, listing not rechecked, may be a repost, asks the impossible | Marked only |
