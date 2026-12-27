@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- An interview brief that lists something your fact bank rules out under "Don't say", "Don't claim" or "Avoid saying" is no longer blocked for claiming it.
 - A skill copied from the posting a draft was written from still blocks once the job's own text has changed and lost it. The check now reads both.
 - A draft whose notes ask you to check something your record doesn't say, such as your citizenship, is now marked **Rework** when you answer that gap. It kept saying the record was silent.
 - "5 medium issues" no longer warns when your fact says "5 medium findings".

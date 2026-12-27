@@ -7109,10 +7109,14 @@ def _heads_gaps(title: str) -> bool:
 
 def _beyond_gaps(rows: list[str], terms: set[str], disclaimers: list[str]) -> str:
     """A brief's rows as text, with each of `terms` taken out where the brief names it only as something not held: in a
-    sentence that denies it, wherever that stands, or under a heading for gaps, in a line that names it as one (#588)."""
+    sentence that denies it, wherever that stands, or under a heading for gaps, in a line that names it as one (#588), or in
+    a list of what not to say (#944)."""
     out = []
     level = 0  # The level of the heading for gaps this row is under, or 0.
     stated = False  # Whether a further heading there ended the list, "Strengths:", so a term must be said to be a gap (#649).
+    rows = list(rows)
+    for i, (start, end) in _not_said(rows).items():
+        rows[i] = rows[i][:start] + WORD.sub(lambda match: "it" if match.group(0) in terms else match.group(0), rows[i][start:end]) + rows[i][end:]
     plain = [_clean_markup(row) for row in rows]
     for i, row in enumerate(rows):
         heading = re.match(r"(#{1,6})\s+(.*)", row)
@@ -7203,14 +7207,60 @@ _HAS_YEARS = re.compile(rf"\b(?:I|you)(?:['’]ve|\s+have|\s+had)\s+(?:(?:got|ov
                         rf"(?:more\b|(?:\d+|{'|'.join(sorted(NUMBER_WORDS))})\+?(?=\s*(?:[.,;!]|$)|\s+(?:years|of)\b))", re.I)
 
 
+# A brief's heading over what not to say, which its prompt asks for: "Don't say", "What not to claim" (#944). Nothing may follow
+# but another such verb: "Don't say no to the rota" and "Don't just say" head something else.
+_SAYING = r"(?:say(?:ing)?|claim(?:ing)?|imply(?:ing)?|mention(?:ing)?)"
+NOT_SAID_HEADING = re.compile(
+    rf"\W*(?:\d+\W+)?(?:(?:what|things)\s+)?(?:do\s+not|don['’]t|never|avoid|not\s+to|to\s+avoid)\s+{_SAYING}"
+    rf"(?:\s*(?:,|/|\bor\b|\band\b)\s*{_SAYING})*\W*", re.I)
+# What a line there says not to say, up to where it turns to something else.
+_NOT_SAID = re.compile(r"\s*(?:(?:[-+*•]|\d+[.)])\s+)?(?P<said>.*?)(?=[;:!?]|\.(?:\W|$)|\s[-–—]+\s|,\s+(?!(?:or|nor|and)\b)|$)")
+# What makes a line there more than a thing not to say: "Don't forget X", "Too little about X", "Lead with X".
+_SAID_ANYWAY = re.compile(
+    rf"{_NEVER}|\b(?:no|nothing|without|too|less|least|little|few|fewer|only|just|merely|enough|forget|undersell|downplay|instead|rather|but|since|because|unless|"
+    r"until|except|so)\b|^\W*(?:do|say|lead|talk|offer|name|bring|point|tell|use|start|open|show|focus|explain|mention|stress|give|make|ask|be)\b", re.I)
+_YOU_HELD = re.compile(rf"\b(?:you|I)(?:['’]ve|\s+have|\s+did)?\s+(?:\w+ly\s+)?{_USED}\b", re.I)
+
+
+def _not_said(rows: list[str]) -> dict[int, tuple[int, int]]:
+    """Where each line of a brief's list of what not to say names it, by row: "ISO 26262" in "- ISO 26262: the record has
+    none." A line that goes on to say you have it, or that isn't only a thing not to say, has no place here."""
+    found: dict[int, tuple[int, int]] = {}
+    depth: int | None = None  # How far in the list's lines stand, -1 before the first, or None outside such a section.
+    for i, row in enumerate(rows):
+        if not row.strip():
+            continue
+        if row.startswith("#") or _lone_title(rows, i) or TITLE_LINE.match(row) and row.rstrip().endswith(":"):
+            depth = -1 if NOT_SAID_HEADING.fullmatch(row.lstrip("# ")) else None
+            continue
+        if depth is None:
+            continue
+        first, indent = depth < 0, len(row) - len(row.lstrip())
+        depth = indent if first else depth
+        if indent != depth or not first and not re.match(r"\s*(?:[-+*•]|\d+[.)])\s", row):
+            continue  # Under a line, or a paragraph after the list: what's said there is said.
+        said = _NOT_SAID.match(row)
+        rest = " ".join(part[:claims.DENIAL_WINDOW] for part in (row[said.end():] if said else "", *_rows_under(rows, rows, i)))
+        if said and not _SAID_ANYWAY.search(said["said"]) and not any(held.search(rest) for held in (NO_GAP_AFTER_ALL, USED_BEFORE, _HAS_YEARS, _YOU_HELD)):
+            found[i] = said.span("said")
+    return found
+
+
 def _denied_gaps(given: str, text: str, patterns: list[str]) -> tuple[str, list[str]]:
     """A brief's text with "it" for each unsupported claim that a line under its heading for gaps denies only in its next
     sentence, "**ISO 26262.** I haven't done that.", or denies some years of, and the words of those claims (#882). `given`
-    is the text before its bold was taken out. A claim with no such denial after it, or anywhere else, is left."""
+    is the text before its bold was taken out. A claim with no such denial after it, or anywhere else, is left. A line that
+    a list of what not to say names one in denies it too (#944)."""
     rows, plain = given.splitlines(), text.splitlines()
     if len(rows) != len(plain):
         return text, []
     denied: list[str] = []
+    for i, (start, end) in _not_said(plain).items():
+        said = plain[i][start:end]
+        for pattern in patterns:
+            denied += [match.group(0) for match in re.finditer(pattern, said, re.I) if match.group(0)]
+            said = re.sub(pattern, "it", said, flags=re.I)
+        plain[i] = plain[i][:start] + said + plain[i][end:]
     level = 0  # The level of the heading for gaps this row is under, or 0.
     for i, row in enumerate(rows):
         heading = re.match(r"(#{1,6})\s+(.*)", row)
