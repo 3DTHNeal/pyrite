@@ -193,6 +193,7 @@ class Item(Message):
     """One exported message. Its `text` is the snippet and, where Claude read it, the start of the body."""
     message_id: str = ""
     reply_domain: str = ""
+    one_reply_to: bool = False  # Whether that's from the only address it gives to reply to.
     links: tuple[str, ...] = ()
     # Whether Claude left it out of its list, or Gmail didn't give its text. It's then shown without saying what kind it is.
     unread: bool = False
@@ -283,6 +284,7 @@ def _item(entry) -> Item | None:
         snippet=inbox._clean(html.unescape(snippet[:2000]), 1000) if isinstance(snippet, str) else "",
         body=mailtext.body_text(body[:MAX_TEXT * 4], limit=MAX_TEXT) if isinstance(body, str) else "",
         message_id=_field(entry, "id", 64), reply_domain=_domain_of(_field(entry, "reply_to", 200)),
+        one_reply_to=str(entry.get("reply_to") or "").count("@") == 1,
         links=tuple(links),
     )
 
@@ -785,6 +787,16 @@ def _answers_to_employer(item: Item, companies: dict[str, set[str]]) -> bool:
                if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core))
 
 
+def _through_a_service(item: Item, named: list[str], companies: dict[str, set[str]]) -> bool:
+    """Whether a signing or scheduling service sent this with the answers going to an employer it names, and to no one
+    else, at a domain on record as that employer's: how such a service writes for anyone. One that only has the employer's
+    plain name isn't enough, since whoever has an account there picks where the answers go."""
+    if not item.one_reply_to or not inbox._within(item.domain, hosts.SIGNING + hosts.SCHEDULING) or free_mail(item.reply_domain):
+        return False
+    site = registrable(item.reply_domain)
+    return not _cheap(site) and any(site in companies[core] for core in named)
+
+
 def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[str]]:
     """The strong and the weak signs of a job scam in this message.
 
@@ -792,6 +804,9 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     from a company you also applied to is none of a scam's business. One strong sign is enough to warn; weaker ones need
     company. A sender at the company's own domain or a known applicant tracking system gets the benefit of the doubt on
     wording, since the lookalike and free-mail tricks don't apply.
+
+    Answers that go somewhere else are a sign too, but for what a signing or scheduling service sends for an employer whose
+    own address they go to (_through_a_service).
 
     A sender's own word for the company they're with counts too: a known company they sign for is judged as if named,
     and an unknown one by whether the domain is plainly its name. Signing for a company never earns the benefit of the
@@ -802,6 +817,7 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     hiring = HIRING_SUBJECT.search(text) is not None or OUTREACH.search(text) is not None
     if not hiring and (not named or inbox.SHOP_SUBJECT.search(item.subject) or inbox.RECEIPT_SUBJECT.search(item.subject)):
         return [], []
+    for_employer = _through_a_service(item, named, companies)  # Before anyone the sender only signs for is named.
     signed: list[str] = []
     for core in _signed_for(item.whole) if hiring else []:
         known = next((name for name in companies if inbox._compact(name) == inbox._compact(core)), None)
@@ -843,7 +859,7 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
         elif padded := _padded_name(site, core):
             weak.append(f"Signs for {core} but was sent from {site}, {padded}")
     reply_site = registrable(item.reply_domain) if item.reply_domain else ""
-    if reply_site and reply_site != registrable(item.domain) and not inbox._within(item.reply_domain, hosts.TRUSTED):
+    if reply_site and reply_site != registrable(item.domain) and not inbox._within(item.reply_domain, hosts.TRUSTED) and not for_employer:
         (strong if free_mail(item.reply_domain) else weak).append(f"Replies would go to {item.reply_domain}, not {site}")
     if hiring and not named and (free or foreign):
         weak.append(f"Hiring mail from a personal {site} address" if free else f"Hiring mail from {item.domain}, a domain in another alphabet")
