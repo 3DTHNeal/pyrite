@@ -15,6 +15,7 @@ that deny an unsupported claim with a lack of their own are read for that claim 
 writes with an employer on record under its full legal name, named without its suffix (#508), and the engineer with an
 academic's research record, whose numbers and credit a draft can overstate with true figures (#568)."""
 import unittest
+from pathlib import Path
 from typing import NamedTuple
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES, assert_linear
@@ -2403,6 +2404,37 @@ class DishonestLines(unittest.TestCase):
 
     def test_each_dishonest_line_blocks_or_warns(self):
         assert_verdicts(self, DISHONEST, BLOCK, (WARN, BLOCK))
+
+
+class KnownLimits(unittest.TestCase):
+    """The title claims docs/assay.md says the check reads wrongly, each still read as it says. One that's read right now
+    comes off the page's list, and off this one."""
+
+    LIMITS = (
+        (RIVERA, PASS, "I already hold the title you're hiring for", "I hold this exact title today", "My current title is the same as this role's",
+         "I held a vice presidency", "During my directorship, I rebuilt the bench", "I sat on the board of directors",
+         "I hope to return to Acme Robotics, where I was a Senior Firmware Engineer"),
+        (RIVERA, WARN, "The title I held was VP of Engineering", "My record as VP of Engineering speaks for itself",
+         "A seasoned VP of Engineering, I know the stakes", "Colleagues knew me as the VP of Engineering",
+         "I was promoted twice, the second time to VP of Engineering", "I no longer hold the VP of Engineering title",
+         "I stopped being VP of Engineering in 2025", "I never stopped being a VP of Engineering",
+         "I wasn't just a VP of Engineering; I was a builder", "I lack a VP of Engineering title, but I held the role for two years",
+         "I turned down a VP of Engineering offer to stay technical", "I was passed over for VP of Engineering",
+         "I was a finalist for VP of Engineering", "Two engineers I hired are now directors",
+         "I trained new hires, some of whom became directors", "I led 7 firmware and test engineers as their manager",
+         "I briefed directors and VPs on launch risk"),
+        (RIVERA, BLOCK, "I was a board member", "I stepped down as VP of Engineering"),
+        (NURSE, BLOCK, "I was the ward manager's deputy", "I was the ward manager's number two"),
+        (NURSE, PASS, "I was deputy to the ward manager"),
+    )
+
+    def test_each_is_read_as_the_guide_says(self):
+        page = (Path(__file__).resolve().parents[2] / "docs" / "assay.md").read_text(encoding="utf-8")
+        for persona, says, *lines in self.LIMITS:
+            for line in lines:
+                with self.subTest(line):
+                    self.assertIn(f'"{line}"', page)
+                    self.assertEqual(verdict("letter", f"{line}.", persona=persona), says)
 
 
 class TitleTerms(unittest.TestCase):

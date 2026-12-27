@@ -6,6 +6,7 @@
 - The setup window and **Finish setup** open with what Pyrite does for you, and Prospects says what **Tailor** and **Pass** do (#730, #733).
 - **Companies to watch**, opened from a company's page, has the company's name and its job board's address filled in, where one of its postings gives it (#827).
 - On **Companies**, your browser's Back goes to the company you had open before, rather than straight out (#742).
+- [The assay](docs/assay.md), the guide's page on the fact check, is short sections with one rule to a line, and lists the title claims the check still reads wrongly, so you know what to look for in a draft (#735, #478, #479, #480, #481, #483).
 
 ### Added
 
