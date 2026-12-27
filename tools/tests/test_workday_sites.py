@@ -223,6 +223,8 @@ class Page(Browser):
             found.get_by_role("button", name="Add to the watchlist").click()
             page.locator(".profile-board.new").wait_for()
             page.get_by_text('"contoso/Campus" = { name = "Contoso", wd = "wd1", site = "Campus" }').first.wait_for(state="attached")
+            for site in ("Campus", "External"):  # Two with one company's name, so each button says which site is its.
+                self.assertEqual(page.get_by_role("button", name=f"Stop watching Contoso, {site}", exact=True).count(), 1)
             return [row.get_attribute("aria-label") + "=" + row.input_value() for row in page.locator(".profile-board.workday input").all()]
         self.assertEqual(self.page(look), [
             "Company name=Contoso", "Workday tenant=contoso", "Workday server, such as wd1=wd1", "Workday site=Campus",

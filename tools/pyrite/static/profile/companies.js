@@ -161,7 +161,8 @@ profileStep("companies", {
           eu.addEventListener("change", () => { b.eu = eu.checked; changed(true); redraw(); });
           keyInputs.push(h("label", { class: "profile-choice", title: "On Lever's EU site, jobs.eu.lever.co" }, eu, "EU site"));
         }
-        const label = b.going ? `Keep ${b.name || b.key}` : `Stop watching ${b.name || b.key}`;
+        const which = `${b.name || b.key}${b.kind === "workday" && b.site ? `, ${b.site}` : ""}`;  // One company can have several sites.
+        const label = b.going ? `Keep ${which}` : `Stop watching ${which}`;
         fill(row,
           h("span", { class: "profile-board-kind" }, kinds[b.kind]),
           input(b.name, "Company name", (v) => { b.name = v; }, { placeholder: "Company name", disabled: off || b.going }),
