@@ -4924,11 +4924,9 @@ function appliedQuestion(job) {
   const changed = job.changed_since_check || [];
   const notes = passNotes(job);
   const warned = ((job.check_result || {}).warnings || []).length > 0;
-  // A copy already in sent/ that's this draft is recorded as sent on the day it was kept (#721).
-  const on = job.kept_on ? ` on ${shortDate(job.kept_on)}, the day Pyrite kept the copy in sent/` : "";
   return changed.length
-    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied for ${job.title} at ${job.company}${on}${on ? "," : ""} anyway?`
-    : `${notes}Record that you applied for ${job.title} at ${job.company}${on ? `${on}${warned ? "," : ""}` : ""}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied for ${job.title} at ${job.company} anyway?`
+    : `${notes}Record that you applied for ${job.title} at ${job.company}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
 // I applied, with the draft the page showed: what its check said, the files its pass covered, and those the question named
@@ -4946,13 +4944,15 @@ function beforeFound(job, day) {
     : `Pyrite found this posting on ${shortDate(job.first_seen)}. Record that you applied on ${shortDate(day)} anyway?`;
 }
 
-// Asks it, with the day it went filled in: today, or the day of a copy kept in sent/ (#770). Answers what the day adds to
-// the action, which is nothing while it's left as it was, or null for Cancel.
+// Asks it, with today filled in as the day it went (#770). When sent/ already has a copy that's this draft, it may have
+// gone the day that was made or go now, so it asks which, and fills in neither (#734). Answers what the day adds to the
+// action, which is nothing for the day the server would record by itself, or null for Cancel.
 function askApplied(job) {
-  const start = job.kept_on || localToday();
+  const kept = job.kept_on, start = kept ? "" : localToday();
   return new Promise((done) => {
     let answer = null;
     const day = h("input", { type: "date", max: localToday(), value: start, required: true });
+    const on = (label, days, first) => h("button", { class: "btn primary", type: "button", autofocus: first, onclick: () => { answer = days(); box.close(); } }, label);
     const record = (e) => {
       e.preventDefault();
       const early = beforeFound(job, day.value);
@@ -4962,8 +4962,10 @@ function askApplied(job) {
     };
     const form = h("form", {},
       h("div", { id: "applied-question" }, appliedQuestion(job).split("\n\n").map((said) => h("p", {}, said))),
-      h("label", {}, "Applied on", day),
-      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", autofocus: true }, "Record it"),
+      kept ? h("div", { role: "group", "aria-labelledby": "applied-which" }, h("h3", { id: "applied-which" }, "Which day did you send it?"),
+        h("div", { class: "row" }, on(`${shortDate(kept)}, when this copy was made`, () => ({}), true), on("Today", () => ({ date: localToday() })))) : null,
+      h("label", {}, kept ? "Another day" : "Applied on", day),
+      h("div", { class: "row" }, h("button", { class: kept ? "btn" : "btn primary", type: "submit", autofocus: !kept }, "Record it"),
         h("button", { class: "btn", type: "button", onclick: () => box.close() }, "Cancel")));
     form.addEventListener("submit", record);
     const box = h("dialog", { class: "dialog applied-question", "aria-label": "I applied", "aria-describedby": "applied-question" }, form);

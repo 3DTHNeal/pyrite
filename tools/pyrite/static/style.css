@@ -535,6 +535,8 @@ textarea { width: 100%; resize: vertical; }
 .dialog label + small { display: block; margin-top: 3px; }
 .which-sent li { overflow-wrap: anywhere; }
 .applied-question p + p { margin-top: 8px; }
+.applied-question h3 { margin-top: 12px; font-size: 14px; }
+.applied-question [role=group] .row { margin-top: 6px; }
 /* A radio or checkbox with its words beside it, not stretched across the line as a text box is. */
 .dialog label.choice { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; }
 .dialog label.choice input { width: auto; margin-top: 3px; }

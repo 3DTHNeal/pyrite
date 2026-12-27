@@ -796,33 +796,70 @@ class OnThePageWhichWasSent(OnThePage, Copies):
         for said in self.on_page(look, f"#job-{self.job}"):
             self.assertIn(kept, said)
 
-    def test_the_question_names_the_day_that_will_be_recorded(self):
+    def kept_nine_days_ago(self, draft):
+        """A copy nothing recorded, kept nine days ago, beside a draft that's it (v1) or isn't."""
         day = datetime.now().astimezone().replace(hour=12) - timedelta(days=9)
-        for name, asks in (("v1", "confirm"), ("v2", "dialog")):
-            with self.subTest(asks):
-                put_back = self.backup()
-                self.assertIsNone(self.press())
-                put_back()
-                for path in store.sent_copies(self.folder):
-                    os.chmod(path, 0o600)
-                    os.utime(path, (day.timestamp(),) * 2)
-                self.conn.execute("UPDATE jobs SET first_seen = ? WHERE id = ?", ((day - timedelta(days=3)).isoformat(), self.job))
-                self.mark(name)
-                self.conn.commit()
+        put_back = self.backup()
+        self.assertIsNone(self.press())
+        put_back()
+        for path in store.sent_copies(self.folder):
+            os.chmod(path, 0o600)
+            os.utime(path, (day.timestamp(),) * 2)
+        self.conn.execute("UPDATE jobs SET first_seen = ? WHERE id = ?", ((day - timedelta(days=3)).isoformat(), self.job))
+        self.mark(draft)
+        self.conn.commit()
+        return day.date()
 
-                def look(page, dialogs, asks=asks):
+    def test_the_question_names_the_day_that_will_be_recorded(self):
+        day = self.kept_nine_days_ago("v2")
+
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            shown = page.evaluate("(iso) => shortDate(iso)", day.isoformat())
+            support.i_applied(page)
+            page.wait_for_selector("dialog.which-sent[open]")
+            asked = page.inner_text("dialog.which-sent")
+            page.click("dialog.which-sent button:text-is('The copy in sent/')")
+            page.wait_for_selector("#drawer button.primary:text-is('Got a reply')")
+            return shown, asked
+        shown, asked = self.on_page(look, f"#job-{self.job}")
+        self.assertIn(f"on {shown}", asked)
+        self.assertEqual(store.local_day(self.row()["applied_at"]), day)
+
+    def test_a_copy_that_is_the_draft_asks_which_day_it_went(self):
+        """It was recorded on the copy's day, also when you sent it today (#734)."""
+        today, other = datetime.now().astimezone().date(), datetime.now().astimezone().date() - timedelta(days=2)
+        for number, (width, pick) in enumerate(((1400, "copy"), (390, "today"), (1400, "other"), (390, "keyboard"))):
+            with self.subTest(pick):
+                day = self.kept_nine_days_ago("v1")
+
+                def look(page, dialogs, pick=pick, width=width, day=day):
+                    page.set_viewport_size({"width": width, "height": 844})
                     page.wait_for_selector("#drawer .job-number")
-                    shown = page.evaluate("(iso) => shortDate(iso)", day.date().isoformat())
-                    question = support.i_applied(page)
-                    if asks == "dialog":
-                        page.wait_for_selector("dialog.which-sent[open]")
-                        asked = page.inner_text("dialog.which-sent")
-                        page.click("dialog.which-sent button:text-is('The copy in sent/')")
+                    copy = f"{page.evaluate('(iso) => shortDate(iso)', day.isoformat())}, when this copy was made"
+                    asked = support.i_applied(page, answer=None)
+                    box = "dialog.applied-question"
+                    fits = page.evaluate("(box) => { const el = document.querySelector(box); return el.scrollWidth <= el.clientWidth; }", box)
+                    filled = page.input_value(f"{box} input[type=date]")
+                    page.click(f"{box} button:text-is('Record it')")  # With no day given it records nothing.
+                    fits = fits and page.is_visible(f"{box}[open]")
+                    if pick == "other":
+                        page.fill(f"{box} input[type=date]", other.isoformat())
+                        page.click(f"{box} button:text-is('Record it')")
+                    elif pick == "keyboard":
+                        page.focus(f"{box} button:text-is('{copy}')")
+                        page.keyboard.press("Tab")
+                        page.keyboard.press("Enter")
+                    else:
+                        page.click(f"{box} button:text-is('{copy if pick == 'copy' else 'Today'}')")
                     page.wait_for_selector("#drawer button.primary:text-is('Got a reply')")
-                    return shown, asked if asks == "dialog" else question
-                shown, asked = self.on_page(look, f"#job-{self.job}")
-                self.assertIn(f"on {shown}", asked)
-                self.assertEqual(store.local_day(self.row()["applied_at"]), day.date())
+                    return asked, copy, fits, filled
+                asked, copy, fits, filled = self.on_page(look, f"#job-{self.job}")
+                self.assertIn("Which day did you send it?", asked)
+                self.assertIn(copy, asked)
+                self.assertEqual((fits, filled), (True, ""))
+                self.assertEqual(store.local_day(self.row()["applied_at"]), {"copy": day, "other": other}.get(pick, today))
+                self.assertEqual(self.which(), "v1")
                 self.undo()
                 store._remove_folder(self.sent)
 
