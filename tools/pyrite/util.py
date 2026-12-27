@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 import time
 import unicodedata
@@ -34,6 +35,25 @@ def time_is_up(started: str, minutes: float) -> bool:
     """Whether a run that started then is over, for one that no process says is still there: longer ago than `minutes`, or so
     far ahead that it would otherwise count as going until that day came (#906)."""
     return not -AHEAD_MINUTES <= (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds() / 60 <= minutes
+
+
+def slept() -> float:
+    """The seconds this computer has been asleep since it was started, for every process alike, or 0 where it can't say. Each
+    system keeps two clocks that nobody sets, one of which stops while it sleeps."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            kernel32, awake = ctypes.windll.kernel32, ctypes.c_ulonglong()
+            kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+            if not kernel32.QueryUnbiasedInterruptTime(ctypes.byref(awake)):  # In tenths of a microsecond.
+                return 0.0
+            return max(0.0, kernel32.GetTickCount64() / 1000 - awake.value / 10_000_000)
+        if sys.platform == "darwin":
+            return max(0.0, time.clock_gettime(time.CLOCK_MONOTONIC) - time.clock_gettime(time.CLOCK_UPTIME_RAW))
+        return max(0.0, time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC))
+    except (AttributeError, OSError):
+        return 0.0
 
 
 def plural(count: int, one: str, many: str = "") -> str:

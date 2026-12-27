@@ -1339,7 +1339,10 @@ function renderStatus(error = "") {
   else if (kept) text = `Loading the latest. ${kept}`;
   else if (busy) text = RUNS[busy].busy;
   else text = run ? `Boards checked ${ago(run.finished_at)}` : "Boards not checked yet";
-  if (!error && !kept && !busy && problems) text += ` · ${plural(problems, "problem")}`;
+  // A run that may be stuck is one of them while it's going, and nothing else would say so (#915).
+  const stuck = ["pan", "run", "jobs"].some((id) => mayBeStuck(healthCheck(id)));
+  const wrong = problems && (!busy || stuck);
+  if (!error && !kept && wrong) text += ` · ${plural(problems, "problem")}`;
   // A scheduled run waiting its turn hasn't started, and would otherwise look as if it never will (#345).
   if (!error && !kept) text += waitingRuns().map((kind) => ` · ${RUNS[kind].name} waiting`).join("");
   // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
@@ -1353,8 +1356,8 @@ function renderStatus(error = "") {
     statusSaid = news;
     $("status-text").textContent = text;
   }
-  $("status-icon").src = `/static/icons/${busy === "sweep" ? "pan" : busy ? "anvil" : problems ? "tarnished" : "pan"}-24.png`;
-  $("status").classList.toggle("problem", Boolean(problems) && !busy);
+  $("status-icon").src = `/static/icons/${wrong ? "tarnished" : busy === "sweep" ? "pan" : busy ? "anvil" : "pan"}-24.png`;
+  $("status").classList.toggle("problem", Boolean(wrong));
   $("status").title = problems ? "Something needs a look. Click for the details." : "Click for the details and the run buttons.";
 }
 
@@ -3518,8 +3521,11 @@ function healthCheck(id) {
   return ((state && state.health && state.health.checks) || []).find((check) => check.id === id);
 }
 
+// Whether a check says that a run has gone on past its limit and its process is still there.
+const mayBeStuck = (check) => check && check.cause === "silent";
+
 // Pyrite's own health, in the status pop-up: a line for each check that warns or fails. A failure counts as a problem
-// on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice, nor
+// on the status line, as a failed run does, and so does a run that may be stuck, since it holds up what comes next (#915). A run that failed is said by the runs line above, so it isn't said twice, nor
 // are the calls to Claude that failed it (#600). Calls that failed since, or for one job, are another's to say (#618).
 function renderHealth() {
   const saidAbove = (check) => Object.keys(RUNS).some((kind) => {
@@ -3529,7 +3535,7 @@ function renderHealth() {
   const checks = ((state.health && state.health.checks) || []).filter((check) =>
     ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed")
     && !(check.id === "claude" && (saidAbove(check) || (signInNow() && signInNow().out))));
-  const lines = checks.map((check) => h("span", { class: check.state === "fail" ? "alert" : "caution" },
+  const lines = checks.map((check) => h("span", { class: check.state === "fail" || mayBeStuck(check) ? "alert" : "caution" },
     `${check.label}: ${check.detail}${check.since ? ` Noticed ${ago(check.since)}.` : ""}`));
   // A fold's contents may be a control you're about to press, so it's drawn again only when what it says has changed.
   const out = signInNow() && signInNow().out && (signInNow().used || signedOutMet) ? signInNow() : null;

@@ -22,7 +22,7 @@ from pathlib import Path
 from time import monotonic as time_now
 from typing import Any
 
-from . import backup, doctor, inbox, interviews, inuse, notify, schedule, secondcopy, signin, store, tasks, whyfailed
+from . import backup, doctor, inbox, interviews, inuse, notify, schedule, secondcopy, signin, store, tasks, util, whyfailed
 from .discover import unread_boards, watched_status
 
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
@@ -48,9 +48,11 @@ PAUSED_BACKUP_DAYS = 9
 # An overdue run is told only once it has been seen overdue this long: a computer that wakes after a run's time starts
 # the missed runs itself within minutes, and a check that ran first would otherwise cry wolf.
 CONFIRM = timedelta(minutes=10)
-# The run going now that had said nothing for its limit at the last look, and when that was first seen, so one is called
-# hung only at a second look: a computer that has just woken finds every run silent since it slept (#820).
+# The runs going at the last look, by check, each with when it was first seen and first found silent past its limit, so each is
+# called hung only at a second look of its own (#820). Time this computer slept counts for neither (#915): how long it had
+# slept in all is kept with each, and at every look, so what it slept before a run was first seen is known too.
 SILENT = "health_silent"
+SLEPT = "health_slept"
 # How long the answer from the scheduler is kept. Asking can start a process, and the dashboard reports every refresh.
 SCHEDULE_SECONDS = 300
 DISK_WARN = 1024 * 2**20
@@ -166,25 +168,45 @@ def _pause_ended(conn) -> datetime | None:
     return max(ended) if ended else None
 
 
-def _silent(conn, kind: str, task_id: int, now: datetime) -> tuple[str, int, datetime] | None:
-    """The run going now, by a mark that changes once it moves on, its process and when it last said anything, or None
-    unless it has said nothing for longer than any step of its kind takes. A board check says so with each board it reads
-    too."""
+def _said_last(conn, kind: str, task_id: int) -> tuple[str, int, datetime] | None:
+    """The run going now, by a mark that changes once it moves on, its process and when it last said anything, or None when
+    that isn't known. A board check says something with each board it reads too."""
     row = conn.execute("SELECT started_at, updated_at, pid FROM tasks WHERE id = ?", (task_id,)).fetchone()
     said = row["updated_at"]
     if kind == tasks.SWEEP:
         said = max(said, conn.execute("SELECT MAX(last_run) FROM source_status").fetchone()[0] or "")
     last = _at(said)
-    if last is None or not row["pid"] or now - last <= timedelta(minutes=tasks.STALE_MINUTES[kind]):
+    if last is None or not row["pid"]:
         return None
     return f"{task_id} {said}", int(row["pid"]), last
 
 
-def _still_silent(conn, check_id: str, mark: str, now: datetime) -> bool:
-    """Whether an earlier look, long enough ago, found the same run silent too."""
-    seen = json.loads(store.get_meta(conn, f"{SILENT}:{check_id}") or "{}")
-    first = _at(seen.get("at")) if seen.get("mark") == mark else None
-    return first is not None and now - first >= CONFIRM
+def _looks(conn, check_id: str) -> dict[str, dict[str, Any]]:
+    """What earlier looks noted of the runs going then, by mark. One an older Pyrite noted is looked at afresh."""
+    runs = json.loads(store.get_meta(conn, f"{SILENT}:{check_id}") or "{}").get("runs")
+    return runs if isinstance(runs, dict) else {}
+
+
+def _silence(conn, check_id: str, mark: str, last: datetime, limit: timedelta, now: datetime) -> tuple[dict[str, Any], bool]:
+    """What this look notes of a run going that last said anything then, and whether it's hung: silent past its limit now, and
+    at an earlier look long enough ago, both by the time this computer was awake."""
+    slept = util.slept()
+
+    def awake_since(then: dict[str, Any]) -> timedelta:
+        return now - (_at(then["at"]) or now) - timedelta(seconds=max(0.0, slept - then["slept"]))
+
+    note = _looks(conn, check_id).get(mark)
+    if note is None:
+        before = store.get_meta(conn, SLEPT)
+        asleep = slept - float(before) if before else 0.0
+        if asleep < 0:  # It has been started again since that look, and has slept this much since.
+            asleep = slept
+        note = {"at": _iso(now), "slept": slept, "asleep": min(asleep, max(0.0, (now - last).total_seconds()))}
+    first = _at(note["at"]) or now
+    past = first - last - timedelta(seconds=note["asleep"]) + awake_since(note) > limit
+    if past and "past" not in note:
+        note = {**note, "past": {"at": _iso(now), "slept": slept}}
+    return note, past and awake_since(note["past"]) >= CONFIRM
 
 
 def _to_end(pid: int) -> str:
@@ -194,36 +216,42 @@ def _to_end(pid: int) -> str:
 def _on_a_job(conn, now: datetime) -> dict[str, Any]:
     """Whether a run on one job is hung, which holds up every update for as long as its process is there (#906)."""
     label = LABELS["jobs"]
-    runs = inuse.silent(conn, now)
+    looks, runs = {}, []
+    for run in inuse.on_a_job(conn):
+        looks[run.mark], hung = _silence(conn, "jobs", run.mark, run.since, run.limit, now)
+        runs += [run] if hung else []
     if not runs:
-        return _found("jobs", label, OK, "None has gone on past its limit.")
-    if not _still_silent(conn, "jobs", runs[0].mark, now):
-        return {**_found("jobs", label, OK, "One has gone on past its limit. The next look says whether it's stuck."), "silent": runs[0].mark}
+        said = "One has gone on past its limit. The next look says whether it's stuck." if any("past" in look for look in looks.values()) \
+            else "None has gone on past its limit."
+        return {**_found("jobs", label, OK, said), "looks": looks}
     each, stuck = ("its", "it if it's") if len(runs) == 1 else ("their", "any that's")
     said = _join([f"{run.name}, going since {_since(run.since, now)} ({_to_end(run.pid)} in a terminal ends it)"
                   for run in runs])
     return {**_found("jobs", label, WARN, f"Past {each} limit, and updates wait: {said}. End {stuck} stuck, or "
                                           "restart the computer, then start it again.", "silent"),
-            "silent": runs[0].mark}
+            "looks": looks}
 
 
 def _going(conn, check_id: str, label: str, run: dict[str, Any], now: datetime) -> dict[str, Any]:
     """The report on a run going now: hung, at the second look that finds it silent, or in the way of one that was set to
     start. Pyrite never ends one itself, since a silent run may only be slow."""
     since = _since(_at(run["started_at"]), now)
-    silent = _silent(conn, RUN_KINDS[check_id], run["id"], now)
-    if silent:
-        mark, pid, last = silent
-        if _still_silent(conn, check_id, mark, now):
-            return _found(check_id, label, WARN, f"Going since {since}, but it has said nothing since {_since(last, now)}, and the "
-                                                 f"next can't start. If it's stuck, end process {pid}, with {_to_end(pid)} in a terminal.", "silent")
-    refused = tasks.refused_while(conn, RUN_KINDS[check_id], run["id"])
+    kind, looks = RUN_KINDS[check_id], {}
+    said = _said_last(conn, kind, run["id"])
+    if said:
+        mark, pid, last = said
+        looks[mark], hung = _silence(conn, check_id, mark, last, timedelta(minutes=tasks.STALE_MINUTES[kind]), now)
+        if hung:
+            return {**_found(check_id, label, WARN, f"Going since {since}, but it has said nothing since {_since(last, now)}, and the "
+                                                    f"next can't start. If it's stuck, end process {pid}, with {_to_end(pid)} in a terminal.",
+                             "silent"), "looks": looks}
+    refused = tasks.refused_while(conn, kind, run["id"])
     if refused:
         found = _found(check_id, label, WARN, f"Going now, since {since}. Another was to start {_when(_at(refused), now)} and "
                                               "didn't, since this one was going.", "refused")
     else:
         found = _found(check_id, label, OK, f"Going now, since {since}.", GOING)
-    return {**found, "silent": silent[0]} if silent else found
+    return {**found, "looks": looks}
 
 
 def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused: dict[str, Any] | None) -> dict[str, Any]:
@@ -484,12 +512,11 @@ def record(conn, found: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     or a schedule taken away, resolves its incident without calling it fixed. The caller commits."""
     ts = found["checked_at"]
     open_now = _open(conn)
+    store.set_meta(conn, SLEPT, str(util.slept()))
     recovered = []
     for check in found["checks"]:
-        if check.get("silent"):
-            key = f"{SILENT}:{check['id']}"
-            if json.loads(store.get_meta(conn, key) or "{}").get("mark") != check["silent"]:
-                store.set_meta(conn, key, json.dumps({"mark": check["silent"], "at": ts}))
+        if check.get("looks", {}) != _looks(conn, check["id"]) and check["cause"] != "broken":
+            store.set_meta(conn, f"{SILENT}:{check['id']}", json.dumps({"runs": check.get("looks", {})}))
         if "timer" in check:
             since = schedule.seen_since(conn, check["id"], check["timer"])
             if since is None or since > ts:  # Dated ahead, it was noted while the clock was wrong.
@@ -640,6 +667,7 @@ def view(conn, cfg: dict[str, Any], now: datetime | None = None, root: Path | No
     except Exception as err:
         return {"state": OK, "checked_at": _iso(now or datetime.now(UTC)), "checks": [], "error": str(err)}
     for check in found["checks"]:
+        check.pop("looks", None)  # For the next look, not the page.
         row = open_now.get(check["id"])
         check["since"] = row["opened_at"] if row and check["state"] in (WARN, FAIL) else None
     return found
