@@ -1402,6 +1402,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # The company it's listed under on Companies, and whether that has lately shown it's interested.
         job["company_key"] = companies.listed_as(job["company"])
         job["they_want"] = job["company_key"] in context.keen
+        # What the board changed in the posting after a draft to send was written, and whether writing it again loses your edits (#764).
+        if job["status"] == "ready" and (changed := discover.changed_since_drafted(conn, job)):
+            job["posting_changed"], job["hand_edited"] = changed, drafts.hand_edited(conn, job["id"])
     return {
         "jobs": jobs,
         # Every employer with a job here or an interest logged, with what's new and what's been done (companies.py).
@@ -1417,6 +1420,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "places": _places(),
         "alerts": alerts,
         "sources": source_rows,
+        # What was left out for its wording, for Sources to list with Keep it (#775).
+        "left_out_for_wording": [{**each, "url": safe_url(each["url"])} for each in discover.left_out_for_wording(conn, cfg)],
         "manual_check": cfg.get("manual_check", []),
         "last_run": last_run,
         "briefing": briefing,
@@ -1632,6 +1637,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_edit"] = drafts.refusal(conn, job) is None
     # Why a rewrite waits, for a ready draft a run is still writing, which the page can't tell for itself (#616).
     job["rewrite_waits"] = refresh.run_writing(conn, job_id, "Rewrite it") or ""
+    job["posting_changed"] = discover.changed_since_drafted(conn, job) if job["status"] == "ready" else None
     # Edited on the dashboard since Claude last wrote it, so a rewrite would throw the edit away (#569).
     job["hand_edited"] = drafts.hand_edited(conn, job_id)
     # Which line each number and term the verdict lists is on, in the documents as they are now (#531).
@@ -2642,6 +2648,11 @@ class Handler(BaseHTTPRequestHandler):
                 answer = companies.act(conn, body)
                 conn.commit()
                 return self._json(answer)
+            if path == "/api/left-out/keep":
+                # Keep it, on a posting left out for what it says (#775). Undo is the job's own.
+                kept = discover.keep_anyway(conn, cfg, _text(body, "source_key", "The board", MAX_LINK), _text(body, "source_id", "The posting", MAX_LINK))
+                conn.commit()
+                return self._json(kept)
             if path == "/api/jobs/bulk":
                 done = bulk_action(conn, body, cfg)
                 conn.commit()

@@ -63,7 +63,7 @@ The dashboard labels its parts in plain words, and [Words Pyrite uses](words.md)
 | Prospects | | New postings you haven't judged yet |
 | Companies | | The employers interested in you and the ones you're interested in, with what's new and what's been done at each ([Companies](#companies)) |
 | Closed | Tailings | Jobs that are closed out: an offer you took, passed, rejected, ghosted or taken down, and prospects [your filters left out](profile.md#rescore-now), which **Left out by your filters** shows apart. Each shows when it closed and the note you gave then, and the tab can be searched and filtered by outcome |
-| Sources | Veins | The job boards Pyrite reads, whether each is working, any posting that fits whose text couldn't be read, a board that has stopped listing any, and how many of each one's postings your filters leave out. At the bottom, **Claude usage**: what Pyrite's Claude calls have used, for the last 7 days, all time and each kind of run |
+| Sources | Veins | The job boards Pyrite reads, whether each is working, any posting that fits whose text couldn't be read, a board that has stopped listing any, and how many of each one's postings your filters leave out. Under the table, [the ones left out for what they say](prospects.md#left-out-for-what-the-posting-says), with **Keep it**. At the bottom, **Claude usage**: what Pyrite's Claude calls have used, for the last 7 days, all time and each kind of run |
 | Check boards now | Pan | Reading the boards and checking mail. The command is `pyrite sweep` |
 | Fact check | Assay | The checker that decides whether a draft is ready |
 
@@ -293,6 +293,8 @@ The desk starts with the first in line, under **Send next**, and says why it lea
 On the Pipeline board, a card in line to send shows its **Priority** beside its **Score** when the two differ, and its tooltip has the points between them and what they decided.
 
 Above its steps, **Before you apply** gathers what should stop or slow it, such as the notes' things to settle, a possible scam or ghost job, or a job you may already have sent there. The steps run in order: **Open posting**, the resume and cover letter in the format that site takes (Word for Workday, with its fill sheet or **Make fill sheet**, and PDF elsewhere), the **Before you send** checklist with the share of the posting's skill terms the resume uses, then **I applied** or **Pass**. Either puts the next draft on the desk, shown from its name, and **Undo** brings the last one back to it.
+
+Where the board has edited the posting since the draft was written, a line above **I applied** says when and what, with **Draft again** beside it. So does **Before you send** in the job's panel.
 
 A draft to check again has **Check again** on the desk instead, and one whose posting came down has **Open posting**, to see whether it's really gone, **Posting is gone** and **Pass**. **Open job panel** on the desk opens the job's panel at the side, for its notes, the posting's text and the timeline.
 

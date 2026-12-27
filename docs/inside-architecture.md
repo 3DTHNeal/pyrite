@@ -55,8 +55,8 @@ The database is the one file that can't be regenerated: each job's history, what
 |---|---|
 | `jobs` | One row per job: what the board supplied, its score and reasons, Claude's verdict (`fit`, `fit_reason`), its `status`, its application folder, the last fact check result, and the dates it reached each stage. `kept_anyway` is the reason its wording would have it left out that you overruled, `joined_to` the job it's a second record of, and `reason_held` why Claude's reason isn't shown |
 | `events` | Each job's timeline: every status change, note, possible reply and outreach, with when |
-| `listings` | Every board listing of a job. One opening can be listed on several boards or in several places, and each listing points at the one job. `listed_title`, `listed_location`, `listed_workplace`, `listed_date` and `listed_comp` are the board's list's own words for it at the last check, where the posting itself says them another way |
-| `rejected` | Postings the filters left out, with the reason, so the next board check skips them and the Profile tab can say what a change would let in. One left out for its wording keeps what a job would: `description`, `url`, `comp`, `posted_at` and `first_seen`, with the `sentence` that left it out. `discover --fresh` empties it |
+| `listings` | Every board listing of a job. One opening can be listed on several boards or in several places, and each listing points at the one job. `listed_title`, `listed_location`, `listed_workplace`, `listed_date` and `listed_comp` are the board's list's own words for it at the last check, where the posting itself says them another way, and `listed_text` a hash of the posting's text, to tell when a board has edited it |
+| `rejected` | Postings the filters left out, with the reason, so the next board check skips them and the Profile tab can say what a change would let in. One left out for its wording keeps what a job would: `description`, `url`, `comp`, `posted_at` and `first_seen`, with the `sentence` that left it out, until no board has listed it for 90 days. `discover --fresh` forgets the rest and reads these again |
 | `source_status` | Each board's last read: when, whether it worked, the error if not, how many postings. The mail check reports here too |
 | `runs` | Each board check, with its counts |
 | `briefings` | The field report each daily run leaves |
@@ -66,7 +66,7 @@ The database is the one file that can't be regenerated: each job's history, what
 | `work_search`, `work_search_off` | Work search activities you logged, and ones you took off the record |
 | `companies`, `company_signs` | What you've said about an employer, by its name's key (`outcomes.company_key()`): your tick, and each sign that it's interested in you, with the day, a note, the job it came with and the rejection it was logged by, which Undo goes by. A sign you take off keeps its row, so it can be put back |
 | `rounds`, `people` | Interview rounds and the people on a job |
-| `meta` | Small values: which scoring version the prospects have, the settings they were scored with, the highest number a removed job had, which run holds a draft, the first day two spellings of an employer are one on the work search record |
+| `meta` | Small values: which scoring version the prospects have, the settings they were scored with, the highest number a removed job had, which run holds a draft, what a posting changed since a draft was written from it, the first day two spellings of an employer are one on the work search record |
 
 The status list is in `STATUSES`, from `new` through `accepted` and the closed ones, and `set_status()` is the one function that moves a job, stamping the dates it reaches (`ready_at`, `applied_at`, `response_at` and so on) and logging the move as an event. [How a job is tracked](inside-tracking.md) follows those stamps, Undo and the sent copies.
 

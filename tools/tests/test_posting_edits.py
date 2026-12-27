@@ -1,0 +1,393 @@
+"""A board edits its posting (#764): what a job you haven't sent takes from it, what it costs to see, and what a draft written
+before it says."""
+import dataclasses
+import unittest
+from datetime import date, timedelta
+from unittest import mock
+
+from support import CFG, LETTER, OnThePage, settled
+
+from pyrite import discover, pipeline, refresh, server, sources, store, tracking, words
+from test_coming_back import FAR, HOME, REMOTE, SETTINGS, TEXT, TITLE, Boards
+from test_keepdraft import BAD, GOOD, Stopping
+
+PAID = f"{TEXT}. You will write drivers. The salary range is $120,000 to $140,000 a year."
+RAISED = PAID.replace("$120,000 to $140,000", "$130,000 to $150,000")
+
+
+class Edits(Boards):
+    """A job found on a board that then edits its posting. Holds no tests of its own."""
+    KEYS = {"oracle": "acme.fa.us2/CX_1"}
+
+    def found(self, status="new", text=PAID, **kw):
+        self.check(self.posting(text=text, **kw))
+        if status != "new":
+            store.set_status(self.conn, 1, status)
+            self.conn.commit()
+        return dict(self.job())
+
+    def posting(self, *args, text=TEXT, comp=None, workplace="", **kw):
+        made = super().posting(*args, text=text, **kw)
+        return dataclasses.replace(made, comp=sources.find_comp(text, made.title) if comp is None else comp, workplace=workplace)
+
+    def changes(self, had):
+        return {name for name in had if self.job()[name] != had[name]} - {"last_seen"}
+
+    def light(self, *listed, reads=None, answer=None, board="greenhouse"):
+        """A check of a board that lists without the text, which `reads` gives by id, and the ids it was asked for."""
+        texts = {posting.source_id: posting for posting in reads or listed}
+        with mock.patch.object(sources, f"{board}_detail", side_effect=answer or (lambda ident, company, sid: texts[sid])) as detail:
+            self.check(*(dataclasses.replace(each, description="", comp="") for each in listed), board=board,
+                       cfg={**SETTINGS, "watch": {board: {self.KEYS.get(board, "acme"): "Acme"}}})
+        return [call.args[2] for call in detail.call_args_list]
+
+
+class OnABoardThatSendsTheText(Edits):
+    def test_pay_reaches_the_job_and_its_timeline(self):
+        self.found()
+        self.check(self.posting(text=RAISED))
+        self.assertIn("130,000", self.job()["comp"])
+        self.assertEqual(self.job()["description"], RAISED)
+        self.assertEqual(self.said("posting_changed"), [f"Pay is now {self.job()['comp']}"])
+        self.assertEqual(words.EVENT_NAMES["posting_changed"], "The posting changed")
+        self.check(self.posting(text=RAISED))
+        self.assertEqual(len(self.said("posting_changed")), 1)
+
+    def test_every_status_before_sending_takes_it(self):
+        for status in ("shortlisted", "needs_fix", "ready"):
+            with self.subTest(status):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                self.found(status)
+                self.check(self.posting(text=RAISED, title=f"Staff {TITLE}"))
+                self.assertEqual((self.job()["status"], self.job()["title"], self.job()["description"]), (status, f"Staff {TITLE}", RAISED))
+                self.assertEqual(self.said("posting_changed"), [f"Title is now Staff {TITLE}; pay is now {self.job()['comp']}"])
+
+    def test_a_job_you_sent_is_left_alone(self):
+        had = self.found("applied")
+        self.check(self.posting(text=RAISED, title="Another", location=FAR))
+        self.assertEqual((self.changes(had), self.said("posting_changed")), (set(), []))
+
+    def test_spaces_and_marks_alone_are_no_change(self):
+        had = self.found()
+        self.check(self.posting(text=PAID.replace(". ", ".\n\n  • ").replace(" ", "  "), title=TITLE.replace(" ", "  ")))
+        self.assertEqual((self.changes(had), self.said("posting_changed")), (set(), []))
+
+    def test_pay_that_only_pyrite_reads_otherwise_is_no_news(self):
+        self.found()
+        self.conn.execute("UPDATE jobs SET comp = 'as an older version read it'")
+        self.check(self.posting(text=PAID))
+        self.assertEqual(self.said("posting_changed"), [])
+
+    def test_pay_the_board_gives_apart_from_the_text(self):
+        self.found(text=TEXT, comp="$100,000 to $120,000")
+        self.check(self.posting(text=TEXT, comp="$110,000 to $130,000"))
+        self.assertEqual((self.job()["comp"], self.said("posting_changed")), ("$110,000 to $130,000", ["Pay is now $110,000 to $130,000"]))
+
+    def test_a_text_reworded_beside_its_pay_is_said_too(self):
+        self.found()
+        self.check(self.posting(text=RAISED.replace("drivers", "bootloaders")))
+        self.assertEqual(self.said("posting_changed"), [f"Pay is now {self.job()['comp']}; its text was edited"])
+
+    def test_it_is_scored_again(self):
+        had = self.found(text="Firmware work.")
+        self.check(self.posting(text=PAID))
+        self.assertGreater(self.job()["score"], had["score"])
+        self.assertEqual(self.job()["dedupe_key"], discover.dedupe_key(TITLE, PAID))
+
+    def test_one_that_no_longer_passes_is_left_out_unless_you_acted_on_it(self):
+        self.found()
+        self.check(self.posting(text=PAID, location=FAR))
+        self.assertEqual((self.job()["status"], self.job()["left_out"], self.said("posting_changed")), ("passed", "location", [f"Place is now {FAR}"]))
+        # And comes back once the board has it near you again.
+        self.check(self.posting(text=PAID))
+        self.assertEqual((self.job()["status"], self.job()["left_out"]), ("new", None))
+        self.conn.execute("UPDATE jobs SET notes = 'Ask Jordan Ellis'")
+        self.conn.commit()
+        self.check(self.posting(text=PAID, location=FAR))
+        self.assertEqual((self.job()["status"], self.job()["left_out"], self.job()["location"]), ("new", None, FAR))
+
+    def test_a_hybrid_that_becomes_remote(self):
+        self.found(location=HOME, workplace="hybrid")
+        self.check(self.posting(text=PAID, location=REMOTE, workplace="remote"))
+        self.assertEqual((self.job()["workplace"], self.job()["location_kind"]), ("remote", "remote"))
+        self.assertEqual(self.said("posting_changed"), [f"Place is now {REMOTE}"])
+        self.assertEqual(self.conn.execute("SELECT location, workplace FROM listings").fetchone()[:], (REMOTE, "remote"))
+
+    def test_a_workplace_an_older_version_kept_in_the_boards_words_is_no_change(self):
+        self.found(location=REMOTE, workplace="remote")
+        self.conn.execute("UPDATE listings SET workplace = 'Fully Remote'")
+        self.conn.commit()
+        self.check(self.posting(text=PAID, location=REMOTE, workplace="remote"))
+        self.assertEqual(self.said("posting_changed"), [])
+
+    def test_an_edit_made_before_an_older_version_kept_the_list_shows_too(self):
+        self.found()
+        self.conn.execute("UPDATE listings SET " + ", ".join(f"{name} = NULL" for name, _ in store.CHOICES_AND_LISTINGS["listings"]))
+        self.conn.commit()
+        # Only how an older version read it, as far as anyone knows, so nothing is said of the wording.
+        self.check(self.posting(text=RAISED.replace("drivers", "bootloaders")))
+        self.assertEqual((self.said("posting_changed"), "bootloaders" in self.job()["description"]), ([f"Pay is now {self.job()['comp']}"], True))
+
+    def test_a_text_the_board_failed_to_send_takes_nothing(self):
+        had = self.found()
+        self.check(self.posting(text=""))
+        self.assertEqual((self.changes(had), self.said("posting_changed")), (set(), []))
+
+    def test_what_you_wrote_in_stays(self):
+        self.found(text=TEXT)
+        tracking.edit(self.conn, 1, {"comp": "$1 a year"}, CFG)
+        self.check(self.posting(text=PAID))
+        self.assertEqual((self.job()["comp"], self.job()["description"]), ("$1 a year", PAID))
+
+    def test_a_job_you_added_keeps_your_words_and_the_board_its_own(self):
+        job = self.add(source_key="manual", source_id="mine", company="Acme", title=TITLE, location=HOME, description=f"My own words. {PAID}",
+                       url="https://lever.test/1")
+        self.conn.commit()
+        self.check(self.posting(text=PAID))
+        self.assertEqual(self.job(job)["source_key"], "lever:acme")
+        closes = date.today() + timedelta(days=30)
+        self.check(self.posting(text=f"{RAISED} Applications close on {closes:%B} {closes.day}, {closes.year}.", title=f"Staff {TITLE}"))
+        now = self.job(job)
+        self.assertTrue(now["description"].startswith("My own words"))
+        self.assertIn("130,000", now["board_text"])
+        self.assertEqual(now["board_closes_on"], closes.isoformat())
+        self.assertEqual(len(self.said("posting_changed", job)), 1)
+
+    def test_the_closing_date_says_so_once_and_yours_wins(self):
+        first, then = date.today() + timedelta(days=9), date.today() + timedelta(days=40)
+        closing = lambda day: f"{PAID} Applications close on {day:%B} {day.day}, {day.year}."
+        self.found(text=closing(first))
+        self.check(self.posting(text=closing(then)))
+        self.assertEqual(self.said("closing_moved"), [f"The board moved it from {first:%b} {first.day} to {then:%b} {then.day}"])
+        self.assertEqual((self.job()["board_closes_on"], self.said("posting_changed")), (then.isoformat(), []))
+        self.conn.execute("UPDATE jobs SET closes_on = '2030-01-01'")
+        self.conn.commit()
+        self.check(self.posting(text=closing(first)))
+        self.assertEqual((self.job()["closes_on"], len(self.said("closing_moved"))), ("2030-01-01", 1))
+
+    def test_it_is_no_act_of_yours(self):
+        self.found()
+        self.check(self.posting(text=RAISED))
+        self.assertFalse(discover.acted_on(self.conn, self.job()))
+        self.assertIn("posting_changed", discover.UNPROMPTED_EVENTS)
+
+    def test_a_listing_the_job_does_not_follow_changes_only_its_own_place(self):
+        cfg = {**SETTINGS, "watch": {"lever": {"acme": "Acme"}, "ashby": {"acme": "Acme"}}}
+        other = lambda **kw: {"ashby": [self.posting("9", board="ashby", **{"text": PAID, "location": REMOTE, **kw})]}
+        self.check(self.posting(text=PAID), cfg=cfg, also=other())
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM listings WHERE job_id = 1").fetchone()[0], 2)
+        had = dict(self.job())
+        self.check(self.posting(text=PAID), cfg=cfg, also=other(text=RAISED, location=FAR))
+        self.assertEqual((self.changes(had), self.said("posting_changed")), (set(), []))
+        self.assertEqual({row[0] for row in self.conn.execute("SELECT location FROM listings WHERE job_id = 1")}, {HOME, FAR})
+        # The one it follows is taken as ever.
+        self.check(self.posting(text=RAISED), cfg=cfg, also=other(text=RAISED, location=FAR))
+        self.assertEqual((self.job()["description"], len(self.said("posting_changed"))), (RAISED, 1))
+
+
+class OnABoardThatListsWithoutIt(Edits):
+    def test_it_asks_only_when_the_list_moved(self):
+        for board in sources.DETAILS:
+            with self.subTest(board):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                first = dataclasses.replace(self.posting(text=PAID, board=board), posted_at="2026-01-05")
+                self.assertEqual(self.light(first, board=board), ["1"])
+                self.assertEqual(self.light(first, board=board), [])
+                # An edit of the text alone can't be seen from the list.
+                edited = dataclasses.replace(first, description=RAISED, comp=sources.find_comp(RAISED))
+                self.assertEqual((self.light(first, reads=[edited], board=board), self.said("posting_changed")), ([], []))
+                moved = dataclasses.replace(edited, posted_at="2026-01-20")
+                self.assertEqual(self.light(moved, board=board), ["1"])
+                self.assertEqual(self.said("posting_changed"), [f"Pay is now {edited.comp}"])
+                self.assertEqual(self.light(moved, board=board), [])
+
+    def test_a_title_or_a_place_that_moved(self):
+        first = self.posting(text=PAID, board="greenhouse")
+        self.light(first)
+        self.light(first)
+        for change in ({"title": f"Staff {TITLE}"}, {"location": REMOTE}):
+            first = dataclasses.replace(first, **change)
+            self.assertEqual(self.light(first), ["1"])
+        self.assertEqual(self.said("posting_changed"), [f"Title is now Staff {TITLE}", f"Place is now {REMOTE}"])
+
+    def test_one_that_cannot_be_read_is_asked_about_again(self):
+        first = self.posting(text=PAID, board="greenhouse")
+        self.light(first)
+        moved = dataclasses.replace(first, title=f"Staff {TITLE}")
+        self.assertEqual(self.light(moved, answer=TimeoutError("timed out")), ["1"])
+        self.assertEqual((self.job()["title"], self.light(moved)), (TITLE, ["1"]))
+        self.assertEqual(self.job()["title"], f"Staff {TITLE}")
+
+    def test_a_list_not_kept_yet_is_noted_and_nothing_is_asked(self):
+        first = self.posting(text=PAID, board="greenhouse")
+        self.light(first)
+        self.conn.execute("UPDATE listings SET " + ", ".join(f"{name} = NULL" for name, _ in store.CHOICES_AND_LISTINGS["listings"]))
+        self.conn.commit()
+        moved = dataclasses.replace(first, title=f"Staff {TITLE}")
+        self.assertEqual(self.light(moved), [])
+        self.assertEqual(self.conn.execute("SELECT listed_title FROM listings").fetchone()[0], f"Staff {TITLE}")
+
+    def test_a_list_that_words_a_place_otherwise_than_the_posting_is_compared_with_itself(self):
+        read = self.posting(text=PAID, board="greenhouse")
+        listed = dataclasses.replace(read, location="3 Locations")
+        self.light(listed, reads=[read])
+        self.assertEqual((self.light(listed, reads=[read]), self.job()["location"]), ([], HOME))
+
+    def test_a_job_you_sent_or_passed_on_is_never_asked_about(self):
+        first = self.posting(text=PAID, board="greenhouse")
+        self.light(first)
+        moved = dataclasses.replace(first, title=f"Staff {TITLE}")
+        for status in ("passed", "applied"):
+            store.set_status(self.conn, 1, status)
+            self.conn.commit()
+            self.assertEqual(self.light(moved), [])
+        # Put back, it's read as it is now.
+        self.conn.execute("UPDATE jobs SET status = 'new', applied_at = NULL")
+        self.conn.commit()
+        self.assertEqual(self.light(moved), ["1"])
+
+    def test_workday_says_how_long_ago_and_that_alone_is_no_move(self):
+        spec = ("workday", "acme", {"name": "Acme", "wd": "wd1", "site": "External"})
+        cfg = {**SETTINGS, "watch": {}, "location": {}, "workday": {"queries": ["firmware"]}}
+        day = lambda ago: (date.today() - timedelta(days=ago)).isoformat()
+        was = {**discover._as_listed(TITLE, "3 Locations", "", day(5)), "listed_text": None}
+        for hit, asked in (({}, []), ({"postedOn": "Posted 6 Days Ago"}, []), ({"postedOn": "Posted 30+ Days Ago"}, []),
+                           ({"postedOn": "Posted Today"}, ["/job/A_1"]), ({"locationsText": "4 Locations"}, ["/job/A_1"]), ({"title": "Another"}, ["/job/A_1"])):
+            with self.subTest(hit), mock.patch.object(sources, "workday_search", return_value={"/job/A_1": {
+                    "title": TITLE, "locationsText": "3 Locations", "postedOn": "Posted 5 Days Ago", **hit}}), \
+                    mock.patch.object(sources, "workday_near", return_value=({}, True)), \
+                    mock.patch.object(sources, "workday_detail", side_effect=lambda spec, company, path: path):
+                found = discover._fetch_one(spec, cfg, {"/job/A_1"}, set(), float("inf"), {}, followed={"/job/A_1": was})
+                self.assertEqual((found["error"], list(found["edits"])), ("", asked))
+
+class Drafted(Stopping):
+    """A draft written from posting.md, whose board then edits the posting. Holds no tests of its own."""
+    NEW = "A posting. You will write bootloaders."
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET source_key = 'lever:acme', source_id = '1', url = 'https://lever.test/1' WHERE id = ?", (self.job,))
+        store.record_listing(self.conn, self.job, "lever:acme", "1", self.row()["location"], None, store.now(), "https://lever.test/1", self.row()["workplace"])
+        self.conn.execute("UPDATE listings SET listed_text = ?", (discover._print(self.row()["description"]),))
+        self.posting = self.folder / "posting.md"
+        pipeline.write_posting(self.folder, self.row())
+        self.was = self.posting.read_bytes()
+
+    def edit(self, text=NEW, **kw):
+        job = self.row()
+        posting = sources.Posting("lever:acme", "1", job["company"], job["title"], job["location"], job["workplace"], job["url"], text, job["comp"])
+        discover._take_edit(self.conn, "lever:acme", "1", dataclasses.replace(posting, **kw), SETTINGS, False)
+        self.conn.commit()
+
+    @staticmethod
+    def whole(draft):
+        """A draft as Draft again hands it back, with the letter and the notes."""
+        return f'{draft}</document>\n\n<document name="cover-letter.md">\n{LETTER}</document>\n\n<document name="notes.md">\nnew notes\n'
+
+    def changed(self):
+        found = discover.changed_since_drafted(self.conn, self.row())
+        return found and found["what"]
+
+
+class AReadyDraft(Drafted):
+    def test_it_stays_ready_and_says_what_changed(self):
+        self.pass_it()
+        self.edit(comp="$130,000 to $150,000")
+        self.assertReady()
+        self.assertEqual(self.posting.read_bytes(), self.was)
+        self.assertEqual(self.open()["posting_changed"]["what"], ["pay", "text"])
+        listed = next(job for job in server.build_state(self.conn, CFG)["jobs"] if job["id"] == self.job)
+        self.assertEqual((listed["posting_changed"]["what"], listed["hand_edited"]), (["pay", "text"], False))
+        self.assertEqual([job["id"] for job in pipeline.ready_to_send(self.conn, CFG)], [self.job])
+        # A second edit adds to it.
+        self.edit(comp="$130,000 to $150,000", location="Denver, CO")
+        self.assertEqual(self.changed(), ["place", "pay", "text"])
+
+    def test_draft_again_writes_from_the_posting_as_it_is(self):
+        self.pass_it()
+        self.edit()
+        for which in (refresh.RESUME_KIND, refresh.AGAIN_KIND):
+            with self.subTest(which):
+                refresh.begin(self.conn, self.job, which)
+                self.claude(self.draft + GOOD if which == refresh.RESUME_KIND else self.whole(self.draft))
+                self.assertTrue(refresh.run(self.conn, CFG, self.job, claude="claude"), self.said())
+                again = which == refresh.AGAIN_KIND
+                self.assertEqual(self.NEW in self.prompts[0], again)
+                self.assertEqual((self.NEW in self.posting.read_text(encoding="utf-8"), self.changed()), (again, None if again else ["text"]))
+                self.assertReady()
+
+    def test_so_does_one_whose_text_an_older_version_may_have_read_otherwise(self):
+        self.conn.execute("UPDATE listings SET listed_text = NULL")
+        self.pass_it()
+        self.edit()
+        self.assertIsNone(self.changed())
+        refresh.begin(self.conn, self.job, refresh.AGAIN_KIND)
+        self.claude(self.whole(self.draft))
+        self.assertTrue(refresh.run(self.conn, CFG, self.job, claude="claude"))
+        self.assertIn(self.NEW, self.prompts[0])
+
+    def test_one_that_fails_puts_the_posting_back_with_the_draft(self):
+        self.pass_it()
+        self.edit()
+        refresh.begin(self.conn, self.job, refresh.AGAIN_KIND)
+        self.claude(*[self.whole(self.draft + BAD)] * refresh.ATTEMPTS)
+        self.assertFalse(refresh.run(self.conn, CFG, self.job, claude="claude"))
+        self.assertEqual((self.posting.read_bytes(), self.changed()), (self.was, ["text"]))
+        self.assertReady(self.draft)
+
+    def test_so_does_one_that_is_stopped_or_killed(self):
+        for killed in (False, True):
+            for step in ("claude", "check", "verdict"):
+                with self.subTest(step=step, killed=killed):
+                    self.tearDown()
+                    self.doCleanups()
+                    self.setUp()
+                    self.pass_it()
+                    self.edit()
+                    refresh.begin(self.conn, self.job, refresh.AGAIN_KIND)
+                    self.does = lambda: refresh.run(self.conn, CFG, self.job, claude="claude")
+                    self.runs(step, 1, self.whole(self.draft + BAD), killed=killed)
+                    self.open()
+                    self.assertEqual((self.posting.read_bytes(), self.changed()), (self.was, ["text"]))
+                    self.assertReady(self.draft)
+                    self.assertSettled()
+
+    def test_the_daily_run_writes_a_blocked_one_from_it_too(self):
+        self.blocked_first()
+        self.edit()
+        prompts = []
+        self.resume.write_text(self.draft, encoding="utf-8")
+
+        def ask(conn, job_id, kind, cmd, prompt, deadline):
+            prompts.append(self.posting.read_text(encoding="utf-8"))
+            self.resume.write_text(self.draft + GOOD, encoding="utf-8")
+        with mock.patch("pyrite.daily._ask", side_effect=ask):
+            self.assertTrue(self.tailor())
+        self.assertIn(self.NEW, prompts[0])
+        self.assertIsNone(self.changed())
+        self.assertReady()
+
+
+class OnThePageItself(Drafted, OnThePage):
+    def test_the_line_and_draft_again_on_the_desk_and_the_panel(self):
+        self.pass_it()
+        self.edit(comp="$130,000 to $150,000")
+
+        def look(page, dialogs):
+            page.wait_for_selector(".ready-desk .posting-changed")
+            said = [page.inner_text(".ready-desk .posting-changed")]
+            page.click(".ready-desk button:text-is('Open job panel')")
+            page.wait_for_selector("#drawer .posting-changed")
+            said.append(page.inner_text("#drawer .posting-changed"))
+            page.click("#drawer .posting-changed button")
+            settled(page)
+            return said, dialogs
+        said, dialogs = self.on_page(look, "#pipeline/ready")
+        for line in said:
+            self.assertRegex(line, r"^The posting changed on \w+ \d+, after this was written: pay and text\. Draft again$")
+        self.assertEqual(self.started, [refresh.AGAIN_KIND])
+        self.assertIn("Have Claude write this draft again", dialogs[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

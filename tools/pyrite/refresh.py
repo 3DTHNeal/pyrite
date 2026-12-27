@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, allowed, checks, claude_code, drafthold, findings, keepdraft, known, myroles, prompts, skillage, store, tasks
+from . import aiusage, allowed, checks, claude_code, discover, drafthold, findings, keepdraft, known, myroles, prompts, skillage, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import (
     NO_JOB,
@@ -590,11 +590,22 @@ def _failed(became: str, why: str) -> str:
 def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
     which, ask = request(conn, job_id)
     job = get_job(conn, job_id)
-    write_posting(ROOT / job["app_folder"], job, overwrite=False)
-    with keepdraft.writing(conn, ROOT / job["app_folder"], changes(which, cfg), job_id=job_id, tools=False,
+    folder = ROOT / job["app_folder"]
+    write_posting(folder, job, overwrite=False)
+    # A whole new draft is written from the posting as it is today (#764). A resume or a letter alone goes with the other, which
+    # was written from the posting as it was.
+    anew = which == AGAIN_KIND and discover.posting_is_old(conn, job)
+    with keepdraft.writing(conn, folder, (*changes(which, cfg), *([checks.POSTING_FILE] if anew else [])), job_id=job_id, tools=False,
                            documents=document_names(cfg, job["company"]),
                            ended=((FAILED, "The run stopped before it finished, so the draft is as it was before it."),)) as keep:
-        return _run_kept(conn, cfg, job_id, claude, which, ask, job, keep)
+        if anew:
+            write_posting(folder, job)
+            keepdraft.writes(folder)
+        done = _run_kept(conn, cfg, job_id, claude, which, ask, job, keep)
+        if done and anew:
+            discover.drafted_anew(conn, job_id)
+            conn.commit()
+        return done
 
 
 def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, job, keep: keepdraft.Kept) -> bool:

@@ -212,6 +212,21 @@ class KeptAnywhereAbroad(Read):
         self.assertEqual(kept("", "https://careers.contoso.co.uk/1"), [])
         self.assertEqual(kept("Pay: $120,000 a year.", "https://careers.contoso.co.uk/1"), ["Robots"])
 
+    def test_one_that_asks_for_the_right_to_work_there_is_abroad(self):
+        cfg = self.anywhere()
+        kept = lambda place, said: bool(score.kept_anywhere("Tessellate Robotics", "x", place, cfg, f"Robots. {said}"))
+        for place, said, want in (
+                ("Dublin", "You must have the right to work in Ireland.", False), ("Dublin", "Right to work in the Republic of Ireland is required.", False),
+                ("London Office", "Candidates need the right to live and work in the UK.", False), ("London", "Eligible to work in the United Kingdom.", False),
+                ("Paris", "You are authorised to work in France.", False),
+                # Of another country, of the US as well, or no such thing: the town may still be the one in the US.
+                ("Dublin", "You must have the right to work in Germany.", True), ("Dublin", "You must have the right to work in the United States.", True),
+                ("Dublin", "The right to work in Ireland, or authorized to work in the U.S.", True), ("Paris", "We have offices in Paris, France.", True),
+                ("Dublin", "Our team in Ireland will work with you.", True), ("Dublin, OH", "You must have the right to work in Ireland.", True),
+                ("Dublin", "The right to work in Ireland. Pay: $120,000 a year.", True), ("Omaha, NE", "The right to work in Ireland helps.", True), ("Dublin", "", True)):
+            with self.subTest(place=place, said=said):
+                self.assertIs(kept(place, said), want)
+
     def test_one_that_may_be_abroad_is_marked(self):
         cfg = self.anywhere()
         for place, flags in (("Dublin", [score.ELSEWHERE_FLAG, score.MAYBE_ABROAD_FLAG]), ("Omaha, NE", [score.ELSEWHERE_FLAG])):

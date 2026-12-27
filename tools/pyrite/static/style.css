@@ -1179,6 +1179,10 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 .company-part .btn { margin-top: 6px; }
 .company-gone summary { cursor: pointer; color: var(--accent-ink); font-weight: 600; }
 .company-gone ul { margin-top: 6px; }
+#left-out-wording { margin: 12px 0; }
+.worded { list-style: none; padding: 0; }
+.worded li { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
+.worded li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @container (max-width: 720px) {
   .company-split { grid-template-columns: minmax(0, 1fr); }
   .company-rows { max-height: 44vh; }

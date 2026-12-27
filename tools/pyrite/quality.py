@@ -14,6 +14,8 @@ things is warning you about scams, not running one.
 import re
 from functools import lru_cache
 
+from .util import sentence_at
+
 # A title that names no job at all.
 NO_OPENING_TITLE = re.compile(
     r"\b(general application|open application|speculative application|general interest|expression of interest"
@@ -94,14 +96,15 @@ SCAM_TEXT = (
 DENIAL = re.compile(r"\b(?:never|not|no|without|nor)\b|n['’]t\b", re.I)
 
 
-def _says(pattern: re.Pattern[str], text: str, unless: tuple[re.Pattern[str], ...] = (DENIAL, EMPLOYER_PAYS), reach: int = 60) -> bool:
-    """Whether the text says it, rather than saying it never would, or something else `unless` finds in the sentence
+def _said(pattern: re.Pattern[str], text: str, unless: tuple[re.Pattern[str], ...] = (DENIAL, EMPLOYER_PAYS),
+          reach: int = 60) -> re.Match[str] | None:
+    """Where the text says it, rather than saying it never would, or something else `unless` finds in the sentence
     up to there."""
     for match in pattern.finditer(text):
         sentence = re.split(r"[.!?\n]", text[max(0, match.start() - reach):match.start()])[-1]
         if not any(other.search(sentence) for other in unless):
-            return True
-    return False
+            return match
+    return None
 
 
 @lru_cache(maxsize=20000)
@@ -109,9 +112,13 @@ def not_an_opening(title: str, description: str) -> str:
     """Why the posting is no opening, in plain words, or nothing. Cached: the dashboard asks on every refresh."""
     if NO_OPENING_TITLE.search(title or ""):
         return "the title names no particular job"
-    if _says(NO_OPENING_TEXT, description or "", (SUPPOSED,), 200):
+    if _no_opening(description or ""):
         return "the posting says there's no opening behind it"
     return ""
+
+
+def _no_opening(description: str) -> re.Match[str] | None:
+    return _said(NO_OPENING_TEXT, description, (SUPPOSED,), 200)
 
 
 @lru_cache(maxsize=20000)
@@ -123,7 +130,7 @@ def evergreen(description: str) -> str:
 @lru_cache(maxsize=20000)
 def scam_signs(description: str) -> tuple[str, ...]:
     """The scam tells in a posting's text. Empty means none."""
-    return tuple(label for label, pattern in SCAM_TEXT if _says(pattern, description or ""))
+    return tuple(label for label, pattern in SCAM_TEXT if _said(pattern, description or ""))
 
 
 def rejection(title: str, description: str) -> str:
@@ -131,3 +138,10 @@ def rejection(title: str, description: str) -> str:
     if not_an_opening(title, description):
         return "not_open"
     return "scam" if scam_signs(description) else ""
+
+
+@lru_cache(maxsize=2000)
+def sentence(reason: str, description: str) -> str:
+    """The sentence of a posting that `rejection` gives `reason` for, or "" where its title alone is why."""
+    found = _no_opening(description) if reason == "not_open" else next(filter(None, (_said(pattern, description) for _, pattern in SCAM_TEXT)), None)
+    return sentence_at(description, *found.span()) if found else ""

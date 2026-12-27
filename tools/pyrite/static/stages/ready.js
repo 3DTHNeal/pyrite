@@ -64,7 +64,7 @@ function readyHolds(job) {
   if (job.kept_copy) add("warn", "Sent already?", job.kept_copy);
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined && days < 0 && job.deadline_firm !== false) {
-    add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed, so the next board check passes on it. Check it's still up before you send.`, "deadline");
+    add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed${job.deadline_kept ? "" : ", so the next board check passes on it"}. Check it's still up before you send.`, "deadline");
   }
   if ((job.scam_signs || []).length) {
     add("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't. Check it on the company's own site before you apply, or pass on it.`);
@@ -277,6 +277,7 @@ function readyDesk(ctx, job) {
 
   const recordStep = readyStep(4, "Submit it there, then record it", false,
     h("p", {}, "Once you've clicked Submit on their site. I applied keeps a read-only copy of what was sent, freezes the folder and sets a follow-up reminder."),
+    postingChanged(job),
     h("div", { class: "row" }, applied, readyPass(ctx, job)));
 
   return readyCard(job, readyStops(job), h("ol", { class: "ready-steps" }, postingStep, filesStep, checkStep, recordStep));

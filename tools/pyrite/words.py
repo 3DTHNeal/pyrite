@@ -20,7 +20,10 @@ REJECTED = {"title": "by title", "location": "by location", "score": "below the 
 
 
 # The same for one prospect your filters stopped taking, after "Left out by your filters: ".
-LEFT_OUT = {"title": "title", "location": "location", "score": "score", "not_open": "not an opening", "scam": "a scam's tells"}
+LEFT_OUT = {"title": "title", "location": "location", "score": "score", "not_open": "not an opening", "scam": "a scam's tells",
+            "expired": "past its closing date"}
+# What the posting of one left out for its wording reads as, after "reads as ", for the list on Sources (#775).
+READS_AS = {"not_open": "no opening", "scam": "a scam", "expired": "past its closing date"}
 
 
 def left_out_by(reason: str) -> str:
@@ -311,13 +314,15 @@ STATUS_NAMES = {"new": "Prospect", "shortlisted": "Being tailored", "needs_fix":
 # The dashboard's panel is sent these with each event. A kind not here reads as its own name, without the underscores.
 EVENT_NAMES = {
     "new": "Back among prospects", "left_out": "Left out by your filters", "let_in": "Your filters take it again",
+    "kept_anyway": "You kept it",
     "found": "Found", "shortlisted": "Picked to tailor", "needs_fix": "Needs a fix",
     "ready": "Ready to send", "applied": "Applied", "responded": "Replied", "interviewing": "Interviewing", "offer": "Offer",
     "accepted": "Accepted", "rejected": "Rejected", "ghosted": "Ghosted", "withdrawn": "Withdrew", "passed": "Passed",
     "closed": "Closed", "sent_copy": "Sent copy", "sent_changes_acknowledged": "Said the changed files are fine",
     "reply_detected": "Possible reply in your mail", "reply_dismissed": "Dismissed a possible reply", "reached_out": "Reached out",
     "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
-    "listing_moved": "Follows another listing of it", "closing_moved": "Closing date moved", "other_spelling": "Employer's name spelled two ways",
+    "listing_moved": "Follows another listing of it", "closing_moved": "Closing date moved", "posting_changed": "The posting changed",
+    "other_spelling": "Employer's name spelled two ways",
     "posting_down": "Posting came down", "posting_up": "Posting back up", "offer_terms": "Offer terms", "next_action": "Next step",
     "fill_sheet": "Wrote the fill sheet", "superseded": "Old-name documents put aside",
     "polished": "Polished", "retried": "Asked Claude again", "triage_failed": "Judging failed", "tailor_failed": "Tailoring failed",

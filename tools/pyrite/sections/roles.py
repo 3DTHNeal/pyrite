@@ -55,7 +55,8 @@ PROSPECTS_SHOWN = 25
 # A title no pattern should match. One that does would match any title at all.
 NONSENSE_TITLE = "qzxjv"
 DROPPED = {"title": "no role type takes its title", "location": "its place is outside your area",
-           "not_open": "it says there's no opening", "scam": "it shows a scam's signs"}
+           "not_open": "it says there's no opening", "scam": "it shows a scam's signs",
+           "expired": "its closing date has gone by"}
 
 
 def _limit(raw, what: str) -> int:

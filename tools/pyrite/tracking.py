@@ -226,17 +226,21 @@ def _clean(field: str, value: Any) -> str | None:
     return value
 
 
+def written_in(conn, job_id: int, label: str) -> bool:
+    """Whether you've changed this part of a job, by its name in EDITABLE."""
+    return conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE ?", (job_id, f"{label}:%")).fetchone() is not None
+
+
 def pay_is_yours(conn, job) -> bool:
     """Whether a board's posting's pay is missing, or is what you wrote in for it, which you can change again."""
-    return not job["comp"] or conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Pay:%'",
-                                           (job["id"],)).fetchone() is not None
+    return not job["comp"] or written_in(conn, job["id"], EDITABLE["comp"])
 
 
 def text_is_yours(conn, job) -> bool:
     """Whether a board's posting came with no text, or with text that holds no job, as its draft's verdict says, or has what
     you pasted in for it, which you can change again (#808)."""
-    return not (job["description"] or "").strip() or bool(json.loads(job["check_result"] or "{}").get("no_posting")) or conn.execute(
-        "SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Description:%'", (job["id"],)).fetchone() is not None
+    return not (job["description"] or "").strip() or bool(json.loads(job["check_result"] or "{}").get("no_posting")) or written_in(
+        conn, job["id"], EDITABLE["description"])
 
 
 def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway: Any = None) -> list[str]:
@@ -386,13 +390,14 @@ def mark_gone(conn, job, by: str, at: str = "") -> None:
 
 # What a status button can change on the job itself, put back as it was by Undo.
 UNDO_FIELDS = ("status", "status_changed_at", "ready_at", "applied_at", "response_at", "interview_at", "offer_at",
-               "closed_out_at", *store.DAY_OF.values(), "next_action", "next_action_date", "sent_files", "priority", "left_out")
+               "closed_out_at", *store.DAY_OF.values(), "next_action", "next_action_date", "sent_files", "priority",
+               "left_out", "kept_anyway")
 # How long after a change Undo still takes it back. The page offers it for ten seconds, and I applied's on the job's panel for
 # as long as this (undo_takes_applied).
 UNDO_MINUTES = 10
 # Events a status button writes, which Undo takes away with the change, so it leaves the numbers and the work search
 # record as if it never happened.
-UNDONE_KINDS = (*STATUSES, "sent_copy", TAILOR_REQUESTED, "next_action")
+UNDONE_KINDS = (*STATUSES, "sent_copy", TAILOR_REQUESTED, "next_action", store.KEPT_ANYWAY)
 UNDONE = "undone"
 
 

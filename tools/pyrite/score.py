@@ -18,7 +18,7 @@ from .util import FileStamp
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
 # The line says why it was last raised, so two branches that both raise it conflict when they merge, rather than sharing
 # one number (#831).
-VERSION = 13  # 13: a town's state is read in words, a suburb of yours may be yours, and cities abroad are one list
+VERSION = 14  # 14: a town the US has too is abroad where the posting asks for the right to work in the other country
 # The first that keeps a posting naming your town with no state (names_your_town). One left out before it is read again.
 TOWN_ALONE_VERSION = 10
 # The first that counts a city as its area, keeps a preferred city's postings outside yours, and takes a title with no
@@ -1093,15 +1093,17 @@ def kept_anywhere(company: str, title: str, location: str, cfg: dict[str, Any], 
 
 def may_be_abroad(location: str, cfg: dict[str, Any], description: str = "", link: str = "") -> bool:
     """Whether a posting's place reads as abroad only by a town the US has too (`deadline._TOWNS_BOTH`), as "Dublin" and
-    "Paris Office" do, with no pay or link in another country to say it's there. Your own lists of what's abroad decide
+    "Paris Office" do, with no pay or link in another country, nor the right to work in that one asked for, to say it's
+    there. Your own lists of what's abroad decide
     without it."""
     from . import deadline  # Imported here, as it imports this module.
     loc_cfg = _table(cfg.get("location"))
     if loc_cfg.get("remote_home") is not None or loc_cfg.get("remote_elsewhere") is not None:
         return False
     text = read_place(location or "", description, link, cfg)
-    return (not deadline._TOWNS_BOTH.isdisjoint(nearby.towns_alone(text)) and _abroad(text, loc_cfg)
-            and not _paid_or_linked_abroad(description, link))
+    towns = nearby.towns_alone(text)
+    return (not deadline._TOWNS_BOTH.isdisjoint(towns) and _abroad(text, loc_cfg) and not _paid_or_linked_abroad(description, link)
+            and ("USD" in deadline._pay_currencies(description) or not any(deadline.asks_to_work_abroad(town, description) for town in towns)))
 
 
 def _paid_or_linked_abroad(description: str, link: str) -> bool:

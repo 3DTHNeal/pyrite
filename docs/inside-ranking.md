@@ -26,7 +26,7 @@ A board's posting
   8. Claude      the daily run's verdict: strong, good, stretch or skip
 ```
 
-Steps 1 to 3 are `evaluate()`. Step 4 is [`quality.py`](../tools/pyrite/quality.py) `rejection()` and step 5 is [`discover.py`](../tools/pyrite/discover.py) `gate()`, both called from `_ingest()` only for a posting that passed the first three. A dropped posting goes into the `rejected` table with its reason, so later board checks pass over it.
+Steps 1 to 3 are `evaluate()`. Step 4 is [`quality.py`](../tools/pyrite/quality.py) `rejection()` and step 5 is [`discover.py`](../tools/pyrite/discover.py) `gate()`, both called from `_ingest()` only for a posting that passed the first three. A dropped posting goes into the `rejected` table with its reason, so later board checks pass over it. One dropped by step 4 or 5 keeps its text there, is judged by them again at each check, and can be kept from **Sources**.
 
 ## Matching the title
 
@@ -38,7 +38,7 @@ A posting you added yourself is never dropped for its title: it scores nothing f
 
 `classify_location()` sorts a posting into **local** (a place or pattern under `[location]`, the area of one of those places, or within `radius_miles` of home), **remote**, **unknown** (no place, or one that leaves it open, as "3 locations" does, or your town or one in your area with no state) or **out**. How names, states, countries and miles are read is in [Reading a place](inside-discovery.md#reading-a-place). Four exceptions keep an "out" posting:
 
-- **An industry kept anywhere.** `kept_anywhere()` keeps a job elsewhere in your country when an industry marked `anywhere = true` lists its employer, or a term is in the employer's name or the title. Description mentions don't count: moving is a lot to ask of a passing mention, and a listing has no description until it's judged worth fetching. A job abroad stays dropped, also when the board gives only the town: "Hamburg" and "Haifa" are read by the same list the deadlines use (`deadline._TOWNS_ABROAD`). A town as well known in the US, such as Dublin or Paris (`_TOWNS_BOTH`), is kept with the flag **May be abroad**, unless the posting's pay or link is another country's (`may_be_abroad()`, #881).
+- **An industry kept anywhere.** `kept_anywhere()` keeps a job elsewhere in your country when an industry marked `anywhere = true` lists its employer, or a term is in the employer's name or the title. Description mentions don't count: moving is a lot to ask of a passing mention, and a listing has no description until it's judged worth fetching. A job abroad stays dropped, also when the board gives only the town: "Hamburg" and "Haifa" are read by the same list the deadlines use (`deadline._TOWNS_ABROAD`). A town as well known in the US, such as Dublin or Paris (`_TOWNS_BOTH`), is kept with the flag **May be abroad**, unless the posting's pay or link is another country's, or it asks for the right to work in that town's own, as "right to work in Ireland" does (`may_be_abroad()`, #881).
 - **A preferred city.** `kept_for_city()` keeps one in a `[promote]` city's area, when the city is written with its state or a pattern, and `evaluate()` holds it to `moving_score()`: `relocate_min_score`, or `min_score` and 10 more.
 - **You'll relocate.** `accept_relocation` keeps an onsite job anywhere, with the 3 points an unknown place has.
 - **A posting you added.** It says **outside your area +0**.
@@ -65,7 +65,8 @@ The code doesn't explain the particular numbers, but it guards against a limit n
 
 | Check | Effect |
 |---|---|
-| Title, place, `min_score`, not an opening, scam's tells, firm deadline gone | Dropped |
+| Title, place, `min_score` | Dropped |
+| Not an opening, scam's tells, firm deadline gone | Dropped with its text, and listed on **Sources** with the sentence and **Keep it** (#775) |
 | `[scoring]` flags | Lower the score, or raise it with points below 0, or only mark at 0; can be made a dealbreaker |
 | Age, reposts, preferred city or industry, in your area, pay, rarity, outside your area, turned down before | Move the priority |
 | Possible ghost, listing not rechecked, may be a repost, asks the impossible | Marked only |

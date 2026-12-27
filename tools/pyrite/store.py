@@ -1377,9 +1377,11 @@ CHOICES_AND_LISTINGS = {
     "jobs": (("kept_anyway", "TEXT"), ("joined_to", "INTEGER"), ("reason_held", "TEXT")),
     # What the board's own list said of the listing at the last check, in its words, for one that says more only when each
     # posting is asked for: compared with what it says now, never with the job, which has the posting's own words (#764).
-    # NULL means no list's word was kept yet, which isn't a change. "" means the list gave none.
+    # NULL means no list's word was kept yet, which isn't a change. "" means the list gave none. `listed_text` is a print of
+    # the posting's text as it was last read, with the list or apart (discover._print). A change to how a board's text is
+    # read has to empty it, or every posting would seem edited.
     "listings": (("listed_title", "TEXT"), ("listed_location", "TEXT"), ("listed_workplace", "TEXT"), ("listed_date", "TEXT"),
-                 ("listed_comp", "TEXT")),
+                 ("listed_comp", "TEXT"), ("listed_text", "TEXT")),
     # A posting left out for its wording, as jobs has one, so it can be shown, judged again and kept (#775): its text,
     # link, pay and posted date, when a check first met it, and `sentence`, the words of the text that left it out. `ts` is
     # when it was last judged, and `listed` when a board last had it.
@@ -1998,6 +2000,10 @@ def record_listing(conn, job_id: int, source_key: str, source_id: str, location:
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (source_key, source_id, job_id, location, ts, ts, posted_at, url, workplace),
     )
+
+
+# The event of Keep it, on a posting left out for what it says (discover.keep_anyway, #775).
+KEPT_ANYWAY = "kept_anyway"
 
 
 # What a listing's `gone_by` says of its page: you found it gone, its own link answered that it is, or you put the job
