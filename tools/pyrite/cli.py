@@ -16,7 +16,25 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, allowed, checks, claude_code, demo, discover, drafthold, fill, outcomes, pipeline, score, store, util, words, worksearch, workspace
+from . import (
+    __version__,
+    allowed,
+    checks,
+    claude_code,
+    demo,
+    discover,
+    drafthold,
+    fill,
+    outcomes,
+    pipeline,
+    score,
+    signals,
+    store,
+    util,
+    words,
+    worksearch,
+    workspace,
+)
 from .offers import ACCEPTED, taken_now
 from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
@@ -202,14 +220,17 @@ def cmd_job(args, conn):
     """Print one posting. Everything a job board supplied is untrusted, and marked as such."""
     job = job_dict(get_job(conn, args.id), include_description=True)
     description = job.pop("description", "")
-    job["flags"] = score.flags_now(job["flags"], job["title"], description, load_config())
+    cfg = load_config()
+    job["flags"] = score.flags_now(job["flags"], job["title"], description, cfg)
+    whole = {**job, "description": description}
     for key in ("source_key", "source_id", "dedupe_key"):
         job.pop(key, None)
     # The company's name came from the board as well, so it's inside the fence with the rest.
     board = {key: job.pop(key, "") for key in ("company", *pipeline.BOARD_FIELDS)}
     if _as_json(args):
         # The fenced block goes inside the JSON whole, markers and all, so stdout is one document a script can parse.
-        _print_json({**job, "untrusted_posting": claude_code.posting_block(board, description)})
+        # Where it is by your settings and what a letter says of moving are Pyrite's words, so they stand outside it (#947).
+        _print_json({**job, **signals.place_and_moving(whole, cfg), "untrusted_posting": claude_code.posting_block(board, description)})
         return
     # On a terminal, for a person: words, with what the board supplied made safe to print. The daily run reads the JSON.
     events = [{"day": _local_day(row["ts"]), "kind": row["kind"], "detail": row["detail"]} for row in conn.execute(

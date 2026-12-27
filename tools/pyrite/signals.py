@@ -257,16 +257,45 @@ def place_line(job: dict[str, Any], cfg: dict[str, Any]) -> str:
         return ("not clear from what the job board gives, so read the posting for it. The candidate would work "
                 f"{_their_area(cfg)}")
     far = "outside the candidate's area, so taking it would mean a move"
-    if job.get("source_key") == "manual":
-        return f"{far}, though they added this posting themselves"
     kept = []
-    if cfg["location"].get("accept_relocation"):
+    # Only a job in a place of its own is one to relocate for, not a remote one that's open somewhere else.
+    if kind == score.ELSEWHERE and cfg["location"].get("accept_relocation"):
         kept.append("their settings say they'd relocate for a job")
     if cities := score.kept_for_city(location, cfg, description, link, workplace):
         kept.append(f"they'd move to {_some(cities)}")
     if industries := score.kept_anywhere(company, title, location, cfg, description, link):
         kept.append(f"they'd move for work in {_some(industries)}")
+    if job.get("source_key") == "manual":
+        return f"{far}. They added this posting themselves, and {' and '.join(kept)}" if kept else f"{far}, though they added this posting themselves"
     return f"{far}. It's kept because {' and '.join(kept)}" if kept else f"{far}, and none of their settings asks for one there"
+
+
+def moving_line(job: dict[str, Any], cfg: dict[str, Any]) -> str:
+    """What a letter says of moving for this job, by Where you'll work, and what its notes say instead (#947). Like
+    place_line, it has no word of the posting's."""
+    location, workplace, description, link = (job.get(key) or "" for key in ("location", "workplace", "description", "url"))
+    try:
+        kind = score.place_kind(location, workplace, cfg, job.get("company") or "", job.get("title") or "", description, link)
+        cities = score.kept_for_city(location, cfg, description, link, workplace) if kind == score.ELSEWHERE else []
+    except (KeyError, TypeError, ValueError, AttributeError, re.error):
+        kind, cities = "unknown", []  # Settings the filters can't use say nothing of a move.
+    if kind == score.ELSEWHERE:
+        return f"a letter says once that the candidate would move {f'to {_some(cities)}' if cities else 'to where this job is'}"
+    if kind in ("local", "remote"):
+        return "a letter says nothing of moving, since the job asks for no move"
+    if kind == "unknown":
+        return "a letter says nothing of moving, since where the job is isn't clear. Say in the notes that it isn't"
+    return ("a letter says nothing of moving, since none of the candidate's settings asks for a job there. Give where the job is a "
+            "**Check before applying:** line in the notes")
+
+
+def moving_marking(job: dict[str, Any], cfg: dict[str, Any]) -> str:
+    return f"- Moving, by the candidate's settings: {moving_line(job, cfg)}"
+
+
+def place_and_moving(job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, str]:
+    """The same two markings for a session that reads a job with `pyrite job --json`."""
+    return {"place": " ".join(_place_marking(job, cfg)).removeprefix("- "), "moving": moving_marking(job, cfg).removeprefix("- ")}
 
 
 def _place_marking(job: dict[str, Any], cfg: dict[str, Any] | None) -> list[str]:
