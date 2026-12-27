@@ -63,6 +63,19 @@ class EachTownWithItsOwnState(Read):
         self.assertEqual((self.kind(both, cfg=cfg), score.miles(both, "local", cfg)), ("local", 0.0))
         self.assertGreater(score.miles("Austin, TX", "out", cfg), 900)
 
+    def test_a_place_many_postings_list_is_read_once(self):
+        # Each refresh read every place of every posting again, most of its time with 2,500 jobs (#851).
+        cfg = config(**HOME)
+        listed = "|".join(f"Town{n}, TX" for n in range(20)) + "|Worthington, OH"
+        with mock.patch.object(score, "placed", side_effect=score.placed) as read:
+            found = {score.miles(f"{listed}|Town{n}, NM", "local", cfg) for n in range(30)}
+        self.assertEqual(found, {score.miles("Worthington, OH", "local", cfg)})
+        self.assertLessEqual(read.call_count, 21 + 30)
+        # What you change under Where you'll work counts at once.
+        both = "Worthington, OH|Austin, TX"
+        self.assertLess(score.miles(both, "local", cfg), 25)
+        self.assertGreater(score.miles(both, "local", config(places=["Austin, TX"], home="Columbus, OH", radius_miles=1)), 900)
+
     def test_a_place_your_pattern_makes_local_shows_its_own_miles(self):
         cfg = config(home="Madison, WI", radius_miles=25, local=["redmond"])
         location = "Boston, MA | Redmond, WA"

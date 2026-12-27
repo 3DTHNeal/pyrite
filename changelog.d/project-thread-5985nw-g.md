@@ -10,6 +10,7 @@
 - The daily run writes a job Claude never judged with the good fits, not after every one of them, as it's sent.
 - `pyrite job <id> --json` gives where the job is by your settings, and what a letter says of moving.
 - Several postings with no text to judge are one item on **To do**, which opens Prospects on them. Each was an item of its own. **No text to judge**, under Show on Prospects, lists them any time.
+- The dashboard refreshes faster with many postings that each list several places: with 2,500 of them, in less than half the time.
 
 ### Fixed
 
