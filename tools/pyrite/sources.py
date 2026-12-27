@@ -317,7 +317,7 @@ def _unsaid_period(words: str) -> bool:
 def find_comp(text: str, title: str = "") -> str:
     """The pay range in a posting's text. Where it lists a band per level ("Senior: $141,380 - $194,390", then
     "Staff: $163,270 - $224,500"), the band whose label names the title's level, else the first range."""
-    text = text or ""
+    text = pay.said_once(text or "")
     found = list(COMP.finditer(text))
     labels = []
     for i, match in enumerate(found):

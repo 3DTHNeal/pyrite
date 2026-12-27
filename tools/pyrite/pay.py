@@ -94,6 +94,17 @@ PAY_RANGE_TRAILED = (rf"(?P<big>(?={_PAY_FIGURE}\s?(?:[$€£]\s?)?{_TO}{_PAY_FI
 _TRAILED = re.compile(
     rf"(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0]){PAY_RANGE_TRAILED}(?:{_AMOUNT}(?:\s?(?P<mid>[$€£]))?{_EACH}{_TO})?{_AMOUNT}\s?"
     rf"(?:([$€£])|({_CODES})(?![\w-]))(?(big)|(?(mid)|{_OPENS}))")
+# A range with its currency or its period after each figure, as large employers on Workday write it: "186,400 USD - 291,300
+# USD", "$57.69 per hour - $72.12 per hour", "$57.69/hr. - $72.12/hr.". The same words have to follow both, so "$25 per hour -
+# 40 hours per week" isn't one. "$45/hr - $60/hr" is read as it stands.
+_PLAIN = r"(?:\d{1,3}(?:[,.'’ \u202f\xa0]\d{3}){1,3}(?:[.,]\d{1,2})?|\d{1,9}(?:\.\d{1,3})?)(?:\s?[kK])?"
+_UNIT = r"(?:yr|year|annum|hr|hour|mo|month|wk|week|day)"
+_SAID_TWICE = re.compile(
+    rf"(?<![\w.,'’])(?P<first>{_PLAIN})"
+    rf"(?:\s?(?P<code>{_CODES})\b)?(?i:\s*(?:/|\b(?:per|an?)\b)\s*(?P<unit>{_UNIT})\b\.?|\s+(?P<ly>hourly|daily|weekly|monthly|yearly|annually)\b)?"
+    rf"(?P<to>\s*(?:-|–|—|�|to|(?P<and>and))\s*)(?P<lead>(?:[A-Z]{{1,3}})?[$€£]\s?)?(?P<last>{_PLAIN})"
+    r"(?=(?(code)\s?(?P=code)\b)(?(unit)(?i:\s*(?:/|\b(?:per|an?)\b)\s*(?P=unit)\b))(?(ly)(?i:\s+(?P=ly)\b)))")
+_BETWEEN = re.compile(r"\bbetween\s+\S{0,4}$", re.I)
 _DOT_THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?")
 # A code anywhere in the text, as a dollar range's currency, as it has always been read.
 _CODE = re.compile(r"\b(USD|CAD|AUD|NZD|EUR|GBP|CHF|SGD|INR|JPY|MXN|HKD|BRL)\b")
@@ -160,12 +171,28 @@ def _found(text: str) -> tuple[re.Match[str], str | None, str, str, str | None, 
     return best, None, symbol or code, low, low_scale, high, high_scale, code
 
 
+def said_once(text: str) -> str:
+    """The text with what follows both figures of a range written after the last alone, where every range is read from:
+    "186,400 USD - 291,300 USD" is "186,400 - 291,300 USD", and "$57.69 per hour - $72.12 per hour" "$57.69 - $72.12 per
+    hour"."""
+    def once(found: re.Match[str]) -> str:
+        words = text[found.end("first"):found.start("to")]
+        if not words.strip() or re.fullmatch(r"\s*/\s*\w+", words):
+            return found.group(0)
+        if found["and"] and not _BETWEEN.search(text[max(0, found.start() - 20):found.start()]):
+            return found.group(0)  # "$25 per hour and $30 per hour on Sundays" is two rates.
+        # "Between 120,000 USD and 150,000 USD" has no sign to say it's a range, so a dash does.
+        to = " - " if found["and"] and not found["lead"] else found["to"]
+        return f"{found['first']}{to}{found['lead'] or ''}{found['last']}"
+    return _SAID_TWICE.sub(once, text)
+
+
 # A build of the dashboard's state reads every tracked job's pay, so what a text says is kept.
 @lru_cache(maxsize=10000)
 def parse(text: str) -> Range | None:
     """The first pay range in the text, as a year's pay, or None if there's no figure to read, or no currency
     Pyrite knows."""
-    text = (text or "").strip()
+    text = said_once((text or "").strip())
     read = _found(text)
     if not read:
         return None

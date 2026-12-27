@@ -3,6 +3,7 @@
 - A posting that says its deadline was extended is no longer left out, or passed on, for the old date. The new one counts, and where a posting gives two closing dates, it isn't passed on until both have gone by.
 - "Expires 30 days after December 20, 2026", "Our offices will close on December 24, 2026" and "Closing date: ongoing (updated 12/01/2026)" are no longer read as the posting's closing date.
 - The day after "Applications close Dec 31.", with no year, the job says its deadline has passed. It said the job was still open, and put it first to send.
+- Pay with its currency or its period after each figure is read, as in "186,400 USD - 291,300 USD" and "$45 per hour - $60 per hour". Such a posting showed no pay.
 - **Add a posting** no longer mixes two postings when you replace its link. What the first link filled in goes, and what you typed stays.
 
 ### Changed
