@@ -2072,7 +2072,7 @@ def _as_shown(row: sqlite3.Row, key: str) -> str:
     """A field Edit offers as the page has it: the link as `_enrich` makes it safe, the day applied as a day here, the
     rest as stored."""
     if key == tracking.APPLIED_ON:
-        return local_day(row["applied_at"]).isoformat() if row["applied_at"] else ""
+        return store.day_applied(row).isoformat() if row["applied_at"] else ""
     return (safe_url(row[key]) if key == "url" else row[key]) or ""
 
 

@@ -60,8 +60,8 @@ def rows(conn, start: date | None = None, end: date | None = None) -> list[dict[
     found = []
     talked, first_round = interviews.interviewed(conn), interviews.interview_days(conn, booked=True)
     for job in conn.execute("SELECT * FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at, id"):
-        applied = score.parse_date(job["applied_at"])
-        if applied is None or (start and applied < start) or (end and applied > end):
+        applied = store.day_applied(job)
+        if (start and applied < start) or (end and applied > end):
             continue
         reply, offer, closed = (str(score.parse_date(job[key]) or "") for key in DATES)
         if not interviews.closing_known(job):

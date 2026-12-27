@@ -75,7 +75,7 @@ RESULTS = {
 # Days before a week ends that a week still short of the rule goes on the to-do list, and days into the next week that
 # one that ended short stays there, which is when most states ask you to claim it.
 REMIND_DAYS = 2
-OUTREACH = re.compile(r"^On ([A-Z][a-z]{2}) (\d{1,2})(?:, to )?(.*)$", re.S)
+OUTREACH = re.compile(r"^On ([A-Z][a-z]{2}) (\d{1,2})(?:, (\d{4}))?(?:, to )?(.*)$", re.S)
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 # ---------- The rule ----------
@@ -207,19 +207,20 @@ def _local_day(stamp: str | None) -> date | None:
 
 
 def _outreach(detail: str, logged: date) -> tuple[date, str] | None:
-    """The day a Reached out note names, as "On Nov 3", in the year that puts it on or before the day it was logged,
-    and what the note said after it: who it went to, and anything you wrote."""
+    """The day a Reached out note names, as "On Nov 3, 2026", and what the note said after it: who it went to, and anything
+    you wrote. One from before the year was kept is in the year that puts it on or before the day it was logged."""
     found = OUTREACH.match(detail or "")
     if not found or found.group(1) not in MONTHS:
         return None
     month, day = MONTHS.index(found.group(1)) + 1, int(found.group(2))
-    for year in (logged.year, logged.year - 1):
+    kept = found.group(3)
+    for year in (int(kept),) if kept else (logged.year, logged.year - 1):
         try:
             when = date(year, month, day)
         except ValueError:
             continue
-        if when <= logged:
-            return when, found.group(3).strip().removeprefix(".").strip()
+        if kept or when <= logged:
+            return when, found.group(4).strip().removeprefix(".").strip()
     return None
 
 
@@ -301,14 +302,12 @@ def _from_jobs(conn, today: date | None = None, by_hand: bool = True, now: datet
     you logged by hand on the same day at the same employer, unless `by_hand` is False."""
     today, now = _clock(today, now)
     found: list[dict[str, Any]] = []
-    for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at FROM jobs "
+    for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at, applied_day FROM jobs "
                             "WHERE applied_at IS NOT NULL"):
         base = {"source": "pyrite", "job_id": job["id"], "employer": job["company"], "position": job["title"], "note": ""}
-        applied = _local_day(job["applied_at"])
-        if applied:
-            found.append({**base, "id": f"applied-{job['id']}", "kind": "application", "day": applied,
-                          "method": "Online" if job["source_key"] not in ("manual", "seed") else "",
-                          "contact": job["url"] or "", "result": RESULTS.get(job["status"], "")})
+        found.append({**base, "id": f"applied-{job['id']}", "kind": "application", "day": store.day_applied(job),
+                      "method": "Online" if job["source_key"] not in ("manual", "seed") else "",
+                      "contact": job["url"] or "", "result": RESULTS.get(job["status"], "")})
     logged, employer_of = _by_hand(conn) if by_hand else set(), _employer_of(conn)
     found += [item for item in _round_activities(conn, today, now)
               if (item["kind"], item["day"].isoformat(), employer_of(item)) not in logged]

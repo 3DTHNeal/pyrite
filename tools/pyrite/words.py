@@ -377,7 +377,7 @@ def job(data: dict[str, Any], description: str = "", events: list[dict[str, Any]
     if data.get("app_folder"):
         lines.append(f"Folder: {plain(data['app_folder'])}")
     if data.get("applied_at"):
-        lines.append(f"Applied on {data['applied_at'][:10]}.")
+        lines.append(f"Applied on {data.get('applied_day') or data['applied_at'][:10]}.")
     if data.get("next_action"):
         when = f" on {data['next_action_date']}" if data.get("next_action_date") else ""
         lines.append(f"Next: {plain(data['next_action'])}{when}.")

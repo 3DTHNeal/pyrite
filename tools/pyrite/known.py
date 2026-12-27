@@ -66,7 +66,7 @@ def employer(conn, job) -> str:
     def named(row) -> str:
         return '"' + " ".join((row["title"] or "").split()) + '"'
     talked = interviews.interviewed(conn)
-    lines = [f"- Sent {_day(row['applied_at'])}, {named(row)}: {_outcome(row, talked)}." for row in sent[:MOST]]
+    lines = [f"- Sent {_day(row['applied_day'] or row['applied_at'])}, {named(row)}: {_outcome(row, talked)}." for row in sent[:MOST]]
     lines += [f"- And {len(sent) - MOST} more sent earlier."] if len(sent) > MOST else []
     lines += [f"- Not sent, waiting: {named(row)}" for row in waiting]
     return (f"{opening}these other applications to this employer, and no more. Say in the notes what bears on this one, and never in the "

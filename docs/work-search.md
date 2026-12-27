@@ -45,7 +45,7 @@ Nothing it finds is saved to `search.toml` until you click **Use this rule**, wh
 
 Pyrite counts these from what it already has, so you don't log them twice:
 
-- **An application**: a job you marked **I applied**, on the day you applied, with its posting's link as where you applied. One you added yourself has no way of applying recorded, so fill that in on the state's form.
+- **An application**: a job you marked **I applied**, on the day you applied, as it was where you sent it, with its posting's link as where you applied. One you added yourself has no way of applying recorded, so fill that in on the state's form.
 - **A contact with an employer**: each note you logged with **Reached out**, on the day it names, and to whoever you wrote it to.
 - **An interview**: each round you added on a job, on the round's day, once it has come: a round with a time later today counts once that time has come. A round still to come isn't counted, so a week is never credited with an interview that hasn't happened. Rounds at one employer on the same day are one interview, even for two of its jobs, or with its name spelled two ways, as *Contoso, Inc.* and *Contoso*: both names are then shown. Days from before you updated to the version that does this stay as they were counted, a second spelling as a second interview, since you may have certified those weeks: if one is a copy, take it off. A workspace that was new with it has no such days. A **Take-home** round counts as a skills test, not an interview. A round dated after the job closed, such as one you withdrew before, never happened, so it isn't counted.
 
@@ -55,7 +55,7 @@ Each shows the job it came from, and opens it. To change one, change the job: ta
 
 ## Logging the rest
 
-**Log an activity** records what happened outside Pyrite: an application made in person, a call, a skills test or take-home assignment, a job fair, a workshop at the job center, a networking event, a post on a professional site, an update to your resume or a profile, a search of job listings. Each has the day, what you did, the employer or event, the position, how you made contact, who you contacted and how to reach them, what came of it and a note. The state asks who you contacted, so an application, a contact or an interview needs the employer. Anything else needs its name somewhere, such as the job fair's, or a note saying what it was.
+**Log an activity** records what happened outside Pyrite: an application made in person, a call, a skills test or take-home assignment, a job fair, a workshop at the job center, a networking event, a post on a professional site, an update to your resume or a profile, a search of job listings. Each has the day, which is today unless you pick another, what you did, the employer or event, the position, how you made contact, who you contacted and how to reach them, what came of it and a note. The state asks who you contacted, so an application, a contact or an interview needs the employer. Anything else needs its name somewhere, such as the job fair's, or a note saying what it was.
 
 An application, a contact and an interview count as contacts with employers. Everything else counts as not with an employer, a skills test or take-home included, though it's done for one, since the states that ask for a few activities of another kind tend to count it among those. If yours counts it as a contact with the employer, log it as a contact.
 

@@ -1019,7 +1019,7 @@ def cmd_fill(args):
             job = get_job(conn, int(args.job))
             if job["applied_at"]:
                 # As the dashboard's Make fill sheet says: the folder of a sent job is the record of what was sent.
-                sys.exit(f"Job {args.job} was sent on {_local_day(job['applied_at'])}, so its folder is a record and gets no "
+                sys.exit(f"Job {args.job} was sent on {store.day_applied(job)}, so its folder is a record and gets no "
                          f"new fill sheet. {SECOND_APPLICATION}")
             if not job["app_folder"]:
                 sys.exit("No application folder. Run `pyrite folder <id>` first.")
@@ -1131,12 +1131,12 @@ def cmd_status(args, conn):
         job = before[job_id] = get_job(conn, job_id)
         if args.status == "passed" and job["applied_at"] and job["status"] != "passed":
             # Passing is for one you never sent, as the dashboard has it: a sent one is withdrawn.
-            sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't be passed. "
+            sys.exit(f"Job {job_id} was sent on {store.day_applied(job)}, so it can't be passed. "
                      f"`pyrite status {job_id} withdrawn` takes it out of the running.")
         if args.status in NOT_YET_SENT and job["applied_at"]:
             # Back in those, the daily run would judge or tailor it again and rewrite the folder that's the record of what
             # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
-            sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
+            sys.exit(f"Job {job_id} was sent on {store.day_applied(job)}, so it can't go back to {args.status}. "
                      f"`pyrite status {job_id} applied` reopens it as sent. {SECOND_APPLICATION}")
         if args.status == "applied" and not job["applied_at"]:
             held = refresh.unsettled(conn, job, "Mark it applied")
@@ -1189,7 +1189,7 @@ def _status_said(conn, status: str, job, uncovered: str = "") -> str:
         said += (f" {_sent_copy_said(conn, job['id'])}." if kept
                  else " It has no application folder, so Pyrite has no copy of what was sent." if not after["app_folder"]
                  else " Its folder had no documents to keep a copy of, so Pyrite has no copy of what was sent.")
-        day = _local_day(after["applied_at"])
+        day = store.day_applied(after)
         if day != _local_day(store.now()):
             said += f" Recorded as sent on {day}, the day that copy was made."
         if kept and uncovered:
@@ -1724,9 +1724,9 @@ def cmd_seed(args, conn):
             applied_at = f"{applied_on}T12:00:00+00:00"
             remind = (date.fromisoformat(applied_on) + timedelta(days=follow_up)).isoformat()
             conn.execute(
-                """UPDATE jobs SET status = 'applied', status_changed_at = ?, applied_at = ?,
+                """UPDATE jobs SET status = 'applied', status_changed_at = ?, applied_at = ?, applied_day = ?,
                        next_action = 'Follow up', next_action_date = ? WHERE id = ?""",
-                (applied_at, applied_at, remind, job_id),
+                (applied_at, applied_at, applied_on, remind, job_id),
             )
             log_event(conn, job_id, "applied", note)
         added += 1

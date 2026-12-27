@@ -1382,11 +1382,16 @@ CHOICES_AND_LISTINGS = {
     "rejected": (("description", "TEXT"), ("url", "TEXT"), ("comp", "TEXT"), ("posted_at", "TEXT"), ("first_seen", "TEXT"),
                  ("sentence", "TEXT")),
 }
+# The day of each of these stamps as it was where you were when it was made, which step 6 also adds. A stamp is in UTC, so
+# its day read again in another time zone can be the next or the one before, and a week you certified would change on a trip.
+DAY_OF = {"applied_at": "applied_day", "closed_out_at": "closed_out_day"}
 
 
 def _add_choices_and_listings(conn) -> None:
     """The columns of CHOICES_AND_LISTINGS, and each posting's fingerprint as it's worked out now, without its employer's
-    name (util.dedupe_key, #769), from the text that tells its listings (discover._text). A job with none still has none."""
+    name (util.dedupe_key, #769), from the text that tells its listings (discover._text). A job with none still has none.
+    And the days of DAY_OF, for what was stamped before they were kept: as they read here and now, which is how the work
+    search record has shown them."""
     for table, columns in CHOICES_AND_LISTINGS.items():
         have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
         for column, kind in columns:
@@ -1397,6 +1402,15 @@ def _add_choices_and_listings(conn) -> None:
         fingerprint = util.dedupe_key(row["title"], row["text"])
         if fingerprint != row["dedupe_key"]:
             conn.execute("UPDATE jobs SET dedupe_key = ? WHERE id = ?", (fingerprint, row["id"]))
+    have = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+    for stamp, column in DAY_OF.items():
+        if column not in have:
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
+        for row in conn.execute(f"SELECT id, {stamp} AS stamp FROM jobs WHERE {stamp} IS NOT NULL AND {column} IS NULL").fetchall():
+            try:
+                conn.execute(f"UPDATE jobs SET {column} = ? WHERE id = ?", (local_day(row["stamp"]).isoformat(), row["id"]))
+            except ValueError:
+                pass  # Not a time, as a hand edit can leave, so it's read as it was.
 
 
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
@@ -2127,7 +2141,8 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     if status == "ready" and not job["ready_at"]:
         fields["ready_at"] = ts
     if status == "applied":
-        fields["applied_at"] = job["applied_at"] or ts
+        if not job["applied_at"]:
+            fields.update(applied_at=ts, applied_day=day.isoformat())
         fields["next_action"] = "Follow up"
         fields["next_action_date"] = (day + timedelta(days=follow_up_days)).isoformat()
     if status in ("responded", "interviewing", "offer", "accepted"):
@@ -2145,11 +2160,11 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     for stamp in undone_milestones(job["status"], status):
         fields[stamp] = None
     if status not in ACTIVE:
-        fields["closed_out_at"] = ts
+        fields.update(closed_out_at=ts, closed_out_day=day.isoformat())
         fields["next_action"] = ""
         fields["next_action_date"] = None
     else:
-        fields["closed_out_at"] = None
+        fields.update(closed_out_at=None, closed_out_day=None)
 
     assignments = ", ".join(f"{key} = ?" for key in fields)
     conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields.values(), job_id))
@@ -2197,10 +2212,11 @@ def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", 
         raise ValueError(f"That day, {day.isoformat()}, is more than five years ago. Check the year: the earliest it "
                          f"takes is {oldest.isoformat()}.")
     to, note = " ".join(to.split())[:120], note.strip()[:2000]
-    detail = f"On {day:%b} {day.day}" + (f", to {to}" if to else "") + "." + (f" {note}" if note else "")
+    # With its year, or one dated last January would be read as this one's (worksearch._outreach).
+    detail = f"On {day:%b} {day.day}, {day.year}" + (f", to {to}" if to else "") + "." + (f" {note}" if note else "")
     passed = job_id in interviews.round_steps(conn) and interviews.standing(conn)[job_id][0] != "ahead"
     if job["status"] == "applied" and (job["next_action"] == "Follow up" or passed):
-        applied = datetime.fromisoformat(job["applied_at"]).astimezone().date()
+        applied = day_applied(job)
         remind = (max(applied, day) + timedelta(days=follow_up_days)).isoformat()
         conn.execute("UPDATE jobs SET next_action = 'Follow up', next_action_date = ? WHERE id = ?", (remind, job_id))
     log_event(conn, job_id, REACHED_OUT, detail)
@@ -2474,6 +2490,17 @@ def local_day(iso: str) -> date:
     """The day a stored timestamp falls on in this computer's time zone, the day the page shows for it. Its first ten
     characters are the day in UTC, which is tomorrow's date for an evening anywhere in the Americas."""
     return datetime.fromisoformat(iso).astimezone().date()
+
+
+def day_of(job, stamp: str) -> date:
+    """The day of one of a job's stamps in DAY_OF: the one kept with it, wherever it's read, or for one with none kept, as
+    it falls here."""
+    return date.fromisoformat(job[DAY_OF[stamp]]) if job[DAY_OF[stamp]] else local_day(job[stamp])
+
+
+def day_applied(job) -> date:
+    """The day an application was sent, as it was where you sent it."""
+    return day_of(job, "applied_at")
 
 
 def quiet_days_since(iso: str | None, today: date | None = None) -> int | None:
