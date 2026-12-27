@@ -1116,7 +1116,7 @@ async function openOrder(o, sluiceIds) {
 
 // An item on To do, the same from one drawing of the list to the next, so focus can find it again.
 // A possible reply is one email, whichever jobs it's still on.
-const orderKey = (o) => (o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
+const orderKey = (o) => (o.pair ? `${o.kind}|${o.pair.join("|")}` : o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
 
 // Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
 function focusInOrders() {
@@ -1187,6 +1187,7 @@ function renderOrders() {
           o.jobs && o.jobs.length > 1 ? replyJobs(o.reply, o.jobs, "", sluiceIds) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.reply ? orderDismiss(o) : null,
+      o.pair && !state.demo ? twiceButtons(o.pair, o.can_join, "btn dismiss") : null,
       o.mail_text ? mailFold(orderKey(o), o.mail_text) : mailRead(orderKey(o), o.mail, "mail-read mail-fold"),
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
@@ -4210,6 +4211,50 @@ async function refreshBehind() {
   if (job && (panelMoved(job) || panelLeansOn(id) !== was)) await redrawKeeping(id);
 }
 
+// The two answers about two jobs for one posting (#942), on To do and on Work search. Undo is offered on either, and on
+// the panel of the job put aside.
+const twiceButtons = (jobs, canJoin, look) => [canJoin ? ["It was one application", true] : null, ["I applied twice", false]].filter(Boolean)
+  .map(([label, one]) => h("button", { class: look, type: "button", onclick: (e) => sayTwice(jobs, one, e.currentTarget) }, label));
+
+async function sayTwice(jobs, one, button) {
+  const both = [...button.parentElement.querySelectorAll("button")].filter((el) => el.className === button.className);
+  both.forEach((el) => { el.disabled = true; });
+  try {
+    const { said } = await api("/api/recorded-twice", { jobs, one });
+    await twiceSettled();
+    if (openJobId && jobs.includes(openJobId)) await redrawKeeping(openJobId);
+    toast(said, () => undoTwice(jobs));
+  } catch (err) {
+    both.forEach((el) => { el.disabled = false; });
+    toast(err.message);
+  }
+}
+
+async function undoTwice(jobs) {
+  await api("/api/recorded-twice", { jobs, undo: true });
+  await twiceSettled();
+}
+
+// The page, with the weeks too when they're on show.
+const twiceSettled = () => ($("view-worksearch").hidden ? refresh() : workSearchChanged());
+
+// A second record of an application, which has no moves of its own: the job that has them, and Undo.
+function joinedBlock(job) {
+  return h("div", { class: "callout", id: "recorded-twice" },
+    h("p", {}, "Recorded twice. The application is ", h("button", { class: "linkish", type: "button", onclick: () => openJob(job.application) }, `job ${job.application}`), "."),
+    h("div", { class: "row" }, h("button", { class: "btn small", type: "button", onclick: async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try {
+        await undoTwice([job.id, job.joined_to]);
+        await redrawKeeping(job.id);
+      } catch (err) {
+        button.disabled = false;
+        toast(err.message);
+      }
+    } }, "Undo")));
+}
+
 async function dismissAlert(id) {
   try {
     await api(`/api/alert/${id}/dismiss`, {});
@@ -6830,6 +6875,15 @@ async function openJob(id, list, advance = false, still = () => true) {
         e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };
+  // A second record of an application is only what's kept of it: what it was, and what was sent.
+  if (job.application) {
+    blocks.overview = [
+      joinedBlock(job),
+      h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
+      job.notes ? h("div", {}, h("h3", {}, "Your notes"), h("p", { class: "prose" }, job.notes)) : null,
+    ];
+    blocks.documents = [sentDriftBlock(job) || frozenBlock(job), keptCopyBlock(job), draftBlock(job), answersBlock(job)];
+  }
 
   fill($("drawer"),
     h("div", { class: "drawer-head" },
@@ -6838,7 +6892,7 @@ async function openJob(id, list, advance = false, still = () => true) {
         h("span", { class: "job-number", title: `The number pyrite commands take, as in pyrite status ${job.id}` }, `Job ${job.id}`))),
       h("button", { class: "btn", type: "button", onclick: closeDrawer }, "Close")),
     navBar(id),
-    jobActions(job, noteEl),
+    job.application ? null : jobActions(job, noteEl),
     ...drawerTabs(id, blocks),
   );
   if (editBegun(job.id)) showEditForm(job, true);

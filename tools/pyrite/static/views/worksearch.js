@@ -154,16 +154,15 @@ const workTakeOff = (item, data, title) => h("button", { class: "btn small", typ
   }
 } }, "Take off");
 
-// Applications to one posting, tracked as two jobs, so counted twice (#866). Only you know whether you applied twice.
+// Applications to one posting, tracked as two jobs, so counted twice (#866). Only you know whether you applied twice, and
+// what you say settles every count, as it does on To do (#942).
 function workTwice(data) {
   const pairs = data.twice || [];
   if (!pairs.length) return null;
-  return h("div", { class: "callout", id: "work-twice" },
-    h("p", {}, `${pairs.length === 1 ? "One posting is" : `${pairs.length} postings are each`} counted as separate applications. If you applied once, take one off.`),
-    pairs.map((items) => h("ul", {}, items.map((item) => h("li", {},
-      h("button", { class: "linkish", type: "button", title: "Open the job this comes from", onclick: () => openJob(item.job_id) }, `Job ${item.job_id}`),
-      ` ${dayName(item.day)}: ${item.employer}, ${item.position} `,
-      data.editable ? workTakeOff(item, data, "Take it off the record. The job stays as it is. You can put it back") : null)))));
+  return h("div", { class: "callout", id: "work-twice" }, h("strong", {}, "Recorded twice"),
+    pairs.map((pair) => h("div", { class: "work-pair" }, h("p", {}, pair.said, pair.why ? ` ${pair.why}` : ""),
+      h("div", { class: "row" }, data.editable ? twiceButtons(pair.jobs, pair.can_join, "btn small") : null,
+        pair.jobs.map((id) => h("button", { class: "linkish", type: "button", onclick: () => openJob(id) }, `Open job ${id}`))))));
 }
 
 // The rule the weeks are counted against, as you can set it by hand.

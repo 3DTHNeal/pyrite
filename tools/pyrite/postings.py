@@ -93,7 +93,15 @@ def tracked_by_url(conn, url: str):
     path = _path(urlparse(safe_url(url)))
     rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' AND instr(url, ?) > 0 "
                         "ORDER BY id", (path,)).fetchall()
-    return next((row for row in rows if same_posting(row["url"]) == wanted), None)
+    return _application(conn, next((row for row in rows if same_posting(row["url"]) == wanted), None))
+
+
+def _application(conn, job):
+    """The job that's the application, for one you said is a second record of it, or the job itself."""
+    if job is None:
+        return None
+    kept = store.application_of(conn, job["id"])
+    return job if kept == job["id"] else store.get_job(conn, kept)
 
 
 def tracked_by_role(conn, company: str, title: str):
@@ -103,8 +111,8 @@ def tracked_by_role(conn, company: str, title: str):
     otherwise go in as a second job at the front of the line, to be tailored, and maybe sent, a second time."""
     wanted, employer = discover.norm_title(title), interviews.employer_key(company)
     rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE left_out IS NULL ORDER BY id DESC").fetchall()
-    return next((row for row in rows if interviews.employer_key(row["company"]) == employer
-                 and discover.norm_title(row["title"]) == wanted), None)
+    return _application(conn, next((row for row in rows if interviews.employer_key(row["company"]) == employer
+                                    and discover.norm_title(row["title"]) == wanted), None))
 
 
 class SameRole(ValueError):
@@ -145,7 +153,7 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
         (source_id, company, title, url, location, description),
     ).fetchone()
     if existing:
-        return existing["id"]
+        return store.application_of(conn, existing["id"])
     same = tracked_by_role(conn, company, title)
     if same and not anyway:
         raise SameRole(same)

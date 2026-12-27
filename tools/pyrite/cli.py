@@ -1314,17 +1314,14 @@ def cmd_worksearch(args, conn):
     _print_called_off(found["called_off"])
 
 
-def _print_twice(pairs: list[list[dict[str, Any]]]) -> None:
-    """Applications counted apart that went to one posting, and how to take one off the record."""
+def _print_twice(pairs: list[dict[str, Any]]) -> None:
+    """Applications counted apart that went to one posting, and where to say whether each was one."""
     if not pairs:
         return
     print()
-    for items in pairs:
-        print("One posting, counted as separate applications. If you applied once, take one off, as "
-              f"`pyrite worksearch remove {items[-1]['id']}` does.")
-        for item in items:
-            day = date.fromisoformat(item["day"])
-            print(f"  {day:%b} {day.day}  {words.plain(item['employer'])}, {words.plain(item['position'])}  [job {item['job_id']}, {item['id']}]")
+    print("Recorded twice. To do on the dashboard asks of each whether it was one application.")
+    for pair in pairs:
+        print(f"  {words.plain(pair['said'])}{' ' + pair['why'] if pair['why'] else ''}")
 
 
 def _print_undated(jobs: list[dict[str, Any]]) -> None:

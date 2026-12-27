@@ -167,6 +167,10 @@ NO_VERDICT, NO_TEXT = "no_verdict", "no_text"
 DEFAULT_FIX_ATTEMPTS = 6
 # Event kinds for mail that might be a reply. Neither one changes a job's status.
 REPLY_DETECTED = "reply_detected"
+# An application on record, which every count and list asks for this way: one sent, and not a second record of another
+# (jobs.joined_to, #942). EVER_SENT is any job sent, for what's kept whichever it is, such as its folder and its backups.
+SENT = "applied_at IS NOT NULL AND joined_to IS NULL"
+EVER_SENT = "applied_at IS NOT NULL"
 REPLY_DISMISSED = "reply_dismissed"
 # How the two statuses the board check sets on a sent application are noted, by which they're told from yours: the
 # start of the line that marks one ghosted, and the whole of the one that puts it back once its posting is up again.
@@ -1703,7 +1707,7 @@ def sent_folders() -> dict[str, bool]:
     try:
         with closing(sqlite3.connect(f"{DB_PATH.resolve().as_uri()}?mode=ro", uri=True)) as conn:
             return {str(folder): bool(sent) for folder, sent in conn.execute(
-                "SELECT app_folder, MAX(applied_at IS NOT NULL) FROM jobs WHERE app_folder != '' GROUP BY app_folder")}
+                f"SELECT app_folder, MAX({EVER_SENT}) FROM jobs WHERE app_folder != '' GROUP BY app_folder")}
     except (sqlite3.Error, OSError):
         return {}
 
@@ -2035,9 +2039,33 @@ def forget_job(conn, job_id: int) -> None:
     """Delete a job's row, and keep its number from going to the next one added. A sign of an employer's interest that was
     logged on it stays, since that's about the employer."""
     conn.execute("UPDATE company_signs SET job_id = NULL WHERE job_id = ?", (job_id,))
+    for (other,) in conn.execute("SELECT id FROM jobs WHERE joined_to = ?", (job_id,)).fetchall():
+        conn.execute("UPDATE jobs SET joined_to = NULL WHERE id = ?", (other,))
+        conn.execute("DELETE FROM meta WHERE key = ?", (f"{JOINED}{other}",))
+        log_event(conn, other, RECORDED_TWICE, f"Job {job_id} was removed, so this is the application again.")
     conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
     if job_id > int(get_meta(conn, REMOVED_HIGH) or 0):
         set_meta(conn, REMOVED_HIGH, str(job_id))
+
+
+# The timeline line of a job you said is a second record of another, or of the one it's a record of, and the meta key, with
+# the job's number, of what that changed (recorded_twice.py).
+RECORDED_TWICE, JOINED = "recorded_twice", "joined:"
+
+
+def application_of(conn, job_id: int) -> int:
+    """The job that's the application, for one that's a second record of it, or its own number."""
+    seen = {job_id}
+    while (row := conn.execute("SELECT joined_to FROM jobs WHERE id = ?", (job_id,)).fetchone()) and row[0] and row[0] not in seen:
+        job_id = row[0]
+        seen.add(job_id)
+    return job_id
+
+
+def not_joined(conn, job) -> None:
+    """ValueError for a job that's a second record of another, whose own status and notes count nowhere."""
+    if job["joined_to"]:
+        raise ValueError(f"This was recorded twice. The application is job {application_of(conn, job['id'])}.")
 
 
 def log_event(conn, job_id: int, kind: str, detail: str = "") -> None:
@@ -2122,6 +2150,7 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
+    not_joined(conn, job)
     # A copy that isn't the draft is asked about below, before anything is saved, so without `keep` it's the draft.
     kept = _kept_at(job) if status == "applied" and keep != KEEP_DRAFT else None
     ts, today = now(), local_day(now())
@@ -2240,7 +2269,7 @@ def mail_by_job(conn) -> dict[int, dict[str, int]]:
     rows = conn.execute(
         f"""SELECT id, job_id, kind, detail FROM events
             WHERE kind IN ({", ".join("?" * (len(STATUSES) + 2))}) AND job_id IN (SELECT job_id FROM events WHERE kind = ?)
-              AND NOT {SETTLES_NOTHING}
+              AND job_id NOT IN (SELECT id FROM jobs WHERE joined_to IS NOT NULL) AND NOT {SETTLES_NOTHING}
             ORDER BY id""",
         (REPLY_DETECTED, REPLY_DISMISSED, *STATUSES, REPLY_DETECTED),
     ).fetchall()

@@ -1,3 +1,7 @@
+### Added
+
+- To do asks about two jobs that are the same posting, under **Recorded twice**. **It was one application** leaves one in every list and count, and names any past week it changes on Work search. **I applied twice** keeps both and isn't asked again. **Undo** puts back either.
+
 ### Fixed
 
 - An application sent late in the evening stays on the day you sent it when you open Pyrite in another time zone. On a trip it moved to the next day or the one before on Work search and in the files you save from it, and into another week if that was the day the week turned.

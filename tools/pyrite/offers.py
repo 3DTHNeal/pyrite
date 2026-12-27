@@ -226,7 +226,7 @@ def accept(conn, job_id: int, note: str = "", follow_up_days: int = 7) -> None:
 def taken_now(conn) -> dict[str, Any] | None:
     """The offer you took, while the search it ended stands, as `standing` finds it in the database. Another can't be
     taken until it's reopened, from the dashboard or `pyrite status`."""
-    return standing(conn.execute("SELECT id, company, status, status_changed_at, closed_out_at, applied_at FROM jobs").fetchall())
+    return standing(conn.execute("SELECT id, company, status, status_changed_at, closed_out_at, applied_at FROM jobs WHERE joined_to IS NULL").fetchall())
 
 
 def took_note(company: str) -> str:
@@ -247,7 +247,7 @@ def wrap_up(conn, job_id: int, which: Any, follow_up_days: int = 7) -> int:
         raise ValueError("Wrap up the applications still in play, or the drafts not sent.")
     statuses, to = WRAP_UP[which]
     marks = ", ".join("?" * len(statuses))
-    ids = [row[0] for row in conn.execute(f"SELECT id FROM jobs WHERE status IN ({marks}) AND id != ? ORDER BY id", (*statuses, job_id))]
+    ids = [row[0] for row in conn.execute(f"SELECT id FROM jobs WHERE status IN ({marks}) AND id != ? AND joined_to IS NULL ORDER BY id", (*statuses, job_id))]
     for other in ids:
         set_status(conn, other, to, took_note(job["company"]), follow_up_days)
     return len(ids)

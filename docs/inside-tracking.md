@@ -119,6 +119,10 @@ The rejection case is #371: a rejection came from the employer, not from closing
 
 It matters because the reply rate divides by applications, and one application counted twice skews every number after it.
 
+Two jobs on record for one posting are found by [`recorded_twice.py`](../tools/pyrite/recorded_twice.py) `pairs()`: both sent, with one link by `postings.same_posting()`, or one employer, title and full text with links that don't name two postings on one site. To do and Work search both ask from it, and nothing is joined until you answer (#942). `answer()` sets `joined_to` on the job put aside, and keeps in `meta`, as `joined:12`, what `undo()` needs to put it all back. Two you say were two applications are kept there too, as `applied_twice:12:40`.
+
+Every count and list asks for applications as `store.SENT`, which leaves out a job with `joined_to` set, and a test holds the condition to `store.py`. `store.EVER_SENT` has both, for what's kept whichever it is: folders and backups. `store.application_of()` gives the job that is the application, for a link or a role met again. `set_status()` and the page's actions refuse the other. When the job that was kept is removed, `store.forget_job()` makes the other the application again.
+
 ## Job numbers are never reused
 
 `jobs.id` isn't `AUTOINCREMENT`, so SQLite alone would give the next job the number of one just deleted from the top. Jobs are deleted in one place, `tracking.remove()`, which goes through `store.forget_job()`, which keeps the highest number ever removed in `meta` as `removed_job_high`. A board check, Add a posting and `pyrite seed` all take a new job's id from `store.NEW_JOB_ID`, an SQL expression for one past both the highest job and the highest ever removed.

@@ -1,14 +1,15 @@
 """The work search record stays what it was: a day you applied, a contact or a week you may have certified doesn't move by
 itself, whatever zone or year it's read in, and one application recorded as two jobs is one once you say so."""
+import re
 import time
 import unittest
 import unittest.mock as mock
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 
-from support import CFG, Base, local_noon
+from support import CFG, CODE_ROOT, Base, local_noon
 
-from pyrite import export, interviews, outreach, server, store, tracking, worksearch
+from pyrite import companies, discover, export, interviews, outcomes, outreach, postings, recorded_twice, server, store, tracking, worksearch
 from test_job_panel import Panel
 from test_upkeep import zone
 
@@ -119,6 +120,231 @@ class AContactsYear(Base):
                            ("On Jan 21.", (date(2026, 1, 21), ""))):
             with self.subTest(line):
                 self.assertEqual(worksearch._outreach(line, logged), read)
+
+
+LINK = "https://contoso.wd1.myworkdayjobs.com/careers/job/Fresno-CA/Firmware-Engineer_R-1001"
+TODAY = date(2027, 1, 7)
+
+
+class RecordedTwice(Base):
+    """One posting on record as two applications counted twice everywhere, and one answer settles all of it (#942)."""
+
+    def sent(self, source_id, day, status="applied", **kw):
+        kw = {"company": "Contoso", "title": "Firmware Engineer", "url": LINK, **kw}
+        return self.add(source_id=str(source_id), status=status, applied_at=local_noon(day), applied_day=day, **kw)
+
+    def two(self, **second):
+        return self.sent(1, "2026-12-15"), self.sent(2, "2026-12-29", **{"url": f"{LINK}/apply", **second})
+
+    def asked(self):
+        return [pair["jobs"] for pair in recorded_twice.pairs(self.conn)]
+
+    def counted(self):
+        """Each count the pair was in: the page's own, the reply rate's, the company's, the export's and the record's."""
+        state = server.build_state(self.conn, {**CFG, **RULE})
+        company = companies.of_job(self.conn, {"company": "Contoso"})
+        return {"applied": state["stats"]["applied"], "awaiting": state["stats"]["awaiting"], "listed": len([j for j in state["jobs"] if j["company"] == "Contoso"]),
+                "company": company["sent"], "export": len(export.rows(self.conn, date(2026, 12, 1), TODAY)),
+                "record": len([i for i in worksearch.activities(self.conn, TODAY) if i["kind"] == "application"]),
+                "file": worksearch.csv_text(self.conn, RULE, TODAY).count("Applied for a job"),
+                "before": len(server._applied_by_company(self.conn)[outcomes.company_key("Contoso")])}
+
+    def test_to_do_and_work_search_ask_it_in_the_same_words(self):
+        first, second = self.two()
+        said = f"Contoso, Firmware Engineer: jobs {first} and {second} are the same posting, so it counts as two applications."
+        orders = [order for order in server.build_state(self.conn, {**CFG, **RULE})["orders"] if order["kind"] == "Recorded twice"]
+        self.assertEqual([(order["text"], order["pair"], order["can_join"], order["detail"]) for order in orders], [(said, [first, second], True, "")])
+        self.assertEqual([pair["said"] for pair in worksearch.view(self.conn, RULE, TODAY)["twice"]], [said])
+
+    def test_one_answer_settles_every_count_and_undo_puts_it_all_back(self):
+        first, second = self.two()
+        store.log_event(self.conn, second, store.REPLY_DETECTED, "From: Wen | Subject: Your application | Date: 2027-01-05 10:00 UTC")
+        self.assertEqual(set(self.counted().values()), {2})
+        before = self.everything()
+        answer = recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        self.assertEqual(answer["said"], f"Recorded as one application, job {first}. This changes the week of Dec 27, 2026 on your work search record.")
+        self.assertEqual(set(self.counted().values()), {1})
+        self.assertEqual(self.asked(), [])
+        self.assertEqual([event["detail"] for event in self.conn.execute("SELECT * FROM events WHERE job_id = ? AND kind = 'recorded_twice'", (second,))],
+                         [f"The application is job {first}."])
+        self.assertEqual(sorted(store.open_replies(self.conn)), [first], "its mail still waits, on the one that's kept")
+        recorded_twice.undo(self.conn, [first, second])
+        self.assertEqual(set(self.counted().values()), {2})
+        self.assertEqual(self.everything(), before)
+        self.assertEqual(self.asked(), [[first, second]])
+
+    def everything(self):
+        return [[tuple(row) for row in self.conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2")] for table in ("jobs", "events", "work_search_off", "meta")]
+
+    def taken(self):
+        return sorted(tuple(row) for row in self.conn.execute("SELECT activity, day FROM work_search_off"))
+
+    def test_applied_twice_is_never_asked_again_unless_undone(self):
+        first, second = self.two()
+        counts = self.counted()
+        self.assertEqual(recorded_twice.answer(self.conn, RULE, [first, second], False, TODAY)["said"], "Kept as two applications. You won't be asked again.")
+        self.assertEqual((self.asked(), self.counted()), ([], counts))
+        recorded_twice.undo(self.conn, [first, second])
+        self.assertEqual(self.asked(), [[first, second]])
+
+    def test_the_one_that_got_further_is_kept(self):
+        for number, (one, other, kept) in enumerate((
+                ({}, {}, 0), ({"response_at": local_noon("2027-01-02")}, {}, 0), ({}, {"status": "responded", "response_at": local_noon("2027-01-02")}, 1),
+                ({"status": "responded", "response_at": local_noon("2027-01-02")}, {"status": "interviewing", "response_at": local_noon("2027-01-02"), "interview_at": local_noon("2027-01-03")}, 1),
+                ({"status": "withdrawn", "closed_out_at": local_noon("2026-12-20")}, {}, 1))):
+            with self.subTest(number):
+                link = LINK.replace("1001", f"20{number}")
+                pair = [self.sent(f"{number}a", "2026-12-15", url=link, **one), self.sent(f"{number}b", "2026-12-29", url=link, **other)]
+                recorded_twice.answer(self.conn, {}, pair, True, TODAY)
+                self.assertEqual([store.get_job(self.conn, job)["joined_to"] for job in pair],
+                                 [None, pair[0]] if not kept else [pair[1], None])
+
+    def test_two_that_both_moved_on_cant_be_joined(self):
+        first = self.sent(1, "2026-12-15", status="interviewing", interview_at=local_noon("2027-01-02"))
+        second = self.sent(2, "2026-12-29")
+        interviews.add_round(self.conn, second, {"at": "2027-01-06", "kind": "onsite"})
+        pair, = recorded_twice.pairs(self.conn)
+        self.assertEqual((pair["can_join"], pair["why"]), (False, "Both have moved on, so Pyrite can't join them."))
+        with self.assertRaisesRegex(ValueError, "Both have moved on"):
+            recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        recorded_twice.answer(self.conn, RULE, [first, second], False, TODAY)
+        self.assertEqual(self.asked(), [])
+
+    def test_which_pairs_are_asked_about(self):
+        text = "Write firmware for the controllers on our line, in C, with a scope on the bench. " * 3
+        elsewhere = "https://jobs.example.com/contoso/firmware"
+        for number, (one, other, same) in enumerate((
+                ({"company": "Contoso, Inc.", "description": text}, {"url": elsewhere, "description": text}, True),
+                ({"description": text}, {"url": elsewhere, "description": ""}, False),
+                ({"description": ""}, {"url": elsewhere, "description": ""}, False),
+                ({"description": text}, {"url": elsewhere, "description": text, "company": "Quillmesh"}, False),
+                ({"description": text}, {"url": elsewhere, "description": text, "title": "Test Engineer"}, False),
+                ({"description": text}, {"url": LINK.replace("1001", "1002"), "description": text}, False),  # Another opening, by its number.
+                ({}, {"url": ""}, False), ({"url": "not a link"}, {"url": "not a link"}, False))):
+            with self.subTest(number):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+                pair = [self.sent("a", "2026-12-15", **{"description": "", **one}), self.sent("b", "2026-12-29", **{"description": "", **other})]
+                self.assertEqual(self.asked(), [pair] if same else [])
+
+    def test_three_are_asked_about_two_at_a_time_and_lead_to_the_one_kept(self):
+        first, second = self.two()
+        third = self.sent(3, "2027-01-02", status="responded", response_at=local_noon("2027-01-05"))
+        self.assertEqual(self.asked(), [[first, second]])
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        self.assertEqual(self.asked(), [[first, third]])
+        recorded_twice.answer(self.conn, RULE, [first, third], True, TODAY)
+        self.assertEqual((self.asked(), set(self.counted().values()) - {0}), ([], {1}))
+        self.assertEqual(store.application_of(self.conn, second), third)
+        self.assertEqual(postings.tracked_by_url(self.conn, LINK)["id"], third)
+        self.assertEqual(postings.tracked_by_role(self.conn, "Contoso", "Firmware Engineer")["id"], third)
+
+    def test_one_already_taken_off_the_record_leaves_the_other_on_it(self):
+        for gone in (0, 1):
+            with self.subTest(gone):
+                pair = [self.sent(f"{gone}{n}", day, url=LINK.replace("1001", f"30{gone}")) for n, day in enumerate(("2026-12-15", "2026-12-29"))]
+                worksearch.remove(self.conn, f"applied-{pair[gone]}")
+                before = self.taken()
+                recorded_twice.answer(self.conn, RULE, pair, True, TODAY)
+                self.assertEqual([item["id"] for item in worksearch.activities(self.conn, TODAY) if item["job_id"] in pair], [f"applied-{pair[0]}"])
+                recorded_twice.undo(self.conn, pair)
+                self.assertEqual(self.taken(), before)
+
+    def test_the_weeks_are_named_only_with_work_search_on_and_once_past(self):
+        for number, (days, rule, said) in enumerate(((("2026-12-15", "2027-01-05"), RULE, ""), (("2026-12-15", "2026-12-29"), {"work_search": {"claiming": False}}, ""),
+                                 (("2025-12-15", "2025-12-23"), RULE, " This changes the week of Dec 21, 2025 on your work search record."))):
+            with self.subTest(days=days, rule=rule):
+                pair = [self.sent(f"{number}{day}", day, url=LINK.replace("1001", f"400{number}")) for day in days]
+                self.assertEqual(recorded_twice.answer(self.conn, rule, pair, True, TODAY)["said"], f"Recorded as one application, job {pair[0]}.{said}")
+
+    def test_a_reached_out_note_on_either_stays_on_the_record(self):
+        first, second = self.two()
+        store.log_outreach(self.conn, second, on=date.today().isoformat(), to="Wen")
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        self.assertEqual([item["job_id"] for item in worksearch.activities(self.conn, date.today()) if item["kind"] == "contact"], [second])
+
+    def test_nothing_moves_the_one_put_aside(self):
+        first, second = self.two(status="ghosted", closed_out_at=local_noon("2027-01-03"))
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        row = tuple(store.get_job(self.conn, second))
+        with self.assertRaisesRegex(ValueError, f"This was recorded twice. The application is job {first}."):
+            store.set_status(self.conn, second, "rejected")
+        for action in ({"action": "status", "status": "rejected"}, {"action": "note", "notes": "x"}, {"action": "undo"}):
+            with self.subTest(action), self.assertRaisesRegex(ValueError, f"The application is job {first}"):
+                server.apply_action(self.conn, second, action, CFG)
+        discover._reopen_if_closed(self.conn, store.get_job(self.conn, second), store.now())
+        self.assertEqual(tuple(store.get_job(self.conn, second)), row)
+
+    def test_removing_the_one_kept_makes_the_other_the_application_again(self):
+        first = self.sent(1, "2026-12-15", source_key="manual")
+        second = self.sent(2, "2026-12-29")
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        tracking.remove(self.conn, first)
+        self.assertIsNone(store.get_job(self.conn, second)["joined_to"])
+        self.assertEqual(self.conn.execute("SELECT detail FROM events WHERE job_id = ? ORDER BY id DESC", (second,)).fetchone()[0],
+                         f"Job {first} was removed, so this is the application again.")
+        self.assertEqual(self.asked(), [])
+
+    def test_a_second_press_says_it_was_answered(self):
+        first, second = self.two()
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        with self.assertRaisesRegex(ValueError, "already"):
+            recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        recorded_twice.undo(self.conn, [first, second])
+        with self.assertRaisesRegex(ValueError, "already"):
+            recorded_twice.undo(self.conn, [first, second])
+
+    def test_the_first_ones_i_applied_cant_be_undone_under_it(self):
+        first = self.add(source_id="1", company="Contoso", title="Firmware Engineer", url=LINK, status="ready")
+        server.apply_action(self.conn, first, {"action": "status", "status": "applied"}, CFG)
+        second = self.sent(2, date.today().isoformat())
+        kept = store.get_job(self.conn, first)["undo"]
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        with self.assertRaisesRegex(ValueError, "Nothing to undo"):
+            tracking.undo(self.conn, first)
+        recorded_twice.undo(self.conn, [first, second])
+        self.assertEqual(store.get_job(self.conn, first)["undo"], kept)
+
+    def test_only_the_store_asks_what_was_sent(self):
+        """Each module that asked for itself was one more place to count the same application twice."""
+        package = CODE_ROOT / "tools" / "pyrite"
+        asks = [path.relative_to(package).as_posix() for path in sorted(package.rglob("*.py"))
+                if re.search(r"applied_at IS NOT NULL", path.read_text(encoding="utf-8"))]
+        self.assertEqual(asks, ["store.py"])
+
+
+class RecordedTwiceOnThePage(Panel):
+    """To do asks it once, and the job put aside says which is the application and takes it back (#942)."""
+
+    def test_to_do_settles_it_and_the_job_put_aside_takes_it_back(self):
+        day = local_noon(date.today() - timedelta(days=1))
+        first, second = (self.add(source_id=f"r{at}", company="Contoso", title="Firmware Engineer", status="applied", applied_at=day, url=url)
+                         for at, url in enumerate((LINK, f"{LINK}/apply")))
+        self.conn.commit()
+        item = "#orders li:has(.kind-recorded-twice)"
+
+        def look(page, _dialogs):
+            page.evaluate("() => { closeDrawer(); showTab('todo'); }")
+            page.wait_for_selector(item)
+            asked, fits = page.inner_text(item), page.evaluate("document.body.scrollWidth <= innerWidth")
+            page.click(f"{item} button:text-is('It was one application')")
+            page.wait_for_selector(item, state="detached")
+            said = page.inner_text("#toast span")
+            listed = page.evaluate("() => state.jobs.filter((j) => j.company === 'Contoso').map((j) => j.id)")
+            page.evaluate(f"() => openJob({second})")
+            page.wait_for_selector("#recorded-twice")
+            aside = page.inner_text("#recorded-twice p"), page.locator("#drawer .job-actions").count()
+            page.click("#recorded-twice button:text-is('Undo')")
+            page.wait_for_selector("#recorded-twice", state="detached")
+            page.wait_for_selector("#drawer .job-actions")
+            page.evaluate("() => closeDrawer()")
+            page.wait_for_selector(item)
+            return asked, fits, said, listed, aside
+        asked, fits, said, listed, aside = self.panel(look, "Overview", width=390)
+        self.assertTrue(fits)
+        self.assertIn(f"Contoso, Firmware Engineer: jobs {first} and {second} are the same posting, so it counts as two applications.", asked)
+        self.assertTrue(said.startswith(f"Recorded as one application, job {first}."), said)
+        self.assertEqual((listed, aside), ([first], (f"Recorded twice. The application is job {first}.", 0)))
 
 
 class PastMidnight(Panel):

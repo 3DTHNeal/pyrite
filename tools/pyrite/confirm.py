@@ -377,7 +377,7 @@ def asks() -> bool:
         with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'jobs'").fetchone():
                 return False  # Made, and nothing put in it yet.
-            return conn.execute("SELECT 1 FROM jobs WHERE applied_at IS NOT NULL LIMIT 1").fetchone() is not None
+            return conn.execute(f"SELECT 1 FROM jobs WHERE {store.EVER_SENT} LIMIT 1").fetchone() is not None
     except sqlite3.Error:
         return True
 

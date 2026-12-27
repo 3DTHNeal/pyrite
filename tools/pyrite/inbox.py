@@ -37,7 +37,7 @@ from . import hosts, interviews, mailtext, net
 from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
-from .store import ACTIVE, REPLY_DETECTED, SETTLES_NOTHING, STATUSES, get_meta, log_event, mail_read_back, mail_was_read_back, now, set_meta
+from .store import ACTIVE, REPLY_DETECTED, SENT, SETTLES_NOTHING, STATUSES, get_meta, log_event, mail_read_back, mail_was_read_back, now, set_meta
 from .util import employer_key
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -550,7 +550,7 @@ def tracked_jobs(conn) -> list[sqlite3.Row]:
                       THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING}
                             ORDER BY id DESC LIMIT 1)
                       ELSE status_changed_at END AS updated_by_you
-            FROM jobs WHERE applied_at IS NOT NULL AND (status IN ({active}) OR status = 'ghosted')""",
+            FROM jobs WHERE {SENT} AND (status IN ({active}) OR status = 'ghosted')""",
         (*STATUSES, *STATUSES, *ACTIVE)).fetchall()
 
 
@@ -804,7 +804,7 @@ def _other_jobs(conn, matched: list[sqlite3.Row]) -> list[sqlite3.Row]:
     """The applications at the same companies other than these, such as one you've heard back on. Prospects never sent are
     left out, so mail naming one isn't hidden when it's about an application you did send."""
     ids, companies = {job["id"] for job in matched}, {company_key(job["company"]) for job in matched}
-    rows = conn.execute("SELECT id, company, title FROM jobs WHERE applied_at IS NOT NULL").fetchall()
+    rows = conn.execute(f"SELECT id, company, title FROM jobs WHERE {SENT}").fetchall()
     return [row for row in rows if row["id"] not in ids and company_key(row["company"]) in companies]
 
 

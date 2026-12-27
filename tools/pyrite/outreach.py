@@ -24,7 +24,7 @@ from typing import Any
 from . import checks, claude_code, factsdoc, interviews, worksearch
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .inbox import LEGAL_SUFFIX
-from .store import ACTIVE, IS_EXAMPLE, REACHED_OUT, ROOT, day_applied, get_job, load_config, local_day, log_event, possible_replies
+from .store import ACTIVE, IS_EXAMPLE, REACHED_OUT, ROOT, SENT, day_applied, get_job, load_config, local_day, log_event, possible_replies
 
 DATA, BLOCK, FACTS = "outreach-note.json", "note-lines.txt", "facts.txt"
 STARTED, DONE, FAILED = "note_started", "note_done", "note_failed"
@@ -353,7 +353,7 @@ def _other_employers(conn, job) -> re.Pattern[str] | None:
     def first(name: str) -> str:
         return next((word.casefold() for word in re.findall(r"\w[\w.&'’-]*", _plain(name)) if word.lower() not in ARTICLES), "").rstrip(".'’-")
     marks = ", ".join("?" * len(ACTIVE))
-    rows = conn.execute(f"SELECT DISTINCT company FROM jobs WHERE id != ? AND applied_at IS NOT NULL AND status IN ({marks})", (job["id"], *ACTIVE))
+    rows = conn.execute(f"SELECT DISTINCT company FROM jobs WHERE id != ? AND {SENT} AND status IN ({marks})", (job["id"], *ACTIVE))
     here = LEGAL_SUFFIX.sub("", _plain(job["company"])).strip(" ,.").casefold()
     names = {first(row["company"]) for row in rows if LEGAL_SUFFIX.sub("", _plain(row["company"])).strip(" ,.").casefold() != here} - {""}
     return re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, sorted(names)))})(?!\w)", re.I) if names else None

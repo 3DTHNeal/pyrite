@@ -80,6 +80,7 @@ from . import (
     prep,
     profile,
     recheck,
+    recorded_twice,
     refresh,
     relocate,
     resumeimport,
@@ -155,7 +156,6 @@ from .store import (
     get_job,
     job_dict,
     load_config,
-    local_day,
     log_event,
     possible_replies,
     quiet_days_since,
@@ -411,7 +411,7 @@ def _title_key(title: str) -> str:
 def _applied_by_company(conn) -> dict[str, list[dict[str, Any]]]:
     """Every application sent so far, grouped by employer, oldest first."""
     history: dict[str, list[dict[str, Any]]] = {}
-    for row in conn.execute("SELECT id, company, title, applied_at FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at"):
+    for row in conn.execute(f"SELECT id, company, title, applied_at, applied_day FROM jobs WHERE {store.SENT} ORDER BY applied_at"):
         history.setdefault(outcomes.company_key(row["company"]), []).append(dict(row))
     return history
 
@@ -427,7 +427,7 @@ def _attach_history(job: dict[str, Any], history: dict[str, Any], limit: int, ke
     if not job["applied_at"]:
         title = _title_key(job["title"])
         same = next((a for a in reversed(sent) if SequenceMatcher(None, _title_key(a["title"]), title).ratio() >= SAME_TITLE), None)
-    job["same_title_applied"] = {"id": same["id"], "title": same["title"], "applied_at": same["applied_at"]} if same else None
+    job["same_title_applied"] = {key: same[key] for key in ("id", "title", "applied_at", "applied_day")} if same else None
 
 
 def _status_before_pass(conn, job_id: int) -> str | None:
@@ -481,7 +481,7 @@ def _deadline_text(job: dict[str, Any]) -> str:
 def _history_text(job: dict[str, Any]) -> str:
     same = job.get("same_title_applied")
     if same:
-        sent = local_day(same["applied_at"])
+        sent = store.day_applied(same)
         return f"You applied for {same['title']} here on {sent:%b} {sent.day}: this may be another listing of it."
     if job.get("over_limit"):
         return f"You've already applied here {job['applied_here']} times."
@@ -830,6 +830,7 @@ INBOX_CAUSES = {
     "Set a day": "They're in touch, and nothing is dated next. Give each a day, so it comes up here before then.",
     "How it went": "Interviews that are over. Note what was asked and how it went while you remember: the next prep brief for that employer reads it.",
     "Wrap up": "What's still open after the offer you took.",
+    "Recorded twice": "Applications on record as two jobs, so every count has two. Say which it was, and it isn't asked again.",
     "Follow up": "Applications due a follow-up note.",
     "Send": "Drafts that passed the assay. Read each through, then send it.",
     "Check again": ("What the assay read changed after it passed them, a draft, your fact bank or the assay itself after an "
@@ -1078,7 +1079,7 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
     (#547). A report from before it kept what it named says only `since`."""
     moved_on = conn.execute(
         """SELECT e.kind, e.job_id FROM events e JOIN jobs j ON j.id = e.job_id
-           WHERE e.ts > ? AND (e.kind = 'applied' OR (e.kind = 'passed' AND j.status = 'passed'))""", (briefing["ts"],)).fetchall()
+           WHERE e.ts > ? AND j.joined_to IS NULL AND (e.kind = 'applied' OR (e.kind = 'passed' AND j.status = 'passed'))""", (briefing["ts"],)).fetchall()
     since: dict[str, set[int]] = {}
     for kind, job_id in moved_on:
         since.setdefault(kind, set()).add(job_id)
@@ -1184,7 +1185,7 @@ def _short_row(row, closing: dict[int, str]) -> dict[str, Any]:
 @nearby.one_look()
 def build_state(conn, cfg) -> dict[str, Any]:
     today = date.today().isoformat()
-    rows = conn.execute("SELECT * FROM jobs ORDER BY score DESC, first_seen DESC").fetchall()
+    rows = conn.execute("SELECT * FROM jobs WHERE joined_to IS NULL ORDER BY score DESC, first_seen DESC").fetchall()
     last_run = last_full_sweep(conn)
     swept_at = last_run["started_at"] if last_run else None
     context = signals.context(conn, cfg, date.fromisoformat(today))
@@ -1377,7 +1378,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
                                    calllimit.judge_said(conn, cfg))
                     + _orders(live, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
                     + _unread_order(cfg) + (_gaps_order(gaps.view(conn, ROOT)) if _facts_now() is not None else [])
-                    + worksearch.reminders(conn, cfg) + interviews.orders(conn)
+                    + worksearch.reminders(conn, cfg) + recorded_twice.orders(conn) + interviews.orders(conn)
                     + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
@@ -1605,6 +1606,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # A ready draft that passed after blocked tries says what the first was blocked for, beside its pass (#524).
     job["passed_after"] = store.passed_after(conn, job_id) if job["status"] == "ready" else None
     job["reached_out"] = job_id in store.outreach(conn)
+    # For a second record of an application, the job that is the application (recorded_twice.py).
+    job["application"] = store.application_of(conn, job_id) if job["joined_to"] else None
     job["applied_on"] = _as_shown(get_job(conn, job_id), tracking.APPLIED_ON)
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE
     # What Edit, Remove and Back a stage offer (tracking.py).
@@ -1839,6 +1842,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     note = _text(body, "note", "The note", MAX_NOTE)
     follow_up = cfg["run"]["follow_up_days"]
     job = get_job(conn, job_id)
+    if action not in ("acknowledge_changes", "keep_sent"):  # A second record still keeps its own sent copy.
+        store.not_joined(conn, job)
 
     if action == "status":
         if body.get("status") not in USER_STATUSES:
@@ -2611,6 +2616,20 @@ class Handler(BaseHTTPRequestHandler):
                 worksearch.remove(conn, body.get("id"), undo=body.get("undo") is True)
                 conn.commit()
                 return self._json({"ok": True})
+            if path == "/api/recorded-twice":
+                # Whether two jobs for one posting were one application, or Undo of either answer.
+                if IS_EXAMPLE:
+                    raise ValueError("This is the demo, so nothing is changed.")
+                jobs, one = body.get("jobs"), body.get("one")
+                if body.get("undo") is True:
+                    recorded_twice.undo(conn, jobs)
+                    settled: dict[str, Any] = {}
+                elif isinstance(one, bool):
+                    settled = recorded_twice.answer(conn, cfg, jobs, one)
+                else:
+                    raise ValueError("Say whether it was one application or two.")
+                conn.commit()
+                return self._json({"ok": True, **settled})
             if path == "/api/work-search/research":
                 worksearch.start(str(body.get("state") or ""))
                 return self._json({"ok": True}, 202)

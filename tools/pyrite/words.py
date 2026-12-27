@@ -335,7 +335,7 @@ EVENT_NAMES = {
     "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
     "autofill_started": "Autofill started", "autofill_done": "Autofill done", "autofill_failed": "Autofill failed",
     "gap_answered": "Answered a gap", "gap_reopened": "Put a gap back in triage", "gap_seen": "Kept the draft after a gap",
-    "terms_blocked": "The assay blocked terms", "work_search": "Work search record",
+    "terms_blocked": "The assay blocked terms", "work_search": "Work search record", "recorded_twice": "Recorded twice",
     "edited": "Edited", "undone": "Undone", "round_added": "Interview round added", "round_removed": "Interview round taken off",
     "round_moved": "Interview round moved",
     "person_added": "Person added", "person_removed": "Person taken off",

@@ -303,7 +303,7 @@ def _from_jobs(conn, today: date | None = None, by_hand: bool = True, now: datet
     today, now = _clock(today, now)
     found: list[dict[str, Any]] = []
     for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at, applied_day FROM jobs "
-                            "WHERE applied_at IS NOT NULL"):
+                            f"WHERE {store.SENT}"):
         base = {"source": "pyrite", "job_id": job["id"], "employer": job["company"], "position": job["title"], "note": ""}
         found.append({**base, "id": f"applied-{job['id']}", "kind": "application", "day": store.day_applied(job),
                       "method": "Online" if job["source_key"] not in ("manual", "seed") else "",
@@ -359,21 +359,6 @@ def called_off(conn, since: date | None = None, today: date | None = None, now: 
                 and (employer_on(row["company"], day), day) not in counted):
             found.append({"job_id": row["job_id"], "employer": row["company"], "position": row["title"], "day": day.isoformat()})
     return found
-
-
-def twice(conn, today: date | None = None) -> list[list[dict[str, Any]]]:
-    """The applications on record that went to one posting, tracked as two jobs, newest first: by the rule that keeps a
-    link from being added twice, which wasn't always this one (#866). Whether it was one application is yours to say."""
-    from . import postings  # Here, since it loads the board readers, which nothing else in this module needs.
-
-    sent = {item["job_id"]: item for item in activities(conn, today) if item["source"] == "pyrite" and item["kind"] == "application"}
-    by_link: dict[str, list[dict[str, Any]]] = {}
-    for job_id, url in conn.execute("SELECT id, url FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at, id"):
-        link = postings.same_posting(url or "")
-        if link and job_id in sent:
-            by_link.setdefault(link, []).append(sent[job_id])
-    found = [items for items in by_link.values() if len(items) > 1]
-    return sorted(found, key=lambda items: items[-1]["day"], reverse=True)
 
 
 def _logged(conn) -> list[dict[str, Any]]:
@@ -554,6 +539,23 @@ def week_start(day: date, starts: str = DEFAULT_WEEK_STARTS) -> date:
     return day - timedelta(days=(day.weekday() - WEEKDAYS.index(starts)) % 7)
 
 
+def on_record(conn, today: date) -> set[tuple[str, date]]:
+    """Each activity on record and its day, to compare with the record after a change (weeks_changed)."""
+    return {(item["id"], item["day"]) for item in activities(conn, today)}
+
+
+def weeks_changed(conn, cfg: dict[str, Any], before: set[tuple[str, date]], today: date) -> str:
+    """The sentence naming each past week whose activities aren't what they were, since you may have claimed it already,
+    or "" for none, or while Work search is off."""
+    starts = rule(cfg)["week_starts"]
+    moved = sorted({week_start(day, starts) for _, day in before ^ on_record(conn, today)})
+    past = [f"{week:%b} {week.day}{'' if week.year == today.year else f', {week.year}'}" for week in moved if week < week_start(today, starts)]
+    if not on(cfg) or not past:
+        return ""
+    named = past[0] if len(past) == 1 else f"{', '.join(past[:-1])} and {past[-1]}"
+    return f"This changes the week{'s' if len(past) > 1 else ''} of {named} on your work search record."
+
+
 def weeks(conn, cfg: dict[str, Any], today: date | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
     """Each week from the start of your claim to this one, newest first, with its activities and whether it meets the
     rule. Without a claim_start, the last few weeks."""
@@ -709,6 +711,8 @@ def _version(cfg: dict[str, Any]) -> str:
 
 def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]:
     """Everything the Work search tab shows."""
+    from . import recorded_twice  # Here, since it reads the record through this module.
+
     today = today or date.today()
     found = weeks(conn, cfg, today)
     held = rule(cfg)
@@ -721,7 +725,7 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
         "totals": {"activities": sum(week["count"] for week in found), "met": sum(week["met"] for week in counted),
                    "short": sum(not week["met"] for week in counted)},
         "research": status(), "undated": undated(conn, first), "called_off": called_off(conn, first, today),
-        "twice": [[{**item, "day": item["day"].isoformat()} for item in items] for items in twice(conn, today)],
+        "twice": recorded_twice.pairs(conn),
     }
 
 
