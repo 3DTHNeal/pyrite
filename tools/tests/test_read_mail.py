@@ -165,13 +165,13 @@ class OnThePages(Mailed, test_announce.InTheBrowser):
         self.conn.commit()
 
         def panel(page):
-            mail = page.locator("#drawer .callout", has_text="Possible reply")
-            mail.wait_for()
-            return mail.locator(".reply-scam").all_inner_texts(), mail.locator("b").count(), page.evaluate(self.FITS)
+            page.wait_for_selector("#drawer .drawer-head")
+            return (page.locator("#drawer").get_by_text("Mail naming").all_inner_texts(), page.locator("#drawer b").count(), page.evaluate(self.FITS),
+                    page.locator("#drawer .callout", has_text="Possible reply").count())
         said = f"Possible scam Mail naming Brightwater Motion looked like a scam: {'; '.join(why)}."
         for width, height in ((1400, 900), (400, 800)):
             with self.subTest(width=width):
-                self.assertEqual(self.browse(panel, f"#job-{job}", width, height), ([said], 0, True))
+                self.assertEqual(self.browse(panel, f"#job-{job}", width, height), ([said], 0, True, 1))
         self.conn.execute("UPDATE jobs SET status = 'responded', response_at = ? WHERE id = ?", (store.now(), job))
         self.conn.commit()
 
@@ -182,6 +182,27 @@ class OnThePages(Mailed, test_announce.InTheBrowser):
         self.conn.execute("UPDATE mail_alerts SET dismissed_at = ?", (store.now(),))
         self.conn.commit()
         self.assertEqual(self.browse(panel, f"#job-{job}")[0], [])
+
+    def test_the_panel_opens_on_the_warning_reply_or_not_whatever_tab_you_are_on(self):
+        job = self.add(company="Brightwater Motion", status="offer", applied_at=store.now(), offer_at=store.now())
+        self.conn.execute("INSERT INTO mail_alerts (message_id, ts, job_id, sender, subject, date, reasons, excerpt) VALUES ('a1', ?, ?, 'x', 'y', ?, ?, '')",
+                          (store.now(), job, store.now(), json.dumps(["Asks you to buy gift cards"])))
+        self.conn.commit()
+        said = "Possible scam Mail naming Brightwater Motion looked like a scam: Asks you to buy gift cards."
+
+        def look(page):
+            page.wait_for_selector("#drawer .drawer-head")
+            found = []
+            for tab in ("Overview", "Documents", "Posting", "Activity"):
+                page.get_by_role("tab", name=tab).click()
+                warning = page.locator("#drawer").get_by_text("Mail naming")
+                above = page.evaluate("() => { const at = (css) => document.querySelector(css).getBoundingClientRect().top;"
+                                      " return at('#drawer .drawer-title') < at('#drawer .scam-warning') && at('#drawer .scam-warning') < at('#drawer .drawer-tabs'); }")
+                found.append((warning.count(), warning.first.is_visible(), warning.first.inner_text(), above))
+            return found
+        for width, height in ((1400, 900), (390, 800)):
+            with self.subTest(width=width):
+                self.assertEqual(self.browse(look, f"#job-{job}", width, height), [(1, True, said, True)] * 4)
 
     def test_interviewing_asks_how_it_went_once_todays_round_is_over(self):
         job, _ = self.mailed()

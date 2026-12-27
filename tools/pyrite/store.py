@@ -2274,6 +2274,9 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     log_event(conn, job_id, status, note)
     if job["status"] not in ACTIVE and status in ACTIVE:
         _keep_gone(conn, job_id)
+        from . import offers  # which imports this module
+        # Closing it cleared its next step. A round still booked, or the day an offer needs your answer by, is it again.
+        offers.step_again(conn, job_id)
     if at or day != today:
         conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
         if status == "applied":

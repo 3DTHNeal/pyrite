@@ -151,17 +151,36 @@ def follow_answer(conn, job_id: int, before: str | None = None) -> None:
     """Keep an offer's next step on the day they need your answer by, which is when the to-do list raises it.
 
     With an answer-by date, the next step becomes "Answer the offer" on that day, unless the next step is one you set
-    yourself. Without one, a step the date set before, `before`, goes with it. Only an offer has its step kept so: a
-    job reopened as one gets it back."""
+    yourself, or a round's still to come. Without one, a step the date set before, `before`, goes with it. Only an offer
+    has its step kept so."""
     job = get_job(conn, job_id)
     if job["status"] != "offer":
         return
     answer = (read(job) or {}).get("answer_by")
     step, step_date = job["next_action"] or "", job["next_action_date"]
-    if answer and (step == ANSWER_STEP or (not step and not step_date)):
+    if answer and (step == ANSWER_STEP or (not step and not step_date) or interviews.step_over(conn, job_id)):
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (ANSWER_STEP, answer, job_id))
     elif not answer and step == ANSWER_STEP and step_date and step_date == before:
         conn.execute("UPDATE jobs SET next_action = '', next_action_date = NULL WHERE id = ?", (job_id,))
+
+
+def step_again(conn, job_id: int) -> None:
+    """For a job whose own next step was cleared, by you or as it closed: the next round to come, or else the day an offer
+    needs your answer by, is its next step again."""
+    if interviews.standing(conn).get(job_id, ("",))[0] == "ahead":
+        interviews.sync_next_step(conn, job_id)
+    follow_answer(conn, job_id)
+
+
+def move_steps_on(conn) -> None:
+    """Move each next step whose round is over on to what comes next, as the hours go by: the next round, or the day an
+    offer needs your answer by, which also fills a step left empty. Writes nothing where there's neither."""
+    interviews.move_on(conn)
+    for row in conn.execute("SELECT id, next_action, next_action_date FROM jobs WHERE status = 'offer' AND joined_to IS NULL "
+                            "AND offer_terms IS NOT NULL").fetchall():
+        if not (row["next_action"] or row["next_action_date"]) or interviews.step_over(conn, row["id"]):
+            follow_answer(conn, row["id"])
+    conn.commit()
 
 
 def _day_of(raw: Any) -> date | None:

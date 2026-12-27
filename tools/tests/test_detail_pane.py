@@ -534,7 +534,7 @@ class PausedRuns(Browsing):
             return said
 
         till, open_ended, running = self.browse(look)
-        self.assertRegex(till, r"Daily runs paused until \w+, \w+ \d+$")
+        self.assertRegex(till, r"Daily runs paused until \w+, \w+ \d+(, \d{4})?$")
         self.assertTrue(open_ended.endswith("Daily runs paused"), open_ended)
         self.assertNotIn("paused", running)
 

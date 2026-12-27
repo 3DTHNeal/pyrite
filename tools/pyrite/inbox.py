@@ -129,6 +129,15 @@ SENT_FOR_AN_EMPLOYER = re.compile(
     r"|offer|employment|sign|signature|document|agreement|contract)\b", re.I)
 # A list of openings that names the title of one you applied to, such as "Firmware Engineer II and 5 more jobs for you".
 A_JOB_LIST = re.compile(r"\b(?:jobs?|roles?|positions?|openings?) for you\b", re.I)
+# The subject of mail an employer sends anyone on its list, which can't be about an application: more openings, a job alert,
+# or a profile to fill in. From someone writing back it says "Re:", and one about yours says so (YOUR_APPLICATION).
+A_MAILING = re.compile(
+    r"\b(?:\d{1,4}|more|new|latest|recommended|matching)(?: (?:more|new|open|matching|recommended)){0,3}"
+    r" (?:jobs|roles|positions|openings|opportunities) (?:for|that match|matching|picked for|chosen for) you\b"
+    r"|^\W*(?:jobs|roles|positions|openings|opportunities) for you\b|\bjob alerts?\b"
+    r"|\b(?:complete|completing|finish|finishing|update|updating) your (?:(?:candidate|career|careers|talent|job|online|applicant) )?profile\b", re.I)
+WRITTEN_BACK = re.compile(r"\s*(?:re|fwd?|fw)\s*:", re.I)
+A_PERSON = re.compile(r"\blet me know\b", re.I)
 # Automatic mail that every application sets off: the receipt, and the candidate account's password and codes.
 # None of it is the company answering. "Thank you for your interest" isn't here, since rejections often say that.
 RECEIPT_SUBJECT = mailtext.RECEIPT_SUBJECT
@@ -774,6 +783,7 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
 
 # What tells a receipt apart, as a mark that changes when any of it does. One left out by older rules is then judged again.
 RECEIPT_RULES = hashlib.sha256("\n".join([Path(mailtext.__file__).read_text(encoding="utf-8"), SHOP_SUBJECT.pattern, HIRING_SUBJECT.pattern,
+                                          A_MAILING.pattern, WRITTEN_BACK.pattern, A_PERSON.pattern, YOUR_APPLICATION.pattern,
                                           str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
 
 
@@ -789,6 +799,15 @@ def is_receipt(message: Message, applied: Iterable[datetime]) -> bool:
         return False
     return (mailtext.ACCOUNT_SUBJECT.search(message.subject) is not None
             or any(abs(message.date - when) <= RECEIPT_WINDOW for when in applied))
+
+
+def is_mailing(message: Message, about: Iterable[sqlite3.Row]) -> bool:
+    """Whether this is mail an employer sends everyone on its list, by its subject (A_MAILING) without the titles of the jobs
+    it may be `about`. Never one that turns you down, asks you to talk or offers you the job, whatever it's called."""
+    if WRITTEN_BACK.match(message.subject) or YOUR_APPLICATION.search(message.subject) or A_PERSON.search(message.whole):
+        return False
+    return (all(A_MAILING.search(_rest_of(message.subject, job)) for job in about)
+            and mailtext.reply_kind(message.subject, message.whole, interviewed=True) not in (mailtext.REJECTION, mailtext.RESPONSE))
 
 
 def _words(text: str) -> str:
@@ -874,10 +893,10 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
                    receipts: set[str] | None = None, scam: Callable[[Message], bool] = lambda message: False) -> list[dict[str, Any]]:
     """Add each new match to its job's timeline. This never touches a job's status.
 
-    Receipts are left out, but one that comes long after you applied is shown with no label. When a message matches
-    several applications at one company and its subject names some of their titles, only those get it. A subject that
-    names another job at that company, such as one already closed, goes to none of them. Otherwise there's no telling which it's
-    about, so they all do, but for one marked ghosted beside one still going (_live_first).
+    Receipts and an employer's mailings are left out, but a receipt that comes long after you applied is shown with
+    no label. When a message matches several applications at one company and its subject names some of their titles,
+    only those get it. A subject that names another job at that company, such as one already closed, goes to none of
+    them. Otherwise there's no telling which it's about, so they all do, but for one marked ghosted beside one still going (_live_first).
 
     Beside each match goes what kind of reply it looks like and the start of its text, kept under the timeline line
     it belongs to, never in it, so the timeline stays the sender's headers alone.
@@ -895,7 +914,10 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         targets = _belongs_to(conn, about, message)
         # Every application there counts unless the subject names one, since a receipt a minute older than the one it's
         # for isn't mail about another.
-        if targets and (not sure and scam(message) or is_receipt(message, (_as_utc(job["applied_at"]) for job in _named_in(message.subject, about) or about))):
+        # Someone you put on the job writes to you, whatever they call it: a recruiter's "3 more roles for you" is an answer.
+        known = any(message.address.lower() in domains[job["id"]] for job in about)
+        if targets and (not sure and scam(message) or not known and is_mailing(message, about)
+                        or is_receipt(message, (_as_utc(job["applied_at"]) for job in _named_in(message.subject, about) or about))):
             if receipts is not None:
                 receipts.add(message.mark())
         elif targets:
@@ -907,7 +929,10 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         detail = message.detail()
         # After an interview at any of them, since its one label shows on each (#846).
         kind = message.kind(any(job["id"] in talked for job in targets))
-        kind = "" if kind == mailtext.RECEIPT or not sure else kind  # A late one, or maybe not theirs, so there's no telling.
+        if kind == mailtext.RECEIPT or not sure:
+            kind = ""  # A late one, or maybe not theirs, so there's no telling.
+        elif kind == mailtext.REJECTION and any(job["status"] == "offer" for job in targets):
+            kind = ""  # With an offer on the table, "unfortunately we can't move on base" is an answer to what you asked.
         for job in targets:
             if had := _lines(message) & seen[job["id"]]:
                 if message.text:
