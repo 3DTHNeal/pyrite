@@ -26,7 +26,7 @@ profileStep("where", {
     };
     const kindPill = (kind) => pill(...(KINDS[kind] || ["", kind]));
     const review = h("div", { class: "profile-review" }, profileReview(null));
-    const tested = h("div", { "aria-live": "polite" });
+    const tested = h("div", { class: "stack", "aria-live": "polite" });
     const testedUnmeasured = h("div", {});
     const counted = h("div", {});
     const around = h("div", { "aria-live": "polite" });

@@ -160,15 +160,18 @@ def _shortened(text: str, most: int) -> str:
 # Where the first sentence of a gap's reason ends. "e.g. CAN" and "about 3.5 years" don't end one.
 FIRST_SENTENCE = re.compile(r"(?<=[.!?])(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)(?<!\betc\.)\s+(?=[^a-z\s])")
 MAX_WHY = 240
+# Words a note puts in italics or bold. "4*2" and snake_case have none.
+EMPHASIS = re.compile(r"(?<![\w*])(\*{1,2}|_{1,2})(?=\S)([^*_\n]+?)(?<=\S)\1(?![\w*])")
 
 
 def why(gaps: list[Gap]) -> str:
-    """The first sentence of the reason the newest notes give for a gap, past its name, which the list shows. "" where none
-    gives one."""
+    """The first sentence of the reason the newest notes give for a gap, past its name, which the list shows: with no
+    marks for italics or bold, and with the next one too where it's a word or two, as "Partial." is. "" where none gives one."""
     for gap in reversed(gaps):
         rest = gap.text.removeprefix(gap.name).lstrip(" .:;,")
         if re.search(r"\w", rest):
-            return _shortened(FIRST_SENTENCE.split(rest, maxsplit=1)[0].strip(), MAX_WHY)
+            first, *more = FIRST_SENTENCE.split(EMPHASIS.sub(r"\2", rest), maxsplit=2)
+            return _shortened(f"{first} {more[0]}".strip() if more and len(first.split()) < 3 else first.strip(), MAX_WHY)
     return ""
 
 
