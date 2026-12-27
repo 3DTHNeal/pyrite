@@ -2023,6 +2023,9 @@ def check_text(
         won = set_aside_text(claimed)
         for pattern, _where in blocked:
             won = re.sub(pattern, " ", won, flags=re.I)
+        warnings += _confirmed_wins([row if i in marked else UNCONFIRMED for i, row in enumerate(text.split("\n"))], set_aside_text,
+                                    lambda rows: title_errors(rows, held_by, guard, label, kind, title, [], None)
+                                    + experience_title_errors(rows, held_by, label), _without_terms(sources, cfg), label)
     win_rows: dict[str, set[int]] = {}
     wins_found = award_errors(won, _without_terms(sources, cfg), label, win_rows)
     if kind == "answer":
@@ -6804,11 +6807,24 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
                                            for won in wins):
                         break
                     words -= _named_by(best[2])
-                    message = f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what the record says."
+                    message = f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. {_RECORD_CALLS_IT}"
                     errors.append(message)
                     if rows_out is not None:
                         rows_out.setdefault(message, set()).add(at)
     return list(dict.fromkeys(errors))
+
+
+_RECORD_CALLS_IT = "Say what the record says."
+
+
+def _confirmed_wins(rows: list[str], set_aside_text: Callable[[str], str], titles: Callable[[str], list[str]], sources: str, label: str) -> list[str]:
+    """A warning for each win that a line you confirmed claims and your sources call less, where it's a line blocked for a title as
+    well (#734): one confirmed before a win blocked was only asked about its title. One that claims only the win was confirmed for it."""
+    found: list[str] = []
+    for row in rows:
+        if row != UNCONFIRMED and (wins := award_errors(set_aside_text(row), sources, label)) and titles(row):
+            found += [win.replace(_RECORD_CALLS_IT, "You confirmed this line for its title, so make sure the win is true too.") for win in wins]
+    return list(dict.fromkeys(found))
 
 
 # #870: a fact that says what you didn't do, as "Studied for the PMP, but has not sat the exam" does, approves its words,

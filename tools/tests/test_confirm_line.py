@@ -27,7 +27,12 @@ FACTS = (WORKSPACE / "profile" / "facts.md").read_text(encoding="utf-8")
 
 
 def check(resume: str, facts: str = FACTS, posting: str = "", kind: str = "resume.md") -> list[str]:
-    """The resume's findings with `facts` as the fact bank's text, read as check_application reads it."""
+    """What blocks the resume with `facts` as the fact bank's text, read as check_application reads it."""
+    return both(resume, facts, posting, kind)[0]
+
+
+def both(resume: str, facts: str = FACTS, posting: str = "", kind: str = "resume.md") -> tuple[list[str], list[str]]:
+    """What blocks it, and what's worth a look."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         shutil.copytree(WORKSPACE / "profile", root / "profile")
@@ -35,7 +40,7 @@ def check(resume: str, facts: str = FACTS, posting: str = "", kind: str = "resum
         with checks.judged_in(root):
             sources, record, _ = checks._sealed_sources(CFG)
             found = checks.check_drafts({kind: resume}, CFG, sources, record, COMPANY, TITLE, posting)
-            return found[kind][0]
+            return found[kind]
 
 
 def listed(resume: str, facts: str = FACTS, cfg: dict = CFG, kind: str = "resume.md") -> list[dict]:
@@ -488,6 +493,27 @@ class AWinTheRecordCallsLess(unittest.TestCase):
         [entry] = listed(resume, WON_FACTS)
         self.assertEqual(len(entry["errors"]), 2, entry)
         self.assertEqual(check(resume, confirmed.add(WON_FACTS, line)), [])
+
+    def test_a_line_confirmed_for_its_title_is_still_worth_a_look_for_a_win(self):
+        """One confirmed before a win blocked was only ever asked about its title (#734)."""
+        cases = [("- Firmware lead who won Best Paper at ICRA 2024.", RESUME, "resume.md", 1), (WON, RESUME, "resume.md", 0), (HONEST, RESUME, "resume.md", 0),
+                 ("I was the Firmware lead who won Best Paper at ICRA 2024.", support.LETTER, "cover-letter.md", 1)]
+        for line, draft, kind, looks in cases:
+            with self.subTest(line):
+                text = (draft.replace(FALSE_TITLE_LINE, line, 1) if kind == "resume.md"
+                        else draft.replace("I would welcome a conversation", f"\n\n{line}\n\nI would welcome a conversation", 1))
+                self.assertTrue([error for error in check(text, WON_FACTS, kind=kind)])
+                errors, warnings = both(text, confirmed.add(WON_FACTS, line), kind=kind)
+                self.assertEqual(errors, [])
+                found = [warning for warning in warnings if "claims a win in" in warning]
+                self.assertEqual(len(found), looks, found)
+                for warning in found:
+                    self.assertIn("finalist", warning)
+                    self.assertIn("You confirmed this line for its title, so make sure the win is true too.", warning)
+        # Not once the record gives the win.
+        line = cases[0][0]
+        won = WON_FACTS.replace(f"- {FINALIST}", "- Won Best Paper, ICRA 2024", 1)
+        self.assertEqual([said for said in both(RESUME.replace(FALSE_TITLE_LINE, line, 1), confirmed.add(won, line))[1] if "win" in said], [])
 
     def test_a_win_beside_a_role_word_is_more_than_a_title(self):
         facts = WON_FACTS.replace(f"- {FINALIST}", f"- {FINALIST}\n- Nominated for Engineer of the Year, 2021", 1)
