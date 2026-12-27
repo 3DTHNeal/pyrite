@@ -155,7 +155,7 @@
       </div>
       <p id="radar-pay-error" class="error" role="alert"></p>
     </details>
-    <p class="muted radar-note">Priority is the score, plus points for a recent posting, for one in your area, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost.</p>
+    <p class="muted radar-note"><strong>Tailor</strong> puts a job in line for Claude to write its resume and letter. <strong>Pass</strong> takes it off this list. Priority is the score, plus points for a recent posting, for one in your area, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost.</p>
     <div id="radar-bulk" class="bulk-bar row" role="region" aria-label="Ticked postings" hidden></div>
     <div class="table-wrap"><table id="radar" class="grid"></table></div>
   </section>
@@ -340,7 +340,8 @@
 <dialog id="setup-dialog" class="dialog" aria-labelledby="setup-title">
   <form id="setup-form">
   <h2 id="setup-title">Make your workspace</h2>
-  <p>Your resumes, fact bank and the jobs Pyrite tracks live in a private folder of their own on this computer. Pyrite's code folder never holds them, so nothing personal can be published from it.</p>
+  <p>Pyrite reads job boards, has Claude write a resume and letter for the jobs that fit you, and checks every line against your own facts. You read each one and send it yourself.</p>
+  <p>First, a private folder on this computer for your resumes, facts and jobs. Pyrite's code folder never holds them.</p>
   <label>Your name <input id="setup-name" required maxlength="200" autocomplete="name"></label>
   <small class="muted">As it goes at the top of your resume. Every draft is checked for it.</small>
   <label>Folder <input id="setup-folder" required maxlength="1000" spellcheck="false"></label>

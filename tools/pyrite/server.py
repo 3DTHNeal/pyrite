@@ -822,7 +822,7 @@ def _draft_closed_orders(conn) -> list[dict[str, Any]]:
 # What every item of a kind has in common, said once over the group when there's more than one. Each item in a group
 # then shows its `own` words, where it has them, so the shared sentence isn't read again on every line.
 INBOX_CAUSES = {
-    "Finish setup": "What this workspace still needs before Pyrite can do its work. Each opens the section that fixes it.",
+    "Finish setup": "What Pyrite needs before it can find jobs and write your resumes. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
     "Possible reply": "Mail that may answer an application of yours, each email once. Open the job it's about to log what it says, or dismiss it.",
     "Act now": "Interviews today, interviews and offers with a next step that's due, and anything that stops Pyrite working.",

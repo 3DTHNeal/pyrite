@@ -865,6 +865,9 @@ function profileFind(at, say = true) {
   return found ? found.id : "";
 }
 
+// The company a link to Companies to watch is about, { name, urls }, until that section takes it.
+let profileToWatch = null;
+
 function profileGo(at) {
   location.hash = at ? `#profile/${at}` : "#profile";
 }

@@ -122,7 +122,7 @@ function companyFound() {
 
 function companyChoose(c) {
   companyAt = c.key;
-  companyAddressed(c);
+  companyAddressed(c, true);
   // The list stays as drawn, so the keyboard stays on the row that was pressed.
   document.querySelectorAll("#company-list .company-row").forEach((row) => companyMarkRow(row, c.key));
   renderCompany(c);
@@ -136,10 +136,12 @@ function companyInView() {
   if ($("company-page").getBoundingClientRect().top > window.innerHeight * 0.6) $("company-page").scrollIntoView({ block: "start" });
 }
 
-// The address names the company on show, or will once an open job's panel closes.
-function companyAddressed(c) {
+// The address names the company on show, or will once an open job's panel closes. One you `picked` is a step of its own,
+// so Back goes to the one before it (#742).
+function companyAddressed(c, picked = false) {
   const word = c ? encodeURIComponent(companyWord(c)) : "";
-  if (openJobId) hashBeforeJob = `#companies${word ? `/${word}` : ""}`;
+  if (picked && !openJobId && location.hash.startsWith("#companies") && location.hash !== `#companies/${word}`) history.pushState(null, "", `#companies/${word}`);
+  else if (openJobId) hashBeforeJob = `#companies${word ? `/${word}` : ""}`;
   else addressSettle("companies", word);
 }
 
@@ -235,7 +237,9 @@ function companiesNarrowed() {
 // To a company's page, from anywhere.
 function companyGo(key) {
   const c = companyNamed(key);
-  if (c) showTab(`companies/${companyWord(c)}`);
+  if (!c) return;
+  if (!$("view-companies").hidden) companyAddressed(c, true);
+  showTab(`companies/${companyWord(c)}`);
 }
 
 // ---- One company ----
@@ -282,7 +286,20 @@ function companyWatched(c) {
   const page = safeHref(c.by_hand);
   if (page) return h("p", { class: "muted" }, "Its postings don't come by themselves. You check ", h("a", { href: page, target: "_blank", rel: "noopener" }, "its careers page"), " by hand.");
   return h("p", { class: "muted" }, "Its own job board isn't watched, so a new posting may not show up here. Add it under ",
-    h("button", { class: "linkish", type: "button", onclick: () => profileGo("companies") }, "Companies to watch"), ".");
+    h("button", { class: "linkish", type: "button", onclick: () => companyToWatch(c) }, "Companies to watch"), ".");
+}
+
+// Opens Companies to watch with its name, and the board a posting of its is on, filled in (#827). Which addresses are a
+// board's is the server's to say, so the form tries one from each site its postings are on, the latest first.
+const WATCH_TRIES = 8;
+function companyToWatch(c) {
+  const sites = new Map();
+  for (const job of state.jobs.filter((j) => j.company_key === c.key && safeHref(j.url)).sort((a, b) => (b.first_seen || "").localeCompare(a.first_seen || ""))) {
+    const site = job.url.split("/", 3).join("/").toLowerCase();
+    if (!sites.has(site)) sites.set(site, job.url);
+  }
+  profileToWatch = { name: c.name, urls: [...sites.values()].slice(0, WATCH_TRIES) };
+  profileGo("companies");
 }
 
 function renderCompany(c) {

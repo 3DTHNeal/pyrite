@@ -690,6 +690,18 @@ textarea { width: 100%; resize: vertical; }
 .code-input { width: 9em; font: 600 16px/1.2 var(--mono); letter-spacing: .15em; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
 .part-status { font-size: 13px; }
 .city-seen { font-size: 12px; min-width: 160px; }
+/* On a phone each city is a block of its own, with what it matches and Remove in reach (#841). */
+@media (max-width: 640px) {
+  .cities thead { display: none; }
+  .cities tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 108px); gap: 8px 10px; padding: 10px; border-bottom: 1px solid var(--line); }
+  .cities tr:last-child { border-bottom: 0; }
+  .cities td { display: block; padding: 0; border: 0; }
+  .cities td input { width: 100%; }
+  .cities td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--ink-3); }
+  .cities td:last-child { align-self: end; }
+  .cities .city-seen { grid-column: 1 / -1; order: 1; min-width: 0; }
+  .cities .city-seen:empty { display: none; }
+}
 .industry > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; }
 .industry > summary .industry-name { font-weight: 700; font-size: 14px; }
 .industry[open] > summary { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }

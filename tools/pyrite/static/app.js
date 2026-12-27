@@ -2998,7 +2998,7 @@ function citiesPanel() {
       const saved = savedPromote().cities.some((c) => c.name === typed.name && (c.match || "") === typed.match && (c.points ?? null) === typed.points);
       seen.textContent = said && !saved ? `Not saved yet. Once it is: ${said}` : said;
     };
-    const line = h("tr", {}, h("td", {}, name), h("td", {}, points), h("td", {}, match), seen,
+    const line = h("tr", {}, h("td", { "data-label": "City" }, name), h("td", { "data-label": "Points" }, points), h("td", { "data-label": "Pattern" }, match), seen,
       h("td", {}, h("button", { class: "btn danger", type: "button", "aria-label": "Remove this city", onclick: () => {
         rows.delete(row);
         line.remove();
@@ -3014,7 +3014,7 @@ function citiesPanel() {
   root.append(h("h2", {}, "Cities"),
     h("p", { class: "muted hint" }, "Postings in these cities and the towns around them rank higher. An onsite job in one outside your area is kept as one you'd move for, when it scores well. Write each with its state, as Madison, WI, or type a few letters to pick from the places your postings name."),
     h("datalist", { id: "place-options" }, placeOptions()),
-    h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+    h("div", { class: "table-wrap" }, h("table", { class: "grid cities" },
       h("thead", {}, h("tr", {}, ["City", "Points", "Pattern", "Matches now", ""].map((c) => h("th", {}, c)))), body)),
     h("div", { class: "part-actions" },
       h("button", { class: "btn", type: "button", onclick: () => addRow({}).focus() }, "Add a city"), part.save, part.status),

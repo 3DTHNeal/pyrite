@@ -186,6 +186,8 @@ class OpenFilters(Seeded):
                 self.assertIn("A posting with no pay stated is kept", how)
                 self.assertIn("A posting with no place stated is kept", how)
                 self.assertEqual("Priority is the score" in how, width == 390)  # Elsewhere it's a line over the list.
+                # So is what its two buttons do.
+                self.assertEqual("Tailor puts a job in line for Claude to write its resume and letter. Pass takes it off this list." in how, width == 390)
 
     def test_a_short_window_shows_a_posting(self):
         """A laptop's window at 200% zoom, and a phone on its side."""

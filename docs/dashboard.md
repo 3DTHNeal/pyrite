@@ -351,7 +351,7 @@ Once you've accepted one, the page shows the offer you took, with its terms and 
 
 The list starts with the companies you've applied to most. Search it by name, keep only those you've sent a number of applications to, or sort by what's new, by last contact or by name. Beside **Companies** in the rail is how many postings you haven't looked at yet at companies one of you is interested in.
 
-Pick a company and its page shows every job Pyrite has from it, under **What's new**, **In play** and **Applied before**, which says how each ended. Postings you passed on, your filters left out or that came down are folded at the bottom. It also says when the company's own job board isn't watched, since then a new posting there may not show up. The page has an address of its own, such as `#companies/acme`, to bookmark.
+Pick a company and its page shows every job Pyrite has from it, under **What's new**, **In play** and **Applied before**, which says how each ended. Postings you passed on, your filters left out or that came down are folded at the bottom. It also says when the company's own job board isn't watched, since then a new posting there may not show up: its link to [Companies to watch](profile.md#companies-to-watch) fills in the company's name, and the board one of its postings is on where Pyrite can read it. The page has an address of its own, such as `#companies/acme`, to bookmark, and your browser's Back goes to the company you had open before.
 
 ### When a company is interested in you
 
