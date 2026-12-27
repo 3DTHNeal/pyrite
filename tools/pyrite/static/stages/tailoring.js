@@ -144,7 +144,7 @@ function tailoringLine(jobs, settings) {
 }
 
 // The place a row gives.
-const tailoringWhere = (job) => (job.location_kind === "remote" ? "Remote" : job.location ? shortPlace(job.location) : "");
+const tailoringWhere = (job) => (job.location_kind === "remote" ? "Remote" : job.location ? shortPlace(job.location, job.near_place) : "");
 
 // A date the posting took applications at least until, now past: it's still up, but may close any day. Not a closing date
 // with no year that has gone by, which leaves nothing to be in time for.

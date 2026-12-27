@@ -1038,6 +1038,22 @@ def placed(location: str, workplace: str, cfg: dict[str, Any], description: str 
         _as_listed(raw), _your_places(loc_cfg), description, link, nearby.names_around(_plain(loc_cfg.get("places")), loc_cfg)) else FAR
 
 
+SHOWN_PLACES = 3  # How many of a posting's places a row of the dashboard shows (shortPlace in app.js).
+
+
+def near_place(location: str, kind: str, cfg: dict[str, Any]) -> str:
+    """The place that makes a job local, as its posting writes it, or the nearest to home of several, for a page that shows
+    only the first few. "" when it lists no more than those, and for a job that isn't local."""
+    if kind != "local" or len(places := list(dict.fromkeys(filter(None, map(str.strip, re.split(r"[|;]", location or "")))))) <= SHOWN_PLACES:
+        return ""
+    loc_cfg = _table(cfg.get("location"))
+    near = [place for place in places if placed(place, "", cfg) == "local"]
+    if len(near) < 2 or not loc_cfg.get("home"):
+        return near[0] if near else ""
+    away = {place: nearby.distance(place, loc_cfg) for place in near}
+    return min(near, key=lambda place: float("inf") if (far := away[place]) is None else far)
+
+
 def miles(location: str, kind: str, cfg: dict[str, Any]) -> float | None:
     """How far a job is from home, or None for one with nothing to measure, as a remote one. A local job is as far as the
     nearest of its places that make it local, so a posting also open far away never shows those miles (#762)."""

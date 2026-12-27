@@ -7,9 +7,10 @@ from pathlib import Path
 import support
 from support import Base
 
-from pyrite import daily, discover, nearby, score, signals, sources, store
+from pyrite import daily, discover, nearby, score, server, signals, sources, store
 from pyrite.sections import where
 from test_areas import GOOD, WithPlaces, config
+from test_detail_pane import Browsing
 
 PLACES = """\
 # Places, with their land in square miles
@@ -68,6 +69,21 @@ class EachTownWithItsOwnState(Read):
         location = "Boston, MA | Redmond, WA"
         self.assertEqual(self.kind(location, cfg=cfg), "local")
         self.assertEqual(score.miles(location, "local", cfg), score.miles("Redmond, WA", "local", cfg))
+
+    def test_the_place_that_makes_a_long_list_yours_is_named(self):
+        """Prospects shows three of a posting's places, and they were all far away on a job at the top for being near."""
+        far = "Austin, TX | Boston, MA | Denver, CO | Atlanta, GA"
+        near, listed = config(home="Madison, WI", radius_miles=25), config(places=["Madison, WI", "Redmond, WA"])
+        for location, kind, cfg, want in (
+                (f"{far} | Madison, WI", "local", near, "Madison, WI"),
+                (f"{far}; US-WI-Madison ; Reno, NV", "local", listed, "US-WI-Madison"),
+                (f"{far} | Redmond, WA | Madison, WI", "local", listed, "Redmond, WA"),
+                (f"{far} | Redmond, WA | Madison, WI", "local", config(home="Madison, WI", radius_miles=25, places=["Redmond, WA"]), "Madison, WI"),
+                # Three or fewer are all shown, and a job that isn't local has none of yours.
+                ("Austin, TX | Boston, MA | Madison, WI", "local", near, ""), (far, "out", near, ""), (f"{far} | Remote", "remote", near, ""),
+                ("", "local", near, ""), (far, "local", near, "")):
+            with self.subTest(location, kind=kind):
+                self.assertEqual(score.near_place(location, kind, cfg), want)
 
     def test_a_long_place_is_read_only_so_far(self):
         with mock.patch.object(nearby, "towns_beside", wraps=nearby.towns_beside) as beside:
@@ -430,6 +446,20 @@ class ReadAgain(Base):
         with mock.patch.object(discover, "_watchlist", return_value=[]):
             discover.run(self.conn, cfg={**support.CFG, **self.CFG})
         self.assertEqual(self.left(), 0)
+
+
+class OnTheRow(Browsing):
+    def test_a_job_near_you_shows_your_own_place_first(self):
+        towns = " | ".join(f"Town{n}, TX" for n in range(12))
+        ids = [server.add_manual_job(self.conn, support.CFG, "Quillmesh", title, "", location, "Builds motor controllers.")
+               for title, location in (("Test Technician", f"{towns} | Madison, WI"), ("Lab Technician", "Town0, TX | Town1, TX | Madison, WI"))]
+        self.conn.commit()
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.goto(f"{base}/#pipeline")
+            return [page.text_content(f"tr[data-id='{job}'] .place") for job in ids]
+        self.assertEqual(self.browse(look), ["Madison, WI | Town0, TX | Town1, TX and 10 more", "Town0, TX | Town1, TX | Madison, WI"])
 
 
 if __name__ == "__main__":

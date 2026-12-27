@@ -9,6 +9,8 @@
 - A SmartRecruiters job that's still up is no longer closed when its board's list moves up while it's being read.
 - An Ashby job whose pay summary says only "Offers Equity" shows the salary its text gives.
 - **Add a posting** no longer mixes two postings when you replace its link. What the first link filled in goes, and what you typed stays.
+- **Add a posting** and `pyrite add --url` no longer save another job's text where a page describes several jobs, or where a closed posting's link leads to the company's list of jobs. The page's own job is read, and with none, Pyrite says so. A Greenhouse link that leads on to the company's own page is read from the board.
+- A job near you that lists many places shows your own place first. Prospects showed the first three, all of them far away.
 
 ### Changed
 

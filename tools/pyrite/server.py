@@ -357,6 +357,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # Miles from home to the nearest place it names, once home is set and the Census list is here. None for a remote
     # role, which names no place to measure, and for a place the list doesn't have.
     job["miles"] = scoring.miles(job["location"], job["location_kind"], cfg)
+    job["near_place"] = scoring.near_place(job["location"], job["location_kind"], cfg)
     # The places it lists and the states they're in, for Hide places on Prospects.
     if job["status"] == "new":
         job["places"] = nearby.places_named(job["location"] or "")

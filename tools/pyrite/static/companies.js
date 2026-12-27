@@ -309,7 +309,7 @@ function renderCompany(c) {
     // One of symbols alone has nothing kept about it (companies.listed_as).
     /[\p{L}\p{N}]/u.test(c.name) ? companyInterest(c) : null,
     companyPart(c, "fresh", "What's new", parts.fresh, (job) => [job.seen ? null : pill("good", "Not looked at"), job.fit ? fitPill(job) : null, deadlinePill(job),
-      shortPlace(job.location), job.age_days === null || job.age_days === undefined ? "" : `posted ${daysAgo(job.age_days)}`], "Nothing open that you haven't acted on."),
+      shortPlace(job.location, job.near_place), job.age_days === null || job.age_days === undefined ? "" : `posted ${daysAgo(job.age_days)}`], "Nothing open that you haven't acted on."),
     companyWatched(c),
     companyPart(c, "play", "In play", parts.play, (job) => [job.status === "needs_fix" ? "Blocked by the fact check" : statusName(job.status),
       job.applied_at ? `applied ${shortDate(job.applied_at)}` : "", job.next_action ? clip(`next: ${job.next_action}${job.next_action_date ? `, ${shortDate(job.next_action_date)}` : ""}`, TABLE_REASON) : ""]),

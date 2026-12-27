@@ -2026,7 +2026,7 @@ function renderRadar() {
           h("span", { class: "fold-track muted" }, [j.track, managesTag(j)].filter(Boolean).join(" · ")),
           h("span", { class: "fold-posted muted", title: postedOn }, posted ? `Posted ${posted}` : added || "Posting date unknown"),
           signals(j, "signals fold-signals")),
-        h("td", {}, h("span", { class: "place", title: j.location || "" }, shortPlace(j.location)), milesTag(j)),
+        h("td", {}, h("span", { class: "place", title: j.location || "" }, shortPlace(j.location, j.near_place)), milesTag(j)),
         h("td", { class: "col-track" }, j.track, managesTag(j) ? h("small", { class: "manages muted" }, managesTag(j)) : null),
         payCell(j.comp),
         h("td", { class: "col-posted nowrap", title: postedOn }, posted || added || "Unknown"),
@@ -2140,10 +2140,12 @@ function milesTag(job) {
     ` · ${milesAway(job.miles)}`);
 }
 
-// A posting can list dozens of places. Show the first few and keep the rest in the tooltip.
-function shortPlace(location) {
+// A posting can list dozens of places. Show the first few and keep the rest in the tooltip. `near` is the one that makes
+// the job local (score.near_place), which comes first, since the others are no reason to look at it.
+function shortPlace(location, near = "") {
   if (!location) return "Not stated";
-  const places = [...new Set(placesOf(location))];
+  const listed = placesOf(location);
+  const places = [...new Set(listed.includes(near) ? [near, ...listed] : listed)];
   if (places.length <= 3) return places.join(" | ");
   return `${places.slice(0, 3).join(" | ")} and ${places.length - 3} more`;
 }
