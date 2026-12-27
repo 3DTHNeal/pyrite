@@ -19,7 +19,7 @@ import support
 from support import CODE_ROOT
 
 import build_resume
-from pyrite import cli, doctor, factsdoc, profile, resumeimport, server, steps, store, workspace
+from pyrite import checks, cli, doctor, factsdoc, profile, resumeimport, server, steps, store, workspace
 
 EXAMPLE = CODE_ROOT / "example" / "profile" / "resume.md"
 HAVE_DOCX = importlib.util.find_spec("docx") is not None
@@ -266,6 +266,151 @@ class Layouts(Tmp):
         found = resumeimport.convert([resumeimport.Line(t) for t in ("Sam Doe", "Education", "B.A., 2010")])
         self.assertIn("no '@ ' contact line", found.problems)
         self.assertTrue(any("no '@ ' contact line" in note for note in found.notes))
+
+
+class PlainText(Tmp):
+    """Jobs read from the text of a PDF or a .txt, where only the words and the spaces show which line is which."""
+
+    TOP = "Sam Okoro\nToledo, OH | sam@example.com | 419-555-0100\n\n"
+
+    def draft(self, experience: str, heading: str = "Experience", top: str = TOP) -> resumeimport.Draft:
+        return resumeimport.draft(self.write("r.txt", f"{top}{heading}\n{experience}\nEducation\nDiploma, 2009\n"))
+
+    def jobs(self, experience: str) -> str:
+        text = self.draft(experience).text
+        return text.split("## Experience\n")[1].split("\n## ")[0].strip()
+
+    def test_an_employer_after_a_bullet_with_no_full_stop_is_its_own(self):
+        # It was folded into the bullet, and its job was read as one more at the employer before.
+        for employer, place in (("Kestrel Diner, Toledo, OH", "Toledo, OH"), ("Kestrel Diner — Akron, OH", "Akron, OH"), ("Kestrel Diner", "Toledo, OH")):
+            for title in ("Kitchen Manager\nJune 2016 – May 2018", "Kitchen Manager          June 2016 – May 2018"):
+                with self.subTest(employer=employer, title=title):
+                    found = self.jobs("Kestrel Mall, Toledo, OH\nShift Supervisor     June 2018 – May 2021\n- Walked the night shift\n"
+                                      f"- Trained 3 new guards\n{employer}\n{title}\n- Ran a crew of 4 cooks\n")
+                    place_said = f" {place}" if place in employer else ""
+                    self.assertEqual(found, "### Kestrel Mall\n#### Shift Supervisor | Toledo, OH | Jun 2018 – May 2021\n"
+                                            "- Walked the night shift\n- Trained 3 new guards\n"
+                                            f"### Kestrel Diner\n#### Kitchen Manager |{place_said} | Jun 2016 – May 2018\n- Ran a crew of 4 cooks")
+
+    def test_the_rest_of_a_wrapped_bullet_stays_with_it_over_a_job(self):
+        long = "- Ran the help desk for four sites and trained the night crew on the new"
+        for bullet, rest in ((long, "Kestrel Radio System"), ("- Moved 14 offices to", "Harbor Point, Toledo, OH"),
+                             (long, "radio system, with a day of practice for each of them")):
+            with self.subTest(rest):
+                found = self.jobs(f"Contoso, Toledo, OH\nSupport Manager     Jan 2020 – Present\n{bullet}\n{rest}\n"
+                                  "Support Lead     2016 – 2019\n- Took calls\n")
+                self.assertIn(f"{bullet} {rest}\n#### Support Lead | Toledo, OH | 2016 – 2019\n", found)
+
+    def test_a_line_that_could_be_either_is_named(self):
+        full = "- Kept the walk-in to code and passed 6 county inspections in a row with no notes"
+        found = self.draft(f"Harbor Diner, Toledo, OH\nShift Lead     2019 – 2021\n{full}\nBig Oak Grocers\nDeli Manager     2016 – 2019\n- Sliced\n")
+        self.assertTrue(any("Read 'Big Oak Grocers' as the end of the line above it" in note for note in found.notes), found.notes)
+
+    def test_a_later_title_and_its_team_stay_whole_under_the_employers_own_line(self):
+        # The team was made an employer, "### Med-Surg", which every true draft would then have been blocked for not having.
+        for place, sep in (("Duluth, MN", ", "), ("Duluth, MN", " | ")):
+            found = self.draft(f"Lakeview Hospital, {place}\nCharge Nurse{sep}4 West Telemetry     March 2019 – Present\n- Led a shift\n"
+                               f"Staff Nurse{sep}Med-Surg     June 2015 – March 2019\n- Started IVs\n"
+                               f"Staff Nurse{sep}Intake     2012 – 2015\n- Took notes\n")
+            self.assertEqual([row for row in found.text.splitlines() if row.startswith("###")],
+                             ["### Lakeview Hospital", f"#### Charge Nurse, 4 West Telemetry | {place} | Mar 2019 – Present",
+                              f"#### Staff Nurse, Med-Surg | {place} | Jun 2015 – Mar 2019", f"#### Staff Nurse, Intake | {place} | 2012 – 2015"])
+            self.assertEqual(found.notes, [])
+
+    def test_a_later_title_and_team_unlike_the_first_is_named(self):
+        found = self.draft("Contoso, Tacoma, WA\nSenior Software Engineer     Jan 2022 – Present\n- Ran services\n"
+                           "Software Engineer, Payments     Jul 2017 – Dec 2021\n- Built refunds\n")
+        self.assertIn("#### Software Engineer, Payments | Tacoma, WA | Jul 2017 – Dec 2021", found.text)
+        self.assertTrue(any("'Software Engineer, Payments' as one title at 'Contoso'" in note for note in found.notes), found.notes)
+
+    def test_a_place_in_more_words_after_a_later_title_is_its_place(self):
+        found = self.draft("Contoso, Duluth, MN\nPlatform Lead     Jan 2022 – Present\n- Ran services\n"
+                           "Software Engineer | Mill Bay, WI, near Duluth, MN | 2017 – 2021\n- Built refunds\n")
+        self.assertIn("### Contoso\n#### Platform Lead | Duluth, MN | Jan 2022 – Present\n- Ran services\n"
+                      "#### Software Engineer | Mill Bay, WI, near Duluth, MN | 2017 – 2021\n", found.text)
+        self.assertEqual(found.notes, [])
+
+    def test_an_employer_after_a_later_title_is_still_an_employer(self):
+        for line, name in (("Software Engineer at Quillmesh", "Quillmesh"), ("Software Engineer, Quillmesh Inc.", "Quillmesh Inc."),
+                           ("Software Engineer, Quillmesh, Akron, OH", "Quillmesh")):
+            with self.subTest(line):
+                found = self.jobs(f"Contoso, Tacoma, WA\nPlatform Lead     Jan 2022 – Present\n- Ran services\n{line}     2017 – 2021\n- Built refunds\n")
+                self.assertIn(f"### {name}\n#### Software Engineer |", found)
+        # Each job with its employer on its own dated line: there's no employer's line for the next one to be under.
+        found = self.jobs("Software Engineer, Contoso     2020 – 2021\n- Ran it\nSoftware Engineer, Quillmesh     2017 – 2020\n- Built it\n")
+        self.assertEqual(found.count("### Contoso\n") + found.count("### Quillmesh\n"), 2)
+
+    def test_a_title_and_its_team_over_the_employers_line(self):
+        found = self.draft("Software Engineer, Payments     Jan 2020 – Present\nContoso | Tacoma, WA\n- Moved the ledger\n")
+        self.assertIn("### Contoso\n#### Software Engineer, Payments | Tacoma, WA | Jan 2020 – Present\n- Moved the ledger", found.text)
+        self.assertTrue(any("as one title at 'Contoso'" in note for note in found.notes), found.notes)
+
+    def test_a_word_that_starts_like_a_month_isnt_one(self):
+        for title in ("Director of Marketing", "Janitor", "Head of Decor", "Sales Manager, Augusta", "Owner, Food Mart", "Junior Painter"):
+            with self.subTest(title):
+                self.assertIn(f"{title} | Toledo, OH | 2018 – 2021" if "," not in title else "| 2018 – 2021",
+                              self.jobs(f"Harbor Motel, Toledo, OH\n{title}     2018 – 2021\n- Did it.\n"))
+        self.assertIn("### Mayfield Decorators | 2012 – 2016\n#### Painter |", self.jobs("Mayfield Decorators     2012 – 2016\nPainter\n- Painted.\n"))
+
+    def test_dates_in_each_form_read_as_the_months_they_name(self):
+        for typed, read in (("09/01/2012 – Present", "Sep 2012 – Present"), ("02/15/2012 - 08/31/2016", "Feb 2012 – Aug 2016"),
+                            ("25/09/2012 – 31/12/2014", "Sep 2012 – Dec 2014"), ("01.09.2012 – 31.12.2014", "Sep 2012 – Dec 2014"),
+                            ("9/2012 to 10/2014", "Sep 2012 – Oct 2014"), ("Sept. 2012 – JUNE 2014", "Sep 2012 – Jun 2014"),
+                            ("Febuary 2012 – Septemeber 2014", "Feb 2012 – Sep 2014"), ("March 2012-May 2014", "Mar 2012 – May 2014")):
+            with self.subTest(typed):
+                found = self.draft(f"Brightwater Motion, Toledo, OH\nStore Manager     {typed}\n- Ran the till.\n")
+                self.assertIn(f"### Brightwater Motion\n#### Store Manager | Toledo, OH | {read}\n", found.text)
+                # Only one that could be either order is named, and only where no other date settles it.
+                self.assertEqual(any("with the month first" in note for note in found.notes), typed.startswith("09/01/2012"), found.notes)
+
+    def test_a_pdf_that_runs_the_title_into_its_month_is_read(self):
+        # pdftotext gives a narrow tab stop as nothing at all.
+        self.assertIn("#### Shift Supervisor | Toledo, OH | Jun 2018 – May 2021",
+                      self.jobs("Kestrel Mall, Toledo, OH\nShift SupervisorJune 2018 – May 2021\n- Walked.\n"))
+
+    def test_a_second_job_with_an_everyday_title_is_a_title(self):
+        found = self.draft("Harbor Diner, Toledo, OH\nShift Lead     Jan 2022 – Dec 2023\n- Ran it.\nLine Cook     Mar 2019 – Dec 2021\n- Cooked.\n"
+                           "Cook County Library, Akron, OH\nReceptionist     2016 – 2019\n- Answered.\n")
+        self.assertEqual([row for row in found.text.splitlines() if row.startswith("###")],
+                         ["### Harbor Diner", "#### Shift Lead | Toledo, OH | Jan 2022 – Dec 2023", "#### Line Cook | Toledo, OH | Mar 2019 – Dec 2021",
+                          "### Cook County Library", "#### Receptionist | Akron, OH | 2016 – 2019"])
+
+    def test_a_heading_that_ends_in_experience_over_jobs_is_experience(self):
+        job = "Lakeview Hospital, Duluth, MN\nStaff Nurse     2015 – 2019\n- Started IVs\n"
+        for heading in ("Clinical Experience", "TEACHING EXPERIENCE", "Hospital & Clinic Experience:"):
+            with self.subTest(heading):
+                found = self.draft(job, heading)
+                self.assertIn("\n## Experience\n### Lakeview Hospital\n#### Staff Nurse | Duluth, MN | 2015 – 2019\n- Started IVs\n", found.text)
+                self.assertEqual(found.problems, [])
+                self.assertTrue(any("as your Experience section" in note for note in found.notes), found.notes)
+        # Two of them are one section, and what isn't a job keeps its own.
+        found = self.draft(job + "Other Experience\nHarbor Motel, Duluth, MN\nOffice Manager     2010 – 2012\n- Kept the books\n"
+                           "Leadership Experience\nFaculty Senate, 2016 – 2018\n", "Clinical Experience")
+        self.assertEqual([row for row in found.text.splitlines() if row.startswith(("## ", "### "))],
+                         ["## Experience", "### Lakeview Hospital", "### Harbor Motel", "## Leadership Experience", "## Education"])
+
+    def test_a_skill_or_a_team_that_ends_in_experience_is_no_heading(self):
+        found = self.draft("Contoso, Toledo, OH\nOffice Manager\nPayments Experience\n2012 – 2014\n- Filed\nSkills\nCustomer Experience\nFigma\n")
+        self.assertEqual([row for row in found.text.splitlines() if row.startswith("## ")], ["## Experience", "## Skills", "## Education"])
+        self.assertIn("- Customer Experience\n- Figma\n", found.text)
+
+    def test_volunteer_work_is_a_section_of_its_own(self):
+        path = self.write("r.txt", f"{self.TOP}Education\nDiploma, 2009\nVolunteer Work\n- Free Clinic, 2021\n")
+        self.assertIn("## Education\n- Diploma, 2009\n\n## Volunteer Work\n- Free Clinic, 2021\n", resumeimport.draft(path).text)
+
+    def test_a_street_address_is_left_off_the_contact_line_and_named(self):
+        rest = "419-555-0177\nsam@example.com\n\n"
+        for address, street, town in (
+                ("4410 Harbor Road, Toledo, OH 43604\n", "4410 Harbor Road", "Toledo, OH 43604"), ("4410 Harbor Rd.\nToledo, OH\n", "4410 Harbor Rd.", "Toledo, OH"),
+                ("12B N. Main St, Apt 3, Toledo, OH | ", "12B N. Main St, Apt 3", "Toledo, OH"), ("PO Box 12, Toledo, OH\n", "PO Box 12", "Toledo, OH"),
+                ("120 Broadway, Toledo, OH 43604\n", "120 Broadway", "Toledo, OH 43604")):
+            with self.subTest(address):
+                found = self.draft("Contoso\nOffice Manager     2012 – 2014\n- Filed\n", top=f"Sam Okoro\n{address}{rest}")
+                self.assertTrue(found.text.startswith(f"# Sam Okoro\n@ {town} · 419-555-0177 · sam@example.com\n\n"), found.text[:150])
+                self.assertTrue(any(repr(street) in note for note in found.notes), found.notes)
+        for headline in ("10 Years in Retail", "Head of 3 Stores, Toledo"):
+            found = self.draft("Contoso\nOffice Manager     2012 – 2014\n- Filed\n", top=f"Sam Okoro\n{headline}\n{rest}")
+            self.assertIn(f"= {headline}\n", found.text)
 
 
 class Files(Tmp):
@@ -689,14 +834,18 @@ class Command(Tmp):
         steps.fill_from_resume("test")
         self.assertNotIn("\n- **Education:**", profile.read("facts").replace("\r\n", "\n"))
 
-    def test_a_role_with_no_dates_leaves_the_timeline_for_you_and_says_so(self):
+    def test_a_role_with_no_dates_is_left_out_alone_and_named(self):
         self.blank_workspace()
         resume = MESSY_MARKDOWN.replace("#### Software Engineer | Springfield, IL | Jun 2018 – Dec 2020", "#### Software Engineer |")
         profile.write({"resume": resume}, profile.versions(), "test")
         told = steps.fill_from_resume("test")
         self.assertIn("Filled in the Contact line", told[0])
-        self.assertIn("The Timeline of profile/facts.md wasn't filled in: Software Engineer's From needs a date", told[1])
-        self.assertNotIn("Initech", profile.read("facts"))
+        self.assertIn("Filled in the Timeline", told[1])
+        self.assertEqual(told[2:], ["“Software Engineer” at Initech was left out of the Timeline of profile/facts.md: Software Engineer's "
+                                    "From needs a date, such as Jan 2023. Add it in Work history after saving."])
+        facts = profile.read("facts").replace("\r\n", "\n")
+        self.assertIn("- **Initech,** Senior Software Engineer, Springfield, IL, Jan 2021 – Present\n"
+                      "- **Globex Corporation,** Backend Developer, Chicago, IL, Mar 2015 – May 2018\n", facts)
 
     def test_save_is_refused_without_a_workspace(self):
         with mock.patch.object(store, "IS_EXAMPLE", True), self.assertRaises(SystemExit) as caught:
@@ -794,6 +943,45 @@ class FromTheDashboard(Tmp):
         self.assertNotIn("PhD Researcher” at", notes)
         self.assertIn("**Westbrook University,** PhD Researcher, Westbrook, ST, 2018 – 2023", found["changes"]["facts"])
         self.assertNotIn("Northfield", found["changes"]["facts"])
+
+    def test_an_entry_with_no_title_under_it_is_left_out_alone_and_named(self):
+        # A career break or contract work used to leave the whole Timeline empty, every other job with it.
+        self.workspace()
+        text = MESSY.replace("EDUCATION\n", "Career Break, Full-time parent\nJan 2013 – Feb 2015\n\nEDUCATION\n")
+        found = self.read(text)
+        self.assertEqual(found["notes"], ["“Career Break, Full-time parent” was left out of the Timeline of profile/facts.md: no title was read "
+                                          "under it. If it was a job, add it with its title in Work history after saving."])
+        self.assertEqual([e.name for e in factsdoc.Doc(found["changes"]["facts"]).timeline(())[0]], ["Initech", "Globex Corporation"])
+        self.assertIn("### Career Break, Full-time parent | Jan 2013 – Feb 2015", found["changes"]["resume"])
+
+    def test_what_a_resume_lacks_is_said_where_it_can_be_put_right(self):
+        # It sent you to Master resume and letter, which takes no headings and no contact line.
+        self.workspace()
+        for text, said in (
+                ("Jordan Lee\nsam@example.com\n\nExperience\nHarbor Diner\nLine Cook\n\nEducation\nDiploma\n",
+                 "It still has no '### Employer | dates' heading, which the assay needs. After saving, add your employers under Work history, "
+                 "which writes the headings."),
+                ("Jordan Lee\nsam@example.com\n\nSummary\nCook.\n",
+                 "It still has no '## Experience' section, no '## Education' section and no '### Employer | dates' heading, which the assay needs. "
+                 "After saving, add your employers and an Education line under Work history, which writes the headings."),
+                (MESSY.replace("Springfield, IL | (555) 010-0199 | jordan.lee@example.com | github.com/jlee-example\n", ""),
+                 "It still has no '@ ' contact line, which the assay needs. After saving, fill in Name and contact, which writes the line.")):
+            with self.subTest(said):
+                self.assertIn(said, self.read(text)["notes"])
+
+    def test_a_resume_with_no_jobs_read_is_finished_from_work_history(self):
+        self.workspace()
+        found = self.read("Jordan Lee\nsam@example.com\n\nSummary\nCook.\n")
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x"})
+        role = {"line": None, "title": "Line Cook", "place": "Toledo, OH", "start": "2019", "end": "2021"}
+        edits = {"employers": [{"line": None, "name": "Harbor Diner", "roles": [role]}],
+                 "other": [{"line": None, "label": "Education", "text": "Diploma, 2009"}]}
+        profile.write(steps.draft("history", edits, profile.versions())["changes"], profile.versions(), "x")
+        self.assertEqual(profile.read("resume").replace("\r\n", "\n"),
+                         "# Jordan Lee\n@ sam@example.com\n\n## Summary\nCook.\n\n## Experience\n### Harbor Diner | 2019 – 2021\n"
+                         "#### Line Cook | Toledo, OH | 2019 – 2021\n\n## Education\n- Diploma, 2009\n")
+        with mock.patch.object(checks, "ROOT", store.ROOT):
+            self.assertEqual(steps.draft("masters", {}, profile.versions())["preview"]["resume"]["errors"], [])
 
     def test_it_writes_no_achievements_into_the_fact_bank(self):
         self.workspace()
