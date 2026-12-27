@@ -19,7 +19,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from . import util
-from .store import ACTIVE, ONE_NAME_FROM, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job, get_meta, local_day, log_event, now, set_meta
+from .store import ACTIVE, ONE_NAME_FROM, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, day_of, get_job, get_meta, log_event, now, set_meta
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -350,7 +350,7 @@ def reply_known(job) -> bool:
 
 
 # What says whether a round happened: the round's own columns, and its job's, as ROUND_STATE reads them.
-WITH_JOBS = """SELECT r.*, j.company, j.title, j.status, j.applied_at, j.closed_out_at FROM rounds AS r
+WITH_JOBS = """SELECT r.*, j.company, j.title, j.status, j.applied_at, j.closed_out_at, j.closed_out_day FROM rounds AS r
                JOIN jobs AS j ON j.id = r.job_id ORDER BY r.at, r.id"""
 HELD, AHEAD, CALLED_OFF = "held", "ahead", "called off"
 
@@ -360,7 +360,7 @@ def round_state(row, moment: datetime) -> str:
     unless you were rejected or withdrew before its day and it was on the job by then: that one was called off. One added
     since tells of an interview that happened. Ghosted is a guess, so it calls nothing off."""
     if (row["status"] in ("rejected", "withdrawn") and closing_known(row)
-            and date.fromisoformat(row["at"][:10]) > local_day(row["closed_out_at"])
+            and date.fromisoformat(row["at"][:10]) > day_of(row, "closed_out_at")
             and _moment(row["created_at"]) <= _moment(row["closed_out_at"])):
         return CALLED_OFF
     return HELD if _over(row["at"], moment) else AHEAD

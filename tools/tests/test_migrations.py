@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -21,7 +22,7 @@ from unittest import mock
 from support import CODE_ROOT, store
 
 from pyrite import backup, server, update, util
-from test_upkeep import damage
+from test_upkeep import damage, zone
 
 FIXTURES = Path(__file__).with_name("fixtures")
 # Databases older code made: the oldest in the history, and the last release's.
@@ -223,6 +224,22 @@ class BroughtUpToDate(Database):
                     found = conn.execute(f"SELECT {', '.join(name for name, _ in columns)} FROM {table}").fetchall()
                     self.assertTrue(found, table)
                     self.assertEqual({value for row in found for value in row}, {None}, table)
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "Only POSIX can change the time zone of a running Python.")
+    def test_the_day_you_applied_is_kept_as_it_was_shown_however_often_the_step_runs(self):
+        # Step 6: sent late on January 9 on the west coast, which is the 10th in UTC and further east.
+        self.older()
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("UPDATE jobs SET status = 'rejected', applied_at = '2027-01-10T07:30:00+00:00', closed_out_at = '2027-01-12T07:30:00+00:00'")
+            conn.execute("INSERT INTO jobs (source_key, source_id, company, title, first_seen, last_seen, applied_at) "
+                         "VALUES ('lever:tern', 'odd', 'Tern', 'Lead', '2026-12-01', '2026-12-01', 'last week')")
+            conn.commit()
+        for where in ("PST8PDT,M3.2.0,M11.1.0", "EST5EDT,M3.2.0,M11.1.0"):
+            with self.subTest(where), zone(where), closing(store.connect(self.path)) as conn:
+                if where.startswith("E"):
+                    store._add_choices_and_listings(conn)
+                self.assertEqual({tuple(row) for row in conn.execute("SELECT applied_day, closed_out_day FROM jobs WHERE applied_at IS NOT NULL")},
+                                 {("2027-01-09", "2027-01-11"), (None, None)})
 
     def test_one_that_is_up_to_date_is_only_opened(self):
         store.connect(self.path).close()

@@ -68,7 +68,7 @@ def _asked(job, raw: str, anyway: Any) -> date:
 def day_sent(job, raw: str, anyway: Any = None) -> date | None:
     """The day I applied records, as typed, or None to leave it to set_status (#770)."""
     if job["applied_at"] and raw:
-        raise ValueError(f"This one is already on record as sent, on {store.local_day(job['applied_at'])}. "
+        raise ValueError(f"This one is already on record as sent, on {store.day_applied(job)}. "
                          "Edit changes the day.")
     return _asked(job, raw, anyway) if raw else None
 
@@ -83,7 +83,7 @@ def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) 
     if not raw:
         raise ValueError("The day you applied can't be empty.")
     # With no draft kept as sent, it's one of your own, which may well have gone before Pyrite found the posting.
-    day, old = _asked(job, raw, anyway if job["sent_files"] else True), store.local_day(was)
+    day, old = _asked(job, raw, anyway if job["sent_files"] else True), store.day_applied(job)
     if day == old:
         return None
     for key, what in (("response_at", "the reply"), ("closed_out_at", "the day it closed")):
@@ -94,6 +94,7 @@ def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) 
     if job["ready_at"] and store.local_day(job["ready_at"]) == day:
         ts = max(ts, job["ready_at"])
     changes = {key: ts for key in ("applied_at", *OUTCOME_STAMPS) if job[key] == was}
+    changes |= {store.DAY_OF[key]: day.isoformat() for key in changes if key in store.DAY_OF}
     if job["next_action"] == "Follow up" and job["next_action_date"] == (old + timedelta(days=follow_up_days)).isoformat():
         changes["next_action_date"] = (day + timedelta(days=follow_up_days)).isoformat()
     # A timeline line written by the same press, which may have crossed into the next second.
@@ -115,12 +116,12 @@ def record_applied(conn, job_id: int, on: str, note: str, follow_up_days: int = 
     but with that day's date and without freezing the folder, whose draft isn't what went."""
     job = get_job(conn, job_id)
     if job["applied_at"]:
-        raise ValueError(f"This one is already on record as sent, on {job['applied_at'][:10]}.")
+        raise ValueError(f"This one is already on record as sent, on {store.day_applied(job)}.")
     day = past_day(on)
     today = datetime.now().astimezone().date()
     applied_at = now() if day == today else store.noon(day)
     # Stamped first, so set_status keeps this day and sees the job as sent already, which leaves the folder alone.
-    conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (applied_at, job_id))
+    conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ? WHERE id = ?", (applied_at, day.isoformat(), job_id))
     set_status(conn, job_id, "applied", " ".join(part for part in (NO_COPY, note.strip()) if part), follow_up_days)
     remind = (day + timedelta(days=follow_up_days)).isoformat()
     conn.execute("UPDATE jobs SET status_changed_at = ?, next_action_date = ? WHERE id = ?", (applied_at, remind, job_id))
@@ -173,7 +174,7 @@ def readd_applied(conn, job_id: int, on: str, outcome: str, follow_up_days: int 
     if job["status"] in ACTIVE or job["status"] in ("accepted", "rejected") or job["status"] == target:
         return "kept"
     set_status(conn, job_id, target, f"Added again as already applied: one application, sent "
-               f"{job['applied_at'][:10]}, put back from {words.status_name(job['status'])} rather than a second one.",
+               f"{store.day_applied(job)}, put back from {words.status_name(job['status'])} rather than a second one.",
                follow_up_days)
     # What it reached on the way goes on the day it was sent, as for an earlier application added, not on today.
     after = get_job(conn, job_id)
@@ -385,7 +386,7 @@ def mark_gone(conn, job, by: str, at: str = "") -> None:
 
 # What a status button can change on the job itself, put back as it was by Undo.
 UNDO_FIELDS = ("status", "status_changed_at", "ready_at", "applied_at", "response_at", "interview_at", "offer_at",
-               "closed_out_at", "next_action", "next_action_date", "sent_files", "priority", "left_out")
+               "closed_out_at", *store.DAY_OF.values(), "next_action", "next_action_date", "sent_files", "priority", "left_out")
 # How long after a change Undo still takes it back. The page offers it for ten seconds, and I applied's on the job's panel for
 # as long as this (undo_takes_applied).
 UNDO_MINUTES = 10

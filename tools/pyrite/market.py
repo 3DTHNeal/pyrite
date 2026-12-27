@@ -344,7 +344,7 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
     industries = promote.get("industry", [])
     talked = interviews.interviewed(conn, booked=True)
     jobs = [{**row, "interviewed": row["id"] in talked}
-            for row in conn.execute(f"SELECT {', '.join(SEEN_COLUMNS)}, {REPLIED} FROM jobs WHERE left_out IS NULL")]
+            for row in conn.execute(f"SELECT {', '.join(SEEN_COLUMNS)}, {REPLIED} FROM jobs WHERE left_out IS NULL AND joined_to IS NULL")]
     first = min((job["first_seen"] for job in jobs), default=None)
     needed = promote.get("mentions_needed", 3)
 

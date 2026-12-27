@@ -167,6 +167,10 @@ NO_VERDICT, NO_TEXT = "no_verdict", "no_text"
 DEFAULT_FIX_ATTEMPTS = 6
 # Event kinds for mail that might be a reply. Neither one changes a job's status.
 REPLY_DETECTED = "reply_detected"
+# An application on record, which every count and list asks for this way: one sent, and not a second record of another
+# (jobs.joined_to, #942). EVER_SENT is any job sent, for what's kept whichever it is, such as its folder and its backups.
+SENT = "applied_at IS NOT NULL AND joined_to IS NULL"
+EVER_SENT = "applied_at IS NOT NULL"
 REPLY_DISMISSED = "reply_dismissed"
 # How the two statuses the board check sets on a sent application are noted, by which they're told from yours: the
 # start of the line that marks one ghosted, and the whole of the one that puts it back once its posting is up again.
@@ -1382,11 +1386,16 @@ CHOICES_AND_LISTINGS = {
     "rejected": (("description", "TEXT"), ("url", "TEXT"), ("comp", "TEXT"), ("posted_at", "TEXT"), ("first_seen", "TEXT"),
                  ("sentence", "TEXT")),
 }
+# The day of each of these stamps as it was where you were when it was made, which step 6 also adds. A stamp is in UTC, so
+# its day read again in another time zone can be the next or the one before, and a week you certified would change on a trip.
+DAY_OF = {"applied_at": "applied_day", "closed_out_at": "closed_out_day"}
 
 
 def _add_choices_and_listings(conn) -> None:
     """The columns of CHOICES_AND_LISTINGS, and each posting's fingerprint as it's worked out now, without its employer's
-    name (util.dedupe_key, #769), from the text that tells its listings (discover._text). A job with none still has none."""
+    name (util.dedupe_key, #769), from the text that tells its listings (discover._text). A job with none still has none.
+    And the days of DAY_OF, for what was stamped before they were kept: as they read here and now, which is how the work
+    search record has shown them."""
     for table, columns in CHOICES_AND_LISTINGS.items():
         have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
         for column, kind in columns:
@@ -1397,6 +1406,15 @@ def _add_choices_and_listings(conn) -> None:
         fingerprint = util.dedupe_key(row["title"], row["text"])
         if fingerprint != row["dedupe_key"]:
             conn.execute("UPDATE jobs SET dedupe_key = ? WHERE id = ?", (fingerprint, row["id"]))
+    have = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+    for stamp, column in DAY_OF.items():
+        if column not in have:
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
+        for row in conn.execute(f"SELECT id, {stamp} AS stamp FROM jobs WHERE {stamp} IS NOT NULL AND {column} IS NULL").fetchall():
+            try:
+                conn.execute(f"UPDATE jobs SET {column} = ? WHERE id = ?", (local_day(row["stamp"]).isoformat(), row["id"]))
+            except ValueError:
+                pass  # Not a time, as a hand edit can leave, so it's read as it was.
 
 
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
@@ -1689,7 +1707,7 @@ def sent_folders() -> dict[str, bool]:
     try:
         with closing(sqlite3.connect(f"{DB_PATH.resolve().as_uri()}?mode=ro", uri=True)) as conn:
             return {str(folder): bool(sent) for folder, sent in conn.execute(
-                "SELECT app_folder, MAX(applied_at IS NOT NULL) FROM jobs WHERE app_folder != '' GROUP BY app_folder")}
+                f"SELECT app_folder, MAX({EVER_SENT}) FROM jobs WHERE app_folder != '' GROUP BY app_folder")}
     except (sqlite3.Error, OSError):
         return {}
 
@@ -2021,9 +2039,33 @@ def forget_job(conn, job_id: int) -> None:
     """Delete a job's row, and keep its number from going to the next one added. A sign of an employer's interest that was
     logged on it stays, since that's about the employer."""
     conn.execute("UPDATE company_signs SET job_id = NULL WHERE job_id = ?", (job_id,))
+    for (other,) in conn.execute("SELECT id FROM jobs WHERE joined_to = ?", (job_id,)).fetchall():
+        conn.execute("UPDATE jobs SET joined_to = NULL WHERE id = ?", (other,))
+        conn.execute("DELETE FROM meta WHERE key = ?", (f"{JOINED}{other}",))
+        log_event(conn, other, RECORDED_TWICE, f"Job {job_id} was removed, so this is the application again.")
     conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
     if job_id > int(get_meta(conn, REMOVED_HIGH) or 0):
         set_meta(conn, REMOVED_HIGH, str(job_id))
+
+
+# The timeline line of a job you said is a second record of another, or of the one it's a record of, and the meta key, with
+# the job's number, of what that changed (recorded_twice.py).
+RECORDED_TWICE, JOINED = "recorded_twice", "joined:"
+
+
+def application_of(conn, job_id: int) -> int:
+    """The job that's the application, for one that's a second record of it, or its own number."""
+    seen = {job_id}
+    while (row := conn.execute("SELECT joined_to FROM jobs WHERE id = ?", (job_id,)).fetchone()) and row[0] and row[0] not in seen:
+        job_id = row[0]
+        seen.add(job_id)
+    return job_id
+
+
+def not_joined(conn, job) -> None:
+    """ValueError for a job that's a second record of another, whose own status and notes count nowhere."""
+    if job["joined_to"]:
+        raise ValueError(f"This was recorded twice. The application is job {application_of(conn, job['id'])}.")
 
 
 def log_event(conn, job_id: int, kind: str, detail: str = "") -> None:
@@ -2108,6 +2150,7 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
+    not_joined(conn, job)
     # A copy that isn't the draft is asked about below, before anything is saved, so without `keep` it's the draft.
     kept = _kept_at(job) if status == "applied" and keep != KEEP_DRAFT else None
     ts, today = now(), local_day(now())
@@ -2127,7 +2170,8 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     if status == "ready" and not job["ready_at"]:
         fields["ready_at"] = ts
     if status == "applied":
-        fields["applied_at"] = job["applied_at"] or ts
+        if not job["applied_at"]:
+            fields.update(applied_at=ts, applied_day=day.isoformat())
         fields["next_action"] = "Follow up"
         fields["next_action_date"] = (day + timedelta(days=follow_up_days)).isoformat()
     if status in ("responded", "interviewing", "offer", "accepted"):
@@ -2145,11 +2189,11 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     for stamp in undone_milestones(job["status"], status):
         fields[stamp] = None
     if status not in ACTIVE:
-        fields["closed_out_at"] = ts
+        fields.update(closed_out_at=ts, closed_out_day=day.isoformat())
         fields["next_action"] = ""
         fields["next_action_date"] = None
     else:
-        fields["closed_out_at"] = None
+        fields.update(closed_out_at=None, closed_out_day=None)
 
     assignments = ", ".join(f"{key} = ?" for key in fields)
     conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields.values(), job_id))
@@ -2197,10 +2241,11 @@ def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", 
         raise ValueError(f"That day, {day.isoformat()}, is more than five years ago. Check the year: the earliest it "
                          f"takes is {oldest.isoformat()}.")
     to, note = " ".join(to.split())[:120], note.strip()[:2000]
-    detail = f"On {day:%b} {day.day}" + (f", to {to}" if to else "") + "." + (f" {note}" if note else "")
+    # With its year, or one dated last January would be read as this one's (worksearch._outreach).
+    detail = f"On {day:%b} {day.day}, {day.year}" + (f", to {to}" if to else "") + "." + (f" {note}" if note else "")
     passed = job_id in interviews.round_steps(conn) and interviews.standing(conn)[job_id][0] != "ahead"
     if job["status"] == "applied" and (job["next_action"] == "Follow up" or passed):
-        applied = datetime.fromisoformat(job["applied_at"]).astimezone().date()
+        applied = day_applied(job)
         remind = (max(applied, day) + timedelta(days=follow_up_days)).isoformat()
         conn.execute("UPDATE jobs SET next_action = 'Follow up', next_action_date = ? WHERE id = ?", (remind, job_id))
     log_event(conn, job_id, REACHED_OUT, detail)
@@ -2224,7 +2269,7 @@ def mail_by_job(conn) -> dict[int, dict[str, int]]:
     rows = conn.execute(
         f"""SELECT id, job_id, kind, detail FROM events
             WHERE kind IN ({", ".join("?" * (len(STATUSES) + 2))}) AND job_id IN (SELECT job_id FROM events WHERE kind = ?)
-              AND NOT {SETTLES_NOTHING}
+              AND job_id NOT IN (SELECT id FROM jobs WHERE joined_to IS NOT NULL) AND NOT {SETTLES_NOTHING}
             ORDER BY id""",
         (REPLY_DETECTED, REPLY_DISMISSED, *STATUSES, REPLY_DETECTED),
     ).fetchall()
@@ -2474,6 +2519,17 @@ def local_day(iso: str) -> date:
     """The day a stored timestamp falls on in this computer's time zone, the day the page shows for it. Its first ten
     characters are the day in UTC, which is tomorrow's date for an evening anywhere in the Americas."""
     return datetime.fromisoformat(iso).astimezone().date()
+
+
+def day_of(job, stamp: str) -> date:
+    """The day of one of a job's stamps in DAY_OF: the one kept with it, wherever it's read, or for one with none kept, as
+    it falls here."""
+    return date.fromisoformat(job[DAY_OF[stamp]]) if job[DAY_OF[stamp]] else local_day(job[stamp])
+
+
+def day_applied(job) -> date:
+    """The day an application was sent, as it was where you sent it."""
+    return day_of(job, "applied_at")
 
 
 def quiet_days_since(iso: str | None, today: date | None = None) -> int | None:

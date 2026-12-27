@@ -661,7 +661,7 @@ def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any
         raise ValueError(f"{job_id} {job['company']} - {job['title']} is already {job['status'].replace('_', ' ')}, so triage left it alone.")
     if job["applied_at"]:
         # Sent once, it stays sent, whatever its status was set back to since.
-        raise ValueError(f"{job_id} {job['company']} - {job['title']} was sent on {store.local_day(job['applied_at']).isoformat()}, so triage left it alone.")
+        raise ValueError(f"{job_id} {job['company']} - {job['title']} was sent on {store.day_applied(job)}, so triage left it alone.")
     kept = json.dumps(advice) if advice and fit == "stretch" else ""
     conn.execute("UPDATE jobs SET fit = ?, fit_reason = ?, fit_advice = ? WHERE id = ?", (fit, reason, kept, job_id))
     if fit == "skip":
@@ -999,7 +999,7 @@ def edited_since(before: dict[str, Any], report: dict[str, Any]) -> dict[str, An
 
 def _frozen(job) -> dict[str, Any]:
     return {"ok": False, "warnings": [], "overlap": None, "errors": [
-        f"Applied on {store.local_day(job['applied_at']).isoformat()}, so this job's documents are frozen and won't be rebuilt. "
+        f"Applied on {store.day_applied(job)}, so this job's documents are frozen and won't be rebuilt. "
         "A new application is a new job with its own folder."]}
 
 

@@ -55,7 +55,7 @@ def _outcome(row, talked: set[int]) -> str:
 def employer(conn, job) -> str:
     """The other applications to this job's employer: those sent, with what came back, and the drafts waiting."""
     key = employer_key(job["company"])
-    rows = [row for row in conn.execute("SELECT * FROM jobs WHERE id != ? ORDER BY applied_at DESC, id DESC", (job["id"],))
+    rows = [row for row in conn.execute("SELECT * FROM jobs WHERE id != ? AND joined_to IS NULL ORDER BY applied_at DESC, id DESC", (job["id"],))
             if employer_key(row["company"]) == key]
     sent = [row for row in rows if row["applied_at"]]
     waiting = [row for row in rows if not row["applied_at"] and row["status"] in WAITING]
@@ -66,7 +66,7 @@ def employer(conn, job) -> str:
     def named(row) -> str:
         return '"' + " ".join((row["title"] or "").split()) + '"'
     talked = interviews.interviewed(conn)
-    lines = [f"- Sent {_day(row['applied_at'])}, {named(row)}: {_outcome(row, talked)}." for row in sent[:MOST]]
+    lines = [f"- Sent {_day(row['applied_day'] or row['applied_at'])}, {named(row)}: {_outcome(row, talked)}." for row in sent[:MOST]]
     lines += [f"- And {len(sent) - MOST} more sent earlier."] if len(sent) > MOST else []
     lines += [f"- Not sent, waiting: {named(row)}" for row in waiting]
     return (f"{opening}these other applications to this employer, and no more. Say in the notes what bears on this one, and never in the "

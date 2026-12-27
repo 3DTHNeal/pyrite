@@ -525,7 +525,7 @@ function offerPlayRow(job, first, since, look) {
   const last = detail ? detail.events.find((e) => e.kind === "reached_out") : null;
   const told = last && last.ts >= since ? last : null;
   const act = told ? pill("info", `Told them ${shortDate(told.ts)}`, told.detail || null)
-    : job.applied_at ? stageAct(job, "I told them", { action: "reached_out", date: localToday(), to: "", note: OFFER_TOLD }, {
+    : job.applied_at ? stageAct(job, "I told them", { action: "reached_out", date: "", to: "", note: OFFER_TOLD }, {
       cls: "btn small", done: `Logged in the timeline of ${job.company}.`,
       title: "Logs in its timeline that you told them about your offer today. Pyrite sends nothing." }) : null;
   return h("li", { class: "offer-play-row" },

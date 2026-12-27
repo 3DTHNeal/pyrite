@@ -19,7 +19,7 @@ from pathlib import Path
 import support  # Points Pyrite at a throwaway workspace before it loads.
 from support import Base, local_noon, page_code
 
-from pyrite import cli, interviews, outlook, server, settings, store, tracking, worksearch
+from pyrite import cli, interviews, outlook, recorded_twice, server, settings, store, tracking, worksearch
 from test_job_panel import Panel
 
 RULE = {"per_week": 3, "employer_contacts": 1, "week_starts": "sunday", "claim_start": "2026-11-01"}
@@ -947,6 +947,33 @@ class Lookup(unittest.TestCase):
         self.assertEqual(status["state"], "failed")
         self.assertEqual(status["report"]["rule"]["per_week"], 4)
 
+    def test_a_lookup_that_found_another_rule_is_said_beside_yours(self):
+        """#943: the record is held to a rule by hand while the sourced lookup below it found another, and nothing said so."""
+        yours = {"state": "Wisconsin", "per_week": 4, "employer_contacts": 0, "other_activities": 1, "week_starts": "sunday"}
+        found = {"per_week": 4, "employer_contacts": 0, "other_activities": 0, "week_starts": "sunday", "sources": [1]}
+        said = "The lookup of Dec 20 found something else: 4 activities a week, none that must be without an employer. Yours is 4 a week, 1 not with an employer."
+        for held, looked, state, expected in (
+                ({}, {}, "Wisconsin", said),
+                ({"other_activities": 0}, {}, "Wisconsin", ""),
+                ({}, {}, "Ohio", ""),
+                ({}, {"sources": []}, "Wisconsin", ""),
+                ({"per_week": None, "other_activities": None}, {}, "Wisconsin", ""),
+                ({}, {"other_activities": None}, "Wisconsin", ""),  # It couldn't tell, which is no difference.
+                ({}, {"per_week": None, "other_activities": None, "employer_contacts": None}, "Wisconsin", ""),
+                ({"other_activities": 0}, {"per_week": 3, "employer_contacts": 2, "week_starts": "monday"}, "Wisconsin",
+                 "The lookup of Dec 20 found something else: 3 activities a week, 2 with employers, in weeks that start on Monday. "
+                 "Yours is 4 a week, none that must be with employers, in weeks that start on Sunday."),
+                ({"per_week": 1, "other_activities": 0}, {"per_week": 1, "other_activities": 1}, "Wisconsin",
+                 "The lookup of Dec 20 found something else: 1 activity a week, 1 not with an employer. Yours is 1 a week, "
+                 "none that must be without an employer.")):
+            with self.subTest(held=held, looked=looked, state=state):
+                record = {"state": "done", "report": {"state": state, "generated_at": support.local_noon("2026-12-20"), "rule": {**found, **looked}}}
+                rule = worksearch.rule({"work_search": {**yours, **held}})
+                self.assertEqual(worksearch.found_else(rule, record, date(2026, 12, 27)), expected)
+        self.assertEqual(worksearch.found_else(worksearch.rule({"work_search": yours}), {"report": None}, date(2026, 12, 27)), "")
+        record["report"].update(rule=found, state="Wisconsin")
+        self.assertIn("The lookup of Dec 20, 2026 found", worksearch.found_else(worksearch.rule({"work_search": yours}), record, date(2027, 2, 1)))
+
     def test_nothing_to_use_until_a_rule_came_with_a_source(self):
         for report in (None, {"rule": {"sources": []}, "sources": []}):
             with self.subTest(report), self.assertRaisesRegex(ValueError, "Look it up first"):
@@ -1146,24 +1173,22 @@ class OnRecordTwice(Base):
 
     def applied(self, number, day, url, **kw):
         return self.add(source_id=str(number), company="Brightwater Motion", title="Controls Lead", status="applied",
-                        applied_at=local_noon(day), url=url, **kw)
+                        applied_at=local_noon(day), url=url, description="", **kw)
 
     def twice(self):
-        return [[item["id"] for item in pair] for pair in worksearch.view(self.conn, config(), THURSDAY)["twice"]]
+        return [pair["jobs"] for pair in worksearch.view(self.conn, config(), THURSDAY)["twice"]]
 
-    def test_a_pair_is_named_until_one_is_taken_off(self):
+    def test_a_pair_is_named_until_you_answer(self):
         first, second = self.applied(1, "2026-11-10", self.LINK), self.applied(2, "2026-11-12", f"{self.LINK}/apply")
-        self.assertEqual(self.twice(), [[f"applied-{first}", f"applied-{second}"]])
+        self.assertEqual(self.twice(), [[first, second]])
         found = worksearch.view(self.conn, config(), THURSDAY)
         self.assertEqual(sum(week["count"] for week in found["weeks"]), 2)  # Still both, until you say.
-        self.assertEqual({key: found["twice"][0][1][key] for key in ("job_id", "employer", "position", "day", "label")},
-                         {"job_id": second, "employer": "Brightwater Motion", "position": "Controls Lead", "day": "2026-11-12",
-                          "label": "Applied for a job"})
         json.dumps(found)
-        worksearch.remove(self.conn, f"applied-{second}")
-        self.assertEqual(self.twice(), [])
-        worksearch.remove(self.conn, f"applied-{second}", undo=True)
-        self.assertEqual(self.twice(), [[f"applied-{first}", f"applied-{second}"]])
+        recorded_twice.answer(self.conn, config(), [first, second], True, THURSDAY)
+        found = worksearch.view(self.conn, config(), THURSDAY)
+        self.assertEqual((sum(week["count"] for week in found["weeks"]), found["twice"]), (1, []))
+        recorded_twice.undo(self.conn, [first, second])
+        self.assertEqual(self.twice(), [[first, second]])
 
     def test_only_applications_on_record_to_one_posting_are_a_pair(self):
         self.applied(1, "2026-11-10", self.LINK)
@@ -1176,13 +1201,12 @@ class OnRecordTwice(Base):
         self.add(source_id="7", company="Brightwater Motion", title="Controls Lead", url=f"{self.LINK}/apply")  # Never sent.
         self.assertEqual(self.twice(), [])
 
-    def test_the_command_names_them_and_how_to_take_one_off(self):
+    def test_the_command_names_them_and_where_to_answer(self):
         first, second = self.applied(1, "2026-11-10", self.LINK), self.applied(2, "2026-11-12", f"{self.LINK}/apply")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             cli._print_twice(worksearch.view(self.conn, config(), THURSDAY)["twice"])
-        for day, job in ((10, first), (12, second)):
-            self.assertIn(f"  Nov {day}  Brightwater Motion, Controls Lead  [job {job}, applied-{job}]\n", out.getvalue())
-        self.assertIn(f"pyrite worksearch remove applied-{second}", out.getvalue())
+        self.assertEqual(out.getvalue(), "\nRecorded twice. To do on the dashboard asks of each whether it was one application.\n"
+                         f"  Brightwater Motion, Controls Lead: jobs {first} and {second} are the same posting, so it counts as two applications.\n")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             cli._print_twice([])
         self.assertEqual(out.getvalue(), "")
@@ -1247,6 +1271,22 @@ class RuleFolds(Panel):
         self.assertEqual(line, "3 activities a week, 1 of them with employers, Sunday to Saturday, Wisconsin. Claim began Nov 1. Change")
         self.assertEqual((folded, opened, after, focus, fits), (1, (2, "State", 1), 1, "work-rule-change", True))  # The log has a form of its own.
 
+    def test_a_lookup_that_found_another_rule_is_said_folded_and_open(self):
+        record = {"state": "done", "for": "Wisconsin", "detail": "", "started_at": None, "report": {
+            "state": "Wisconsin", "generated_at": store.now(), "sections": [], "sources": [{"n": 1, "title": "Handbook", "publisher": "", "date": "", "url": "https://example.gov/x"}],
+            "rule": {"per_week": 3, "employer_contacts": 2, "other_activities": 0, "week_starts": "sunday", "sources": [1]}}}
+
+        def look(page):
+            folded = page.inner_text("#work-rule-else")
+            page.click("#work-rule-change")
+            return folded, page.inner_text("#work-rule-panel #work-rule-else"), page.evaluate("document.body.scrollWidth <= innerWidth")
+        with mock.patch.object(worksearch, "status", return_value=record):
+            folded, opened, fits = self.tab(look)
+        self.assertRegex(folded, "found something else: 3 activities a week, 2 with employers. Yours is 3 a week, 1 with employers.$")
+        self.assertEqual((opened, fits), (folded, True))
+        with mock.patch.object(worksearch, "status", return_value=record):
+            self.assertEqual(self.tab(lambda page: page.locator("#work-rule-else").count(), employer_contacts=2), 0)
+
     def test_it_stays_open_until_a_number_and_a_first_day_are_saved(self):
         for missing in ({"claim_start": None}, {"per_week": None}):
             with self.subTest(missing=missing):
@@ -1255,9 +1295,9 @@ class RuleFolds(Panel):
 
 
 class TwiceOnThePage(Panel):
-    """The tab names one posting on record as two applications, takes the one you pick off, and offers it back (#866)."""
+    """The tab names one posting on record as two applications, and either answer settles it until Undo (#866, #942)."""
 
-    def test_take_off_settles_it_and_undo_brings_it_back(self):
+    def test_each_answer_settles_it_and_undo_asks_again(self):
         link, day = OnRecordTwice.LINK, local_noon(date.today() - timedelta(days=1))
         ids = [self.add(source_id=f"t{at}", company="Brightwater Motion", title="Controls Lead", status="applied", applied_at=day, url=url)
                for at, url in enumerate((link, f"{link}/apply"))]
@@ -1266,18 +1306,20 @@ class TwiceOnThePage(Panel):
         def look(page, _dialogs):
             page.evaluate("() => { closeDrawer(); showTab('worksearch'); }")
             page.wait_for_selector("#work-twice")
-            said = page.inner_text("#work-twice")
-            page.click("#work-twice li:nth-child(2) button:text-is('Take off')")
-            page.wait_for_selector("#work-twice", state="detached")
-            page.click("#worksearch-view button:text-is('Undo')")
-            page.wait_for_selector("#work-twice")
-            return said, page.evaluate("document.body.scrollWidth <= innerWidth")
+            said, counts = page.inner_text("#work-twice"), []
+            for answer in ("It was one application", "I applied twice"):
+                page.focus(f"#work-twice button:text-is('{answer}')")
+                page.keyboard.press("Enter")
+                page.wait_for_selector("#work-twice", state="detached")
+                counts.append(page.locator("#worksearch-view .work-week td:has-text('Applied for a job')").count())
+                page.click("#toast button:text-is('Undo')")
+                page.wait_for_selector("#work-twice")
+            return said, counts, page.evaluate("document.body.scrollWidth <= innerWidth")
         with mock.patch.object(server, "load_config", return_value={**support.CFG, "work_search": {**RULE, "claiming": True, "claim_start": None}}):
-            said, fits = self.panel(look, "Overview", width=390)
+            said, counts, fits = self.panel(look, "Overview", width=390)
         self.assertTrue(fits)
-        self.assertIn("If you applied once, take one off.", said)
-        for job in ids:
-            self.assertIn(f"Job {job} ", said)
+        self.assertEqual(counts, [1, 2])
+        self.assertIn(f"jobs {ids[0]} and {ids[1]} are the same posting, so it counts as two applications.", said)
 
 
 class CalledOffOnThePage(Panel):

@@ -75,7 +75,7 @@ RESULTS = {
 # Days before a week ends that a week still short of the rule goes on the to-do list, and days into the next week that
 # one that ended short stays there, which is when most states ask you to claim it.
 REMIND_DAYS = 2
-OUTREACH = re.compile(r"^On ([A-Z][a-z]{2}) (\d{1,2})(?:, to )?(.*)$", re.S)
+OUTREACH = re.compile(r"^On ([A-Z][a-z]{2}) (\d{1,2})(?:, (\d{4}))?(?:, to )?(.*)$", re.S)
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 # ---------- The rule ----------
@@ -165,6 +165,31 @@ def rule(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def found_else(held: dict[str, Any], lookup: dict[str, Any], today: date) -> str:
+    """The sentence naming where the last lookup of this state's rule differs from the one you set, or "" while they
+    agree (#943). What the lookup couldn't tell, or gave no source for, is no difference. The rule set stays the one
+    counted: which is right is yours to check."""
+    report = lookup.get("report") or {}
+    found = report.get("rule") or {}
+    if held["per_week"] is None or report.get("state") != held["state"] or not found.get("sources"):
+        return ""
+    apart = [key for key in (*NUMBERS, "week_starts") if found.get(key) is not None and found[key] != held[key]]
+    if not apart:
+        return ""
+
+    def said(rule: dict[str, Any]) -> str:
+        parts = []
+        for key, some, none in (("employer_contacts", "with employers", "with employers"), ("other_activities", "not with an employer", "without an employer")):
+            if key in apart:
+                parts.append(f", {rule[key]} {some}" if rule[key] else f", none that must be {none}")
+        return "".join(parts) + (f", in weeks that start on {rule['week_starts'].capitalize()}" if "week_starts" in apart else "")
+
+    looked = store.local_day(str(report["generated_at"]))
+    per_week = held["per_week"] if found.get("per_week") is None else found["per_week"]
+    return (f"The lookup of {looked:%b} {looked.day}{'' if looked.year == today.year else f', {looked.year}'} found something else: "
+            f"{per_week} {'activity' if per_week == 1 else 'activities'} a week{said(found)}. Yours is {held['per_week']} a week{said(held)}.")
+
+
 def problems(cfg: dict[str, Any]) -> list[str]:
     """What's wrong with [work_search] as search.toml holds it, each as a sentence naming the setting."""
     section = cfg.get("work_search")
@@ -207,19 +232,20 @@ def _local_day(stamp: str | None) -> date | None:
 
 
 def _outreach(detail: str, logged: date) -> tuple[date, str] | None:
-    """The day a Reached out note names, as "On Nov 3", in the year that puts it on or before the day it was logged,
-    and what the note said after it: who it went to, and anything you wrote."""
+    """The day a Reached out note names, as "On Nov 3, 2026", and what the note said after it: who it went to, and anything
+    you wrote. One from before the year was kept is in the year that puts it on or before the day it was logged."""
     found = OUTREACH.match(detail or "")
     if not found or found.group(1) not in MONTHS:
         return None
     month, day = MONTHS.index(found.group(1)) + 1, int(found.group(2))
-    for year in (logged.year, logged.year - 1):
+    kept = found.group(3)
+    for year in (int(kept),) if kept else (logged.year, logged.year - 1):
         try:
             when = date(year, month, day)
         except ValueError:
             continue
-        if when <= logged:
-            return when, found.group(3).strip().removeprefix(".").strip()
+        if kept or when <= logged:
+            return when, found.group(4).strip().removeprefix(".").strip()
     return None
 
 
@@ -301,14 +327,12 @@ def _from_jobs(conn, today: date | None = None, by_hand: bool = True, now: datet
     you logged by hand on the same day at the same employer, unless `by_hand` is False."""
     today, now = _clock(today, now)
     found: list[dict[str, Any]] = []
-    for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at FROM jobs "
-                            "WHERE applied_at IS NOT NULL"):
+    for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at, applied_day FROM jobs "
+                            f"WHERE {store.SENT}"):
         base = {"source": "pyrite", "job_id": job["id"], "employer": job["company"], "position": job["title"], "note": ""}
-        applied = _local_day(job["applied_at"])
-        if applied:
-            found.append({**base, "id": f"applied-{job['id']}", "kind": "application", "day": applied,
-                          "method": "Online" if job["source_key"] not in ("manual", "seed") else "",
-                          "contact": job["url"] or "", "result": RESULTS.get(job["status"], "")})
+        found.append({**base, "id": f"applied-{job['id']}", "kind": "application", "day": store.day_applied(job),
+                      "method": "Online" if job["source_key"] not in ("manual", "seed") else "",
+                      "contact": job["url"] or "", "result": RESULTS.get(job["status"], "")})
     logged, employer_of = _by_hand(conn) if by_hand else set(), _employer_of(conn)
     found += [item for item in _round_activities(conn, today, now)
               if (item["kind"], item["day"].isoformat(), employer_of(item)) not in logged]
@@ -360,21 +384,6 @@ def called_off(conn, since: date | None = None, today: date | None = None, now: 
                 and (employer_on(row["company"], day), day) not in counted):
             found.append({"job_id": row["job_id"], "employer": row["company"], "position": row["title"], "day": day.isoformat()})
     return found
-
-
-def twice(conn, today: date | None = None) -> list[list[dict[str, Any]]]:
-    """The applications on record that went to one posting, tracked as two jobs, newest first: by the rule that keeps a
-    link from being added twice, which wasn't always this one (#866). Whether it was one application is yours to say."""
-    from . import postings  # Here, since it loads the board readers, which nothing else in this module needs.
-
-    sent = {item["job_id"]: item for item in activities(conn, today) if item["source"] == "pyrite" and item["kind"] == "application"}
-    by_link: dict[str, list[dict[str, Any]]] = {}
-    for job_id, url in conn.execute("SELECT id, url FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at, id"):
-        link = postings.same_posting(url or "")
-        if link and job_id in sent:
-            by_link.setdefault(link, []).append(sent[job_id])
-    found = [items for items in by_link.values() if len(items) > 1]
-    return sorted(found, key=lambda items: items[-1]["day"], reverse=True)
 
 
 def _logged(conn) -> list[dict[str, Any]]:
@@ -555,6 +564,23 @@ def week_start(day: date, starts: str = DEFAULT_WEEK_STARTS) -> date:
     return day - timedelta(days=(day.weekday() - WEEKDAYS.index(starts)) % 7)
 
 
+def on_record(conn, today: date) -> set[tuple[str, date]]:
+    """Each activity on record and its day, to compare with the record after a change (weeks_changed)."""
+    return {(item["id"], item["day"]) for item in activities(conn, today)}
+
+
+def weeks_changed(conn, cfg: dict[str, Any], before: set[tuple[str, date]], today: date) -> str:
+    """The sentence naming each past week whose activities aren't what they were, since you may have claimed it already,
+    or "" for none, or while Work search is off."""
+    starts = rule(cfg)["week_starts"]
+    moved = sorted({week_start(day, starts) for _, day in before ^ on_record(conn, today)})
+    past = [f"{week:%b} {week.day}{'' if week.year == today.year else f', {week.year}'}" for week in moved if week < week_start(today, starts)]
+    if not on(cfg) or not past:
+        return ""
+    named = past[0] if len(past) == 1 else f"{', '.join(past[:-1])} and {past[-1]}"
+    return f"This changes the week{'s' if len(past) > 1 else ''} of {named} on your work search record."
+
+
 def weeks(conn, cfg: dict[str, Any], today: date | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
     """Each week from the start of your claim to this one, newest first, with its activities and whether it meets the
     rule. Without a claim_start, the last few weeks."""
@@ -710,9 +736,11 @@ def _version(cfg: dict[str, Any]) -> str:
 
 def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]:
     """Everything the Work search tab shows."""
+    from . import recorded_twice  # Here, since it reads the record through this module.
+
     today = today or date.today()
     found = weeks(conn, cfg, today)
-    held = rule(cfg)
+    held, lookup = rule(cfg), status()
     counted = [week for week in found if not week["current"] and week["judged"]]
     first = date.fromisoformat(held["claim_start"]) if held["claim_start"] else date.fromisoformat(found[-1]["start"])
     return {
@@ -721,8 +749,8 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
         "methods": METHODS, "weekdays": WEEKDAYS, "today": today.isoformat(), "states": sorted(score.US_STATES.values()),
         "totals": {"activities": sum(week["count"] for week in found), "met": sum(week["met"] for week in counted),
                    "short": sum(not week["met"] for week in counted)},
-        "research": status(), "undated": undated(conn, first), "called_off": called_off(conn, first, today),
-        "twice": [[{**item, "day": item["day"].isoformat()} for item in items] for items in twice(conn, today)],
+        "research": lookup, "found_else": found_else(held, lookup, today), "undated": undated(conn, first), "called_off": called_off(conn, first, today),
+        "twice": recorded_twice.pairs(conn),
     }
 
 

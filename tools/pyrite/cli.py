@@ -1019,7 +1019,7 @@ def cmd_fill(args):
             job = get_job(conn, int(args.job))
             if job["applied_at"]:
                 # As the dashboard's Make fill sheet says: the folder of a sent job is the record of what was sent.
-                sys.exit(f"Job {args.job} was sent on {_local_day(job['applied_at'])}, so its folder is a record and gets no "
+                sys.exit(f"Job {args.job} was sent on {store.day_applied(job)}, so its folder is a record and gets no "
                          f"new fill sheet. {SECOND_APPLICATION}")
             if not job["app_folder"]:
                 sys.exit("No application folder. Run `pyrite folder <id>` first.")
@@ -1131,12 +1131,12 @@ def cmd_status(args, conn):
         job = before[job_id] = get_job(conn, job_id)
         if args.status == "passed" and job["applied_at"] and job["status"] != "passed":
             # Passing is for one you never sent, as the dashboard has it: a sent one is withdrawn.
-            sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't be passed. "
+            sys.exit(f"Job {job_id} was sent on {store.day_applied(job)}, so it can't be passed. "
                      f"`pyrite status {job_id} withdrawn` takes it out of the running.")
         if args.status in NOT_YET_SENT and job["applied_at"]:
             # Back in those, the daily run would judge or tailor it again and rewrite the folder that's the record of what
             # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
-            sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
+            sys.exit(f"Job {job_id} was sent on {store.day_applied(job)}, so it can't go back to {args.status}. "
                      f"`pyrite status {job_id} applied` reopens it as sent. {SECOND_APPLICATION}")
         if args.status == "applied" and not job["applied_at"]:
             held = refresh.unsettled(conn, job, "Mark it applied")
@@ -1189,7 +1189,7 @@ def _status_said(conn, status: str, job, uncovered: str = "") -> str:
         said += (f" {_sent_copy_said(conn, job['id'])}." if kept
                  else " It has no application folder, so Pyrite has no copy of what was sent." if not after["app_folder"]
                  else " Its folder had no documents to keep a copy of, so Pyrite has no copy of what was sent.")
-        day = _local_day(after["applied_at"])
+        day = store.day_applied(after)
         if day != _local_day(store.now()):
             said += f" Recorded as sent on {day}, the day that copy was made."
         if kept and uncovered:
@@ -1306,6 +1306,8 @@ def cmd_worksearch(args, conn):
         state = f" in {rule['state']}" if rule["state"] else ""
         print(f"The rule{state}: {rule['per_week']} activities a week{mix}, weeks starting "
               f"{rule['week_starts'].capitalize()}." + ("" if rule["claim_start"] else " Set claim_start under [work_search] to count from your claim."))
+        if found["found_else"]:
+            print(words.plain(found["found_else"]))
     for week in found["weeks"][:args.weeks]:
         print()
         print("\n".join(_week_text(week, rule)))
@@ -1314,17 +1316,14 @@ def cmd_worksearch(args, conn):
     _print_called_off(found["called_off"])
 
 
-def _print_twice(pairs: list[list[dict[str, Any]]]) -> None:
-    """Applications counted apart that went to one posting, and how to take one off the record."""
+def _print_twice(pairs: list[dict[str, Any]]) -> None:
+    """Applications counted apart that went to one posting, and where to say whether each was one."""
     if not pairs:
         return
     print()
-    for items in pairs:
-        print("One posting, counted as separate applications. If you applied once, take one off, as "
-              f"`pyrite worksearch remove {items[-1]['id']}` does.")
-        for item in items:
-            day = date.fromisoformat(item["day"])
-            print(f"  {day:%b} {day.day}  {words.plain(item['employer'])}, {words.plain(item['position'])}  [job {item['job_id']}, {item['id']}]")
+    print("Recorded twice. To do on the dashboard asks of each whether it was one application.")
+    for pair in pairs:
+        print(f"  {words.plain(pair['said'])}{' ' + pair['why'] if pair['why'] else ''}")
 
 
 def _print_undated(jobs: list[dict[str, Any]]) -> None:
@@ -1724,9 +1723,9 @@ def cmd_seed(args, conn):
             applied_at = f"{applied_on}T12:00:00+00:00"
             remind = (date.fromisoformat(applied_on) + timedelta(days=follow_up)).isoformat()
             conn.execute(
-                """UPDATE jobs SET status = 'applied', status_changed_at = ?, applied_at = ?,
+                """UPDATE jobs SET status = 'applied', status_changed_at = ?, applied_at = ?, applied_day = ?,
                        next_action = 'Follow up', next_action_date = ? WHERE id = ?""",
-                (applied_at, applied_at, remind, job_id),
+                (applied_at, applied_at, applied_on, remind, job_id),
             )
             log_event(conn, job_id, "applied", note)
         added += 1

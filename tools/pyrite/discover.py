@@ -1283,7 +1283,7 @@ def ghosting(conn, cfg: dict[str, Any], clock: datetime | None = None) -> dict[i
 
     clock, days = clock or datetime.now(), ghost_after_days(cfg)
     found: dict[int, dict[str, Any]] = {}
-    for job in conn.execute("SELECT * FROM jobs WHERE status = 'applied' AND posting_closed_at IS NOT NULL").fetchall():
+    for job in conn.execute("SELECT * FROM jobs WHERE status = 'applied' AND posting_closed_at IS NOT NULL AND joined_to IS NULL").fetchall():
         if not waiting_on_gone(job):
             continue
         rounds = interviews.rounds(conn, job["id"])
@@ -1668,7 +1668,7 @@ def _reopen_if_closed(conn, job, ts: str) -> None:
         )
         # A job back to being tailored gets a line of its own, since logging needs_fix again would count as a failed check.
         log_event(conn, job["id"], "new" if status == "new" else "posting_up", BACK_UP)
-    elif job["status"] == "ghosted" and ghosted_by_board_check(conn, job["id"]):
+    elif job["status"] == "ghosted" and not job["joined_to"] and ghosted_by_board_check(conn, job["id"]):
         # Only the sweep's own call is undone. A job you marked ghosted yourself stays that way.
         set_status(conn, job["id"], "applied", AUTO_WAITING)
 

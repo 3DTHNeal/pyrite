@@ -1116,7 +1116,7 @@ async function openOrder(o, sluiceIds) {
 
 // An item on To do, the same from one drawing of the list to the next, so focus can find it again.
 // A possible reply is one email, whichever jobs it's still on.
-const orderKey = (o) => (o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
+const orderKey = (o) => (o.pair ? `${o.kind}|${o.pair.join("|")}` : o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
 
 // Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
 function focusInOrders() {
@@ -1187,6 +1187,7 @@ function renderOrders() {
           o.jobs && o.jobs.length > 1 ? replyJobs(o.reply, o.jobs, "", sluiceIds) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.reply ? orderDismiss(o) : null,
+      o.pair && !state.demo ? twiceButtons(o.pair, o.can_join, "btn dismiss") : null,
       o.mail_text ? mailFold(orderKey(o), o.mail_text) : mailRead(orderKey(o), o.mail, "mail-read mail-fold"),
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
@@ -4210,6 +4211,50 @@ async function refreshBehind() {
   if (job && (panelMoved(job) || panelLeansOn(id) !== was)) await redrawKeeping(id);
 }
 
+// The two answers about two jobs for one posting (#942), on To do and on Work search. Undo is offered on either, and on
+// the panel of the job put aside.
+const twiceButtons = (jobs, canJoin, look) => [canJoin ? ["It was one application", true] : null, ["I applied twice", false]].filter(Boolean)
+  .map(([label, one]) => h("button", { class: look, type: "button", onclick: (e) => sayTwice(jobs, one, e.currentTarget) }, label));
+
+async function sayTwice(jobs, one, button) {
+  const both = [...button.parentElement.querySelectorAll("button")].filter((el) => el.className === button.className);
+  both.forEach((el) => { el.disabled = true; });
+  try {
+    const { said } = await api("/api/recorded-twice", { jobs, one });
+    await twiceSettled();
+    if (openJobId && jobs.includes(openJobId)) await redrawKeeping(openJobId);
+    toast(said, () => undoTwice(jobs));
+  } catch (err) {
+    both.forEach((el) => { el.disabled = false; });
+    toast(err.message);
+  }
+}
+
+async function undoTwice(jobs) {
+  await api("/api/recorded-twice", { jobs, undo: true });
+  await twiceSettled();
+}
+
+// The page, with the weeks too when they're on show.
+const twiceSettled = () => ($("view-worksearch").hidden ? refresh() : workSearchChanged());
+
+// A second record of an application, which has no moves of its own: the job that has them, and Undo.
+function joinedBlock(job) {
+  return h("div", { class: "callout", id: "recorded-twice" },
+    h("p", {}, "Recorded twice. The application is ", h("button", { class: "linkish", type: "button", onclick: () => openJob(job.application) }, `job ${job.application}`), "."),
+    h("div", { class: "row" }, h("button", { class: "btn small", type: "button", onclick: async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try {
+        await undoTwice([job.id, job.joined_to]);
+        await redrawKeeping(job.id);
+      } catch (err) {
+        button.disabled = false;
+        toast(err.message);
+      }
+    } }, "Undo")));
+}
+
 async function dismissAlert(id) {
   try {
     await api(`/api/alert/${id}/dismiss`, {});
@@ -4724,7 +4769,7 @@ function showEditForm(job, again = false) {
   const fields = EDIT_FIELDS.filter(([key]) => allowed(key)).map(([key, label, kind]) => {
     const value = job[key] || "";
     const el = kind === "textarea" ? h("textarea", { rows: 6 }) : h("input", { type: kind === "date" ? "date" : key === "url" ? "url" : "text" });
-    if (key === "applied_on") el.max = localToday();
+    if (key === "applied_on") dayDone(el);
     el.value = value;  // As the box holds it, which may differ from the job's own, as line endings do.
     const held = el.value;
     keepDraft(job.id, `edit-${key}`, el, held);
@@ -4779,7 +4824,7 @@ function showEditForm(job, again = false) {
 function showAppliedForm(job, noteEl) {
   const box = $("drawer").querySelector(".applied-form");
   if (!box) return;
-  const day = h("input", { type: "date", "aria-label": "The day you applied", max: localToday(), value: localToday() });
+  const day = dayDone(h("input", { type: "date", "aria-label": "The day you applied", value: localToday() }), true);
   const error = h("p", { class: "error", role: "alert" });
   const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
     error.textContent = "";
@@ -6585,6 +6630,33 @@ function localToday(plus = 0) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
+// A box for the day something was done, which takes none to come. With `starts`, it starts on today. A page is often left
+// open past midnight, so both are looked at again each minute and as you press anything: what you did goes under the day
+// it is then, unless you picked the day yourself.
+function dayDone(el, starts = false) {
+  el.max = localToday();
+  el.dataset.today = el.max;
+  if (starts) el.dataset.starts = "";
+  delete el.dataset.picked;
+  return el;
+}
+
+function dayTurned() {
+  const now = localToday();
+  for (const el of document.querySelectorAll("input[data-today]")) {
+    const was = el.dataset.today;
+    if (was === now) continue;
+    el.dataset.today = el.max = now;
+    if (!("starts" in el.dataset)) continue;
+    if (el.value === was && !("picked" in el.dataset)) el.value = now;
+    if (el.filed === was) el.filed = now;
+  }
+}
+setInterval(dayTurned, 60000);
+// Ahead of what the press does, and of the browser's own look at the day.
+["click", "focusin"].forEach((kind) => document.addEventListener(kind, dayTurned, true));
+document.addEventListener("input", (e) => { if ("today" in e.target.dataset) e.target.dataset.picked = ""; }, true);
+
 // #229, #685: the note this application is due. Pyrite writes it from the record, so it's there to copy at once. For a
 // first note Claude can pick up to two lines of your fact bank, which are copied in as you wrote them.
 async function startNote(job, error) {
@@ -6632,9 +6704,8 @@ function noteBlock(job) {
 // Logs a note or message about a sent application. Each one shows in the timeline, and the follow-up reminder moves to a week after it.
 function outreachBlock(job) {
   if (!job.can_reach_out) return null;
-  const today = localToday();
-  const day = h("input", { type: "date", max: today, "aria-label": "Day you reached out" });
-  keepDraft(job.id, "outreachDay", day, today);
+  const day = dayDone(h("input", { type: "date", "aria-label": "Day you reached out" }), true);
+  keepDraft(job.id, "outreachDay", day, localToday());
   const to = h("input", { placeholder: "Who, such as the hiring manager (optional)", "aria-label": "Who you reached out to", maxlength: "120" });
   keepDraft(job.id, "outreachTo", to, "");
   const note = h("input", { placeholder: "What you sent or asked (optional)", "aria-label": "Note about reaching out", maxlength: String(LIMITS.note) });
@@ -6804,6 +6875,15 @@ async function openJob(id, list, advance = false, still = () => true) {
         e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };
+  // A second record of an application is only what's kept of it: what it was, and what was sent.
+  if (job.application) {
+    blocks.overview = [
+      joinedBlock(job),
+      h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
+      job.notes ? h("div", {}, h("h3", {}, "Your notes"), h("p", { class: "prose" }, job.notes)) : null,
+    ];
+    blocks.documents = [sentDriftBlock(job) || frozenBlock(job), keptCopyBlock(job), draftBlock(job), answersBlock(job)];
+  }
 
   fill($("drawer"),
     h("div", { class: "drawer-head" },
@@ -6812,7 +6892,7 @@ async function openJob(id, list, advance = false, still = () => true) {
         h("span", { class: "job-number", title: `The number pyrite commands take, as in pyrite status ${job.id}` }, `Job ${job.id}`))),
       h("button", { class: "btn", type: "button", onclick: closeDrawer }, "Close")),
     navBar(id),
-    jobActions(job, noteEl),
+    job.application ? null : jobActions(job, noteEl),
     ...drawerTabs(id, blocks),
   );
   if (editBegun(job.id)) showEditForm(job, true);
@@ -7755,8 +7835,7 @@ $("add-form").addEventListener("reset", forgetSameRole);
 // goes on record as sent rather than as a prospect to tailor.
 function showAppliedPart() {
   $("add-applied-part").hidden = !$("add-applied").checked;
-  $("add-applied-on").max = localToday();
-  if (!$("add-applied-on").value) $("add-applied-on").value = localToday();
+  if (!$("add-applied-on").value) dayDone($("add-applied-on"), true).value = localToday();
   $("add-save").textContent = $("add-applied").checked ? "Add as applied" : "Add";
 }
 $("add-applied").addEventListener("change", showAppliedPart);

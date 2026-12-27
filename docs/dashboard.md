@@ -90,7 +90,7 @@ The colours mean the same thing everywhere, on the to-do list's tags, on cards a
 |---|---|---|
 | Brass | Something to act on | The main button, the view you're on, the count of things to do, a key number that needs you |
 | Red | It stops you or is urgent | **Blocked**, **Possible ghost**, a deadline within two days |
-| Orange | Worth acting on soon | **Follow up**, **Upcoming**, **Work search**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days`, a [flag](prospects.md#flags) that costs points or is a dealbreaker |
+| Orange | Worth acting on soon | **Follow up**, **Upcoming**, **Work search**, **Recorded twice**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days`, a [flag](prospects.md#flags) that costs points or is a dealbreaker |
 | Teal | Information | **New listing**, **Your call**, **Reach out**, **How it went**, **Gaps to answer**, **Your pick**, a preferred city or industry, **Rare near you** |
 | Green | Good news | **Send**, **New**, a strong or good fit |
 | Grey | For reference | A deadline still weeks away, **May be a repost**, **Added by you**, a flag at 0 points |
@@ -163,6 +163,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Wrap up** | You took an offer, and applications are still in play or drafts haven't been sent. It opens the Offer page ([When an offer comes](applying.md#when-an-offer-comes)) |
 | **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`). Not while an interview is ahead: it's back once that has passed with nothing written of it |
 | **Work search** | This week's [work search](work-search.md) is short of your state's rule in its last two days, or last week ended short, in the first two days of the next |
+| **Recorded twice** | Two jobs you've sent are the same posting, so every count has two applications ([Recorded twice](#recorded-twice)) |
 | **Posting down** | The posting of a job you sent came down, with when it will count as ghosted |
 | **Draft closed** | A board check found the posting of a draft ready to send gone, so it moved the draft to Closed. It's named here for three days. It comes back by itself if the posting does, or use **Reopen** |
 | **Rework** | A draft you haven't sent was written before you answered one of its gaps, or something its notes ask you to check. One that's ready has this as a mark on its **Send** or **Check again** item instead, with **Got it** beside it, so it's listed and counted once |
@@ -170,6 +171,15 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **New listing** | The three best postings from the last 7 days with no repost on record |
 | **Reach out** | Applications one to three days old with no note to the hiring manager logged, as one item |
 | **Gaps to answer** | A requirement has come up as a gap in three applications or more |
+
+### Recorded twice
+
+One posting can end up on record as two jobs you've sent, such as one a board listed and one you added by another link to it. Pyrite names two that share a link, or the same employer, title and full text, and asks which it was. Two numbered postings on one site, such as one for each city, aren't asked about.
+
+- **It was one application** keeps the job that got further, or else the one you sent first. The other leaves the lists and every count: the numbers, the company's page, the spreadsheet and [Work search](work-search.md). It keeps its folder, its sent copy and its timeline, which says which job is the application. If a past week of your work search record changes, the message names it.
+- **I applied twice** leaves both as they are, and you aren't asked again.
+
+When both have reached an interview or an offer, only **I applied twice** is offered. **Undo** in the message puts everything back, and so does **Undo** on the panel of the job that was put aside, whenever you like.
 
 ### The order to send them
 

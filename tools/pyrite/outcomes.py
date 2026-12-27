@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, gaps, interviews, score
+from . import claude_code, gaps, interviews, score, store
 from .util import company_key
 
 TURNED_DOWN_DAYS = 180
@@ -49,7 +49,7 @@ def turned_down(conn, today: date, days: int) -> dict[str, list[date]]:
     found: dict[str, list[date]] = {}
     talked = interviews.interviewed(conn)
     for row in conn.execute(
-        "SELECT id, company, closed_out_at, status_changed_at FROM jobs WHERE status = 'rejected' AND applied_at IS NOT NULL"
+        f"SELECT id, company, closed_out_at, status_changed_at FROM jobs WHERE status = 'rejected' AND {store.SENT}"
     ):
         when = _answered(row) if row["id"] not in talked else None
         if when and 0 <= (today - when).days <= days:
@@ -98,8 +98,8 @@ def history(conn, root: Path, today: date, days: int = TURNED_DOWN_DAYS) -> list
     turned: list[dict[str, Any]] = []
     heard: list[dict[str, Any]] = []
     for row in conn.execute(
-        """SELECT id, company, title, track, app_folder, status, applied_at, response_at, interview_at, closed_out_at, status_changed_at
-           FROM jobs WHERE applied_at IS NOT NULL ORDER BY COALESCE(closed_out_at, interview_at, response_at, status_changed_at) DESC"""
+        f"""SELECT id, company, title, track, app_folder, status, applied_at, response_at, interview_at, closed_out_at, status_changed_at
+           FROM jobs WHERE {store.SENT} ORDER BY COALESCE(closed_out_at, interview_at, response_at, status_changed_at) DESC"""
     ):
         if row["status"] not in ("rejected", *HEARD) and row["id"] not in talked:
             continue

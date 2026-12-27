@@ -154,16 +154,15 @@ const workTakeOff = (item, data, title) => h("button", { class: "btn small", typ
   }
 } }, "Take off");
 
-// Applications to one posting, tracked as two jobs, so counted twice (#866). Only you know whether you applied twice.
+// Applications to one posting, tracked as two jobs, so counted twice (#866). Only you know whether you applied twice, and
+// what you say settles every count, as it does on To do (#942).
 function workTwice(data) {
   const pairs = data.twice || [];
   if (!pairs.length) return null;
-  return h("div", { class: "callout", id: "work-twice" },
-    h("p", {}, `${pairs.length === 1 ? "One posting is" : `${pairs.length} postings are each`} counted as separate applications. If you applied once, take one off.`),
-    pairs.map((items) => h("ul", {}, items.map((item) => h("li", {},
-      h("button", { class: "linkish", type: "button", title: "Open the job this comes from", onclick: () => openJob(item.job_id) }, `Job ${item.job_id}`),
-      ` ${dayName(item.day)}: ${item.employer}, ${item.position} `,
-      data.editable ? workTakeOff(item, data, "Take it off the record. The job stays as it is. You can put it back") : null)))));
+  return h("div", { class: "callout", id: "work-twice" }, h("strong", {}, "Recorded twice"),
+    pairs.map((pair) => h("div", { class: "work-pair" }, h("p", {}, pair.said, pair.why ? ` ${pair.why}` : ""),
+      h("div", { class: "row" }, data.editable ? twiceButtons(pair.jobs, pair.can_join, "btn small") : null,
+        pair.jobs.map((id) => h("button", { class: "linkish", type: "button", onclick: () => openJob(id) }, `Open job ${id}`))))));
 }
 
 // The rule the weeks are counted against, as you can set it by hand.
@@ -189,7 +188,8 @@ function workRulePanel(data) {
   const others = number(r.other_activities || null, "Activities not with employers a week");
   const starts = h("select", { disabled: off, "aria-label": "The week starts on" },
     data.weekdays.map((day) => h("option", { value: day, selected: day === r.week_starts }, capitalized(day))));
-  const claim = h("input", { type: "date", value: r.claim_start || "", max: data.today, disabled: off, "aria-label": "The first day of your claim" });
+  const claim = h("input", { type: "date", value: r.claim_start || "", disabled: off, "aria-label": "The first day of your claim" });
+  dayDone(claim);
   const field = (label, input, hint) => h("label", { class: "work-field" }, h("span", { class: "work-label" }, label), input, hint ? h("span", { class: "muted hint" }, hint) : null);
   const boxes = { state, perWeek, contacts, others, starts, claim };
   const save = h("button", { class: "btn primary", type: "button", disabled: off, title: off ? "The demo can't save the rule" : null, onclick: async () => {
@@ -233,6 +233,7 @@ function workRulePanel(data) {
         `, in weeks that start on ${capitalized(r.week_starts)}`, r.state ? ` in ${r.state}` : "", ".",
         source ? [" From ", h("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "the state's page"),
           r.checked ? `, looked up ${shortDate(r.checked)}` : "", "."] : ""),
+    workFoundElse(data),
     h("p", { class: "muted" }, r.claim_start ? `Counting from the first day of your claim, ${shortDate(r.claim_start)}.`
       : "Set the first day of your claim, and the weeks are counted from it, with a to-do item when one is running short."),
     h("div", { class: "work-form" },
@@ -253,8 +254,11 @@ function workRuleLine(data, change) {
   return h("section", { class: "panel", "aria-label": "Your state's rule" }, h("p", { id: "work-rule-line" },
     h("strong", {}, `${activities(r.per_week)} a week`), ruleMix(r.employer_contacts, r.other_activities),
     `, ${capitalized(r.week_starts)} to ${capitalized(ends)}${r.state ? `, ${r.state}` : ""}. Claim began ${shortDate(r.claim_start)}. `,
-    h("button", { id: "work-rule-change", class: "linkish", type: "button", "aria-label": "Change your state's rule", onclick: change }, "Change")));
+    h("button", { id: "work-rule-change", class: "linkish", type: "button", "aria-label": "Change your state's rule", onclick: change }, "Change")), workFoundElse(data));
 }
+
+// What the last lookup found where it isn't the rule set, folded or open, until the two agree (#943).
+const workFoundElse = (data) => (data.found_else ? h("p", { id: "work-rule-else" }, data.found_else) : null);
 
 // Claude's lookup of the rule, with every point linked to the page it came from.
 function workResearch(data) {
@@ -330,11 +334,11 @@ function workLogPanel(data) {
   const off = !data.editable;
   // One the weeks no longer list, as one from before a claim's new first day, stays open with what you typed.
   const editing = workEditing && (data.weeks.flatMap((w) => w.activities).find((a) => a.id === workEditing) || workChanging);
-  const item = editing || { day: data.today, kind: "application", employer: "", position: "", method: "", contact: "", result: "", note: "" };
+  const item = editing || { day: localToday(), kind: "application", employer: "", position: "", method: "", contact: "", result: "", note: "" };
   const error = h("p", { class: "error", role: "alert" });
   const said = h("p", { class: "muted", "aria-live": "polite" });
   const text = (value, label, max, attrs = {}) => h("input", { type: "text", value, maxlength: String(max), disabled: off, "aria-label": label, ...attrs });
-  const day = h("input", { type: "date", value: item.day, max: data.today, disabled: off, "aria-label": "When" });
+  const day = dayDone(h("input", { type: "date", value: item.day, disabled: off, "aria-label": "When" }), !editing);
   const kind = h("select", { disabled: off, "aria-label": "What you did" },
     data.kinds.map((k) => h("option", { value: k.id, selected: k.id === item.kind }, k.label)));
   const employer = text(item.employer, "Employer or event", 150);

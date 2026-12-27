@@ -676,7 +676,7 @@ class AfterTheReply(Base):
     def job(self, status, step="", days=None, **kw):
         on = None if days is None else (self.today + timedelta(days=days)).isoformat()
         return self.add(source_id=f"{status}-{len(self.conn.execute('SELECT 1 FROM jobs').fetchall())}", company="Brightwater",
-                        title="Firmware Engineer", status=status, applied_at=store.now(), response_at=store.now(),
+                        title="Firmware Engineer", description="", status=status, applied_at=store.now(), response_at=store.now(),
                         next_action=step, next_action_date=on, **kw)
 
     def items(self, job):

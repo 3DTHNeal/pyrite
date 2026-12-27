@@ -383,8 +383,8 @@ class Outreach(Base):
         # The follow-up is a week after the day the application went in, as the code works it out. Counted from today
         # instead, the hour taken off moved it a day in the first hour after midnight, and the outreach tests failed.
         follow_up = applied.astimezone().date() + timedelta(days=7)
-        self.conn.execute("UPDATE jobs SET applied_at = ?, next_action_date = ? WHERE id = ?",
-                          (applied.isoformat(timespec="seconds"), follow_up.isoformat(), job))
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ?, next_action_date = ? WHERE id = ?",
+                          (applied.isoformat(timespec="seconds"), applied.astimezone().date().isoformat(), follow_up.isoformat(), job))
         return job
 
     def reach_out_orders(self):
@@ -429,7 +429,7 @@ class Outreach(Base):
         detail = server.job_detail(self.conn, job, CFG)
         self.assertTrue(detail["reached_out"] and detail["can_reach_out"])
         self.assertEqual(detail["events"][0], {**detail["events"][0], "kind": "reached_out",
-                                               "detail": f"On {yesterday:%b} {yesterday.day}, to the hiring manager."})
+                                               "detail": f"On {yesterday:%b} {yesterday.day}, {yesterday.year}, to the hiring manager."})
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
     def test_outreach_before_applying_leaves_the_follow_up_on_the_application(self):
@@ -457,7 +457,7 @@ class Outreach(Base):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'reached_out'").fetchone()[0], 0)
 
     def test_a_day_long_before_any_job_search_is_refused(self):
-        # A mistyped year, such as 1900, is refused as the day applied is (#343), so no timeline line reads "On Jan 1".
+        # A mistyped year, such as 1900, is refused as the day applied is (#343), so no contact is on record in a year no one searched in.
         from pyrite import tracking
         job = self.applied(2)
         oldest = tracking.oldest_day(date.today())

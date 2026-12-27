@@ -24,7 +24,7 @@ from typing import Any
 from . import checks, claude_code, factsdoc, interviews, worksearch
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .inbox import LEGAL_SUFFIX
-from .store import ACTIVE, IS_EXAMPLE, REACHED_OUT, ROOT, get_job, load_config, local_day, log_event, possible_replies
+from .store import ACTIVE, IS_EXAMPLE, REACHED_OUT, ROOT, SENT, day_applied, get_job, load_config, local_day, log_event, possible_replies
 
 DATA, BLOCK, FACTS = "outreach-note.json", "note-lines.txt", "facts.txt"
 STARTED, DONE, FAILED = "note_started", "note_done", "note_failed"
@@ -97,7 +97,7 @@ def due(conn, job, cfg: dict[str, Any]) -> Due | None:
         return Due("thank_you", recent[-1])
     if len(over) < len(rounds):
         return None  # The next conversation is set, so there's nothing to chase.
-    applied, wait = local_day(job["applied_at"]), timedelta(days=cfg["run"]["follow_up_days"])
+    applied, wait = day_applied(job), timedelta(days=cfg["run"]["follow_up_days"])
     step = date.fromisoformat(job["next_action_date"][:10]) if job["next_action_date"] else None
     wrote = [_sent_day(row) for row in sent]
     # Next step's day decides when to follow up, and with none, or one from before the last note, the same wait from the
@@ -133,7 +133,7 @@ WORD = re.compile(r"[^\W\d_](?:[\w'’-]*\w)?")
 BETWEEN = re.compile(r"[;/&+\n]|\band\b")
 AFTER_NAME = re.compile(r"[,(]|\s[–—-]\s")
 MOST_GREETED = 3
-SENT_TO = re.compile(r"On \w+ \d{1,2}, to (.*)", re.S)
+SENT_TO = re.compile(r"On \w+ \d{1,2}(?:, \d{4})?, to (.*)", re.S)
 # Where who a logged note went to ends and what it said begins: "to Dr. Okafor. Thanked them."
 TO_ENDS = re.compile(r"(?<!\bdr)(?<!\bmr)(?<!\bms)(?<!\bmx)(?<!\bmrs)(?<!\bprof)\.(?:\s|$)", re.I)
 
@@ -221,7 +221,7 @@ def frame(conn, job, which: Due, cfg: dict[str, Any], lines: list[str]) -> str:
     else:
         hello = f"Hi {', '.join(to[:-1])}{' and ' if len(to) > 1 else ''}{to[-1]}," if to else "Hello,"
     still = ""
-    role, applied = _role(job), _on(local_day(job["applied_at"]))
+    role, applied = _role(job), _on(day_applied(job))
     if which.round:
         opening = f"Thank you for taking the time to speak with me on {_on(_day(which.round), True)}, about {_role(job, at=False)}"
         ask = "If there's anything else you'd like to know, I'm happy to answer."
@@ -353,7 +353,7 @@ def _other_employers(conn, job) -> re.Pattern[str] | None:
     def first(name: str) -> str:
         return next((word.casefold() for word in re.findall(r"\w[\w.&'’-]*", _plain(name)) if word.lower() not in ARTICLES), "").rstrip(".'’-")
     marks = ", ".join("?" * len(ACTIVE))
-    rows = conn.execute(f"SELECT DISTINCT company FROM jobs WHERE id != ? AND applied_at IS NOT NULL AND status IN ({marks})", (job["id"], *ACTIVE))
+    rows = conn.execute(f"SELECT DISTINCT company FROM jobs WHERE id != ? AND {SENT} AND status IN ({marks})", (job["id"], *ACTIVE))
     here = LEGAL_SUFFIX.sub("", _plain(job["company"])).strip(" ,.").casefold()
     names = {first(row["company"]) for row in rows if LEGAL_SUFFIX.sub("", _plain(row["company"])).strip(" ,.").casefold() != here} - {""}
     return re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, sorted(names)))})(?!\w)", re.I) if names else None

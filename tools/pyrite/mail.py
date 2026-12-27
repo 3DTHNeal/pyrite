@@ -33,7 +33,7 @@ from urllib.parse import urlparse
 from . import claude_code, hosts, inbox, interviews, mailtext
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
 from .inbox import ATS_DOMAINS, CHEAP_ENDINGS, DOMAIN_SHAPE, GENERIC_WORDS, HIRING_SUBJECT, JOB_BOARDS, Message, free_mail, registrable
-from .store import ROOT, get_meta, local_day, mail_read_back, mail_was_read_back, now, set_meta
+from .store import ROOT, SENT, get_meta, local_day, mail_read_back, mail_was_read_back, now, set_meta
 
 SOURCE = "gmail"  # `source = "gmail"` under [inbox] in search.toml picks this over IMAP.
 SOURCE_KEY = "inbox:gmail"
@@ -644,7 +644,7 @@ def known_companies(conn, cfg: dict[str, Any], applied: bool = False) -> dict[st
     run is told: a company a board listed is named by whoever wrote the listing, and that run can read your mail.
     """
     companies: dict[str, set[str]] = {}
-    for job in conn.execute("SELECT company, url, source_key FROM jobs" + (" WHERE applied_at IS NOT NULL" if applied else "")):
+    for job in conn.execute("SELECT company, url, source_key FROM jobs" + (f" WHERE {SENT}" if applied else "")):
         core = inbox._core_name(job["company"])
         if core:
             companies.setdefault(core, set()).update(inbox.employer_domains(job, cfg))
