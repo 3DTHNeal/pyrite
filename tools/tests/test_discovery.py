@@ -1023,7 +1023,7 @@ class DiscoveryMatching(Discovery):
         self.clock.advance()
         job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
                        location="Madison, WI", status="applied", url="", description=desc,
-                       dedupe_key=discover.dedupe_key("Acme", "Principal Firmware Engineer", desc))
+                       dedupe_key=discover.dedupe_key("Principal Firmware Engineer", desc))
         self.conn.commit()
         self.clock.advance()
         stub_feed(None, [self.posting("9", title="Staff Embedded Engineer", desc="other team embedded"),
@@ -1313,7 +1313,7 @@ class Reposts(Discovery):
         self.assertIsNone(self.job()["posting_closed_at"])
 
     def test_first_look_at_a_board_sets_a_baseline(self):
-        job = self.add(source_id="1", dedupe_key=discover.dedupe_key("Acme", "Principal Firmware Engineer", "firmware embedded c++ python robot hardware"),
+        job = self.add(source_id="1", dedupe_key=discover.dedupe_key("Principal Firmware Engineer", "firmware embedded c++ python robot hardware"),
                        title="Principal Firmware Engineer", first_seen="2026-01-01T00:00:00+00:00", last_seen="2026-01-01T00:00:00+00:00")
         stub_feed(None, [self.posting("1"), self.posting("2")])
         self.assertEqual(self.sweep()["reposted"], 0)
@@ -2118,7 +2118,7 @@ class SweepRobustness(Discovery):
         skills = "firmware embedded c++ python robot hardware "
         one = self.posting("1", desc=about + skills + " ".join(f"alpha{i}" for i in range(60)))
         two = self.posting("2", desc=about + skills + " ".join(f"beta{i}" for i in range(60)))
-        self.assertEqual(discover.dedupe_key("Acme", one.title, one.description), discover.dedupe_key("Acme", two.title, two.description))
+        self.assertEqual(discover.dedupe_key(one.title, one.description), discover.dedupe_key(two.title, two.description))
         stub_feed(None, [one, two])
         self.assertEqual(self.sweep()["new"], 2)
 

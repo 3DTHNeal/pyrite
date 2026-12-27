@@ -45,6 +45,7 @@ from .store import (
     set_meta,
     set_status,
 )
+from .util import dedupe_key, employer_key
 
 # How much of a posting's vocabulary must match for an edited repost to count as the same job.
 NEAR_TWIN_OVERLAP = 0.85
@@ -118,12 +119,6 @@ UNPROMPTED_EVENTS = ("found", LEFT_OUT, LET_IN, MOVED, CLOSING_MOVED, "linked", 
 # the day, how many were asked for in it, the last one, and when this began.
 TEXTS_A_DAY = 25
 TEXTS_READ = "texts_read"
-
-
-def dedupe_key(company: str, title: str, description: str) -> str:
-    """The same posting often appears once per city, with identical text."""
-    norm = re.sub(r"\W+", " ", f"{company}|{title}|{description[:600]}").lower()
-    return hashlib.sha1(norm.encode(), usedforsecurity=False).hexdigest()
 
 
 def _watchlist(cfg: dict[str, Any]) -> list[tuple[str, str, Any]]:
@@ -1140,7 +1135,7 @@ def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts:
     changed = conn.execute(
         "UPDATE jobs SET description = ?, comp = COALESCE(NULLIF(comp, ''), ?), dedupe_key = ? WHERE source_key = ? AND source_id = ? "
         f"AND TRIM(description) = '' AND (status IN ({','.join('?' * len(NOT_SENT))}) OR left_out IS NOT NULL)",
-        (posting.description, posting.comp, dedupe_key(posting.company, posting.title, posting.description), key, source_id,
+        (posting.description, posting.comp, dedupe_key(posting.title, posting.description), key, source_id,
          *NOT_SENT)).rowcount
     row = conn.execute(f"SELECT * FROM jobs WHERE source_key = ? AND source_id = ? AND {_JUDGED}", (key, source_id)).fetchone()
     if changed and row and not put_off:
@@ -1713,7 +1708,7 @@ def _fill_in(conn, row, cfg: dict[str, Any]) -> None:
         return
     if not row["dedupe_key"] and row["source_key"] != "manual":
         conn.execute("UPDATE jobs SET dedupe_key = ? WHERE id = ?",
-                     (dedupe_key(row["company"], row["title"], row["description"]), row["id"]))
+                     (dedupe_key(row["title"], row["description"]), row["id"]))
     if row["score"]:
         return
     verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"],
@@ -1852,7 +1847,7 @@ def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
     record_listing(conn, row["id"], key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
     log_event(conn, row["id"], "linked", "Matched to the live posting, so the sweep now watches whether it stays up")
     if posting.description.strip():
-        fingerprint = dedupe_key(posting.company, posting.title, posting.description)
+        fingerprint = dedupe_key(posting.title, posting.description)
         board_text = None if not row["description"] or _same_text(posting.description, row["description"]) else posting.description
         conn.execute("UPDATE jobs SET dedupe_key = ?, board_text = ? WHERE id = ?", (fingerprint, board_text, row["id"]))
     if row["status"] == "closed":
@@ -1876,11 +1871,18 @@ def _same_text(one: str, other: str) -> bool:
     return len(words & others) / len(words | others) >= NEAR_TWIN_OVERLAP
 
 
-def _exact_twin(conn, posting, fingerprint: str):
-    """A job with the same opening text. The fingerprint reads only the first 600 characters, which many
+def _one_employer(conn, job, posting, key: str) -> bool:
+    """Whether a job and a posting on the board `key` are one employer's: by its name, however each spells it, or by the
+    board, which knows its own jobs after the company's name is changed. The name alone joins no two postings (#769)."""
+    return (employer_key(job["company"]) == employer_key(posting.company) or job["source_key"] == key
+            or conn.execute("SELECT 1 FROM listings WHERE job_id = ? AND source_key = ?", (job["id"], key)).fetchone() is not None)
+
+
+def _exact_twin(conn, posting, fingerprint: str, key: str):
+    """One employer's job with the same title and opening text. The fingerprint reads only the first 600 characters, which many
     employers fill with the same paragraph about themselves, so the rest of the text has to agree too."""
     for row in conn.execute(f"SELECT * FROM jobs WHERE dedupe_key = ? AND NOT ({_ADDED_AND_OVER})", (fingerprint,)).fetchall():
-        if _same_text(posting.description, _text(row)):
+        if _same_text(posting.description, _text(row)) and _one_employer(conn, row, posting, key):
             return row
     return None
 
@@ -2239,9 +2241,9 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
         )
         return
 
-    fingerprint = dedupe_key(posting.company, posting.title, posting.description)
+    fingerprint = dedupe_key(posting.title, posting.description)
     # One requisition is one job, on the first look at a board too, so its postings for other places don't list it twice.
-    twin = _exact_twin(conn, posting, fingerprint) or _requisition_twin(conn, key, posting)
+    twin = _exact_twin(conn, posting, fingerprint, key) or _requisition_twin(conn, key, posting)
     undecided = False
     if not twin and not baseline:
         twin, undecided = _near_twin(conn, posting, started, pan)

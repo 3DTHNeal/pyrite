@@ -85,6 +85,19 @@ def company_key(name: str | None) -> str:
     return " ".join(kept)
 
 
+def employer_key(name: str | None) -> str:
+    """What two spellings of one employer's name share: company_key, or for a name with no letters or digits, the name."""
+    return company_key(name) or " ".join((name or "").split()).casefold()
+
+
+def dedupe_key(title: str, description: str) -> str:
+    """A posting's fingerprint, from its title and how its text starts, which often appears once per city. Its employer's name
+    isn't in it, since one employer's is spelled several ways, so whatever finds two alike compares the employers too
+    (discover._exact_twin). Stored with each job, so changing it needs a migration."""
+    norm = re.sub(r"\W+", " ", f"{title}|{description[:600]}").lower()
+    return hashlib.sha1(norm.encode(), usedforsecurity=False).hexdigest()
+
+
 # What starts a formula in a spreadsheet, the full-width forms some versions of Excel read the same way included.
 _FORMULA = tuple("=+-@＝＋－＠")
 

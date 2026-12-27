@@ -1,5 +1,6 @@
 """The database's version: older ones brought up to date once and whole, and one from newer code refused (#246)."""
 import errno
+import hashlib
 import json
 import multiprocessing
 import os
@@ -19,7 +20,7 @@ from unittest import mock
 
 from support import CODE_ROOT, store
 
-from pyrite import backup, server, update
+from pyrite import backup, server, update, util
 from test_upkeep import damage
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -183,6 +184,45 @@ class BroughtUpToDate(Database):
                     self.assertEqual(kept(conn), day)
                 with closing(store.connect(self.path)) as conn:
                     self.assertEqual(kept(conn), day)
+
+    def test_each_jobs_fingerprint_is_worked_out_again_without_its_employers_name_however_often_the_step_runs(self):
+        # Step 6 (#769): from the board's text, where that's kept beside one you wrote. One with no fingerprint still has none.
+        def before(company: str, title: str, text: str) -> str:
+            return hashlib.sha1(re.sub(r"\W+", " ", f"{company}|{title}|{text[:600]}").lower().encode()).hexdigest()
+        text, long = "Firmware for test rigs.", "About Tern. " * 80
+        rows = (("Tern Logistics", "Controls Lead", text, None, True), ("Tern Logistics, Inc.", "Controls Lead", text, None, True),
+                ("Tern", "Lead", "My own notes.", long, True), ("Tern", "Lead", long, "", True), ("Tern", "Lead", None, None, True),
+                ("Tern", "Lead", text, None, False))
+        self.older()
+        with closing(store.connect(self.path)) as conn:
+            for at, (company, title, description, board_text, marked) in enumerate(rows):
+                conn.execute("INSERT INTO jobs (source_key, source_id, company, title, description, board_text, dedupe_key, first_seen, last_seen) "
+                             "VALUES ('lever:marked', ?, ?, ?, ?, ?, ?, '2026-12-01', '2026-12-01')",
+                             (str(at), company, title, description, board_text, before(company, title, board_text or description or "") if marked else None))
+            conn.execute("PRAGMA user_version = 5")
+            conn.commit()
+        wanted = [util.dedupe_key("Controls Lead", text)] * 2 + [util.dedupe_key("Lead", long)] * 2 + [util.dedupe_key("Lead", ""), None]
+        for again in (False, True):
+            with self.subTest(again=again), closing(store.connect(self.path)) as conn:
+                if again:
+                    store._add_choices_and_listings(conn)
+                self.assertEqual([row["dedupe_key"] for row in conn.execute("SELECT dedupe_key FROM jobs WHERE source_key = 'lever:marked' ORDER BY id")], wanted)
+
+    def test_what_step_6_keeps_starts_with_nothing_said_on_an_older_database(self):
+        # #764, #775, #873 and #942: NULL is what every reader takes for "never said", so no row may have anything else.
+        self.older()
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("INSERT INTO listings (source_key, source_id, job_id, first_seen, last_seen) VALUES ('lever:tern', 'x', 1, '2026-12-01', '2026-12-01')")
+            conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts) VALUES ('lever:tern', 'y', 'scam', '2026-12-01')")
+            conn.commit()
+        for again in (False, True):
+            with self.subTest(again=again), closing(store.connect(self.path)) as conn:
+                if again:
+                    store._add_choices_and_listings(conn)
+                for table, columns in store.CHOICES_AND_LISTINGS.items():
+                    found = conn.execute(f"SELECT {', '.join(name for name, _ in columns)} FROM {table}").fetchall()
+                    self.assertTrue(found, table)
+                    self.assertEqual({value for row in found for value in row}, {None}, table)
 
     def test_one_that_is_up_to_date_is_only_opened(self):
         store.connect(self.path).close()

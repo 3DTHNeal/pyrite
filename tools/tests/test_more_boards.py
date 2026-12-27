@@ -337,7 +337,7 @@ class Sweeping(Base):
         row = store.get_job(self.conn, job)
         self.assertEqual((stats["new"], read, row["description"]), (0, ["1"], self.TEXT))
         self.assertGreater(row["score"], 70)
-        self.assertEqual(row["dedupe_key"], discover.dedupe_key("Acme", "Principal Firmware Engineer", self.TEXT))
+        self.assertEqual(row["dedupe_key"], discover.dedupe_key("Principal Firmware Engineer", self.TEXT))
         self.assertEqual(self.check(self.listing())[1], [])
 
     def test_a_text_that_says_its_no_opening_leaves_it_out_unless_you_acted_on_it(self):
