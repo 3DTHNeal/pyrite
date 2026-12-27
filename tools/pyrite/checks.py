@@ -2014,6 +2014,9 @@ def check_text(
     if record:
         warnings += employer_warnings([row for row in cited_text.splitlines() if without_citations(row).strip() not in exempt],
                                       matchable(record), sources, bank, label, set_aside_text)
+        if kind == "resume":
+            warnings += role_warnings([row for row in cited_text.splitlines() if without_citations(row).strip() not in exempt],
+                                      matchable(record), sources, label, set_aside_text)
     # A win your sources call less is for you to say, as a title is, so it's read without the lines you confirmed (#736).
     won = body
     if marked:
@@ -7822,6 +7825,80 @@ def employer_warnings(rows: Iterable[str], record: str, sources: str, facts: str
                 warnings.append(f"{label} may credit the wrong employer, {known.names[at]}, in {quoted!r}, but your sources say "
                                 f"{said[:LIMIT_QUOTE]!r} under {known.names[whose]}. Move it there, or take it out.")
                 break
+    return list(dict.fromkeys(warnings))
+
+
+class _Roles(NamedTuple):
+    """The roles on record at one employer, each by its title, and what your sources say under or of each. `lines` gives each
+    role its heading, as compared."""
+    lines: dict[tuple[str, ...], int]
+    held: _Employers
+
+
+@functools.lru_cache(maxsize=16)
+def _under_roles(record: str, sources: str) -> tuple[_Roles, ...]:
+    """What the record puts under each role at an employer with more than one (#910)."""
+    every: dict[str, list[tuple[tuple[str, ...], str, list[str]]]] = {}
+    here: list[tuple[tuple[str, ...], str, list[str]]] | None = None
+    open_role = False
+    for row in record.splitlines():
+        line = row.strip()
+        if line.startswith("#### "):
+            open_role = here is not None and bool(_role_parts(line))
+            if here is not None and open_role:
+                here.append((tuple(_role_fields(line)), _role_parts(line)[0], []))
+        elif line.startswith("#"):
+            parts = _role_parts(line) if line.startswith("### ") else []
+            here, open_role = every.setdefault(_legal_core(parts[0]).casefold(), []) if parts else None, False
+        elif here and open_role:
+            here[-1][2].append(line)
+    found: list[_Roles] = []
+    for roles in every.values():
+        if len(roles) < 2:
+            continue
+        names = tuple(title for _key, title, _rows in roles)
+        named = tuple(_phrase_pattern(name) for name in names)
+
+        def told(at: int, line: str) -> list[_Told]:
+            return [_Told(at, said.strip(), frozenset(_roots(said, 4)), frozenset((q.kind, q.value) for q, _small in _measures_in(said)))
+                    for said in _sentences(without_citations(_BULLET.sub("", line, count=1)))]
+        held = tuple(one for at, (_key, _title, rows) in enumerate(roles) for row in rows for one in told(at, row))
+        own: list[_Told] = []
+        under: set[int] = set()
+        for row in sources.splitlines():
+            if row.startswith("#### "):
+                under = set()  # The record's own headings, read above.
+                continue
+            titled = {at for at, pattern in enumerate(named) if pattern.search(row)}
+            if row.startswith("#"):
+                under = titled
+            else:
+                own += [one for at in titled | under for one in told(at, row)]
+        found.append(_Roles({key: at for at, (key, _title, _rows) in enumerate(roles)}, _Employers(names, (), held, (*held, *own))))
+    return tuple(found)
+
+
+def role_warnings(rows: Iterable[str], record: str, sources: str, label: str, set_aside_text: Callable[[str], str]) -> list[str]:
+    """A warning for each bullet a resume puts under one role that the record, the heading source's text, gives only to another at
+    the same employer, naming both and quoting the record (#910). It's told by the rule employer_warnings() has."""
+    known = _under_roles(record, sources)
+    warnings: list[str] = []
+    here: tuple[_Roles, int] | None = None
+    for row in rows if known else ():
+        line = row.strip()
+        if line.startswith("#"):
+            key = tuple(_role_fields(line)) if line.startswith("#### ") else ()
+            here = next(((roles, roles.lines[key]) for roles in known if key in roles.lines), None)
+            continue
+        if here is None or not _BULLET.match(row):
+            continue
+        roles, at = here
+        for sentence in _sentences(_BULLET.sub("", line, count=1)):
+            found = _said_elsewhere(without_citations(set_aside_text(sentence)), at, roles.held)
+            if found:
+                warnings.append(f"{label} may put a line under the wrong role, {roles.held.names[at]}, in "
+                                f"{' '.join(without_citations(sentence).split())[:160]!r}, but your sources say {found.said[:LIMIT_QUOTE]!r} "
+                                f"under {roles.held.names[found.employer]}. Move it there, or take it out.")
     return list(dict.fromkeys(warnings))
 
 
