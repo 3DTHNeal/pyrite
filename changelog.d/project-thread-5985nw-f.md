@@ -6,3 +6,5 @@
 - The chat about your gaps checks a very long message with no full stops in a second or two, not half a minute.
 - Each gap you haven't sized shows the first sentence of the reason it was raised, with the rest folded as before.
 - **Import facts** and **Interview me** show the whole sentence beside every line they suggest. A line that adds nothing to its quote but shares few words with it is folded under the list with **Add**, instead of being thrown away.
+- **Test a location**, under **Where you'll work**, answers from every setting that reads a place, preferred cities and the places you refuse included, and names the one that decided.
+- **What comes first** on the Profile tab no longer says a preferred city changes only the order: one written with its state also keeps the onsite jobs there.

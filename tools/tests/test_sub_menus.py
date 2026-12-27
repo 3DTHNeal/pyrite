@@ -140,6 +140,24 @@ class SideList(SubMenus):
             return page.get_by_label("Miles from home").input_value(), page.evaluate("() => [location.hash, window.asked.length]"), page.inner_text(".profile-dirty"), reload
         self.assertEqual(self.browse(look, "#profile/where"), ("41", ["#profile/where", 1], "Unsaved changes", True))
 
+    def test_a_tested_location_names_the_setting_that_decided_and_links_to_it(self):
+        def look(page):
+            answer = "[aria-label='Test a location'] [aria-live]"
+            page.get_by_label("A location to test").fill("Shelbyville")
+            page.wait_for_selector(f"{answer}:has-text('Left out')")
+            seen = [page.locator(f"{answer} p").first.inner_text()]
+            page.get_by_label("I'll relocate for an onsite role").check()
+            page.wait_for_selector(f"{answer}:has-text('you refuse this place')")
+            seen += page.locator(f"{answer} p").all_inner_texts()[:2]
+            page.evaluate("() => { window.confirm = () => true; }")
+            page.locator(f"{answer} a").focus()
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => location.hash === '#settings/dealbreakers'")
+            return seen
+        self.assertEqual(self.browse(look, "#profile/where"), [
+            "Left out: it isn't in your area (Where you'll work).", "Left out: you refuse this place (Settings › Dealbreakers).",
+            "Before this change: Left out: it isn't in your area (Where you'll work)."])
+
     def test_the_notes_go_under_the_form_where_a_pinned_panel_leaves_no_room(self):
         def look(page):
             page.wait_for_selector(".profile-aside")

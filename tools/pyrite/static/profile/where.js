@@ -120,8 +120,9 @@ profileStep("where", {
         return;
       }
       profileFillTried(tested, form.test,
-        h("p", { class: "row" }, kindPill(test.after),
-          test.now !== test.after ? h("span", { class: "muted" }, "Before this change: ", kindPill(test.now)) : null),
+        h("p", {}, h("b", {}, test.said), " (", test.tab ? h("a", { href: `#${test.tab}` }, test.setting) : test.setting, ")."),
+        test.was.said !== test.said || test.was.setting !== test.setting
+          ? h("p", { class: "muted" }, `Before this change: ${test.was.said} (${test.was.setting}).`) : null,
         h("p", { class: "muted" }, test.why));
     }
     const examples = ["Remote - US", "Springfield, IL", "Remote - Germany", "Chicago, IL", "Middleton, Wisconsin"];
