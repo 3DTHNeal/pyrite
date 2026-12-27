@@ -408,7 +408,7 @@ def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: 
     text += claude_code.files_section(ROOT, folder, ("resume.md", "cover-letter.md", "notes.md"))
     today = date.today()
     text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
-    posting = job["description"] or checks.saved_posting(ROOT / folder)
+    posting = checks.posting_text(job, ROOT / folder)
     text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)
     # The questions came from the employer's form, pasted by the candidate, so they're fenced as the posting is.
     lines = []
@@ -436,11 +436,11 @@ def _words(text: str) -> str:
 
 
 def _question_findings(answer: str, question: str, cfg: dict[str, Any], sources: str, job, posting: str,
-                       places: str) -> tuple[list[tuple[str, str]], list[str]]:
+                       places: str, written_from: str = "") -> tuple[list[tuple[str, str]], list[str]]:
     """What an answer claims by the question it answers, which it needn't name (#925): what blocks it, each with the
     sentence it's in, and what's worth a look. Only a yes with nothing of yours beside it blocks, to a plain question about
     a tool the posting names or your facts rule out, and so does such a tool's name in lowercase. Anything else may be true."""
-    asked = checks.names_asked(question, cfg, sources, job["company"], job["title"], posting, places)
+    asked = checks.names_asked(question, cfg, sources, job["company"], job["title"], posting, places, written_from)
     if not asked.names and not asked.ruled_out:
         return [], []
     said = checks.matchable(checks.printed(answer)).strip()
@@ -472,12 +472,12 @@ def _question_findings(answer: str, question: str, cfg: dict[str, Any], sources:
 
 
 def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources: str, record: str | None, posting: str,
-           called: bool = False, places: str = "") -> tuple[list[str], list[str]]:
+           called: bool = False, places: str = "", written_from: str = "") -> tuple[list[str], list[str]]:
     places = places or job["location"] or ""
 
     def check(text: str, where: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
         return checks.check_text(text, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record, where_out=where,
-                                 location=places, today=date.today())
+                                 location=places, today=date.today(), written_from=written_from)
     errors, warnings = check(answer)
     lines: list[str] = []
     if errors:
@@ -486,7 +486,7 @@ def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources:
         where: dict[str, Any] = {}
         again, _ = check("\n".join(sentence for row in checks.printed(answer).splitlines() for sentence in checks._sentences(row)), where)
         lines = [line["text"] for error in again for found in where.get(error, {}).values() for line in found or ()]
-    claimed, look = _question_findings(answer, item.get("question") or "", cfg, sources, job, posting, places)
+    claimed, look = _question_findings(answer, item.get("question") or "", cfg, sources, job, posting, places, written_from)
     errors = [*(error for error, _ in claimed), *errors]
     warnings += look
     errors += [f"Blocked sentence: {line[:300]!r}" for line in dict.fromkeys([*(line for _, line in claimed), *lines])]
@@ -515,7 +515,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
     summary = ""
     try:
         claude = claude or find_claude()
-        posting = job["description"] or checks.saved_posting(folder)
+        posting, written_from = checks.posting_text(job, folder), checks.written_from(job, folder)
         called, places = checks.review_called_for(job["title"], posting), places_listed(conn, job)
         sources, record, prints = checks._sealed_sources(cfg, ai=called)
         data["checked_sources"] = prints
@@ -546,7 +546,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
                     feedback.pop(number, None)
                     item.update(ok=False, left=True, errors=[], warnings=[], answer="")
                     continue
-                errors, warnings = _check(answer, item, job, cfg, sources, record, posting, called, places)
+                errors, warnings = _check(answer, item, job, cfg, sources, record, posting, called, places, written_from)
                 feedback[number] = errors
                 # Notes and citations of facts are for the check: the answer is pasted into a form as it's saved (#280).
                 item.update(ok=not errors, errors=errors, warnings=warnings,

@@ -179,7 +179,7 @@ def tailor_prompt(job, folder: str, cfg: dict[str, Any], feedback: str = "", pol
     text += culture.tailor_section(job["company"] or "", today)
     text += myroles.prompt_section(job, ROOT)
     # The AI usage review's fact lines, only when the job asks for AI skills: otherwise they aren't a source for it.
-    posting = job["description"] or checks.saved_posting(ROOT / folder)
+    posting = checks.posting_text(job, ROOT / folder)
     text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)
     if feedback:
         text += f"\nThe fact checker blocked your last draft. Fix the draft:\n{claude_code.quoted(feedback)}\n"
@@ -310,7 +310,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             budget: calllimit.Budget | None = None) -> bool:
     files = [ROOT / path for path in tailor_files(folder, cfg)]
     row = get_job(conn, job_id)
-    ai = checks.review_called_for(row["title"], row["description"] or checks.saved_posting(ROOT / folder))
+    ai = checks.review_called_for(row["title"], checks.posting_text(row, ROOT / folder))
     profile = claude_code.profile_snapshot(ROOT, ai)
     about, feedback = known.prompt_section(conn, cfg, row, folder), ""
     for attempt in range(1, ATTEMPTS + 1):

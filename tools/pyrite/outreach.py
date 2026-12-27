@@ -374,13 +374,18 @@ def _passing(job, cfg: dict[str, Any], bank: list[Fact]) -> list[Fact]:
     kept = []
     for fact in bank:
         cited = f"{sentence(fact.text)} [#{fact.id}]" if fact.id else sentence(fact.text)
-        if not any(checks.check_text(cited, "answer", cfg, texts, job["company"], job["title"], posting=_posting(job), record=record)):
+        if not any(checks.check_text(cited, "answer", cfg, texts, job["company"], job["title"], posting=_posting(job), record=record,
+                                     written_from=_written_from(job))):
             kept.append(fact)
     return kept
 
 
 def _posting(job) -> str:
-    return job["description"] or (checks.saved_posting(ROOT / job["app_folder"]) if job["app_folder"] else "")
+    return checks.posting_text(job, ROOT / job["app_folder"]) if job["app_folder"] else job["description"] or ""
+
+
+def _written_from(job) -> str:
+    return checks.written_from(job, ROOT / job["app_folder"]) if job["app_folder"] else ""
 
 
 # ---- The run ----

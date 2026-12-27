@@ -593,11 +593,33 @@ def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None,
 
 
 def saved_posting(folder: Path) -> str:
-    """The posting text from a folder's posting.md, without the header `pyrite folder` puts on it."""
-    path = folder / "posting.md"
-    if not path.exists():
+    """The posting text from a folder's posting.md, without the header `pyrite folder` puts on it. A character
+    saved in another encoding is read as a mark, since the rest is still the posting's."""
+    try:
+        text = (folder / POSTING_FILE).read_bytes().decode("utf-8", errors="replace")
+    except FileNotFoundError:
         return ""
-    return path.read_text(encoding="utf-8").partition("- **Saved:**")[2].partition("\n")[2].strip()
+    return text.replace("\r\n", "\n").replace("\r", "\n").partition("- **Saved:**")[2].partition("\n")[2].strip()
+
+
+def posting_text(job: Any, folder: Path) -> str:
+    """The text a job's draft is written to: the job's own, or the copy in its folder when it has none. What a posting lets a
+    draft say, a requisition number or the AI usage review's lines, is read from this alone."""
+    return job["description"] or saved_posting(folder)
+
+
+def written_from(job: Any, folder: Path) -> str:
+    """posting.md, the posting the draft was written from, where the job's text says something else now, or "". A draft is held
+    to it as well, and it only ever adds to what's blocked: a skill copied from it is still copied once the job's text has lost
+    the line (#782)."""
+    try:
+        return _said_apart(saved_posting(folder), job["description"] or "")
+    except OSError:
+        return ""  # Which check_application blocks for.
+
+
+def _said_apart(saved: str, now: str) -> str:
+    return saved if now and saved.split() != now.split() else ""
 
 
 def _pages(pdf: Path) -> int | None:
@@ -763,10 +785,13 @@ class Asked(NamedTuple):
     known: bool  # Whether it also names something your sources have.
 
 
-def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, title: str, posting: str, places: str) -> Asked:
+def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, title: str, posting: str, places: str,
+                written_from: str = "") -> Asked:
     """The names in an application's question. The employer's, the job's whole title and its own towns are never among
-    them (#744, #872). In a question all in one case or in title case, a name is only what the posting shows to be one."""
-    question, company, title, posting = (matchable(part) for part in (question, company, title, posting))
+    them (#744, #872). In a question all in one case or in title case, a name is only what the posting shows to be one, as it
+    is now or as the draft was written from it (written_from())."""
+    question, company, title = (matchable(part) for part in (question, company, title))
+    postings = [matchable(said) for said in (posting, written_from) if said]
     text = _place_pattern(matchable(places)).sub(" ", _set_aside_title(set_aside(question, company), title, "answer"))
     patterns = [*(pattern for pattern, _ in blocked_patterns(cfg)), *cfg["guard"].get("unsupported", [])]
     ruled_out = list(dict.fromkeys(match.group(0) for pattern in patterns if (match := re.search(pattern, text, re.I)) and match.group(0).strip()))
@@ -775,11 +800,11 @@ def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, 
     text = _clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", text)).strip()).replace("/", " / ")  # Each of "Python/C++" is asked about.
     vocab = _words_on_record(cfg, _sources_text(sources), unsupported_text(cfg))
     allowed = {word.lower() for word in cfg["guard"].get("ordinary_words", [])} | _FORM_WORDS | vocabulary(company)
-    found = [*_novel_terms(text, vocab, allowed), *_borrowed_terms(text, posting, vocab, allowed, [])]
+    found = [*_novel_terms(text, vocab, allowed), *(term for said in postings for term in _borrowed_terms(text, said, vocab, allowed, []))]
     if text[1:].islower() or any(word[0].isupper() and word.lower() in _IN_TITLE_CASE
                                  for sentence in _sentences(text) for word in WORD.findall(sentence)[1:]):
         capitals = WORD.sub(lambda match: match.group(0)[0].upper() + match.group(0)[1:], text)
-        shown = {word.lower() for word in _borrowed_terms(capitals, posting, vocab, allowed, [])}
+        shown = {word.lower() for said in postings for word in _borrowed_terms(capitals, said, vocab, allowed, [])}
         return Asked(list(dict.fromkeys(word for word in WORD.findall(text) if word.lower() in shown)), [], ruled_out, False)
     names: list[str] = []
     end = -1
@@ -788,7 +813,7 @@ def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, 
             beside = end >= 0 and text[end:match.start()] == " "
             names[-1:] = [f"{names[-1]} {match.group(0)}"] if beside else [*names[-1:], match.group(0)]
             end = match.end()
-    in_posting = named_terms(posting)
+    in_posting = {name for said in postings for name in named_terms(said)}
     tools = [name for name in dict.fromkeys(names) if any(word.lower().strip("+") in in_posting for word in WORD.findall(name))]
     return Asked(list(dict.fromkeys(names)), tools, ruled_out, names_yours(text, cfg, sources))
 
@@ -1780,7 +1805,7 @@ def check_text(
     record: str | None = None, facts: str | None = None, terms_out: list[str] | None = None,
     confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
     where_out: dict[str, dict[str, list[dict[str, Any]] | None]] | None = None, titles_at: dict[str, set[int]] | None = None,
-    location: str = "", today: date | None = None,
+    location: str = "", today: date | None = None, written_from: str = "",
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
     question, which has no name or contact line and is blocked, as a resume is, for a term your sources don't use, whether
@@ -1802,7 +1827,9 @@ def check_text(
     titles_at, when given, gains for each title or win finding the numbers of the lines that claim it, counting from 1, since a
     line that only names the same title isn't blocked for it (#484). It gains nothing where the rows can't be matched.
     location is where the job is listed, whose own towns and states a letter and an answer may name (set_aside_places).
-    today, when given, is the day a month still "expected" is held to (overdue_warnings)."""
+    today, when given, is the day a month still "expected" is held to (overdue_warnings).
+    written_from is the posting the draft was written from, when `posting` says something else now (written_from()). Its terms
+    are looked for as the posting's are, each read by itself, since a name one of them also writes in lowercase isn't one there."""
     errors, warnings = [], []
     given = text.split("\n")
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
@@ -1831,7 +1858,7 @@ def check_text(
         errors.append(f"{label} has an unfilled placeholder: {blank[:120]!r}")
     # The draft and everything it's compared with are read the same way.
     sources = _sources_text(sources)
-    text, company, title, posting = (matchable(part) for part in (text, company, title, posting))
+    text, company, title, posting, written_from = (matchable(part) for part in (text, company, title, posting, written_from))
     employer = company  # As given: an answer is held to a long name too.
     title_as_given = title  # As given: a placeholder is looked for past the whole of a long title too.
     company, title = _as_name(company, NAME_WORDS["company"]), _as_name(title, NAME_WORDS["title"])
@@ -2055,7 +2082,7 @@ def check_text(
             _line_at(given, rows_at[j]) for j, row in enumerate(plain_rows) if term in row and term in flagged(row)]
             for term in terms}
     # An answer is never told to approve a word the posting alone uses: that would let every draft claim it (#872).
-    asked_for = vocabulary(posting) if kind == "answer" and posting else set[str]()
+    asked_for = vocabulary(posting) | vocabulary(written_from) if kind == "answer" else set[str]()
     theirs = [term for term in novel if known_term(term.lower().strip("+"), asked_for)]
     not_yours = ". Take them out: only the posting uses them, which makes them no part of your record."
     denied_terms: list[str] = []
@@ -2080,7 +2107,10 @@ def check_text(
                    "Keep it if it's true.")
         warnings.append(message)
         note_terms(message, denied_terms[:15], lambda row: _novel_terms(row, vocab, allowed))
-    borrowed = _borrowed_terms(plain, posting, vocab, allowed, [*novel, *denied_terms, *employer_at]) if posting else []
+
+    def copied(said: str, already: list[str]) -> list[str]:
+        return list(dict.fromkeys(term for asks in (posting, written_from) if asks for term in _borrowed_terms(said, asks, vocab, allowed, already)))
+    borrowed = copied(plain, [*novel, *denied_terms, *employer_at])
     if terms_out is not None and kind == "resume":
         terms_out += [term for term in [*novel, *borrowed] if term not in terms_out]
     if record and kind != "answer":
@@ -2109,7 +2139,7 @@ def check_text(
             errors.append(message)
         else:
             warnings.append(message)
-        note_terms(message, borrowed[:15], lambda row: _borrowed_terms(row, posting, vocab, allowed, novel))
+        note_terms(message, borrowed[:15], lambda row: copied(row, novel))
     if review_ids:
         errors += review_only_errors(cited_text, label, sources, allowed, contact_line, set_aside_text)
         if kind == "resume":
@@ -9896,6 +9926,30 @@ def fingerprints(folder: Path) -> dict[str, str]:
     return {p.name: seal.digest(p.read_bytes()) for p in covered}
 
 
+POSTING_FILE = "posting.md"
+# Under this, a pass keeps a hash of posting.md as it was read, apart from `checked_sources`, which every draft shares. A pass
+# from before this, or made with no posting there, has none, and so says nothing of it (#782).
+WRITTEN_FROM = "written_from"
+
+
+def posting_print(saved: str) -> str:
+    """A hash of posting.md's text, or "" when there's none. The day it was saved and how its lines are spaced aren't in it."""
+    words = " ".join(saved.split())
+    return seal.value_digest(words) if words else ""
+
+
+def posting_changed(folder: Path, result: dict[str, Any] | None) -> list[str]:
+    """posting.md, among what changed after the verdict `result`, where that kept what it said and it says something else now,
+    or can't be read."""
+    was = (result or {}).get(WRITTEN_FROM)
+    if not was:
+        return []
+    try:
+        return [] if posting_print(saved_posting(folder)) == was else [POSTING_FILE]
+    except OSError:
+        return [POSTING_FILE]
+
+
 GUARD_KEY = "search.toml [guard]"
 
 
@@ -10064,7 +10118,7 @@ def not_covered(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | str 
     if not checked:
         return "The assay's last pass didn't record which files it covered."
     reasons = []
-    files = changed_since(folder, checked)
+    files = changed_since(folder, checked) + posting_changed(folder, result)
     if files:
         reasons.append(f"{', '.join(files)} changed after the assay passed the draft.")
     sources = sources_changed(cfg, result.get("checked_sources"))
@@ -10154,14 +10208,15 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                  claims_out: dict[str, list[str]] | None = None,
                  where_out: dict[str, dict[str, Any]] | None = None,
                  titles_at: dict[str, set[int]] | None = None, location: str = "",
-                 today: date | None = None) -> dict[str, tuple[list[str], list[str]]]:
+                 today: date | None = None, written_from: str = "") -> dict[str, tuple[list[str], list[str]]]:
     """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
     folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
     terms_out, when given, gains each term the resume is blocked for as not in the sources. confirmed is the lines you
     confirmed as honest (see check_text), and claims_out, when given, gains each document's title, role and win findings.
     where_out, when given, gains for each finding that lists numbers or terms {"file", "values"}: the lines each stands
     on, as check_text's where_out gives them, for flagged_where (#531). titles_at is as in check_text; each finding
-    starts with its document's label, so the two documents' are apart. today is the day they're checked, by default this one."""
+    starts with its document's label, so the two documents' are apart. today is the day they're checked, by default this one.
+    written_from is as in check_text."""
     today = today or date.today()
     found: dict[str, tuple[list[str], list[str]]] = {}
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
@@ -10171,7 +10226,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         resume = drafts["resume.md"]
         errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source,
                                       terms_out=terms_out, confirmed=confirmed, claims_out=claims["resume.md"],
-                                      where_out=placed["resume.md"], titles_at=titles_at, today=today)
+                                      where_out=placed["resume.md"], titles_at=titles_at, today=today, written_from=written_from)
         more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source, confirmed, claims["resume.md"])
         found["resume.md"] = (errors + more_errors, warnings + more_warnings)
     if "cover-letter.md" in drafts:
@@ -10179,7 +10234,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         errors, warnings = check_text(letter, "letter", cfg, sources, company, title, posting=posting,
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source,
                                       confirmed=confirmed, claims_out=claims["cover-letter.md"], location=location,
-                                      where_out=placed["cover-letter.md"], titles_at=titles_at, today=today)
+                                      where_out=placed["cover-letter.md"], titles_at=titles_at, today=today, written_from=written_from)
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
         roles = prose_role_errors(_unconfirmed(letter, confirmed, "letter"), cfg, heading_source, company, title, sources, warnings)
@@ -10209,7 +10264,7 @@ LICENCE_REFUSAL = ("That line gives a licence and its dates, which is held to yo
 
 def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
                 title: str, posting: str = "", source_key: str = "", source_id: str = "",
-                confirmed: frozenset[str] = frozenset()) -> dict[str, list[dict[str, Any]]]:
+                confirmed: frozenset[str] = frozenset(), written_from: str = "") -> dict[str, list[dict[str, Any]]]:
     """The lines of each draft blocked for a title, a role or a win, by file name (#417), as [{"line": n, "text": the line as
     the file has it, "stored": as the fact bank would hold it, "errors": the title, role and win findings confirming it
     would cover, "still": the findings that point at it and that confirming leaves, "refused": why it can't be
@@ -10235,7 +10290,7 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         check_text's titles_at."""
         said: dict[str, list[str]] = {}
         found = check_drafts({name: text}, cfg, sources, heading_source, company, title, posting, source_key, source_id,
-                             confirmed=confirmed | also, claims_out=said, titles_at=at)
+                             confirmed=confirmed | also, claims_out=said, titles_at=at, written_from=written_from)
         return said.get(name, []), found[name][0]
 
     def absolute(row: str) -> bool:
@@ -10586,7 +10641,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
 
     A pass records, under `checked` and `checked_sources`, a hash of the bytes this check read: each draft and built
     document, and each source it was judged against. Hashing a second read instead would let a file saved in between
-    be recorded as passed without ever being checked.
+    be recorded as passed without ever being checked. Under WRITTEN_FROM it records what posting.md said, which the draft
+    is held to beside `description`, the job's text now (written_from()).
 
     `ai` says whether the drafts call for the AI usage review's fact lines. Left out, the job's title and posting decide,
     as review_called_for() reads them; a generic resume, which has neither, says by its lean. When they're called for, a
@@ -10600,7 +10656,12 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     errors, warnings = [], []
     copies = [] if sent is False else sent_copies(folder)
     confirmed: set[str] = set()
-    posting = description or saved_posting(folder)
+    try:
+        saved = saved_posting(folder)
+    except OSError as exc:
+        saved = ""
+        errors.append(f"Couldn't read {POSTING_FILE}: {exc.strerror or exc}.")
+    posting = description or saved
     called = review_called_for(title, posting) if ai is None else ai
     sources, heading_source, checked_sources = _sealed_sources(cfg, confirmed, ai=called)
     warnings += [f"approved_sources under [guard] in profile/search.toml names {rel!r}, which isn't in your workspace, "
@@ -10637,7 +10698,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     for name, (found_errors, found_warnings) in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
                                                              source_key, source_id, terms_out=blocked_terms,
                                                              confirmed=frozenset(confirmed), claims_out=claimed,
-                                                             where_out=placed, location=location, today=today).items():
+                                                             where_out=placed, location=location, today=today,
+                                                             written_from=_said_apart(saved, description)).items():
         errors += found_errors
         warnings += found_warnings
         documents[name]["errors"] += found_errors
@@ -10710,6 +10772,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         # What exactly passed, so a later change to any of it shows on the dashboard.
         report["checked"] = checked
         report["checked_sources"] = checked_sources
+        if saved:
+            report[WRITTEN_FROM] = posting_print(saved)
     if copies:
         # What was sent is the record, so an older drafter is only a fact about it. Rebuilding would make the folder
         # differ from what the company has, which the dashboard then flags as changed after sending.

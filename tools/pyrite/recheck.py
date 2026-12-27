@@ -234,6 +234,8 @@ def _checkable(conn, cfg: dict[str, Any], row, sources: Sources) -> bool:
         before = None if was[rel] == "missing" else source_checked(conn, rel, was[rel])
         if (before is None and was[rel] != "missing") or not added_only(before, sources.texts.get(rel)):
             return False
+    if checks.posting_changed(folder, verdict if row["status"] == "ready" else verdict[JUDGED_ON]):
+        return False
     return not checks.changed_since(folder, files) and set(checks.sources_changed(cfg, was)) <= {*ADDED_TO, checks.CHECKER_KEY}
 
 

@@ -529,14 +529,15 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
         raise ValueError("There's no draft to check yet.")
     documents = {kind: text for kind, text in texts(job).items() if text is not None}
     documents.update(_given(job, body))
-    posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
+    posting = checks.posting_text(job, ROOT / job["app_folder"])
     called = checks.review_called_for(job["title"], posting)
     sources, heading_source, _ = checks._sealed_sources(cfg, ai=called)
     where: dict[str, Any] = {}
     titles_at: dict[str, set[int]] = {}
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                 job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where,
-                                titles_at=titles_at, location=places_listed(conn, job))
+                                titles_at=titles_at, location=places_listed(conn, job),
+                                written_from=checks.written_from(job, ROOT / job["app_folder"]))
     if not called:
         for kind, text in documents.items():
             found[FILES[kind]][1].extend(checks.review_use_warnings({checks.DRAFT_LABELS[FILES[kind]]: text}, cfg))
@@ -566,11 +567,11 @@ def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     if not documents:
         return {}
     held: set[str] = set()
-    posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
+    posting = checks.posting_text(job, ROOT / job["app_folder"])
     sources, heading_source, _ = checks._sealed_sources(cfg, held, ai=checks.review_called_for(job["title"], posting))
     found = checks.confirmable({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                job["company"], job["title"], posting, job["source_key"], job["source_id"],
-                               frozenset(held))
+                               frozenset(held), written_from=checks.written_from(job, ROOT / job["app_folder"]))
     # Each line with the titles it gives that the record doesn't hold, and what the record calls each win it claims, so
     # confirming it names them (#580).
     return {kind: [{**entry, "titles": checks.titles_claimed(entry["errors"]), "wins": checks.wins_claimed(entry["errors"])}
