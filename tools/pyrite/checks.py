@@ -2134,7 +2134,9 @@ def check_text(
             warnings += master_only_warnings(flagged[len(novel):], _master_figures(measured, master_numbers, besides), label)
         rows_said = [row for row in claimed_text.splitlines() if row.strip() not in exempt]
         warnings += language_warnings(rows_said, facts_said, label, disclaimer_patterns(guard), flagged)
-        if kind == "resume":
+        if kind == "resume":  # A letter names the employer's teams and tools too, in the same places.
+            warnings += swapped_warnings(rows_said, facts_said, _without_terms(sources, cfg), label, disclaimer_patterns(guard),
+                                         frozenset({*allowed, *vocabulary(f"{company} {title}"), *(term.lower() for term in flagged)}))
             blocked_words = [*novel, *(found.text.strip() for found in invented)]
             judged = [*guard["unsupported"], *(pattern for pattern, _where in blocked), *(rf"(?<!\w){re.escape(said)}(?!\w)" for said in blocked_words)]
             warnings += unlike_warnings(rows_said, _without_terms(sources, cfg), label, judged)
@@ -7972,6 +7974,8 @@ def role_warnings(rows: Iterable[str], record: str, sources: str, label: str, se
 # anything like. Each word of them is on record somewhere, so the terms check passes them, and they're only ever warned about.
 # With fewer lines than this a fact bank has hardly been started, so it says nothing by what it leaves out.
 FEW_FACTS = 5
+# How much of a bullet the line of the sources nearest to it holds, and how much of it no line does, for it to be like none.
+NEAR_SHARE, STRANGE_SHARE = 0.4, 0.1
 # The sections of a master resume that are themselves the record of what they list, as its headings are of your roles.
 _RECORD_SECTION = re.compile(r"##\s+.*\b(?:education|training|certif\w*|licen[cs]\w*|credentials?|registrations?|accreditations?|patents?|"
                              r"publications?|awards?|honou?rs|memberships?)\b", re.I)
@@ -8123,6 +8127,11 @@ def _fact_rows(facts: str) -> tuple[_Fact, ...]:
     return tuple(found)
 
 
+@functools.lru_cache(maxsize=16)
+def _roots_on_record(known: tuple[_Fact, ...]) -> frozenset[str]:
+    return frozenset().union(*(_said_roots(one.said) for one in known))
+
+
 def _names_section(said: frozenset[str], fact: _Fact) -> bool:
     """Whether a sentence says whose work it is by its section's title, as "Lodestar, a Python tool" does of a fact under
     "## Lodestar (personal project)": by the title's first word, or one the fact itself doesn't use."""
@@ -8186,10 +8195,75 @@ def language_warnings(rows: Iterable[str], facts: str, label: str, disclaimers: 
     return list(dict.fromkeys(warnings))
 
 
+# A name as a tool's is written: a capital first, and so "KiCad", "MQTT" and "STM32". A compound such as "Grafana-based" isn't one.
+_PROPER = re.compile(r"(?<![\w+#.-])[A-Z](?:[\w+#./]*[\w+#])?(?![\w+#-])")
+_NAME_OPENS = re.compile(r"(?:^|[.!?:;]\s)\W*$")  # Where any word has a capital.
+
+
+@functools.lru_cache(maxsize=1024)
+def _names_in_place(text: str) -> dict[str, tuple[str, str]]:
+    """Each name in a text, other than a language, with the words right before and after it. One that opens a sentence counts
+    only when it has another capital or a figure in it."""
+    found: dict[str, tuple[str, str]] = {}
+    for m in _PROPER.finditer(text):
+        if _LANGUAGE.fullmatch(m[0]) or _NAME_OPENS.search(text[max(0, m.start() - 4):m.start()]) and not re.search(r"[A-Z0-9]", m[0][1:]):
+            continue
+        before, after = re.search(r"([\w'’-]+)\s+$", text[max(0, m.start() - 40):m.start()]), re.match(r"\s+([\w'’-]+)", text[m.end():m.end() + 40])
+        found.setdefault(m[0], (before[1].lower() if before else "", after[1].lower() if after else ""))
+    return found
+
+
+def _same_name(one: str, other: str) -> bool:
+    """Whether two names may be one, said in short and in full: "STM" and "STM32", or "FEA" and the "Element" of its "Finite Element"."""
+    one, other = sorted((one, other), key=len)
+    return one.lower() in other.lower() or one.isupper() and other[0] in one
+
+
+def swapped_warnings(rows: Iterable[str], facts: str, sources: str, label: str, disclaimers: list[str], ordinary: frozenset[str]) -> list[str]:
+    """A warning for each sentence of a resume that plainly retells one fact and has another tool where the fact names one: "in Altium" where
+    the fact has "in KiCad" (#944). The two have the same word before them or after, the fact's own is gone, and no line of
+    `sources` about that work names the draft's. `ordinary` is names that are no tool of yours, as the employer's is."""
+    known = _fact_rows(facts)
+    if len(known) < FEW_FACTS:
+        return []
+    warnings: list[str] = []
+    listing = False
+    for row in rows:
+        line = row.strip()
+        if line.startswith("## "):
+            listing = bool(_SKILLS_HEADING.match(line))
+        if listing or line.startswith(("#", "= ", "@ ")) or _SKILLS_LABEL.match(line):
+            continue
+        for sentence in _sentences(_BULLET.sub("", line, count=1)):
+            named = {name: place for name, place in _names_in_place(sentence).items() if name.lower() not in ordinary}
+            if not named:
+                continue
+            said = _said_roots(_LANGUAGE.sub(" ", sentence)) - _MADE_ROOTS
+            fact = max(known, key=lambda one: len(said & one.roots))
+            shared = len(said & fact.roots)
+            if shared < MOVED_WORDS or shared < MOVED_SHARE * min(len(said), len(fact.roots)):
+                continue
+            low = sentence.lower()
+            gone = {name: place for name, place in _names_in_place(fact.said).items() if name.lower() not in low}
+            for name, (before, after) in named.items():
+                instead = next((other for other, (first, last) in gone.items() if before and before == first or after and after == last), "")
+                if not instead or any(_same_name(name, other) for other in gone) or _DENIES.search(sentence):
+                    continue
+                at = low.index(name.lower())
+                if _disclaimed(sentence[:at], sentence[at + len(name):], disclaimers) or any(
+                        name.lower() in other.said.lower() and (len(said & other.roots) >= 3 or 2 * len(said & other.roots) >= len(other.roots))
+                        for other in _fact_rows(sources)):
+                    continue
+                warnings.append(f"{label} says {name} in {' '.join(sentence.split())[:160]!r}, where your fact for that work says {instead}: "
+                                f"{fact.said[:LIMIT_QUOTE]!r}. If the line is true, add it to your fact bank; if not, change the line.")
+    return list(dict.fromkeys(warnings))
+
+
 def unlike_warnings(rows: Iterable[str], sources: str, label: str, patterns: list[str]) -> list[str]:
     """A warning for each bullet of a resume's work that no line of the sources says anything like: it shares fewer than three
     words, names or numbers with every one, and less than half its own. "Rewrote the slowest parts of the motion planner in
-    C++" passes the terms check wherever C++ is on record. One that holds what `patterns` match, a name, a figure or a claim
+    C++" passes the terms check wherever C++ is on record. Of one with more words the nearest line holds under NEAR_SHARE, and
+    more than STRANGE_SHARE are in no line at all (#944). One that holds what `patterns` match, a name, a figure or a claim
     blocked already, isn't judged twice."""
     known = _fact_rows(sources)
     if len(known) < FEW_FACTS:
@@ -8204,7 +8278,10 @@ def unlike_warnings(rows: Iterable[str], sources: str, label: str, patterns: lis
         if not work or not bullet or any(re.search(pattern, line, re.I) for pattern in patterns):
             continue
         said = _said_roots(line[bullet.end():])
-        if len(said) >= 4 and all(len(said & _said_roots(one.said)) < min(3, len(said) / 2) for one in known):
+        if len(said) < 4:
+            continue
+        nearest = max(len(said & _said_roots(one.said)) for one in known)
+        if nearest < min(3, len(said) / 2) or nearest < NEAR_SHARE * len(said) and len(said - _roots_on_record(known)) > STRANGE_SHARE * len(said):
             warnings.append(f"{label} says {' '.join(line[bullet.end():].split())[:160]!r}, and no line of your sources says anything like it. "
                             "If the line is true, add it to your fact bank; if not, take it out.")
     return list(dict.fromkeys(warnings))

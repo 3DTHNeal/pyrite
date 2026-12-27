@@ -11,7 +11,8 @@ from pyrite import allowed, checks, store
 
 MASTER = CFG["guard"]["heading_source"]
 MASTER_ONLY, OTHER_LANGUAGE, UNLIKE = "which only your master resume", "but your fact for that work doesn't", "no line of your sources says anything like it"
-KINDS = (MASTER_ONLY, OTHER_LANGUAGE, UNLIKE)
+SWAPPED = "where your fact for that work says"
+KINDS = (MASTER_ONLY, OTHER_LANGUAGE, UNLIKE, SWAPPED)
 SIMULATION = "- Built a simulation of drive, battery and wheel slip, compared against 60 logged runs."
 SECTION = "## Leadership"
 
@@ -210,6 +211,61 @@ class AnotherLanguage(Warned):
                 self.assertEqual(set(checks._languages(text)), names)
 
 
+class AnotherTool(Warned):
+    """A tool on record for other work, put in the place of the one a fact names (#944)."""
+    BOARD = "Took the gripper torque board from schematic to release in KiCad for 12 arms"
+    BUILDS = "Kept nightly builds of the gateway image green with Jenkins across 3 sites"
+    TELEMETRY = "Sent fleet telemetry to Grafana, with alerts for battery and wheel faults"
+    ELSEWHERE = "Reviewed vendor work in Altium, Buildkite, Datadog and MQTT"
+    # (the draft's line, its tool, the fact's)
+    WARNS = (
+        ("Took the gripper torque board from schematic to release in Altium for 12 arms.", "Altium", "KiCad", BOARD),
+        ("Owned the gripper torque board from schematic to release in Altium, for 12 arms.", "Altium", "KiCad", BOARD),
+        ("Kept nightly builds of the gateway image green with Buildkite across 3 sites.", "Buildkite", "Jenkins", BUILDS),
+        ("Kept the gateway image's nightly builds green across 3 sites with Buildkite.", "Buildkite", "Jenkins", BUILDS),
+        ("Sent fleet telemetry to Datadog, with alerts for battery and wheel faults.", "Datadog", "Grafana", TELEMETRY),
+    )
+    QUIET = (
+        "Took the gripper torque board from schematic to release in KiCad for 12 arms.",
+        # One more tool, with the fact's own kept, isn't a swap, nor is one said elsewhere in the sentence or denied.
+        "Took the gripper torque board from schematic to release in KiCad, and reviewed vendor work in Altium, for 12 arms.",
+        "Took the gripper torque board from schematic to release for 12 arms; reviewed vendor work in Altium.",
+        "Took the gripper torque board from schematic to release for 12 arms, though not in Altium.",
+        # The work with no tool named, and too little of it to say which work it is.
+        "Took the gripper torque board from schematic to release for 12 arms.",
+        "Reviewed vendor work in Altium.",
+        "Northbridge: kept nightly builds of the gateway image green across 3 sites.",
+    )
+    FACTS = (BOARD, BUILDS, TELEMETRY, ELSEWHERE)
+
+    def test_a_tool_in_the_place_of_the_one_your_fact_names_is_worth_a_look(self):
+        for line, tool, instead, fact in self.WARNS:
+            with self.subTest(line=line):
+                self.warns(line, SWAPPED, f"says {tool} in ", f"says {instead}: ", repr(fact), facts=self.FACTS)
+                self.quiet(line, kind="letter", facts=self.FACTS)
+
+    def test_a_line_that_swaps_none_is_left_alone(self):
+        for line in self.QUIET:
+            with self.subTest(line=line):
+                self.quiet(line, facts=self.FACTS)
+
+    def test_a_fact_that_gives_the_work_that_tool_settles_it(self):
+        line = self.WARNS[0][0]
+        for fact in ("Moved the gripper torque board to Altium", "The gripper board's schematic was kept in altium too"):
+            with self.subTest(fact=fact):
+                self.quiet(line, facts=(*self.FACTS, fact))
+
+    # (what the fact calls it, what the draft does): the same thing in short, in full, or as part of a compound.
+    SAME = (("FEA", "Finite Element"), ("CI", "Continuous Integration"), ("Grafana", "Grafana-based"), ("Buildkite CI", "Buildkite"), ("STM", "STM32"))
+
+    def test_the_same_thing_said_in_full_or_in_short_is_no_swap(self):
+        for short, full in self.SAME:
+            for typed, said in ((short, full), (full, short)):
+                fact = f"Kept nightly runs of the gateway image green with {typed} across 3 sites"
+                with self.subTest(fact=typed, draft=said):
+                    self.quiet(f"Kept nightly runs of the gateway image green with {said} across 3 sites.", facts=(fact, f"Taught {short} and {full}"))
+
+
 class LikeNoSource(Warned):
     WARNS = (
         "Rewrote the slowest parts of the motion planner in C++.",
@@ -217,6 +273,10 @@ class LikeNoSource(Warned):
         "Designed the power supply board and brought it up in the lab.",
         "Built a mobile app for field technicians to report faults.",
         "Introduced static typing across the control codebase.",
+        # Three words of one fact, and most of the rest in none (#944).
+        "Negotiated battery supply contracts with two vendors, trimming drive and wheel costs for overseas customers.",
+        "Organized a merge calendar for marketing, so automated newsletters and bench photos reached every regional sales office.",
+        "Restored antique robots for a museum, sourcing motor parts, painting the fleet and guiding weekend visitors.",
     )
     QUIET = (
         # Facts said again in other words, two at once, or by a short name and a figure.
@@ -224,6 +284,8 @@ class LikeNoSource(Warned):
         "Took 3 robot launches from planning to release as software lead.",
         "Hired 4 engineers and managed a team of 7 while running 212 automated tests on every merge.",
         "Shortened median review time about 25% with a coding-agent workflow.",
+        "Simulated drive, battery and wheel slip in Python, checking the outcome against 60 logged runs before each hardware change.",
+        "Ran the hardware-in-the-loop bench: 212 automated tests on every merge, so a regression surfaced the same day.",
         # Too short to tell.
         "Fixed build scripts.",
     )
@@ -266,6 +328,7 @@ class Drafts(unittest.TestCase):
             def read(size, piece=piece):
                 row = "- " + piece * (size // len(piece))
                 checks.language_warnings([row], facts, "Resume", [], [])
+                checks.swapped_warnings([row], facts, facts, "Resume", [], frozenset())
                 checks.unlike_warnings(["## Experience", row], facts, "Resume", [])
             with self.subTest(piece=piece):
                 assert_linear(self, read, 8_000)
