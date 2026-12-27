@@ -36,7 +36,7 @@ from assay.numbers import quantities as number_quantities
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, named_terms, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
-from . import aiusage, employer_forms, nearby, score, units
+from . import aiusage, employer_forms, figures, nearby, score, units
 from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_guard, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
 from .util import company_key
@@ -2003,7 +2003,8 @@ def check_text(
     measured, known_numbers = FISCAL_YEAR.sub(_fiscal, body), without_contact(FISCAL_YEAR.sub(_fiscal, sources))
     numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
     errors += numbers_found
-    warnings += count_warnings(measured, known_numbers, label)
+    unread, counted = figure_warnings(measured, known_numbers, label)
+    warnings += unread + count_warnings(counted, known_numbers, label)
     warnings += unsupported_warnings([line for line in lines if line not in exempt], unbacked, label, set_aside_text,
                                      disclaimer_patterns(guard), unsupported)
     if kind == "resume":
@@ -6353,6 +6354,35 @@ def _same_defects(after: str, noun: str, count: str, lines: Iterable[str]) -> bo
         return False
     same = re.compile(rf"(?<![\w.,]){re.escape(count)}\s+{re.escape(said[1])}\s+([a-z]+)", re.I)
     return any(_stem(m[1]) in _DEFECTS for line in lines for m in same.finditer(line))
+
+
+@functools.lru_cache(maxsize=16)
+def _figures_given(sources: str) -> figures.Given:
+    """The figures the sources give, with each small number they write in words read as digits too."""
+    def digits(m: re.Match[str]) -> str:
+        return next(iter(_worded(m[0])), m[0])
+    return figures.given(f"{sources}\n{IN_WORDS.sub(digits, sources)}")
+
+
+def figure_warnings(body: str, sources: str, label: str) -> tuple[list[str], str]:
+    """A warning for each figure of a draft that the assay reads past, such as "twentyfold", "x8" or "2/3", and that no source
+    gives in any form (#285), and the body with every such figure blanked, given or not, so count_warnings doesn't ask about
+    its digits as counts. Blocking one is the assay's, and what it learns to read isn't found here."""
+    warnings: list[str] = []
+    rows = body.split("\n")
+    for i, row in enumerate(rows):
+        if row.lstrip().startswith(("#", "@ ")) or not (found := figures.unread(row)):
+            continue
+        for figure in found:
+            if not figures.holds(_figures_given(sources), figure):
+                sentence = next((said for said in _sentences(row) if row[figure.start:figure.end] in said), row)
+                quoted = " ".join(_BULLET.sub("", sentence, count=1).replace("\u2044", "/").split())[:160]
+                warnings.append(f"{label} gives {figure.said}, {figure.read()}, in {quoted!r}, and no line of your sources gives that. "
+                                "If it's true, add it to your fact bank; if not, change the line.")
+        for figure in found:
+            row = f"{row[:figure.start]}{' ' * (figure.end - figure.start)}{row[figure.end:]}"
+        rows[i] = row
+    return list(dict.fromkeys(warnings)), "\n".join(rows)
 
 
 def count_warnings(body: str, sources: str, label: str) -> list[str]:

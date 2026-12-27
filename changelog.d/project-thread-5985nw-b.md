@@ -3,6 +3,7 @@
 - The fact check now warns, without blocking, when a resume uses a tool or a figure that only your master resume or letter gives. One line in your fact bank settles it for every draft. Drafts that passed before this show as out of date until they're checked again.
 - It warns when a line retells one of your facts and adds a programming language that fact doesn't name, and quotes the fact.
 - It warns when a bullet of your work is like no line of your sources.
+- It warns when a draft gives a figure no source has in a form that used to pass without a word: "twentyfold", "x8", "three quarters", "nine-tenths", "2/3", "7-figure", "$3.000.000" or "4O" for 40.
 
 ### Changed
 
