@@ -286,9 +286,9 @@ def _setting_todos(root: Path) -> list[dict[str, Any]]:
     sections = {field["id"]: section for section in options.SECTIONS for panel in section["panels"] for field in panel["fields"]}
     todos = []
     for id, said in found:
-        section = PROMOTE_SECTION if id == store.PROMOTE_PATTERNS else sections.get(id)
+        section = PROMOTE_SECTION if id in (store.PROMOTE_PATTERNS, store.PROMOTE_CITIES) else sections.get(id)
         place = f"under Settings › {section['label']}, or " if section else ""
-        fix = f"Set it {place}in profile/search.toml with a text editor."
+        fix = f"{'Change it' if id == store.PROMOTE_CITIES else 'Set it'} {place}in profile/search.toml with a text editor."
         todos.append({"what": said, "title": said, "fix": fix, "detail": fix,
                       **({"tab": f"settings/{section['id']}"} if section else {})})
     return todos

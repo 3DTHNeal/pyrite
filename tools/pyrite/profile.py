@@ -749,7 +749,7 @@ def _clean(key: str, text) -> str:
             parsed = tomllib.loads(text)
         except tomllib.TOMLDecodeError as err:
             raise ValueError(f"profile/search.toml wouldn't read after that change ({err}), so nothing was saved.") from err
-        if not str(parsed.get("candidate", {}).get("name", "")).strip():
+        if not str(store._table(parsed, "candidate").get("name", "")).strip():
             raise ValueError("search.toml needs [candidate] name, so nothing was saved.")
     return text
 

@@ -646,7 +646,55 @@ def promote_read(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, s
     return promote, found
 
 
-PROMOTE_PATTERNS = "promote.patterns"  # What promote_compiles() found, which Settings › Cities and industries can mend.
+def searched_read(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+    """[watch], [pay] and [[manual_check]] as Pyrite reads them, those of them that search.toml has, without what it can't
+    use, and what it left out, as config_warnings() says it. Any of it stopped every page without naming the setting (#938)."""
+    read: dict[str, Any] = {}
+    found = []
+    if "watch" in cfg:
+        read["watch"] = {}
+        # A company written wrong under its board's heading is discover.watch_problem()'s to say.
+        needs = "needs a heading for each kind of board, such as [watch.greenhouse], with a company on each line under it, such as acme = \"Acme\""
+        if not isinstance(cfg["watch"], dict):
+            found.append(("watch", f"watch is {_as_text(cfg['watch'])}, and it {needs}. Until then no board is checked."))
+        for kind, boards in _table(cfg, "watch").items():
+            if isinstance(boards, dict):
+                read["watch"][kind] = boards
+            else:
+                found.append((f"watch.{kind}", f"{kind} under [watch] is {_as_text(boards)}, and [watch] {needs}. Until then it isn't checked."))
+    if "pay" in cfg:
+        read["pay"] = {**_table(cfg, "pay")}
+        if not isinstance(cfg["pay"], dict):
+            found.append(("pay", f"pay is {_as_text(cfg['pay'])}, which needs to be a table: a [pay] heading, with its settings under it. "
+                          "Until then Pyrite reads it as empty."))
+        currency, points = read["pay"].get("currency"), read["pay"].get("points")
+        if currency is not None and not isinstance(currency, str):
+            found.append(("pay.currency", f"currency under [pay] is {_as_text(currency)}, which needs to be a currency's three letters in quotes, such as "
+                          "\"USD\". Until then Pyrite uses USD."))
+            del read["pay"]["currency"]
+        if points is not None and not _countable(points):
+            found.append(("pay.points", f"points under [pay] is {_as_text(points)}, which needs to be a whole number, written without quotes. "
+                          "Until then Pyrite uses its own."))
+            del read["pay"]["points"]
+    if "manual_check" in cfg:
+        read["manual_check"] = []
+        needs = "a [[manual_check]] heading each, with two pairs of brackets, and a name under it"
+        if not isinstance(cfg["manual_check"], list):
+            found.append(("manual_check", f"manual_check is {_as_text(cfg['manual_check'])}, and what you check by hand needs {needs}. "
+                          "Until then none is listed."))
+        for entry in cfg["manual_check"] if isinstance(cfg["manual_check"], list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"].strip():
+                said = {key: entry[key] if isinstance(entry.get(key), str) else "" for key in ("url", "why")}
+                read["manual_check"].append({**entry, **said})
+                found += [("manual_check", f"{key} for {_as_text(entry['name'])} under [[manual_check]] is {_as_text(entry[key])}, which needs to be text in "
+                           "quotes. Until then it's left out.") for key in said if key in entry and not isinstance(entry[key], str)]
+            else:
+                found.append(("manual_check", f"manual_check has {_as_text(entry)}, and what you check by hand needs {needs}. Until then it isn't listed."))
+    return read, found
+
+
+# What Settings › Cities and industries can mend: a pattern promote_compiles() found, and a city listed two ways.
+PROMOTE_PATTERNS, PROMOTE_CITIES = "promote.patterns", "promote.same_city"
 
 
 def promote_compiles(promote: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
@@ -692,7 +740,7 @@ def config_warnings(cfg: dict[str, Any]) -> list[tuple[str, str]]:
     """Settings that aren't what they need to be and that Pyrite goes on with, each as (its id, as "run.fix_attempts", a
     sentence naming it that says what Pyrite does meanwhile). For search.toml as it's written: load_config() has already
     settled what it gives (settled). `pyrite doctor`, Profile and To do say them, and nothing stops for one."""
-    from . import options  # Here, since it's built on nearly everything that reads this module.
+    from . import options, settings  # Here, since they're built on nearly everything that reads this module.
 
     found = []
     for table, defaults in STAND_INS.items():
@@ -721,13 +769,16 @@ def config_warnings(cfg: dict[str, Any]) -> list[tuple[str, str]]:
             found.append((f"freshness.{key}", f"{said}{_as_text(value)}, which needs to be a whole number, written without quotes. "
                           "Until then Pyrite uses its own."))
     promote, unread = promote_read(cfg)
-    return found + unread + promote_compiles(promote)[1]
+    cities = [city["name"] for city in promote.get("cities", []) if isinstance(city.get("name"), str)]
+    # Settings refuses its next save for one of these, so it's said before then (#938).
+    found += [(PROMOTE_CITIES, said) for said in settings.same_cities(cities)]
+    return found + unread + promote_compiles(promote)[1] + searched_read(cfg)[1]
 
 
 def settled(cfg: dict[str, Any]) -> dict[str, Any]:
     """The settings as everything reads them: search.toml's, with a value for each line missing under [run] and [freshness],
     a table for each one that's written as a value, off for a switch that reaches the internet and isn't true or false, and
-    nothing that would break what reads it (_unusable, promote_read)."""
+    nothing that would break what reads it (_unusable, promote_read, searched_read)."""
     cfg = {name: {} if name in (*TABLES, *LESSER_TABLES) and not isinstance(value, dict) else value for name, value in cfg.items()}
     for table in ("run", "freshness", "inbox"):
         if table in cfg:
@@ -736,11 +787,14 @@ def settled(cfg: dict[str, Any]) -> dict[str, Any]:
         cfg[table] = {**defaults, **_table(cfg, table)}
     if "promote" in cfg:
         cfg["promote"] = promote_compiles(promote_read(cfg)[0])[0]
+    cfg.update(searched_read(cfg)[0])
     for name, keys in REACHES_OUT.items():
         if name in cfg:
             cfg[name] = {**cfg[name], **{key: False for key in keys if not isinstance(cfg[name].get(key, False), bool)}}
     if problems := guard_problems(cfg):
         cfg[GUARD_UNREAD], cfg["guard"] = problems, guard_read(_table(cfg, "guard"))
+    if not isinstance(_table(cfg, "candidate").get("name"), str):
+        cfg["candidate"] = {**_table(cfg, "candidate"), "name": ""}
     return cfg
 
 
@@ -834,7 +888,7 @@ GUARD_UNREAD = "guard_unread"  # Where settled() keeps what guard_problems() fou
 class GuardProblem(NamedTuple):
     wrong: str
     fix: str
-    pattern: bool = False  # Whether it's a pattern that can't be read, and not a rule that's gone.
+    pattern: bool = False  # Whether it's a pattern, or a heading, that can't be read, and not a rule that's gone.
 
 
 def _reads(pattern: str) -> bool:
@@ -846,15 +900,17 @@ def _reads(pattern: str) -> bool:
 
 
 def guard_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
-    """Each rule under [guard] that's gone or can't be read, with how to put it right. While there's one no
-    draft is ready and nothing is checked: a check without its rules would let through what they block."""
+    """Each rule under [guard] that's gone or can't be read, with how to put it right, and your name under [candidate],
+    which a draft's top line and a letter's sign-off are held to. While there's one no draft is ready and nothing is
+    checked: a check without its rules would let through what they block."""
     if GUARD_UNREAD in cfg:
         return cfg[GUARD_UNREAD]
     guard = _table(cfg, "guard")
+    named = _name_problems(cfg)
     if not guard:
-        return [GuardProblem(f"There's no [guard] heading with settings under it in {CONFIG}, which is what every draft is checked by.",
+        return [*named, GuardProblem(f"There's no [guard] heading with settings under it in {CONFIG}, which is what every draft is checked by.",
                              "Put back an earlier copy of the file, or copy that part from example/profile/search.toml and make it yours.")]
-    found = []
+    found = named
     for key in dict.fromkeys((*GUARD_RULES, *GUARD_PATTERNS)):
         where, value = f"{key} under [guard] in {CONFIG}", guard.get(key)
         if value is None:
@@ -870,6 +926,18 @@ def guard_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
             found.append(GuardProblem(f"{where} has '{bad[0]}', which isn't a valid pattern.",
                                       "A literal character such as ( or + needs a backslash before it.", True))
     return found
+
+
+def _name_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
+    """Your name under [candidate], where it's there and isn't text (#938). One that's blank is setup's to ask for."""
+    held = cfg.get("candidate", {})
+    write = 'Write it as a [candidate] heading with name = "Your Name" under it.'
+    if not isinstance(held, dict):
+        return [GuardProblem(f"candidate in {CONFIG} is {_as_text(held)}, which needs to be a [candidate] heading with your name under it.", write, True)]
+    if "name" in held and not isinstance(held["name"], str):
+        return [GuardProblem(f"name under [candidate] in {CONFIG} is {_as_text(held['name'])}, which needs to be your name in quotes.",
+                             'Write it as name = "Your Name".')]
+    return []
 
 
 def guard_read(guard: dict[str, Any]) -> dict[str, Any]:

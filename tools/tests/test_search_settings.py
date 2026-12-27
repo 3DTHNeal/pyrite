@@ -24,6 +24,7 @@ from pyrite import (
     server,
     settings,
     signals,
+    steps,
     store,
     tomledit,
     workspace,
@@ -377,6 +378,71 @@ class CitiesAndIndustries(Settings):
             with self.assertRaisesRegex(ValueError, r'terms for the industry "Widgets" is "widget".*nothing was saved'):
                 settings.save({"version": shown["version"], "promote": shown["promote"]})
             self.assertEqual(SEARCH.read_text(encoding="utf-8"), was)
+
+
+def replaced(table, line, text=GOOD):
+    """search.toml with a table and those under it taken out, and `line` in its place: a value first, or a table last."""
+    rest = re.sub(rf"(?ms)^\[+{table}(?:\.\w+)?\]+\n.*?(?=^\[|\Z)", "", text)
+    return f"{rest}\n{line}\n" if line.startswith("[") else f"{line}\n{rest}"
+
+
+class WatchPayNameAndByHand(Settings):
+    """#938: a value of the wrong type in any of these stopped every page, with an error that named nothing in the file."""
+
+    def drafts(self):
+        """The Profile sections whose drafts read them, on the file as it is."""
+        view = {**profile.view(), **steps.view()}
+        form = {key: view["where"][key] for key in ("places", "local", "accept_remote", "accept_relocation")}
+        steps.draft("where", {**form, "test": "Remote"}, view["versions"])
+        steps.draft("basics", {"name": "Jordan Ellis"}, view["versions"])
+
+    def test_one_of_the_wrong_type_opens_and_is_named(self):
+        self.addCleanup(setattr, store, "IS_EXAMPLE", store.IS_EXAMPLE)
+        for table, lines, said in (
+                ("watch", ("watch = 5", 'watch = "acme"', 'watch = ["acme"]', "watch = []"), r"watch is .*Until then no board is checked\."),
+                ("watch", ("[watch]\ngreenhouse = 5", '[watch]\ngreenhouse = "acme"', '[watch]\ngreenhouse = ["acme"]'),
+                 r"greenhouse under \[watch\] is .*such as \[watch\.greenhouse\].*Until then it isn't checked\."),
+                ("watch", ('[watch]\nacme = "Acme"',), r'acme under \[watch\] is "Acme", and \[watch\] needs a heading for each kind of board'),
+                ("watch", ("[watch.greenhouse]\nacme = 5", "[watch.workday]\nacme = []", "[watch.lever]\nacme = true"), r"\[watch\.\w+\] acme in profile/search\.toml"),
+                ("pay", ("pay = 5", 'pay = "USD"', "pay = [1]"), r"pay is .*, which needs to be a table: a \[pay\] heading"),
+                ("pay", ("[pay]\ncurrency = 5", '[pay]\ncurrency = ["USD"]'), r"currency under \[pay\] is .*Until then Pyrite uses USD\."),
+                ("pay", ('[pay]\npoints = "five"', "[pay]\npoints = []", "[pay]\npoints = nan"), r"points under \[pay\] is .*Until then Pyrite uses its own\."),
+                ("manual_check", ("manual_check = 5", 'manual_check = "Contoso"', '[manual_check]\nname = "Contoso"'), r"manual_check is .*\[\[manual_check\]\] heading each"),
+                ("manual_check", ('manual_check = ["Contoso"]', "[[manual_check]]\nname = 5", "[[manual_check]]\nwhy = 'By hand'"), r"manual_check has .*Until then it isn't listed\."),
+                ("manual_check", ('[[manual_check]]\nname = "Contoso"\nurl = 5',), r'url for "Contoso" under \[\[manual_check\]\] is 5'),
+                ("candidate", ("[candidate]\nname = 5", '[candidate]\nname = ["Jordan Ellis"]'), r"name under \[candidate\] in profile/search\.toml is ")):
+            for line in lines:
+                with self.subTest(line):
+                    self.write(replaced(table, line))
+                    self.opens()
+                    self.assertRegex(self.named(), said)
+                    store.IS_EXAMPLE = False
+                    if "nan" not in line:  # Which is never the same as itself, so no save there is sure of the rest.
+                        self.drafts()
+                    store.IS_EXAMPLE = True
+
+    def test_a_name_that_isnt_text_leaves_no_draft_ready(self):
+        # Its top line and the letter's sign-off are held to it, so a draft can't be checked without it.
+        for line in ("candidate = 5", '[candidate]\nname = ["Jordan Ellis"]'):
+            with self.subTest(line):
+                self.write(replaced("candidate", line))
+                cfg = self.opens()
+                self.assertIn("candidate", store.unread_sources(cfg)[store.CONFIG])
+                with self.assertRaisesRegex(store.UnreadableFile, "candidate"):
+                    store.refuse_unread(cfg)
+
+    def test_no_name_at_all_opens_as_a_blank_one_does(self):
+        for line in ("[candidate]", "[candidate]\nname = ''", "[candidates]\nname = 'Jordan Ellis'"):
+            with self.subTest(line):
+                self.write(replaced("candidate", line))
+                self.assertEqual(self.opens()["candidate"]["name"], "")
+
+    def test_two_ways_to_write_one_city_are_named_before_a_save_is_refused(self):
+        self.write(tomledit.set_value(GOOD, "promote", "cities", [{"name": "Chicago, IL"}, {"name": "Chicago, Illinois"}, {"name": "Chicago Heights, IL"}]))
+        self.opens()
+        todo = next(todo for todo in support.WORKSPACE_TODOS(WORKSPACE, store.settled(store.read_config(SEARCH))) if "same city" in todo["what"])
+        self.assertEqual(todo["what"], "“Chicago, IL” and “Chicago, Illinois” are the same city. Take one out.")
+        self.assertEqual(todo["tab"], "settings/ranking")
 
 
 class GuardLeftPartWritten(Settings):

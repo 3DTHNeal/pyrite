@@ -110,7 +110,7 @@ def _config(text: str) -> dict[str, Any]:
     for wrong, fix, pattern in store.guard_problems(cfg):
         if pattern:  # What a change would block or let through can't be told. A missing line can be added here.
             raise ValueError(f"{wrong} {fix} Nothing can be changed here until it's fixed in the file.")
-    return cfg
+    return {**cfg, **({"watch": store.searched_read({"watch": cfg["watch"]})[0]["watch"]} if "watch" in cfg else {})}
 
 
 def _written(rel: str) -> bool:

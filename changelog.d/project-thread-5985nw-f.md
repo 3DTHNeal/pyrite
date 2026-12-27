@@ -8,3 +8,5 @@
 - **Import facts** and **Interview me** show the whole sentence beside every line they suggest. A line that adds nothing to its quote but shares few words with it is folded under the list with **Add**, instead of being thrown away.
 - **Test a location**, under **Where you'll work**, answers from every setting that reads a place, preferred cities and the places you refuse included, and names the one that decided.
 - **What comes first** on the Profile tab no longer says a preferred city changes only the order: one written with its state also keeps the onsite jobs there.
+- A value of the wrong type under `[watch]`, `[pay]`, `[candidate]` or `manual_check` in `search.toml` no longer stops the dashboard without saying which. The pages open, and To do and the health check name it and say what to write. While your name can't be read, no draft shows as ready.
+- One city listed two ways, such as "Chicago, IL" and "Chicago, Illinois", is named on To do before a save under Settings is refused for it.

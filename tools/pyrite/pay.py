@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from . import score
+from . import score, store
 
 MIN_PEERS = 5
 TOO_LOW = 0.75  # The top of the range under this share of the typical middle.
@@ -221,8 +221,8 @@ def _period(text: str, start: int, end: int) -> str | None:
 
 
 def settings(cfg: dict[str, Any]) -> dict[str, Any]:
-    """[pay] from search.toml, with its defaults."""
-    raw = cfg.get("pay") or {}
+    """[pay] from search.toml, with its defaults, on settings as they load or as they're written."""
+    raw = store.searched_read({"pay": cfg.get("pay") or {}})[0]["pay"]
     return {"currency": str(raw.get("currency") or "USD").upper(), "points": int(raw.get("points", DEFAULT_POINTS))}
 
 
