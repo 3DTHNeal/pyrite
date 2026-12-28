@@ -18,7 +18,7 @@ from pathlib import Path
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, CODE_ROOT, ClaudeRun, OnThePage
 
-from pyrite import claude_code, health, interviews, launch, mail, notices, notify, options, server, signin, store, tasks, whyfailed
+from pyrite import claude_code, doctor, health, interviews, launch, mail, notices, notify, options, server, signin, store, tasks, whyfailed
 
 GMAIL = {**CFG, "inbox": {**CFG.get("inbox", {}), "source": "gmail"}, "dashboard": {**CFG.get("dashboard", {}), "notify_run": True}}
 SIGNED_OUT = "Not logged in · Please run /login"
@@ -50,7 +50,9 @@ class SignIn(ClaudeRun):
             claude_code._login_seen = (time.monotonic(), self.says, store.now())
             return self.says
         for target, name, value in ((claude_code, "login", login), (claude_code, "_login_seen", None),
-                                    (claude_code, "find_claude", lambda: "/opt/claude"), (store, "IS_EXAMPLE", False),
+                                    (claude_code, "find_claude", lambda: "/opt/claude"),
+                                    # Its own name for it, or the page tells of this computer's Claude Code.
+                                    (doctor, "find_claude", lambda: "/opt/claude"), (store, "IS_EXAMPLE", False),
                                     (notify, "send", lambda *a, **kw: self.sent.append(a[0]) or True),
                                     (claude_code, "spawn_worker", lambda *a, cwd: self.workers.append(a) or 1)):
             self.patch(target, name, value)
@@ -743,8 +745,8 @@ class OnTheDashboard(OnThePage, SignIn):
 
     def test_setup_ends_by_saying_how_to_get_claude_code_when_it_isnt_here(self):
         self.patch(claude_code, "find_claude", lambda: None)
-        with mock.patch("pyrite.doctor.find_claude", lambda: None):
-            said, buttons = self.setup_done(lambda page: page.locator(".profile-setup.done button.sign-in").count())
+        self.patch(doctor, "find_claude", lambda: None)
+        said, buttons = self.setup_done(lambda page: page.locator(".profile-setup.done button.sign-in").count())
         self.assertNotIn("draft for you now", said)
         self.assertIn("It can't judge postings or write drafts until Claude Code works on this computer.", said)
         self.assertIn("Install Claude Code", said)
