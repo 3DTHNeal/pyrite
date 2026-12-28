@@ -369,6 +369,8 @@ class WhatRuns(unittest.TestCase):
         self.addCleanup(process.wait)
         self.addCleanup(process.stdin.close)
         self.addCleanup(process.kill)
+        while process.poll() is None and not Path(f"/proc/{process.pid}/cmdline").read_bytes():
+            os.sched_yield()  # A program just started has its name a moment before its arguments.
         return halfway.git_runs(folder / "code", locked=True)
 
     def test_only_git_itself_counts_and_not_one_kept_to_read_with(self):
