@@ -148,9 +148,11 @@ DRAFTER_VERSION = "3"
 # bullet that only shares a few words with a fact (#944).
 # 25: a sentence of a letter or an answer that reads the same as a line confirmed for it claims no tie to the job's town
 # that needs a source.
+# 26: a figure is held to your sources by what it says, "x8", "7-figure", "2/3" or "$3.000.000", and "35-percent" is 35%
+# (assay 1.11, #285); a job or an address over several lines of your sources backs a tie to its town (#951).
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "25"  # 25: a confirmed line may say a tie to the town
+CHECKS_VERSION = "26"  # 26: a figure is judged by what it says, however it's written
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -2061,7 +2063,7 @@ def check_text(
     # A fiscal year is a year, "FY2018" as "fiscal 2018", in the draft and in the sources, so its digits are read as a
     # year's are (#402).
     measured, known_numbers = FISCAL_YEAR.sub(_fiscal, body), without_contact(FISCAL_YEAR.sub(_fiscal, sources))
-    numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
+    numbers_found = number_errors(label, measured, _numbers_given(known_numbers), "not in the fact bank")
     errors += numbers_found
     unread, counted = figure_warnings(measured, known_numbers, label)
     warnings += unread + count_warnings(counted, known_numbers, label)
@@ -2106,11 +2108,11 @@ def check_text(
     # names the role in its own words, and its terms only ever warn.
     # A placeholder is reported above, so "[X]" isn't named again as a term. One line at a time, as above, so a
     # bracket left open on one line and closed on a later one can't hide the words between from this check.
-    # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own.
+    # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own, nor the O of 4O.
     # A title's words are terms like any other, warned about or not: a title the line may claim can't hide a customer's
     # name or a skill inside it, and approving a title's word lets a draft name the title, not hold it.
     named_body = body if kind == "resume" else set_aside_places(body, location)
-    plain_rows = [_clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", row)).strip()) for row in named_body.splitlines()]
+    plain_rows = [_clean_markup(NUMBER.sub(" ", figures.without(PLACEHOLDER.sub(" ", row))).strip()) for row in named_body.splitlines()]
     plain = "\n".join(plain_rows)
     allowed = (vocabulary(f"{company} {title}") if kind == "letter" else set()) | ordinary
     fix = ". Remove them, or add them to profile/approved-terms.txt if they're true."
@@ -6437,24 +6439,31 @@ def _figures_given(sources: str) -> figures.Given:
     return figures.given(f"{sources}\n{IN_WORDS.sub(digits, sources)}")
 
 
+@functools.lru_cache(maxsize=16)
+def _numbers_given(sources: str) -> NumberEvidence:
+    """The numbers the sources give, as the assay holds a draft's to them."""
+    return number_evidence(sources)
+
+
 def figure_warnings(body: str, sources: str, label: str) -> tuple[list[str], str]:
-    """A warning for each figure of a draft that the assay reads past, such as "twentyfold", "x8" or "2/3", and that no source
-    gives in any form (#285), and the body with every such figure blanked, given or not, so count_warnings doesn't ask about
-    its digits as counts. Blocking one is the assay's, and what it learns to read isn't found here."""
+    """A warning for each figure of a draft that the assay reads past, such as "three quarters" or "nine-tenths", and that no
+    source gives in any form (#285), and the body with every such figure blanked, given or not, so count_warnings doesn't ask
+    about its digits as counts. So are those the assay reads by what they say, the 8 of "8 times over". Blocking one is the
+    assay's, and what it reads or has blocked isn't found here."""
     warnings: list[str] = []
     rows = body.split("\n")
     for i, row in enumerate(rows):
-        if row.lstrip().startswith(("#", "@ ")) or not (found := figures.unread(row)):
+        if row.lstrip().startswith(("#", "@ ")):
             continue
-        for figure in found:
+        found = figures.unread(row)
+        blocked = [(told.start, told.end) for told in number_findings(row, _numbers_given(sources))] if found else []
+        for figure in figures.apart(found, blocked):
             if not figures.holds(_figures_given(sources), figure):
                 sentence = next((said for said in _sentences(row) if row[figure.start:figure.end] in said), row)
                 quoted = " ".join(_BULLET.sub("", sentence, count=1).replace("\u2044", "/").split())[:160]
                 warnings.append(f"{label} gives {figure.said}, {figure.read()}, in {quoted!r}, and no line of your sources gives that. "
                                 "If it's true, add it to your fact bank; if not, change the line.")
-        for figure in found:
-            row = f"{row[:figure.start]}{' ' * (figure.end - figure.start)}{row[figure.end:]}"
-        rows[i] = row
+        rows[i] = figures.without(row, found)
     return list(dict.fromkeys(warnings)), "\n".join(rows)
 
 

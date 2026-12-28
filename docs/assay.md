@@ -27,7 +27,8 @@ Your approved sources, minus the "Do not use" and "Unsupported" sections of `fac
 - Numbers written as words from eleven up are blocked unless your sources use the same word, so write them as digits.
 - A multiple or fraction is a measurement like any other, however it's worded: 8x, 3-fold, 3 times faster, doubling, twice as fast, cut in half, by a third, a "seven-figure" budget, a change in percentage points.
 - A number keeps its scale: `$3M`, `$3 million`, `$3m` and `$3 mil` are all three million. Without a currency sign, a lowercase m or a letter after a space is left as a unit, since 30m is as often minutes and 300 K a temperature.
-- Nothing is worked out for you: 42 s to 9 s doesn't approve "33 seconds" or "79%". Add a derived figure to the fact bank if you want to use it.
+- It's read by what it says, not by the digits in it: "x8", "8 times over", "twentyfold", "7-figure", "by 2/3" or "⅔", "$3.000.000" with dots for its commas, "7_000", "USD900K" and "4O" with a letter for its zero each block unless your sources give that figure, in whatever form: "two thirds", 67% and "2 of 3" all give 2/3. "7.000 hours" is 7 to some and 7,000 to others, so either in your sources will do. "A 35-percent gain" is 35%, and the ones of "weekly 1:1s" count nothing.
+- Nothing is worked out for you: 42 s to 9 s doesn't approve "33 seconds" or "79%", nor "8 of 12" a claim of 2/3. Add a derived figure to the fact bank if you want to use it.
 
 **The job's requisition number:**
 
@@ -252,7 +253,7 @@ It warns when what a draft says is on record somewhere, but not for that:
 - **Another tool.** A line of a resume that plainly retells one fact and has another tool where that fact names one, with the fact quoted: "from schematic to release in Altium" where the fact says KiCad. A tool added beside the fact's own, or put anywhere else in the line, isn't noticed.
 - **Like nothing you've written down.** A bullet of a resume's work that shares almost no words with any line of your sources, such as "Rewrote the slowest parts of the motion planner in C++" where nothing mentions a planner. A long one that shares a few words with a line, and has others that none of your sources use, counts too.
 
-It also warns of a figure written in a way the number check reads past, where no source gives that amount in any form: "twentyfold", "x8", "three quarters", "nine-tenths", "2/3", "7-figure", "$3.000.000" with dots for its commas, and "4O" with a letter for its zero. The warning says what each one is, "2/3, or 67%", and "8 of 12" or "from 40 minutes to 10" in your facts is enough to settle one. These should block, as "8x" and "two thirds" do, and will once the number check itself reads them.
+It also warns of a figure the number check leaves alone because a true line can say the same, where no source gives that amount in any form: "by three quarters", since you can also run a lab for three quarters, "nine-tenths", "by a half", "one-third", and "x8" with nothing beside it that got faster or larger. The warning says what each one is, "nine-tenths, or 90%", and "9 of 12" or "from 40 minutes to 10" in your facts is enough to settle "three quarters". Written "by 3/4" or "75%", the same figure blocks.
 
 A letter or an answer may name the job's town to say you live near it or would move there. When it also claims a tie to the town or its state, such as that you grew up or lived there, or have family, friends or a home there, and no line of your sources says so, it warns and quotes the sentence. An address or a job there in your sources is enough for having lived there, on one line or over the several of one: `### Prairie Avionics | Fargo, ND` with the role's dates below it, or the town on a line of its own in your contact lines.
 

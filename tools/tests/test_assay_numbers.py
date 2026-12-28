@@ -39,7 +39,7 @@ def corpus() -> list[str]:
 def known_as_it_was(known: str) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
     """What the check read from the known text, each part by the call it made. Kept apart only so that judging a
     thousand lines against one text reads that text once."""
-    return (numbers.percents(known), numbers.numbers(known), numbers.spelled(known),
+    return (numbers._percents(known), numbers._numbers(known), numbers._spelled(known),
             {numbers.multiple_value(m.group(0)) for m in numbers.word_multiples(known)},
             {f"{numbers.value(m.group(1))}x" for m in NUMERIC_MULTIPLE.finditer(known)})
 
@@ -48,16 +48,16 @@ def errors_as_they_were(label: str, body: str, known: str, where: str) -> list[s
     """`numbers.number_errors` as it stood before findings and policies, kept here to compare the new one with. Since
     assay 1.5 a multiple in words with a number in it ("tenfold") is that multiple in digits ("10x"), and a count of
     figures ("the seven figures accepted") is no multiple, so a multiple written either way is held to both; the rest
-    is as it was."""
+    is as it was. Since 1.11 "2/3" and its like are read by what they say, which `unchanged` leaves out."""
     known_percents, known_numbers, known_spelled, known_phrases, known_times = known_as_it_was(known)
     errors = []
-    invented_pct = sorted(numbers.percents(body) - known_percents)
+    invented_pct = sorted(numbers._percents(body) - known_percents)
     if invented_pct:
         errors.append(f"{label} has percentages {where}: {', '.join(p + '%' for p in invented_pct)}")
-    invented = sorted(numbers.numbers(body) - known_numbers)
+    invented = sorted(numbers._numbers(body) - known_numbers)
     if invented:
         errors.append(f"{label} has numbers {where}: {', '.join(invented)}")
-    words = sorted(numbers.spelled(body) - known_spelled)
+    words = sorted(numbers._spelled(body) - known_spelled)
     if words:
         errors.append(f"{label} spells out numbers {where}: {', '.join(words)}. Write numbers as digits, as measured.")
     multiples = sorted(({numbers.multiple_value(m.group(0)) for m in numbers.word_multiples(body)}
@@ -109,9 +109,10 @@ class ReadsEachNumberOnce(unittest.TestCase):
 
 
 def unchanged(line: str) -> bool:
-    """Whether a line's verdict should be as it was. A number with a scale letter after a space, as in 300 K, is the one
-    deliberate change since, and `SpacedScale` tests it on its own."""
-    return not numbers.spaced_forms(line)
+    """Whether a line's verdict should be as it was. The deliberate changes since are a number with a scale letter after
+    a space, as in 300 K, which `SpacedScale` tests on its own, and a figure `Policy.forms` reads, which test_figures_read
+    does. Any line may be the evidence: it holds for the others what it did."""
+    return not numbers.spaced_forms(line) and not any(q.also for q in numbers.quantities(line))
 
 
 class TheSameVerdictAsBefore(unittest.TestCase):
@@ -462,7 +463,8 @@ class Wide(unittest.TestCase):
             self.assertEqual(body[f.start:f.end], f.text)
 
     def test_the_exact_policy_reads_none_of_it(self):
-        for body in ("A cash part of EUR 2.4m.", "A profit of RMB208.31 million.", "Settled with 27 thousands ordinary shares.",
+        # But a code against its digits, RMB208.31, which nothing else reads at all, is an amount since 1.11.
+        for body in ("A cash part of EUR 2.4m.", "A profit of RMB 208.31 million.", "Settled with 27 thousands ordinary shares.",
                      "Guidance of $40-50M.", "A margin of 1.2-1.8%.", "Sales of ¥6.2B."):
             with self.subTest(body):
                 self.assertNotEqual(numbers.quantities(body, MEASURED), numbers.quantities(body))

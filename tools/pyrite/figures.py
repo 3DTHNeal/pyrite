@@ -1,13 +1,14 @@
-"""Figures a draft writes in ways the assay doesn't read as one: "twentyfold", "x8", "three quarters", "2/3", "$3.000.000",
-"7-figure" and "4O" with a letter for its zero (#285).
+"""Figures a draft writes in ways the assay reads past, since a true line may say the same of something else: "three
+quarters", "nine-tenths", "by a half", "x8" with nothing beside it that changed, and "€9.000" where a source has a 9 (#285).
 
 The assay blocks a number no source gives, and these pass it without a word. This finds them, says what each one is, and
 whether a source gives that amount in any form. It judges nothing: checks.figure_warnings warns of one that none does. What the
-assay does read is left to it, so a form it learns to read stops being found here by itself.
+assay does read is left to it, "twentyfold", "by 2/3" and "$3.000.000" among them (assay 1.11), so a form it learns to read
+stops being found here by itself.
 """
 import functools
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
 from assay.numbers import quantities
@@ -130,13 +131,36 @@ _ANY = re.compile(r"fold\b|[x×]\d|\btimes\b|-times|hal(?:f|ves)\b|(?:third|quar
                   r"\d\s?[/⁄]\s?\d|\d\.\d{3}|\d_\d|figure|\d[Oo]", re.I)
 
 
+# A dot before three digits, which the assay reads both ways, as 9 and as 9,000, and passes when a source gives either.
+_ONE_DOT = re.compile(r"\D*\d{1,3}\.\d{3}")
+
+
+def read_by_the_assay(text: str) -> list[tuple[int, int]]:
+    """Where one line gives a figure that the assay reads by what it says and not by its digits, such as "8 times over", so no
+    digit in it is a number of its own."""
+    return [(q.start, q.end) for q in quantities(text) if q.also and not _ONE_DOT.fullmatch(q.text)]
+
+
+def apart(found: list[Figure], held: Iterable[tuple[int, int]]) -> list[Figure]:
+    """The figures that share no character with any of these stretches of their line."""
+    taken = {at for start, end in held for at in range(start, end)}
+    return [figure for figure in found if taken.isdisjoint(range(figure.start, figure.end))]
+
+
 def unread(text: str) -> list[Figure]:
     """The figures of one line that the assay doesn't read, in the order they stand."""
     if not _ANY.search(text):
         return []
     found = sorted(set(_found(text)))
-    held = [(q.start, q.end) for q in quantities(text) if q.kind == MULTIPLE] if found else []
-    return [figure for figure in found if not any(start < figure.end and figure.start < end for start, end in held)]
+    return apart(found, [*read_by_the_assay(text), *((q.start, q.end) for q in quantities(text) if q.kind == MULTIPLE)]) if found else []
+
+
+def without(text: str, found: Iterable[Figure] = ()) -> str:
+    """One line with each figure blanked that the assay reads by what it says, and with those `found` as unread."""
+    letters = list(text)
+    for start, end in [*((figure.start, figure.end) for figure in found), *read_by_the_assay(text)]:
+        letters[start:end] = " " * (end - start)
+    return "".join(letters)
 
 
 class Given(NamedTuple):
