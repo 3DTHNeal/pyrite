@@ -990,20 +990,21 @@ def confirmed_ties(text: str, lines: set[str], location: str, read: Callable[[st
 
 
 def tie_warnings(body: str, sources: str, location: str, label: str, flagged: list[str],
-                 yours: Counter[str] | None = None) -> list[str]:
+                 yours: Counter[str] | None = None, today: date | None = None) -> list[str]:
     """A warning for each sentence of a letter or an answer that claims a tie to the job's town or state, such as family
     there, that no line of your sources gives (#948). A place in `flagged`, the terms already named as not on record, isn't
     named again. Read by the paragraph, as set_aside_places does. `yours` is the sentences you confirmed, from
-    confirmed_ties: that many of each say no tie that needs a source."""
+    confirmed_ties: that many of each say no tie that needs a source. `today` is for how long a job you still have has run."""
     left = Counter(yours or {})
     places, states = _place_pattern(location), {name.lower(): code for code, name in score.US_STATES.items()}
     named = {word for term in flagged for word in term.lower().split()}
     warnings: list[str] = []
     for paragraph in TIE_PARAGRAPH.split(body):
+    year = (today or date.today()).year
         earlier = ""
         for sentence in _sentences(" ".join(paragraph.split())):
             found = next((tie for tie in ties.found_in(sentence, places, earlier) if not re.fullmatch(_COUNTRY, tie.place)
-                          and not named & set(re.findall(r"\w+", tie.place.lower())) and not ties.backed(tie, sources, places, states)), None)
+                          and not named & set(re.findall(r"\w+", tie.place.lower())) and not ties.backed(tie, sources, places, states, year)), None)
             said = " ".join(_BULLET.sub("", sentence, count=1).split())
             if found and left[said] > 0:
                 left[said] -= 1
@@ -2201,7 +2202,7 @@ def check_text(
     if kind in ("letter", "answer") and location:
         warnings += tie_warnings(body, _without_terms(sources, cfg), location, label, [*novel, *denied_terms],
                                  confirmed_ties(as_printed, confirmations.lines_at(confirmed, confirmations.DOCUMENTS[kind]), location,
-                                                set_aside_text))
+                                                set_aside_text), today)
 
     def copied(said: str, already: list[str]) -> list[str]:
         return list(dict.fromkeys(term for asks in (posting, written_from) if asks for term in _borrowed_terms(said, asks, vocab, allowed, already)))
