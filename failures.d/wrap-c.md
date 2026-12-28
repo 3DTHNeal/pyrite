@@ -6,6 +6,6 @@
 
 ### 2026-12-28 a figure read right was let by for another's sake
 
-- **Symptom:** "Hired 6O engineers", with a letter for its zero, passed without a word where the facts have 60 logged runs. It had blocked before the assay read "6O" as 60.
-- **Cause:** what the assay reads by what it says was blanked for the checks after it, so none asked what the 60 was of, and the letter O was no term any more.
+- **Symptom:** "Shipped 17.000 robots" passed without a word where the facts have 17,000 crates. It had blocked for its 17 before the assay read "17.000" as 17,000 too.
+- **Cause:** what the assay reads by what it says was blanked for the checks after it, so none asked what the 17,000 was of.
 - **Rule:** proposed: when one check starts to read what another blocked, compare what blocks before and after with the figure held for something else, and not only with it made up.

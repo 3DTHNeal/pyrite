@@ -109,7 +109,7 @@ class ReadsEachNumberOnce(unittest.TestCase):
 
 
 def respelled(line: str) -> bool:
-    """Whether a line has a number read by what it says since 1.11, such as USD900K or 4O, which the views don't read, or 1:1s."""
+    """Whether a line has a number read by what it says since 1.11, such as USD900K or 7_000 hours, which the views don't read, or 1:1s."""
     return bool(numbers.ONE_TO_ONES.search(line)) or numbers.quantities(line) != numbers.quantities(line, Policy(forms=False))
 
 

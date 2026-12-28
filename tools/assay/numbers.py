@@ -8,7 +8,7 @@ gives more exactly or at another scale, and still nothing is worked out. It also
 digits without measuring anything, such as dates, years and act numbers, reads an accounting negative, (103,567), as
 its number, and reads scale as widely as such evidence writes it: EUR 2.4m, $40-50M, 27 thousands. `not_measured` says
 what a policy sets aside, and where. The default also reads a number written in a way that can't be anything else as
-that number: USD900K, $3.000.000 and 4O, as `Policy.forms` describes. A policy may also read thousands grouped by
+that number: USD900K, $3.000.000 and 7_000 hours, as `Policy.forms` describes. A policy may also read thousands grouped by
 spaces, 58 000, as one number, and a figure in cents, 62 cents, as the same amount in whole units, $0.62, and as nothing
 else: not $62, and not $620,000 at another scale."""
 import re
@@ -148,45 +148,34 @@ NEGATIVE = re.compile(r"(?<![\w.)])\((\d[\d,]*(?:\.\d+)?)\)(?![\d(]|\.\d)")
 # sees it. A policy that reads them so writes each space as a comma, keeping every place in the text.
 SPACED_THOUSANDS = re.compile(r"(?<![\d,.])\d{1,3}(?: \d{3})+(?!\d|,\d)")
 
-# Numbers `Policy.forms` reads, each written in a way that can't be anything else. A currency code against its digits,
-# USD900K or usd900k. A code that's also a word or a part's name, or a size as in EUR42, needs a scale or grouped digits.
-_CODES, _OTHER_CODES = "USD|GBP|RMB|CNY|JPY|HKD|KRW|AUD", "EUR|CHF|ILS|CAD|INR|NIS|SGD|SEK|NZD|NOK|DKK|PLN|CZK|MXN|BRL|ZAR|TWD|THB|AED"
-_SCALED = r"\d[\d,.]*(?:(?i:k|mm?|mil|mn|bn?)\b|\s?(?i:thousand|million|billion|trillion)\b)"
-_CODE = (rf"(?<!\w)(?:(?i:{_CODES})(?=\d[\d,.]*\d|{_SCALED})"
-         rf"|(?i:{_OTHER_CODES})(?=\d{{1,3}}(?:[,.]\d{{3}})+(?!\d)|{_SCALED}))")
+# Numbers `Policy.forms` reads, each written in a way that can't be anything else. A currency code in capitals against its
+# digits, with its scale a capital too or its thousands grouped: USD900K, EUR3.000.000. EUR42 is as often a size.
+_CODES = "USD|GBP|RMB|CNY|JPY|HKD|KRW|AUD|EUR|CHF|ILS|CAD|INR|NIS|SGD|SEK|NZD|NOK|DKK|PLN|CZK|MXN|BRL|ZAR|TWD|THB|AED"
+_CODE = (rf"(?<!\w)(?:{_CODES})(?=\d[\d,]*(?:\.\d+)?[KMB]\b"
+         r"|\d{1,3}(?:(?:,\d{3})+(?:\.\d+)?|\.\d{3})(?!\w|[.,]\d|\s(?i:mm|mil|mn|k|m|b)\b))")
 CODED = re.compile(_NUMBER.replace("{code}", f"|{_CODE}"))
-# A letter O for a zero, 4O or 1O,OOO. A small one only between digits, since 4o names a model, as "the 4O model" does.
-# "1o1" is a meeting of two, 18O an isotope and 3O2 a molecule.
-LETTER_O = re.compile(r"(?<![\w.,-])(?<!GPT )(?!4O[ -](?:models?|mini)\b|1[Oo]1\b|1[678]O\b|[13]O2\b)(?=[\d,]{1,15}[Oo])"
-                      r"(?:[1-9][\dO]{0,2}(?:,[\dO]{3}){1,4}|[1-9](?:\d|O|o(?=\d)){1,15})(?=(?:[KkMBx×]|MM)?(?!\w))")
-# Thousands grouped by dots or underscores, after a currency sign or code or before a noun: $3.000.000, 7_000 hours. Two
-# groups with no such thing beside them may be a version, and four an address.
-GROUPED = re.compile(rf"(?:(?P<money>[$€£]|(?<!\w)(?i:{_CODES}|{_OTHER_CODES})) ?|(?<![\w.,$€£-])(?<![$€£] ))"
-                     r"[1-9]\d{0,2}(?:(?:\.\d{3}){2,3}|(?:_\d{3})+)(?!\w|[.,]\d)")
+# Thousands grouped by dots after a currency sign or code, $3.000.000, or by underscores there or before a noun, 7_000
+# hours. Two groups after dots with no currency beside them may be a version or the start of an address.
+GROUPED = re.compile(rf"(?:(?P<money>[$€£]|(?<!\w)(?:{_CODES})) ?|(?<![\w.,$€£-])(?<![$€£] ))"
+                     r"[1-9]\d{0,2}(?:(?(money)(?:\.\d{3}){2,}|(?!))|(?:_\d{3})+)(?!\w|[.,]\d)")
 # One dot before three digits, $7.000 or 7.000 hours, is a decimal as often, so a claim's is read both ways (`Quantity.also`).
 ONE_GROUP = re.compile(r"[1-9]\d{0,2}\.\d{3}")
 _NOUN = re.compile(r"\s(?!(?:and|but|for|from|with|within|into|onto|the|this|that|was|were|are|has|had|have|which|while|when|then|than|per|via|over"
                    r"|under|after|before|since|until|during)\b)[a-z]{3,}")
 _MORE = re.compile(r"\.\d|\s(?:inch(?:es)?|seconds?|volts?|amps?|watts?|ohms?|degrees?|milli\w*)\b")  # More digits, or what a decimal is of.
-_MAY_BE_ONE = re.compile(rf"\d,?[Oo]|\d_\d{{3}}|\d\.\d{{3}}\.\d{{3}}|(?i:{_CODES}|{_OTHER_CODES}) ?\d|\dm ")
-# How evidence may give such an amount besides: its code a space away, EUR 2.4m, or after it, 2.4m EUR or 2.4m euros.
-_CODE_APART = re.compile(rf"(?<!\w)((?i:{_CODES}|{_OTHER_CODES})) (?=\d[\d,.]* ?(?:m|mn|mil|b)\b)")
-_CODE_AFTER = re.compile(rf"(?<=\d)m(?= (?i:{_CODES}|{_OTHER_CODES}|dollars|euros|pounds)\b)")
+_MAY_BE_ONE = re.compile(rf"\d_\d{{3}}|\d\.\d{{3}}\.\d{{3}}|(?:{_CODES})\d")
 # "Weekly 1:1s" are meetings of two, and measure nothing.
 ONE_TO_ONES = re.compile(r"(?<![\w.,:/$€£-])1:1['’]?s\b")
 
 
 def in_digits(text: str, anywhere: bool = False) -> str:
-    """The text with a letter O that stands for a zero, and a dot or an underscore that groups thousands, written as a
-    zero or a comma. Each takes the place of one character, so every place in the text still holds. With `anywhere`, as
-    evidence is read, grouped digits need no currency sign or noun beside them, and an amount's code may stand apart."""
+    """The text with each dot or underscore that groups thousands written as a comma, so every place in the text still
+    holds. With `anywhere`, as evidence is read, digits grouped by underscores need no currency or noun beside them."""
     def grouped(m: re.Match[str]) -> str:
-        sure = m.group("money") or m.group(0).count(".") < 3 and (anywhere or _NOUN.match(text, m.end()))
+        sure = anywhere or m.group("money") or _NOUN.match(text, m.end())
         return re.sub(r"[._]", ",", m.group(0)) if sure else m.group(0)
 
-    text = LETTER_O.sub(lambda m: m.group(0).replace("O", "0").replace("o", "0"), text)
-    text = GROUPED.sub(grouped, text)
-    return _CODE_AFTER.sub("M", _CODE_APART.sub(r" \1", text)) if anywhere else text
+    return GROUPED.sub(grouped, text)
 
 
 def value(digits: str, scale: str = "") -> str:
@@ -265,9 +254,9 @@ class Policy:
     headed "cents" states it, so it holds 62 cents and 62 cents holds it, at that scale too (`readings`).
 
     `forms` reads a number written in a way that can't be anything else as that number: an amount with its currency code
-    against it, USD900K; thousands grouped by dots or underscores, $3.000.000 or 7_000 hours; and a letter O for a zero,
-    4O. One dot before three digits, 7.000 hours, is read both ways, and held by either. Evidence that writes one of
-    these holds it as well as what it held. It's off in `MEASURED`, whose pages and tables give such shapes by accident."""
+    against it, USD900K, and thousands grouped by dots or underscores, $3.000.000 or 7_000 hours. One dot
+    before three digits, 7.000 hours, is read both ways, and held by either. Evidence that writes one of these holds it as
+    well as what it held. It's off in `MEASURED`, whose pages and tables give such shapes by accident."""
     rounded: bool = False
     shifts: tuple[int, ...] = (0,)
     bare_percent: bool = False
@@ -415,7 +404,7 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
     sets figures aside, the text is read as `not_measured` says, and each quantity keeps its place in the text given.
     Under one that reads scale widely, a range is read first, each of its figures at the scale written once. Under one
     that reads thousands grouped by spaces, 58 000 is one number, and its text is as written. Under one that reads
-    `forms`, as the exact policy does, USD900K, 7_000 hours and 4O are numbers too, which the views read as digits alone."""
+    `forms`, as the exact policy does, USD900K and 7_000 hours are numbers too, which the views read as digits alone."""
     read, outer, brackets = _as_measured(in_digits(text) if policy.forms else text, policy)
     if policy.spaced_thousands:
         read = SPACED_THOUSANDS.sub(lambda m: m.group(0).replace(" ", ","), read)

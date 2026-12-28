@@ -1,6 +1,6 @@
 """Figures the assay reads past, "twentyfold", "x8", "three quarters" and "2/3" among them, are worth a look when no source gives
 them, and none blocks, since a true line says the same. A number written in a way that can't be anything else, "$3.000.000" or
-"4O", is held to the sources as any other is (#285)."""
+"USD900K", is held to the sources as any other is (#285)."""
 import re
 import unittest
 
@@ -15,12 +15,8 @@ SAYS = "and no line of your sources gives"
 BLOCKS = [
     ("Saved $3.000.000 a year.", "3000000", ("Saved $3M a year", "Saved $3,000,000 a year", "Saved $3 million a year")),
     ("Raised USD900K.", "900000", ("Raised $900K", "Raised $900,000")),
-    ("Shipped 9.000.000 units.", "9000000", ("Shipped 9 million units",)),
     ("Ran it for 5.000 hours.", "5", ("Ran it for 5,000 hours", "Milled it to 5 mm")),  # To some it's five.
     ("Shipped 9_000 units.", "9000", ("Shipped 9,000 units",)),
-    ("Ran 4O test benches.", "40", ("Ran 40 test benches",)),
-    ("Ran 1OO test benches.", "100", ("Ran 100 test benches",)),
-    ("Cut the build time 4O%.", "40%", ("Cut the build time 40%",)),
 ]
 
 # Each line a draft may have, what the warning calls the figure, and facts that give it.
@@ -46,9 +42,13 @@ FIGURES = [
     ("Nine-tenths of the fleet runs it.", "Nine-tenths, or 90%", ("90% of the fleet runs it",)),
     ("Raised uptime by seven eighths.", "seven eighths, or 88%", ("Raised uptime 87.5%",)),
     ("Saved €9.000 a year.", "€9.000, or 9,000", ("Saved €9,000 a year", "Saved €9K a year")),
+    ("Shipped 9.000.000 units.", "9.000.000, or 9,000,000", ("Shipped 9 million units",)),
     ("Set the count to 7_000.", "7_000, or 7,000", ("Counted 7,000 of them",)),  # A part's name as easily, with nothing after it.
     ("Closed a 7-figure deal.", "7-figure, a sum 7 figures long", ("Closed a deal worth $2.4M", "Closed a seven-figure deal", "Closed a $1,200,000 deal")),
     ("Saved 7 figures a year.", "7 figures, a sum 7 figures long", ("Saved $4 million a year",)),
+    ("Ran 4O test benches.", "4O, or 40", ("Ran 40 test benches",)),
+    ("Ran 1OO test benches.", "1OO, or 100", ("Ran 100 test benches",)),
+    ("Cut the build time 4O%.", "4O, or 40", ("Cut the build time 40%",)),
 ]
 
 # The same shapes, saying something else.
@@ -107,18 +107,13 @@ class Figures(unittest.TestCase):
                     self.assertEqual((errors, [warning for warning in warnings if SAYS in warning]), (clean, []))
 
     def test_one_given_only_for_something_else_still_blocks(self):
-        # Each blocked by its digits, or for its letter O as a term, and mustn't pass because a source has the same amount of something
-        # else. The example's facts have 60 logged runs, a fleet of 1,400 robots and 300 past pull requests.
+        # Most blocked by their digits, or for a USD as a term, and mustn't pass because a source has the same amount of something else.
         for line, said, facts, kinds in (
-                ("Hired 6O engineers.", "6O, or 60,", (), ("resume", "answer")), ("Shipped 1,4OO invoices to a fleet.", "1,4OO, or 1,400,", (), ("resume", "letter", "answer")),
-                ("Raised revenue 3OO points.", "3OO, or 300,", (), ("resume", "answer")), ("Raised output by 4O%.", "4O%, or 40%,", ("Cut scrap by 40%",), ("resume", "answer")),
-                ("Raised output by 4O percent.", "4O percent, or 40 percent,", ("Cut scrap by 40%",), ("resume", "answer")),
                 ("Raised USD3M for payroll.", "USD3M, or $3M,", ("Held a $3 million tooling budget",), ("resume", "answer")),
                 ("Shipped 7_000 robots.", "7_000, or 7,000,", ("Shipped 7,000 crates",), ()),
                 ("Shipped 17.000 robots.", "17.000, or 17,000,", ("Shipped 17,000 crates",), ("resume", "letter", "answer")),
                 ("Ran a $3.000.000 payroll.", "$3.000.000, or $3,000,000,", ("Held a $3 million tooling budget",), ()),
-                ("Ran a $7.300.000 payroll.", "$7.300.000, or $7,300,000,", ("Held a $7.3 million tooling budget",), ("resume", "letter", "answer")),
-                ("Made the build 5O faster.", "5O, or 50,", ("Made the bench 50 faster",), ("resume", "letter", "answer"))):
+                ("Ran a $7.300.000 payroll.", "$7.300.000, or $7,300,000,", ("Held a $7.3 million tooling budget",), ("resume", "letter", "answer"))):
             for kind in ("resume", "letter", "answer"):
                 with self.subTest(line, facts=facts, kind=kind):
                     errors, warnings = judged(line, facts, kind)
@@ -128,16 +123,17 @@ class Figures(unittest.TestCase):
                     self.assertEqual(found[0] in errors, kind in kinds, found)
 
     def test_two_in_a_line_each_block(self):
-        # The letter O of one is the same term as the other's.
-        errors = judged("Hired 6O engineers and 3O clerks.", ["Ran 30 test benches"])[0]
-        self.assertEqual([error.split(" in ")[0] for error in errors], ["Resume gives 6O, or 60,", "Resume gives 3O, or 30,"])
+        errors = judged("Raised USD3M for payroll and USD2M for ads.", ["Held a $3 million tooling budget", "Held a $2 million travel budget"])[0]
+        self.assertEqual([error.split(" in ")[0] for error in errors], ["Resume gives USD3M, or $3M,", "Resume gives USD2M, or $2M,"])
+        # The same one twice is the same term, and neither may hide behind the other.
+        errors = judged("Raised USD3M for payroll and USD3M for ads.", ["Held a $3 million tooling budget"])[0]
+        self.assertEqual([error.split(" in ")[0] for error in errors], ["Resume gives USD3M, or $3M,"])
 
     def test_one_given_for_the_same_thing_is_said_nothing_of(self):
         for line, facts in (
-                ("Compared it against 6O logged runs.", ()), ("Shipped firmware to 1,4OO robots.", ()), ("Cut nightly test time by 4O%.", ("Cut nightly test time 40%",)),
                 ("Held a USD3M tooling budget.", ("Held a $3 million tooling budget",)), ("Shipped 7_000 crates.", ("Shipped 7,000 crates",)),
-                ("Shipped 7.000 crates.", ("Shipped 7,000 crates",)), ("Made the bench 13Ox faster.", ("Made the bench 130x faster",)),
-                ("Ran the spindle at 6O rpm.", ("Spindle speed of 60 rpm",))):
+                ("Shipped 7.000 crates.", ("Shipped 7,000 crates",)), ("Made the bench 7_000 times faster.", ("Made the bench 7,000x faster",)),
+                ("Ran the spindle at 9_000 rpm.", ("Spindle speed of 9,000 rpm",))):
             for kind in ("resume", "letter", "answer"):
                 with self.subTest(line, facts=facts, kind=kind):
                     errors, warnings = judged(line, facts, kind)
@@ -147,16 +143,16 @@ class Figures(unittest.TestCase):
         def brief(line, facts=()):
             sources = "\n".join([SOURCES, *(f"- {fact}" for fact in facts)])
             return checks.check_brief(f"## What to say\n\n{line}\n", CFG, sources, "Acme", "Principal Engineer")
-        for line, said in (("Shipped 4O robots.", "40"), ("Raised USD900K.", "900000"), ("Raised yield 1O%.", "10%")):
+        for line, said in (("Shipped 7_000 robots.", "7000"), ("Raised USD900K.", "900000")):
             with self.subTest(line):
                 errors, warnings = brief(line)
                 self.assertEqual(warnings, [])
                 [error] = errors
                 self.assertTrue(error.endswith(said), error)
-        self.assertEqual(brief("Shipped 9O robots.", ["Shipped 90 robots"]), ([], []))
-        errors, warnings = brief("Shipped 9O invoices.", ["Shipped 90 robots"])
+        self.assertEqual(brief("Shipped 9_000 robots.", ["Shipped 9,000 robots"]), ([], []))
+        errors, warnings = brief("Shipped 9_000 invoices.", ["Shipped 9,000 robots"])
         self.assertEqual((len(errors + warnings), "only for something else" in (errors + warnings)[0]), (1, True))
-        for line in ("Shipped 4O robots.", "Hired 6O engineers.", "Raised USD900K for payroll."):
+        for line in ("Shipped 7_000 robots.", "Raised USD900K for payroll."):
             with self.subTest(line, kind="advice"):
                 self.assertTrue(checks.check_advice(line, CFG, SOURCES, "Acme", "Principal Engineer"))
 
@@ -213,15 +209,16 @@ class Figures(unittest.TestCase):
     def test_nothing_blocks_for_one_it_reads_past(self):
         clean = checks.check_text(RESUME, "resume", CFG, SOURCES, "Acme", "Principal Engineer")[0]
         for line, _said, _facts in FIGURES:
-            with self.subTest(line):
-                self.assertEqual(checks.check_text(f"{RESUME}\n- {line}\n", "resume", CFG, SOURCES, "Acme", "Principal Engineer")[0], clean)
+            if "4O" not in line and "1OO" not in line:  # The letter O by itself is a term no source has.
+                with self.subTest(line):
+                    self.assertEqual(checks.check_text(f"{RESUME}\n- {line}\n", "resume", CFG, SOURCES, "Acme", "Principal Engineer")[0], clean)
 
     def test_a_long_line_is_read_in_linear_time(self):
         for piece in ("three quarters of ", "2/3 ", "9.000.000", "4O ", "1O", "x8 ", "from 4 to 2 "):
             with self.subTest(piece):
                 assert_linear(self, lambda size, piece=piece: figures.unread(piece * size), 400)
                 assert_linear(self, lambda size, piece=piece: figures.given(piece * size), 400)
-        for piece in ("Hired 6O engineers and ", "7_000 robots, ", "made it x8 faster and "):
+        for piece in ("Raised USD900K and ", "7_000 robots, ", "made it x8 faster and "):
             with self.subTest(piece, read="against the sources"):
                 assert_linear(self, lambda size, piece=piece: checks.figures_elsewhere(piece * size, f"{SOURCES}\n- Shipped 7,000 crates\n- Ran 8x the runs", "Resume"), 40)
 

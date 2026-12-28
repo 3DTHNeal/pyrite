@@ -29,7 +29,7 @@ from assay.factbank import unsupported_claims, without_contact
 from assay.links import link, own_links
 from assay.names import JOIN, PLAIN_NAME, confidential, flexible, respelled, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
-from assay.numbers import NOT_MEASURED, NUMBER, Quantity, in_digits, number_errors, number_findings
+from assay.numbers import NOT_MEASURED, NUMBER, Quantity, number_errors, number_findings
 from assay.numbers import Evidence as NumberEvidence
 from assay.numbers import Policy as NumberPolicy
 from assay.numbers import evidence as number_evidence
@@ -150,7 +150,7 @@ DRAFTER_VERSION = "3"
 # bullet that only shares a few words with a fact (#944).
 # 25: a sentence of a letter or an answer that reads the same as a line confirmed for it claims no tie to the job's town
 # that needs a source.
-# 26: a number is held to your sources by what it says, "$3.000.000", "USD900K" or "4O", and "35-percent" is 35% (assay
+# 26: a number is held to your sources by what it says, "$3.000.000" or "USD900K", and "35-percent" is 35% (assay
 # 1.11, #285); an unsupported claim or a confidential figure is found however its percentage is written, "35 percent"
 # or "35%" (#285); a job or an address over several lines of your sources backs a tie to its town (#951).
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
@@ -1149,17 +1149,9 @@ def disclaimer_patterns(guard: dict[str, Any]) -> list[str]:
     return written + [curly for curly in dict.fromkeys(p.replace("'", "’") for p in written if "'" in p) if curly not in written]
 
 
-def mentions(pattern: str | re.Pattern[str], text: str) -> list[claims.Mention]:
-    """Each place a text says what a pattern under [guard] looks for, as `assay.claims.mentions` finds them, a percentage
-    being the same however it's written, and so is a number: "4O%" with a letter for its zero is 40% (assay.numbers.in_digits).
-    Every check that reads those patterns in a text finds them so, or one would let by what another blocks (#285)."""
-    found = claims.mentions(pattern, text)
-    read = in_digits(text)
-    if read != text:
-        known = {mention.span() for mention in found}
-        found += [claims.Mention(text, mention.span()) for mention in claims.mentions(pattern, read) if mention.span() not in known]
-        found.sort(key=lambda mention: mention.span())
-    return found
+# Each place a text says what a pattern under [guard] looks for, a percentage being the same however it's written. Every check
+# that reads those patterns in a text finds them so, or one would let by what another blocks (#285).
+mentions = claims.mentions
 
 
 def _first_mention(pattern: str, text: str) -> re.Match[str] | None:
@@ -1195,9 +1187,6 @@ def explain(sentence: str, guard: dict[str, Any]) -> dict[str, Any]:
     `assay.claims.explain`: a sentence that passes there passes in a draft."""
     patterns = disclaimer_patterns(guard)
     seen = claims.explain(sentence, guard.get("forbidden", []), guard.get("unsupported", []), patterns)
-    if (read := in_digits(seen["text"])) != seen["text"]:  # As mentions() reads a draft.
-        again = claims.explain(read, guard.get("forbidden", []), guard.get("unsupported", []), patterns)["hits"]
-        seen["hits"] = sorted([*seen["hits"], *(hit for hit in again if hit not in seen["hits"])], key=lambda hit: (hit["start"], -hit["end"]))
     # A plain lack of your own denies in a draft (#463), and a denial that negates twice, or asks, makes its claim
     # there (#398), so each does here too.
     text = seen["text"]
@@ -2110,7 +2099,7 @@ def check_text(
     measured, known_numbers = FISCAL_YEAR.sub(_fiscal, body), without_contact(FISCAL_YEAR.sub(_fiscal, sources))
     numbers_found = number_errors(label, measured, _numbers_given(known_numbers), "not in the fact bank")
     errors += numbers_found
-    # A figure written so that its digits say something else was blocked for them, or for the O of 4O as a term. Now that it's
+    # A figure written so that its digits say something else was blocked for them, or for a USD as a term. Now that it's
     # read by what it says, it still is where the sources give that only for something else (#285).
     elsewhere = figures_elsewhere(measured, known_numbers, label, None if kind == "letter" else lambda said: _novel_terms(said, vocab, ordinary))
     errors += dict.fromkeys(found.said for found in elsewhere if found.blocks)
@@ -2158,7 +2147,7 @@ def check_text(
     # names the role in its own words, and its terms only ever warn.
     # A placeholder is reported above, so "[X]" isn't named again as a term. One line at a time, as above, so a
     # bracket left open on one line and closed on a later one can't hide the words between from this check.
-    # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own, nor the O of 4O.
+    # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own, nor the USD of USD3M.
     # A title's words are terms like any other, warned about or not: a title the line may claim can't hide a customer's
     # name or a skill inside it, and approving a title's word lets a draft name the title, not hold it.
     named_body = body if kind == "resume" else set_aside_places(body, location)
@@ -6498,8 +6487,8 @@ def _numbers_given(sources: str) -> NumberEvidence:
 def figure_warnings(body: str, sources: str, label: str) -> tuple[list[str], str]:
     """A warning for each figure of a draft that the assay reads past, such as "twentyfold", "x8" or "2/3", and that no source
     gives in any form (#285), and the body with every such figure blanked, given or not, so count_warnings doesn't ask about
-    its digits as counts. Blocking one is the assay's, and what it learns to read isn't found here: the 60 of "6O" is asked
-    about as any other number is."""
+    its digits as counts. Blocking one is the assay's, and what it learns to read isn't found here: a "7_000"
+    that your sources give is asked about as any other number is."""
     warnings: list[str] = []
     rows = body.split("\n")
     for i, row in enumerate(rows):
@@ -6519,7 +6508,7 @@ def figure_warnings(body: str, sources: str, label: str) -> tuple[list[str], str
     return list(dict.fromkeys(warnings)), "\n".join(rows)
 
 
-# As the check read a number before it read "4O" or "$3.000.000" by what it says: by its digits alone.
+# As the check read a number before it read "$3.000.000" or "USD900K" by what it says: by its digits alone.
 _BY_DIGITS = NumberPolicy(forms=False)
 
 
@@ -6551,9 +6540,9 @@ def _gives(evidence: NumberEvidence, q: Quantity) -> bool:
 
 
 def figures_elsewhere(body: str, sources: str, label: str, terms: Callable[[str], list[str]] | None = None) -> list[Elsewhere]:
-    """Each number that's read by what it says and not by its digits, such as "6O", "$3.000.000" or "USD900K", that the sources give
+    """Each number that's read by what it says and not by its digits, such as "$3.000.000" or "USD900K", that the sources give
     in some form but not for what the draft says it of. Read by its digits it was blocked, most often, and the same figure for
-    something else is no reason to let it by: "Hired 6O engineers" isn't in "60 logged runs" (#285). `terms` gives the terms a text
+    something else is no reason to let it by: "Shipped 17.000 robots" isn't in "17,000 crates" (#285). `terms` gives the terms a text
     would be blocked for, in a document that is. Where it can't be told what a figure is of, it's taken to be of something else."""
     found: list[Elsewhere] = []
     given = _numbers_given(sources)
@@ -6582,7 +6571,7 @@ def figures_elsewhere(body: str, sources: str, label: str, terms: Callable[[str]
                 continue
             blocks = any(other.start < q.end and q.start < other.end for other in unheld)
             if not blocks and terms:
-                others = [other for other in written if (other.start, other.end) != (q.start, q.end)]  # Or the O of one hides behind another's.
+                others = [other for other in written if (other.start, other.end) != (q.start, q.end)]  # Or one hides behind the same again.
                 near = [(other.start - start, other.end - start) for other in digits + others if start <= other.start and other.end <= end]
                 left = figures.blanked(row[start:end], near)
                 blocks = bool(set(terms(_clean_markup(left))) - set(terms(_clean_markup(figures.blanked(left, [(q.start - start, q.end - start)])))))
@@ -7610,7 +7599,7 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
     errors += dict.fromkeys(found.said for found in elsewhere if found.blocks)
     warnings += dict.fromkeys(found.said for found in elsewhere if not found.blocks)
 
-    # A term from the posting alone is a requirement, not something you can claim. A figure is judged above, so the O of 4O is none.
+    # A term from the posting alone is a requirement, not something you can claim. A figure is judged above, so the USD of USD3M is none.
     body = "\n".join(map(figures.without, body.splitlines()))
     plain = "\n".join(_clean_markup(line) for line in body.splitlines())
     allowed = vocabulary(f"{company} {title}") | {w.lower() for w in guard.get("ordinary_words", [])}
