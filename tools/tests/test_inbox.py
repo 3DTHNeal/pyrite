@@ -714,6 +714,68 @@ class AfterAnOffer(InboxBase):
                     self.assertEqual(self.kinds(body, status), ["rejection"])
 
 
+class AfterTakingAnOffer(InboxBase):
+    """#951: mail from an employer whose offer you accepted, such as one that takes the offer back or moves the start."""
+    TOOK = datetime(2026, 12, 1, 15, tzinfo=UTC)
+    BACK = "We have to rescind the offer, since the position has been filled."
+
+    def took(self, start="", **kw):
+        at = self.TOOK.isoformat(timespec="seconds")
+        fields = {"status": "accepted", "status_changed_at": at, "closed_out_at": at, "closed_out_day": "2026-12-01", "title": "Controls Engineer",
+                  "offer_terms": json.dumps({"start": start}) if start else None, **kw}
+        return self.applied(**fields)
+
+    def scan_on(self, day, *messages):
+        self.fake = FakeImap(messages)
+        return inbox.run(self.conn, FAR_FUTURE_LOOKBACK, self.creds, lambda creds: self.fake, at=datetime(day.year, day.month, day.day, 18, tzinfo=UTC))
+
+    def sent(self, day, body=BACK, subject="Your offer", sender="Dana Okafor <dana@contoso.com>"):
+        return mail(sender, subject, date=f"{day:%a, %d %b %Y} 16:30:00 +0000", body=body)
+
+    def test_its_mail_is_a_possible_reply_with_no_label_and_moves_nothing(self):
+        job, day = self.took(), date(2026, 12, 10)
+        self.assertEqual(len(self.scan_on(day, self.sent(day))["found"]), 1)
+        self.assertEqual([message["kind"] for message in store.open_replies(self.conn)[job]], [""])
+        self.assertEqual(self.conn.execute("SELECT status FROM jobs WHERE id = ?", (job,)).fetchone()[0], "accepted")
+
+    def test_what_came_before_you_took_it_doesnt_count(self):
+        job, day = self.took(), date(2026, 11, 28)
+        self.scan_on(date(2026, 12, 10), self.sent(day))
+        self.assertEqual(self.replies(job), [])
+
+    def test_its_read_until_30_days_after_the_start_or_90_after_taking_it(self):
+        for start, last in (("2027-01-04", date(2027, 2, 3)), ("", date(2027, 3, 1))):
+            for day, read in ((last, True), (last + timedelta(days=1), False)):
+                with self.subTest(start=start, day=day):
+                    job = self.took(start)
+                    self.assertEqual([row["id"] for row in inbox.tracked_jobs(self.conn, day)], [job] if read else [])
+                    self.conn.execute("DELETE FROM jobs")
+
+    def test_one_taken_before_its_day_was_kept_goes_by_the_time(self):
+        job = self.took(closed_out_day=None, closed_out_at=None)
+        self.assertEqual([row["id"] for row in inbox.tracked_jobs(self.conn, date(2026, 12, 10))], [job])
+
+    def test_an_older_application_there_keeps_its_mail(self):
+        """One marked ghosted gives way to one still going there, and not to the one you took."""
+        for status in ("applied", "ghosted"):
+            with self.subTest(status=status):
+                job, other = self.took(), self.applied(title="Test Technician", status=status)
+                day = date(2026, 12, 10)
+                self.scan_on(day, self.sent(day, "Are you free on Tuesday?", "Hello"))
+                self.assertEqual((len(self.replies(job)), len(self.replies(other))), (1, 1))
+                self.scan_on(day, self.sent(day, "Are you free on Tuesday?", "Test Technician"))
+                self.assertEqual((len(self.replies(job)), len(self.replies(other))), (1, 2))
+                for table in ("events", "reply_mail", "jobs", "meta"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_through_gmail_too(self):
+        job = self.took(closed_out_day=None, closed_out_at=(datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds"),
+                        status_changed_at=(datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds"))
+        item = exported("dana@contoso.com", "Your offer", date=(datetime.now(UTC) - timedelta(days=1)).isoformat(), body=self.BACK)
+        mailcheck.ingest(self.conn, GMAIL_CFG, mailcheck.parse_export(json.dumps([item])))
+        self.assertEqual(len(self.replies(job)), 1)
+
+
 class EmployersMailings(InboxBase):
     """#944, #915: more jobs, a job alert or a profile to fill in, from the employer's own full address."""
 

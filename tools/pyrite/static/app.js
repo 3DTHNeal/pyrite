@@ -5703,7 +5703,8 @@ function replyBlock(job) {
         toast(press.done(answer), press.undo(answer));
       } }) }, press.label), job.id))),
     h("p", {}, `An automatic match${looks ? " on the sender and company, and a guess at what it says from its words" : ""}, which changes nothing by itself. `
-      + `${looks ? "Read" : "Check the address it's from, read"} the email, then update the status if it's real.${more}`),
+      + (job.status === "accepted" ? `Check the address it's from and read the email. If the offer fell through, press Reopen.${more}`
+        : `${looks ? "Read" : "Check the address it's from, read"} the email, then update the status if it's real.${more}`)),
     reply.excerpt ? [h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)] : null);
 }
 

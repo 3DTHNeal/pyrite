@@ -190,6 +190,11 @@ def _day_of(raw: Any) -> date | None:
         return None
 
 
+def starts(row) -> date | None:
+    """The day a job's row says you'd start, or None when its terms give none."""
+    return _day_of((read(row) or {}).get("start"))
+
+
 def answer_day(job: dict[str, Any]) -> date | None:
     """The day an offer needs your answer by, from its terms, as the state has them. Its next step can hold that day too, and
     one you moved nearer yourself counts. None for a job that isn't an offer still open, or has no day written down."""

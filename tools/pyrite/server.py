@@ -518,10 +518,21 @@ def _joined(*parts: str) -> str:
 
 
 def _replies(conn) -> dict[int, dict[str, Any]]:
-    """The mail to show on each job, with whether an interview there is logged, when mail with no label may be a no."""
+    """The mail to show on each job, with whether an interview there is logged, when mail with no label may be a no, and
+    whether To do lists it. For an offer you took that's until the day you start, and the job shows it until
+    `inbox.offer_mail_ends`."""
     found, talked = possible_replies(conn), interviews.interviewed(conn, booked=True)
     if not found:
         return {}
+    today, over, started = date.today(), set(), set()
+    for row in conn.execute("SELECT * FROM jobs WHERE status = ?", (offers.ACCEPTED,)):
+        if row["id"] not in found:
+            continue
+        if (ends := inbox.offer_mail_ends(row)) and ends < today:
+            over.add(row["id"])
+        elif (first := offers.starts(row)) and first < today:
+            started.add(row["id"])
+    found = {job_id: reply for job_id, reply in found.items() if job_id not in over}
     named = {row["id"]: {**dict(row), "interviewed": row["id"] in talked} for row in conn.execute(
         f"SELECT id, company, title, applied_at FROM jobs WHERE id IN ({', '.join('?' * len(found))}) ORDER BY id", tuple(found))}
     on: dict[str, list[dict[str, Any]]] = {}  # The jobs each email waits on, those with an interview first.
@@ -531,16 +542,19 @@ def _replies(conn) -> dict[int, dict[str, Any]]:
 
     def with_others(job_id, message):
         return {**message, "also": [job for job in on[message["detail"]] if job["id"] != job_id]}
-    return {job_id: {**with_others(job_id, reply), "interviewed": job_id in talked, "job": named[job_id],
+    return {job_id: {**with_others(job_id, reply), "interviewed": job_id in talked, "job": named[job_id], "to_do": job_id not in started,
                      "shared": sum(len(on[message["detail"]]) > 1 for message in reply["waiting"]),
                      "waiting": [with_others(job_id, message) for message in reply["waiting"]]} for job_id, reply in found.items()}
 
 
 def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     """Each email that may be a reply, once, with every job it still waits on: what reads as an answer or may be about a
-    job you've interviewed for, then the rest, each newest first. Pyrite never picks which of several it's about."""
+    job you've interviewed for, then the rest, each newest first. Pyrite never picks which of several it's about. Mail that
+    is only about a job you've started at isn't here."""
     emails: dict[str, dict[str, Any]] = {}
     for reply in replies.values():
+        if not reply["to_do"]:
+            continue
         for message in reply["waiting"]:
             if message["detail"] not in emails:
                 jobs = [job for job in (reply["job"], *message["also"])]
@@ -1890,6 +1904,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         # Hearing back is about an application, and the reply rate counts it against one.
         if not job["applied_at"]:
             raise ValueError("This one hasn't been sent, so there's no reply to log. Mark it applied first if you did apply.")
+        if job["status"] == offers.ACCEPTED:
+            raise ValueError("You took this offer, and logging a reply would undo that. Dismiss the mail, or press Reopen first if the offer fell through.")
         encouraged = body.get("encouraged", False)
         if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
             raise ValueError("Only a rejection can come with encouragement to apply again.")
