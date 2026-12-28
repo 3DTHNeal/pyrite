@@ -7,12 +7,15 @@ list of facts, such as a filing whose tables state their unit once in a heading:
 gives more exactly or at another scale, and still nothing is worked out. It also sets aside what such evidence writes in
 digits without measuring anything, such as dates, years and act numbers, reads an accounting negative, (103,567), as
 its number, and reads scale as widely as such evidence writes it: EUR 2.4m, $40-50M, 27 thousands. `not_measured` says
-what a policy sets aside, and where. A policy may also read thousands grouped by spaces, 58 000, as one number, and
-a figure in cents, 62 cents, as the same amount in whole units, $0.62, and as nothing else: not $62, and not
-$620,000 at another scale."""
+what a policy sets aside, and where. The default also reads a figure by what it says where its digits alone don't say
+it: x8, 7-figure, 2/3, $3.000.000 and 4O, as `Policy.forms` describes. A policy may also read thousands grouped by
+spaces, 58 000, as one number, and a figure in cents, 62 cents, as the same amount in whole units, $0.62, and as nothing
+else: not $62, and not $620,000 at another scale."""
 import re
-from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+import unicodedata
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 
 from .findings import Finding
 
@@ -20,12 +23,17 @@ from .findings import Finding
 # so 1.5M and 1,500,000 are the same number. A scale word counts in any case and after a space: 3 Million, 3 bn.
 # A lowercase m, or a letter after a space, is a scale only after a currency sign, as in $3m, $3 MM or $3 mil: on its own
 # 30m is as often minutes, 5 mil a film thickness and 300 K a temperature.
-# A number may start at its decimal point, as in .83 seconds.
-NUMBER = re.compile(
-    r"(?:(?P<money>[$€£])\s?|(?<![\w.]))(?P<digits>\d[\d,]*(?:\.\d+)?|\.\d+)"
-    r"(?:\s?(?P<word>(?i:thousand|million|billion|trillion|bn))\b|(?P<letter>K|k|M|MM|B)\b"
-    r"|(?(money)\s?(?P<cash>(?i:mm|mil|mn|k|m|b))\b|(?!)))?"
-)
+# A number may start at its decimal point, as in .83 seconds. A currency code against the digits is a currency sign, as in
+# USD900K, which no other reading gives. One before a single digit is as often a name (EUR6), and CAD, INR and NIS are
+# words of their own, so those need a scale or a comma to be money.
+_SCALED = r"\s?(?:(?i:thousand|million|billion|trillion|bn|mm|mil|mn|k|m|b))\b"
+_CODE = (rf"(?<!\w)(?:(?:USD|EUR|GBP|RMB|CNY|JPY|CHF|HKD|KRW|AUD|ILS)(?=\d[\d,.]*\d|\d{_SCALED})"
+         rf"|(?:CAD|INR|NIS)(?=\d{{1,3}}(?:,\d{{3}})+|\d+(?:\.\d+)?{_SCALED}))")
+_NUMBER = (r"(?:(?P<money>[$€£]{code})\s?|(?<![\w.]))(?P<digits>\d[\d,]*(?:\.\d+)?|\.\d+)"
+           r"(?:\s?(?P<word>(?i:thousand|million|billion|trillion|bn))\b|(?P<letter>K|k|M|MM|B)\b"
+           r"|(?(money)\s?(?P<cash>(?i:mm|mil|mn|k|m|b))\b|(?!)))?")
+NUMBER = re.compile(_NUMBER.replace("{code}", f"|{_CODE}"))
+_NO_CODE = re.compile(_NUMBER.replace("{code}", ""))  # As it was read before, which `Policy.forms` turned off still is.
 # A scale letter after a space with no currency sign, as in 212 K, could be a unit or a scale: 300 K is a temperature,
 # and 212 K a salary. It's read as the bare number, as before, but a bare number in the evidence doesn't support it: the
 # evidence must write it the same way, or hold it at that scale. "212 tests" doesn't approve a "212 K" that means $212,000.
@@ -43,18 +51,31 @@ _DIGITS = r"\d[\d,]*(?:\.\d+)?|\.\d+"
 _WIDE_SCALE = (r"\s?(?P<word>(?i:thousands?|millions?|billions?|trillions?|bn))\b|(?P<letter>K|k|M|MM|B)\b"
                r"|(?(money)\s?(?P<cash>(?i:mm|mil|mn|k|m|b))\b|(?!))")
 NUMBER_WIDE = re.compile(rf"(?:(?P<money>{CURRENCY})\s?|(?<![\w.]))(?P<digits>{_DIGITS})(?:{_WIDE_SCALE})?")
+# A percentage joined to its word by a hyphen, as before a noun: a 35-percent gain, a 5-percentage-point rise.
+_HYPHENED_PERCENT = r"[-\u2010\u2011](?i:percent(?:age)?(?:[\s-]points?)?\b|per[\s-]cent\b|pct\b)"
 # A range whose scale or percent sign is written once, after its second figure: $40-50M is 40 million to 50 million,
 # 1.2-1.8% is two percentages, and RMB 31-38m is two amounts in millions. The dash stands against both figures or has
 # a space on each side, so the minus of "500 -3%" isn't one.
-_PERCENT_SIGN = r"\s*(?:%|(?i:percent(?:age)?(?:\s+points?)?\b|per\s?cent\b|pct\b|pp\b|p\.p\.))"
+_PERCENT_SIGN = r"(?:\s*(?:%|(?i:percent(?:age)?(?:\s+points?)?\b|per\s?cent\b|pct\b|pp\b|p\.p\.))|" + _HYPHENED_PERCENT + ")"
 RANGE = re.compile(
     rf"(?:(?P<money>{CURRENCY})\s?|(?<![\w.]))(?P<a>{_DIGITS})(?:[-–]| [-–] )(?P<second>{CURRENCY}\s?)?(?P<b>{_DIGITS})"
     rf"(?:(?P<percent>{_PERCENT_SIGN})|{_WIDE_SCALE})"
 )
 # A percentage spelled out is still a percentage, and so is a change in percentage points.
 PERCENT = re.compile(
-    r"(\d[\d,]*(?:\.\d+)?)\s*(?:%|percent(?:age)?(?:\s+points?)?\b|per\s?cent\b|pct\b|pp\b|p\.p\.)", re.I
+    r"(\d[\d,]*(?:\.\d+)?)(?:\s*(?:%|percent(?:age)?(?:\s+points?)?\b|per\s?cent\b|pct\b|pp\b|p\.p\.)"
+    rf"|{_HYPHENED_PERCENT})", re.I
 )
+# A multiple in words with a number in it is that number, so "tenfold" is the 10x a source writes in digits, "two-fold"
+# is 2x and "twenty-fivefold" is 25x, on either side of a check.
+_ONES = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9}
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_TEENS = {"eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+          "eighteen": 18, "nineteen": 19}
+FOLD_WORDS = {**{word: n for word, n in _ONES.items() if n > 1}, "ten": 10, **_TEENS, **_TENS, "hundred": 100, "thousand": 1000}
+_LARGER = rf"(?:{'|'.join(_TENS)})(?:[- ]?(?:{'|'.join(_ONES)}))?|{'|'.join(_TEENS)}"
+_FOLD = rf"(?:(?:{_LARGER})[- ]?fold(?!-)|(?:{'|'.join(word for word in FOLD_WORDS if word not in (*_TENS, *_TEENS))})[- ]?fold)"
+FOLD = re.compile(_FOLD, re.I)
 # Multiples, fractions and orders of magnitude claimed in words are measurements too, in any form of the word: doubled,
 # doubling, twice as fast, cut in half, by a third, half the users. Words that only look like one are left alone: a third
 # launch, the second half of the year, both halves of a job, double-precision, half-duplex.
@@ -64,15 +85,10 @@ MULTIPLE = re.compile(
     r"|(?<!first\s)(?<!second\s)(?<!last\s)(?<!latter\s)(?<!former\s)(?<!other\s)(?<!back\s)(?<!front\s)half\s+(?:the|of)"
     r"|(?:a|one)\s+(?:third|quarter|fifth|tenth)\s+(?:of|less|more|fewer|faster|slower|lower|higher)"
     r"|by\s+(?:a|one)\s+(?:third|quarter|fifth|tenth)|(?:two|three|four)[- ](?:thirds|fifths)|three-quarters"
-    r"|(?:two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)[- ]?fold"
+    rf"|{_FOLD}"
     r"|(?:double|triple)[- ]digits?|(?:five|six|seven|eight|nine|ten)[- ]figures?|orders? of magnitude)\b",
     re.I,
 )
-# A multiple in words with a number in it is that number, so "tenfold" is the 10x a source writes in digits and
-# "two-fold" is 2x, on either side of a check.
-FOLD_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-              "hundred": 100, "thousand": 1000}
-FOLD = re.compile(rf"({'|'.join(FOLD_WORDS)})[- ]?fold", re.I)
 # "Six figures" is a sum six digits long, as in "a six-figure salary" or "earns six figures". "The seven figures
 # accepted after review" counts figures. Plural, after a word that picks out the things counted or before a verb saying what
 # was done to them, it's a count, and no multiple.
@@ -142,6 +158,188 @@ NEGATIVE = re.compile(r"(?<![\w.)])\((\d[\d,]*(?:\.\d+)?)\)(?![\d(]|\.\d)")
 # sees it. A policy that reads them so writes each space as a comma, keeping every place in the text.
 SPACED_THOUSANDS = re.compile(r"(?<![\d,.])\d{1,3}(?: \d{3})+(?!\d|,\d)")
 
+# Figures written so that a check on digits read them by the digits alone, or not at all, so a made-up one passed:
+# "x8", "7-figure", "2/3", "$3.000.000". Each is read by what it says (`Policy.forms`), and only where it plainly says
+# it: "PCIe x8", "phase 2/3" and "a report with 7 figures" are read as they were. A line of the evidence is read more
+# widely than a claim, since it may give the figure in another form (`_other_forms`).
+#
+# A letter O for a zero, 4O or 1O,OOO. A small one only between digits, since 4o names a model, and 0o755 is a number in octal.
+_LETTER_O = re.compile(r"(?<![\w.,-])(?<!GPT )(?=[\d,]{1,15}[Oo])(?:[1-9][\dO]{0,2}(?:,[\dO]{3}){1,4}|[1-9](?:\d|O|o(?=\d)){1,15})(?=(?:[KkMB]|MM)?(?!\w))")
+# Thousands grouped by dots or underscores. A dot before three digits is a decimal as often, so only two groups or more
+# are surely thousands, and one is read both ways (`Quantity.also`). Four with no currency sign are an address.
+_DOTTED = re.compile(r"(?:(?:(?<=[$€£])|(?<=[$€£] ))[1-9]\d{0,2}(?:\.\d{3}){2,4}|(?<![\w.,$€£-])(?<![$€£] )[1-9]\d{0,2}(?:\.\d{3}){2})"
+                     r"(?![\w-]|[.,]\d)")
+_UNDERSCORED = re.compile(r"(?<![\w.,])[1-9]\d{0,2}(?:_\d{3})+(?!\w|\.\d)")
+_ONE_GROUP = re.compile(r"[1-9]\d{0,2}\.\d{3}")
+NEAR = 40  # How far before and after such a figure its words are read, for what it says.
+# Words of a change, before or after a figure. They say that "x8" is a multiple and "by 2/3" a share.
+_CHANGE = re.compile(r"\b(?:cut|cuts|cutting|reduc(?:e[ds]?|ing|tions?)|rais(?:e[ds]?|ing)|improv(?:e[ds]?|ing|ements?)|scal(?:e[ds]?|ing)"
+                     r"|(?:increas|decreas)(?:e[ds]?|ing)|accelerat(?:e[ds]?|ing|ion)|multipl(?:y|ied|ies|ying)|gr[eo]w(?:n|s|ing)?|growth"
+                     r"|(?:boost|speed|lift|jump|climb|gain|lower|expand)(?:s|ed|ing)?|sped|rose|risen|ris(?:es?|ing)|shr[aiu]nk|shrinking"
+                     r"|drop(?:s|ped|ping)?|fell|fallen)\b", re.I)
+_UP_BY = re.compile(r"\b(?:by|up|down)\s+$", re.I)
+_CHANGED = (r"reductions?|cuts?|drops?|falls?|decreases?|increases?|rises?|gains?|improvements?|savings?|speed-?ups?|growth|returns?")
+_COMPARED = (r"less|more|fewer|faster|slower|lower|higher|shorter|smaller|larger|cheaper|quicker|better|greater|longer")
+_MULTIPLIES = re.compile(rf"\s+(?:{_COMPARED}|{_CHANGED}|the|as\s+(?:many|much|fast|often|quick\w*|large|big|long|high|low))\b", re.I)
+# "x8", but not the lanes of a card, "PCIe x8", the name of a processor or a part, "H100 x8", or a count: "x2 monitors",
+# "Dean's List x4". A count and a multiple are written the same, so one that no word of a change is by is left alone.
+_BY = re.compile(r"(?:(?<![\w.,/×-])|(?<=[x×]\d-))(?<!\d )[x×](?!(?:86|64|32)\b)(?P<by>\d{1,3}(?:,\d{3})+|\d{1,4}(?:\.\d+)?)"
+                 r"(?![\w/×]|-(?!x\d)|[.,]\d)")
+_NO_MULTIPLE = re.compile(r"(?:\b(?:PCIe?|PCI[ -]Express|SATA|NVMe|DIMMs?|lanes?|slots?)|(?<!\S)(?![Pp]\d)[A-Za-z(][\w.-]*\d[\w.-]*)\s*$", re.I)
+_NO_MULTIPLE_AFTER = re.compile(r"\s*(?:lanes?|slots?|links?|cards?|risers?|interfaces?|connectors?|modules?|architectures?|processors?)\b", re.I)
+_COUNTED_THINGS = re.compile(rf"\s+(?!(?:{_CHANGED}|across|versus|plus|less|this|its|was|is|has)\b)[a-z]{{2,}}s\b")
+# "8-times", and "paid for itself 8 times over". "Tested 8 times over 3 weeks" counts, and so does "a 3-times champion".
+_TIMES = re.compile(r"(?<![\w.,-])(?P<times>\d{1,4}(?:\.\d+)?)(?:-times\b|(?P<over>\s+times\s+over)"
+                    r"(?=\s*(?:$|[.,;:)!?\n]|\s(?:in|by|since|while|with)\b)))", re.I)
+_REPAID = re.compile(r"\b(?:paid|pays?|paying|repaid|return\w*|recoup\w*|cover\w*|earn\w*|made)\b", re.I)
+# A sum by its length, "a 7-figure deal". "Drew 7 figures" counts figures, so the plural needs a word for money before it.
+_LONG = re.compile(r"(?<![\w.,-])(?P<long>[4-9]|1[0-2])(?:-figures?\b|\s+figure\b|\s+figures\b(?P<many>))", re.I)
+_MONEY_BEFORE = re.compile(r"\b(?:sav\w+|earn\w*|worth|into|reach\w*|low|mid|high|rais\w+|made|making|paid|clos\w+|sold|won|spen[dt]\w*)\s+$", re.I)
+_LISTED = re.compile(r"\s*(?:and|or|in|for|with|of|,)", re.I)
+# A share, "2/3" or "⅔", where the words say it's one: "by 2/3", "2/3 of the fleet", "a 2/3 cut". Not a length, "about ½
+# inch", a day, "delivered by 3/4", or a rating, "rated over 4/5".
+_ONE_CHARACTER = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞"
+_SLASHED = re.compile(rf"(?<![\w./⁄$€£-])(?<!\d )(?:(?P<top>\d)\s?[/⁄]\s?(?P<bottom>\d{{1,2}})|(?P<one>[{_ONE_CHARACTER}]))"
+                      r"(?![\w/⁄-]|\.\d|[\"”″'])")
+_MEASURED = re.compile(r"\s+(?:an?\s+)?(?:(?:hours?|days?|minutes?|seconds?|weeks?|months?|years?|inch(?:es)?|miles?|feet|foot|ft|m?m|cm|k?ms?|"
+                       r"(?:kilo)?met(?:er|re)s?|cups?|points?|steps?|turns?|marathons?|scale|dozen|percent|million|billion|part(?:y|ies)|"
+                       r"rounds?|graders?|grade|time|tons?|tonnes?|pounds?|lbs?|kgs?|ounces?|oz|gallons?|acres?|pages?|credits?|bolts?|pipes?|"
+                       r"plywood|hp|horsepower|watts?|k?W|volts?|V|amps?)\b|in\.)", re.I)
+_OF_IT = re.compile(r"\s+(?:of\b(?!\s{4}|\s+(?:(?:steady|strong|straight|consecutive|solid|record|revenue|sales|profit)\s+)*(?:growth|profits?|results|losses|"
+                    r"(?:19|20)\d\d|fiscal|last|this|next)\b)|"
+                    rf"(?:{_COMPARED}|{_CHANGED}|the|as)\b)", re.I)
+_NEARLY = r"(?:about|around|roughly|nearly|almost|approximately|just|over|under|only|some)"
+_BY_IT = re.compile(rf"\b(?:(?:by|than|least|most|{_NEARLY})\s+)(?:{_NEARLY}\s+)*$", re.I)
+_WHILE = re.compile(rf"\b(?:for|in|within|over|last|past|next|first|final|after|every|each)\s+(?:the\s+)?(?:(?:last|past|next|first|final)\s+)?"
+                    rf"(?:{_NEARLY}\s+)*$", re.I)
+_NUMBERED = re.compile(r"\b(?:phase|tier|level|type|class|stage|version|page|part|step|gen|generation|group|category|grade|season|section|"
+                       r"question|module|lesson|chapter|unit|sprint|week|day|round|milestone|SIL|ASIL)s?\s+$", re.I)
+_DATED_OR_RATED = re.compile(r"\b(?:rat(?:ed|ings?)|scor\w+|averag\w+|stars?|deliver\w*|ship\w*|finish\w*|complet\w*|start\w*|submit\w*|launch\w*|"
+                             r"clos\w+|due|done)\b", re.I)
+# How the evidence may give the same: a fraction in words, "2 of 3", and a multiple in a word or as how often.
+_PARTS = {"half": 2, "third": 3, "quarter": 4, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10}
+_WORDED = re.compile(rf"\b(?P<of>a|{'|'.join(_ONES)}|\d)[- ](?P<part>{'|'.join(_PARTS)}|halve)(?P<more>s?)\b(?![-'’])", re.I)
+_COUNTED_OF = re.compile(r"(?<![\w.,/])(\d) (?:out )?of (?:the |its |our |their )?(\d{1,2})(?![\w/]|[.,]\d)")
+_ANY_SLASHED = re.compile(r"(?<![\w.,/⁄])(\d)\s?[/⁄]\s?(\d{1,2})(?![\w/⁄]|\.\d)")
+_HALF = re.compile(r"\b(?:halv(?:ed|es|ing)|(?:in|by)\s+(?:a\s+)?half)\b", re.I)
+_IN_A_WORD = re.compile(r"\b(?:(?P<two>doubl(?:ed|es|e|ing)|twice|halv(?:ed|es|ing))|(?P<three>tripl(?:ed|es|e|ing)|thrice)"
+                        r"|(?P<four>quadrupl(?:ed|es|e|ing)))\b", re.I)
+_N_TIMES = re.compile(rf"(?<![\w.,])(?P<n>\d{{1,4}}(?:\.\d+)?|(?:{'|'.join(_ONES)}|ten)\b)[- ]times\b", re.I)
+_SUM_SAID = re.compile(r"(?<![\w.,])(\d{1,2})[- ]figures?\b", re.I)
+_CODE_BEFORE = re.compile(r"(?<![A-Za-z])(?:RMB|CNY|USD|EUR|GBP|JPY|CHF|HKD|ILS|NIS|CAD|AUD|KRW|INR)\s?(?=\d)")
+_ANY_DOTTED = re.compile(r"(?<!\d)[1-9]\d{0,2}(?:\.\d{3}){2,}(?!\d)")
+_ANY_UNDERSCORED = re.compile(r"(?<!\d)[1-9]\d{0,2}(?:_\d{3})+(?!\d)")
+_ANY_LETTER_O = re.compile(r"(?<![A-Za-z\d])[1-9](?:[\d,]|O|o(?=\d)){1,20}(?=(?:[KkMB]|MM)?(?!\w))")
+# "Weekly 1:1s" are meetings of two, and measure nothing.
+ONE_TO_ONES = re.compile(r"(?<![\w.,:/$€£-])1:1['’]?s\b")
+
+
+def _in_digits(text: str) -> str:
+    """The text with a letter O that stands for a zero, and a dot or an underscore that groups thousands, written as a
+    zero or a comma. Each takes the place of one character, so every place in the text still holds."""
+    text = _LETTER_O.sub(lambda m: m.group(0).replace("O", "0").replace("o", "0"), text)
+    text = _DOTTED.sub(lambda m: m.group(0).replace(".", ","), text)
+    return _UNDERSCORED.sub(lambda m: m.group(0).replace("_", ","), text)
+
+
+def _is_share(text: str, start: int, end: int) -> bool:
+    """Whether the words around a fraction say it's a share of something."""
+    before, after = text[max(0, start - NEAR):start], text[end:end + NEAR]
+    if _MEASURED.match(after) or _NUMBERED.search(before):
+        return False
+    if _OF_IT.match(after):
+        return True
+    by = _BY_IT.search(before)
+    return bool(by) and not (_DATED_OR_RATED.search(before) and not _CHANGE.search(before[:by.start()] if by else before))
+
+
+# One figure read by what it says: where it stands, its value as `Quantity.value` has it, its digits if it's a multiple,
+# and what else holds it, as `Quantity.also`.
+_Form = tuple[int, int, str, str, tuple[str, ...]]
+
+
+def _times_forms(text: str) -> Iterator[_Form]:
+    """Each "8-times" and "8 times over" of a text that says how much something changed. Its 8 is a number too, as the 8
+    of 8x is."""
+    for m in _TIMES.finditer(text):
+        before = text[max(0, m.start() - NEAR):m.start()]
+        if (_REPAID if m.group("over") else _CHANGE).search(before) or _MULTIPLIES.match(text, m.end(), m.end() + NEAR):
+            yield m.start(), m.end(), f"{value(m.group('times'))}x", m.group("times"), (f"x{value(m.group('times'))}",)
+
+
+def _part_forms(text: str) -> Iterator[_Form]:
+    """Each "x8", "2/3" and "7-figure" of a text, whose own digits say nothing by themselves."""
+    for m in _BY.finditer(text):
+        before = text[max(0, m.start() - NEAR):m.start()]
+        if (Decimal(m.group("by").replace(",", "")) > 1 and not _NO_MULTIPLE.search(before) and not _NO_MULTIPLE_AFTER.match(text, m.end())
+                and not _COUNTED_THINGS.match(text, m.end(), m.end() + NEAR)
+                and (_MULTIPLIES.match(text, m.end(), m.end() + NEAR) or _CHANGE.search(before) or _UP_BY.search(before))):
+            yield m.start(), m.end(), f"{value(m.group('by'))}x", m.group("by"), (f"x{value(m.group('by'))}",)
+    for m in _SLASHED.finditer(text):
+        top, _, bottom = (unicodedata.normalize("NFKD", m.group("one")) if m.group("one") else f"{m.group('top')}⁄{m.group('bottom')}").partition("⁄")
+        if 0 < int(top) < int(bottom) <= 10 and _is_share(text, m.start(), m.end()):
+            yield m.start(), m.end(), f"{top}/{bottom}", "", (f"{top}/{bottom}", *_as_percents(int(top), int(bottom)))
+    for m in _LONG.finditer(text):
+        if m.group("many") is None or (_MONEY_BEFORE.search(text[max(0, m.start() - NEAR):m.start()]) and not _LISTED.match(text, m.end())):
+            yield m.start(), m.end(), f"{m.group('long')}-figure", "", (f"{m.group('long')}-figure",)
+
+
+def _as_percents(top: int, bottom: int) -> tuple[str, ...]:
+    """The percentages a share is written as, rounded or cut short: 2/3 is 67%, 66%, 66.7% and so on, and 3/4 only 75%."""
+    share = Decimal(100 * top) / Decimal(bottom)
+    return tuple(dict.fromkeys(f"{value(format(share.quantize(Decimal(1).scaleb(-places), rounding=how), 'f'))}%"
+                               for places in range(3) for how in (ROUND_HALF_UP, ROUND_FLOOR)))
+
+
+def _other_forms(known: str) -> frozenset[str]:
+    """What evidence gives that only a figure `Policy.forms` reads is held by (`Quantity.also`): its numbers however
+    they're written, "3000000" from $3.000.000, and its percentages, "40%"; a share, "2/3", from "two thirds" or "2 of
+    3"; a multiple, "x2", from "doubled" or "2 times"; and the length of a sum, "7-figure", from $2.4M. They're kept
+    apart from what evidence held before, so a line with no such figure gets the verdict it always got."""
+    text = _read_widely(known)
+    found = {f"{m.group(1)}/{m.group(2)}" for pattern in (_ANY_SLASHED, _COUNTED_OF) for m in pattern.finditer(text)}
+    found |= {unicodedata.normalize("NFKD", m.group("one")).replace("⁄", "/") for m in _SLASHED.finditer(text) if m.group("one")}
+    for m in _WORDED.finditer(text):
+        of, part = m.group("of").lower(), m.group("part").lower()
+        top, bottom = int(of) if of.isdigit() else _ONES.get(of, 1), _PARTS.get(part, 2)
+        before, after = text[max(0, m.start() - NEAR):m.start()], text[m.end():m.end() + NEAR]
+        if not 0 < top < bottom or _MEASURED.match(after) or (top == 1) == bool(m.group("more")):
+            continue
+        if part == "quarter" or of == "a":  # A stretch of the year, or a third of three, unless it's said to be a share.
+            share = bool(_OF_IT.match(after) or _BY_IT.search(before) and not _WHILE.search(before))
+        else:
+            share = "-" in m.group(0) or bool(_OF_IT.match(after) or _BY_IT.search(before))
+        if share:
+            found.add(f"{top}/{bottom}")
+    found |= {form[4][0] for form in (*_times_forms(text), *_part_forms(text))}
+    if _HALF.search(text):
+        found.add("1/2")
+    for m in _IN_A_WORD.finditer(text):
+        found.add("x2" if m.group("two") else "x3" if m.group("three") else "x4")
+    found |= {f"{n}%" for n in _percents(text)} | _numbers(text)
+    for m in _N_TIMES.finditer(text):
+        n = m.group("n").lower()
+        found.add(f"x{value(str(_ONES.get(n, 10)) if n.isalpha() else n)}")
+    found |= {f"{m.group(1)}-figure" for m in _SUM_SAID.finditer(text)}
+    for phrase in word_multiples(text) if "figure" in text.lower() else ():
+        if re.search(r"figures?$", phrase.group(0), re.I):
+            found.add(f"{FOLD_WORDS[re.split('[- ]', phrase.group(0).lower())[0]]}-figure")
+    for m in NUMBER.finditer(text):
+        if m.group("money"):
+            whole = value(m.group("digits"), m.group("word") or m.group("letter") or m.group("cash") or "").partition(".")[0]
+            found.add(f"{len(whole.lstrip('0'))}-figure")
+    return frozenset(found)
+
+
+def _read_widely(known: str) -> str:
+    """Evidence with thousands grouped by dots or underscores, a letter O for a zero and a currency code before its
+    digits written plainly, wherever they stand, so a claim that writes one so is held by it. A space comes before each,
+    so one written against a letter, as v1.200.300 is, is read too."""
+    text = _ANY_LETTER_O.sub(lambda m: f" {m.group(0).replace('O', '0').replace('o', '0')}" if "o" in m.group(0).lower() else m.group(0), known)
+    text = _ANY_DOTTED.sub(lambda m: f" {m.group(0).replace('.', ',')}", text)
+    text = _ANY_UNDERSCORED.sub(lambda m: f" {m.group(0).replace('_', ',')}", text)
+    return _CODE_BEFORE.sub(" $", text)
+
 
 def value(digits: str, scale: str = "") -> str:
     """A number as one canonical string: 1,500,000 and 1.5M are both 1500000, and 4.0 is 4."""
@@ -154,19 +352,46 @@ def value(digits: str, scale: str = "") -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
+def _digits(text: str) -> str:
+    """The text as its digits are read: written plainly, and those of "x8", "2/3" and "7-figure" left out."""
+    text = _in_digits(text)
+    return _without(text, list(_part_forms(text)))
+
+
+def _without(text: str, forms: list[_Form]) -> str:
+    """The text with each of these blanked to the same length."""
+    pieces, last = [], 0
+    for start, end, *_ in sorted(forms):
+        pieces += [text[last:start], " " * (end - start)]
+        last = end
+    return "".join([*pieces, text[last:]])
+
+
 def numbers(text: str) -> set[str]:
     """The numbers a text states, percentages aside: a number the sources have only as a percentage counts nothing."""
+    return _numbers(_digits(text), NUMBER)
+
+
+def _numbers(text: str, pattern: re.Pattern[str] = _NO_CODE) -> set[str]:
     return {value(m.group("digits"), m.group("word") or m.group("letter") or m.group("cash") or "")
-            for m in NUMBER.finditer(PERCENT.sub(" ", text))}
+            for m in pattern.finditer(PERCENT.sub(" ", text))}
 
 
 def percents(text: str) -> set[str]:
+    return _percents(_in_digits(text))
+
+
+def _percents(text: str) -> set[str]:
     return {value(m.group(1)) for m in PERCENT.finditer(text)}
 
 
 def spelled(text: str) -> set[str]:
     """Numbers written as words, apart from a scale word that follows digits, which is part of that number."""
-    return {match.group(0).lower() for match in NUMBER_WORD.finditer(NUMBER.sub(" ", text))}
+    return _spelled(_in_digits(text), NUMBER)
+
+
+def _spelled(text: str, pattern: re.Pattern[str] = _NO_CODE) -> set[str]:
+    return {match.group(0).lower() for match in NUMBER_WORD.finditer(pattern.sub(" ", text))}
 
 
 def word_multiples(text: str) -> list[re.Match[str]]:
@@ -177,18 +402,31 @@ def word_multiples(text: str) -> list[re.Match[str]]:
                                                                or COUNTED_AFTER.match(text, m.end())))]
 
 
+def _folds(phrase: str) -> int:
+    """The number in a multiple that `FOLD` finds: 10 in "tenfold", and 25 in "twenty-fivefold"."""
+    words = re.sub(r"[- ]?fold$", "", phrase.lower())
+    tens = next((ten for ten in _TENS if words.startswith(ten)), "")
+    ones = words[len(tens):].strip("- ")
+    return _TENS[tens] + _ONES.get(ones, 0) if tens else FOLD_WORDS[words]
+
+
 def multiple_value(phrase: str) -> str:
     """How a multiple claimed in words is compared: "tenfold" as 10x, the form a multiple in digits takes, and any other
     phrase as written, in lowercase."""
-    fold = FOLD.fullmatch(phrase)
-    if fold:
-        return f"{FOLD_WORDS[fold.group(1).lower()]}x"
+    if FOLD.fullmatch(phrase):
+        return f"{_folds(phrase)}x"
     # "Half the URLs" and "half of the URLs" claim the same share.
     return "half of" if re.fullmatch(r"half\s+(?:the|of)", phrase, re.I) else " ".join(phrase.lower().split())
 
 
 def multiples(text: str) -> set[str]:
-    """The multiples a text claims, in words or in digits, as the checks compare them."""
+    """The multiples a text claims, in words or in digits, as the checks compare them, with each share, such as "2/3",
+    and each sum said by its length, "7-figure"."""
+    text = _in_digits(text)
+    return _multiples(text) | {form[2] for found in (_times_forms, _part_forms) for form in found(text)}
+
+
+def _multiples(text: str) -> set[str]:
     return ({multiple_value(m.group(0)) for m in word_multiples(text)}
             | {f"{value(m.group(1))}x" for m in NUMERIC_MULTIPLE.finditer(text)})
 
@@ -216,7 +454,15 @@ class Policy:
     describes, as that amount in whole units, again on both sides: 62 cents is $0.62, and a source's 30 cents holds a
     claim's $0.30. It's matched at its own scale only, whatever `shifts` allows, and never as a figure written in whole
     units: 62 cents is no $62, and no $620,000. A bare 62 may be in cents by a unit stated once elsewhere, as a table
-    headed "cents" states it, so it holds 62 cents and 62 cents holds it, at that scale too (`readings`)."""
+    headed "cents" states it, so it holds 62 cents and 62 cents holds it, at that scale too (`readings`).
+
+    `forms` reads a figure by what it says where its digits alone don't: a multiple written "x8", "8-times" or "8 times
+    over"; a share, "2/3" or "⅔", and a sum by its length, "7-figure", both of the kind "multiple"; thousands grouped by
+    dots, "$3.000.000", or underscores; and a letter O for a zero, "4O". The evidence holds one if it gives that figure in
+    any form: "two thirds", 67% and "2 of 3" all give 2/3. Nothing is worked out, so "8 of 12" doesn't. One dot before
+    three digits, "7.000 hours", is read both ways, and held by either. A figure written in none of these ways is held by
+    what held it before: evidence that says "x8" is none for "8x". It's off in `MEASURED`: on a page or in a table,
+    "1/2" and "x 8" are as often a date, a page number or a layout."""
     rounded: bool = False
     shifts: tuple[int, ...] = (0,)
     bare_percent: bool = False
@@ -226,6 +472,7 @@ class Policy:
     wide: bool = False
     spaced_thousands: bool = False
     cents: bool = False
+    forms: bool = True
 
 
 # The same value at the same scale, with every figure read as written. What every caller gets unless it asks otherwise.
@@ -233,7 +480,7 @@ EXACT = Policy()
 # For evidence a person didn't write as a list of facts, such as a filing whose tables are in thousands. Dates, years
 # and the rest of `NOT_MEASURED` are set aside, accounting negatives are read, and scale is read widely.
 MEASURED = Policy(rounded=True, shifts=(0, 3, 6, 9, -3, -6, -9), bare_percent=True, set_aside=tuple(NOT_MEASURED), negatives=True,
-                  wide=True, cents=True)
+                  wide=True, cents=True, forms=False)
 
 
 def not_measured(text: str, policy: Policy = MEASURED) -> list[tuple[str, int, int]]:
@@ -307,6 +554,10 @@ class Quantity:
     # own, as 62M and 62 million are.
     money: bool = False
     scaled: bool = False
+    # What else holds it, besides its value, under a policy that reads `forms`: for "7.000", its other reading, "7000";
+    # for "$3.000.000", "3000000" however the evidence writes it; for "x2", the "x2" that evidence saying "doubled"
+    # gives; and for "2/3", itself and the percentages it's written as, "67%". See `Evidence.forms`.
+    also: tuple[str, ...] = ()
 
     def form(self) -> str:
         """How a finding names it: its value, and for a number like 212 K, the letter after it, or for 62 cents, "cents"."""
@@ -360,11 +611,18 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
     `spelled` are views of this: the same patterns, read the same way, with each one's place kept. Under a policy that
     sets figures aside, the text is read as `not_measured` says, and each quantity keeps its place in the text given.
     Under one that reads scale widely, a range is read first, each of its figures at the scale written once. Under one
-    that reads thousands grouped by spaces, 58 000 is one number, and its text is as written."""
+    that reads thousands grouped by spaces, 58 000 is one number, and its text is as written. Under one that reads
+    `forms`, as the exact policy does, "2/3" and "7-figure" are one figure each, and their digits none."""
     read, outer, brackets = _as_measured(text, policy)
     if policy.spaced_thousands:
         read = SPACED_THOUSANDS.sub(lambda m: m.group(0).replace(" ", ","), read)
-    number = NUMBER_WIDE if policy.wide else NUMBER
+    parts: list[_Form] = []
+    written = whole = read  # As written, and with the digits of "2/3" and its like still there.
+    if policy.forms:
+        whole = read = _in_digits(read)
+        parts = list(_part_forms(read))
+        read = _without(read, parts)
+    number = NUMBER_WIDE if policy.wide else NUMBER if policy.forms else _NO_CODE
 
     def within(first: int, last: int) -> tuple[int, int]:
         """Where a stretch of what was read, from its first character to its last, stands in the text. A negative's
@@ -372,11 +630,18 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
         start, end = outer[first], outer[last] + 1
         return start - (start - 1 in brackets), end + (end in brackets)
 
+    def respelled(m: re.Match[str], first: int, last: int) -> bool:
+        """Whether a number is written in one of the ways only `forms` reads."""
+        return policy.forms and (written[first:last + 1] != whole[first:last + 1] or len(m.groupdict().get("money") or "") > 1)
+
     def place(m: re.Match[str], inner: list[int] | None = None) -> tuple[int, int]:
         """Where a match in what was read stands in the text, through the places of a blanked copy if it was one."""
         return within(m.start(), m.end() - 1) if inner is None else within(inner[m.start()], inner[m.end() - 1])
 
     found = []
+    for first, last, said, digits, also in (*parts, *(_times_forms(whole) if policy.forms else ())):
+        start, end = within(first, last - 1)
+        found.append(Quantity("multiple", said, text[start:end], start, end, *_amount(digits), also=also))
     if policy.wide:
         for m in RANGE.finditer(read):
             scale = m.group("word") or m.group("letter") or m.group("cash") or ""
@@ -393,7 +658,8 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
         read = RANGE.sub(lambda m: " " * len(m.group(0)), read)
     for m in PERCENT.finditer(read):
         start, end = place(m)
-        found.append(Quantity("percent", value(m.group(1)), text[start:end], start, end, *_amount(m.group(1))))
+        found.append(Quantity("percent", value(m.group(1)), text[start:end], start, end, *_amount(m.group(1)),
+                              also=(f"{value(m.group(1))}%",) if respelled(m, m.start(), m.end() - 1) else ()))
     without_percents, places = _blanked(PERCENT, read)
     for m in number.finditer(without_percents):
         scale = m.group("word") or m.group("letter") or m.group("cash") or ""
@@ -402,18 +668,22 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
         after = SPACED_LETTER.match(without_percents, m.end()) if plain and not cents else None
         last = (after or cents or m).end() - 1
         start, end = within(places[m.start()], places[last])
+        also = (value(m.group("digits"), scale),) if respelled(m, places[m.start()], places[last]) else ()
+        if policy.forms and not scale and _ONE_GROUP.fullmatch(m.group("digits")):
+            also = (m.group("digits").replace(".", ""),)
         found.append(Quantity("number", value(m.group("digits"), scale), text[start:end], start, end,
                               *_amount(m.group("digits"), scale), spaced=after.group(1).upper() if after else "",
-                              cents=bool(cents), money=bool(m.group("money")), scaled=bool(scale)))
+                              cents=bool(cents), money=bool(m.group("money")), scaled=bool(scale),
+                              also=also))
     without_numbers, places = _blanked(number, read)
     for m in NUMBER_WORD.finditer(without_numbers):
         start, end = place(m, places)
         found.append(Quantity("spelled", m.group(0).lower(), text[start:end], start, end))
     for m in word_multiples(read):
         start, end = place(m)
-        fold = FOLD.fullmatch(m.group(0))
+        folds = _folds(m.group(0)) if FOLD.fullmatch(m.group(0)) else 0
         found.append(Quantity("multiple", multiple_value(m.group(0)), text[start:end], start, end,
-                              *(_amount(str(FOLD_WORDS[fold.group(1).lower()])) if fold else (None, 0, 0))))
+                              *(_amount(str(folds)) if folds else (None, 0, 0)), also=(f"x{folds}",) if policy.forms and 10 < folds < 100 else ()))
     for m in NUMERIC_MULTIPLE.finditer(read):
         start, end = place(m)
         found.append(Quantity("multiple", f"{value(m.group(1))}x", text[start:end], start, end, *_amount(m.group(1))))
@@ -439,12 +709,14 @@ class Evidence:
     cents_amounts: tuple[Decimal, ...] = ()
     bare: frozenset[str] = frozenset()
     bare_amounts: tuple[Decimal, ...] = ()
+    # Under a policy that reads `forms`, what the text gives in any form, which `Quantity.also` is looked for in.
+    forms: frozenset[str] = frozenset()
 
 
 def spaced_forms(text: str) -> frozenset[str]:
     """The numbers a text writes with a scale letter after a space, as `Quantity.form` names them: "300 K"."""
     read = PERCENT.sub(" ", text)
-    return frozenset(f"{value(m.group('digits'))} {after.group(1).upper()}" for m in NUMBER.finditer(read)
+    return frozenset(f"{value(m.group('digits'))} {after.group(1).upper()}" for m in _NO_CODE.finditer(read)
                      if not (m.group("word") or m.group("letter") or m.group("cash") or m.group("money"))
                      and (after := SPACED_LETTER.match(read, m.end())))
 
@@ -453,17 +725,20 @@ def evidence(known: str, amounts_too: bool = True, policy: Policy = EXACT) -> Ev
     """The numbers a known text holds, read the way a draft's are. The exact policy compares them as written and
     never looks at the amounts, so the check leaves those out when that's the policy it was given. What a policy sets
     aside is set aside here too, so a date in the evidence supports no number, and scale is read as widely as the
-    policy reads it. Judge a text by the policy its evidence was read with."""
+    policy reads it. Judge a text by the policy its evidence was read with. Under one that reads `forms`, what
+    the text gives in any form is held besides, for a figure written in one (`Evidence.forms`)."""
+    if policy.forms:
+        return replace(evidence(known, amounts_too, replace(policy, forms=False)), forms=_other_forms(known))
     if policy.set_aside or policy.negatives or policy.wide or policy.spaced_thousands or policy.cents:
         return evidence_in(quantities(known, policy))
-    read = quantities(known) if amounts_too else []
+    read = quantities(known, policy) if amounts_too else []
 
     def amounts(kind: str) -> tuple[Decimal, ...]:
         return tuple(sorted({q.amount for q in read if q.kind == kind and q.amount is not None}))
 
     return Evidence(
-        frozenset(numbers(known)), frozenset(percents(known)), frozenset(spelled(known)),
-        frozenset(multiples(known)),
+        frozenset(_numbers(known)), frozenset(_percents(known)), frozenset(_spelled(known)),
+        frozenset(_multiples(known)),
         amounts("number"), amounts("percent"), spaced_forms(known))
 
 
@@ -542,6 +817,8 @@ def _holds(held: tuple[Decimal, ...], amount: Decimal, exponent: int, rounded: b
 
 
 def _supported(claim: Quantity, known: Evidence, policy: Policy) -> bool:
+    if any(other in known.forms for other in claim.also):
+        return True
     if claim.kind == "percent":
         if claim.value in known.percents:
             return True
@@ -603,10 +880,13 @@ def rounds(known: Evidence, claim: Quantity) -> Decimal | None:
 
 def number_findings(body: str, known: str | Evidence, policy: Policy = EXACT) -> list[Finding]:
     """Each number, percentage, spelled-out number and multiple in body that the known text doesn't hold, in the order
-    they stand. `known` is the evidence as text, or as `evidence` read it when many bodies are judged against it."""
+    they stand. `known` is the evidence as text, or as `evidence` read it when many bodies are judged against it. The
+    ones of "weekly 1:1s" (`ONE_TO_ONES`) are no figures of the body's."""
     held = known if isinstance(known, Evidence) else evidence(known, amounts_too=policy != EXACT, policy=policy)
+    meetings = {at for m in ONE_TO_ONES.finditer(body) for at in range(*m.span())}
     return [Finding("numbers", q.kind, q.form(), q.text, q.start, q.end)
-            for q in quantities(body, policy) if not _supported(q, held, policy)]
+            for q in quantities(body, policy) if not _supported(q, held, policy)
+            and q.start not in meetings]
 
 
 def number_errors(label: str, body: str, known: str | Evidence, where: str, policy: Policy = EXACT) -> list[str]:

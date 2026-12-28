@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Iterator, Set
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 from assay import __version__ as ASSAY_VERSION
 from assay import binding, claims, seal
@@ -148,9 +148,12 @@ DRAFTER_VERSION = "3"
 # bullet that only shares a few words with a fact (#944).
 # 25: a sentence of a letter or an answer that reads the same as a line confirmed for it claims no tie to the job's town
 # that needs a source.
+# 26: a figure is held to your sources by what it says, "x8", "7-figure", "2/3" or "$3.000.000", and "35-percent" is 35%
+# (assay 1.11, #285); an unsupported claim or a confidential figure is found however its percentage is written, "35 percent"
+# or "35%" (#285); a job or an address over several lines of your sources backs a tie to its town (#951).
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "25"  # 25: a confirmed line may say a tie to the town
+CHECKS_VERSION = "26"  # 26: a figure is judged by what it says, however it's written
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -427,7 +430,7 @@ def unenforced_claims(cfg: dict[str, Any], read: Callable[[str], str] | None = N
     loose: list[tuple[str, str]] = []
     for rel in dict.fromkeys(guard.get("approved_sources", [])):
         for line in unsupported_claims((read or _source_text)(rel)):
-            if not any(pattern.search(text) for pattern in patterns for text in (line, f"50% {line} 50%")):
+            if not any(claims.mentions(pattern, text) for pattern in patterns for text in (line, f"50% {line} 50%")):
                 loose.append((line, rel))
     return loose
 
@@ -813,7 +816,7 @@ def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, 
     postings = [matchable(said) for said in (posting, written_from) if said]
     text = _place_pattern(matchable(places)).sub(" ", _set_aside_title(set_aside(question, company), title, "answer"))
     patterns = [*(pattern for pattern, _ in blocked_patterns(cfg)), *cfg["guard"].get("unsupported", [])]
-    ruled_out = list(dict.fromkeys(match.group(0) for pattern in patterns if (match := re.search(pattern, text, re.I)) and match.group(0).strip()))
+    ruled_out = list(dict.fromkeys(match.group(0) for pattern in patterns if (match := _first_mention(pattern, text)) and match.group(0).strip()))
     for said in ruled_out:  # check_text() reads these in any case, and lets a plain denial of one by.
         text = text.replace(said, " ")
     text = _clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", text)).strip()).replace("/", " / ")  # Each of "Python/C++" is asked about.
@@ -1141,6 +1144,26 @@ def disclaimer_patterns(guard: dict[str, Any]) -> list[str]:
     since Word, Google Docs and a pasted letter write "haven’t" for "haven't" (#408)."""
     written = list(guard.get("disclaimers", []))
     return written + [curly for curly in dict.fromkeys(p.replace("'", "’") for p in written if "'" in p) if curly not in written]
+
+
+def _first_mention(pattern: str, text: str) -> re.Match[str] | None:
+    """Where a text first says what a pattern under [guard] looks for, a percentage in either being the same however it's
+    written (claims.mentions). Every check that reads those patterns in a text finds them so, or one would let by what
+    another blocks (#285). It answers as a match does, but has no groups."""
+    return cast("re.Match[str] | None", next(iter(claims.mentions(pattern, text)), None))
+
+
+def _without_mentions(pattern: str, text: str, instead: str = " ") -> str:
+    """A text with `instead` for each place it says what a pattern looks for."""
+    pieces: list[str] = []
+    last = 0
+    for found in claims.mentions(pattern, text):
+        if found.end() <= max(last, found.start()):
+            continue  # Nothing, or within the one before.
+        if found.start() >= last:
+            pieces += [text[last:found.start()], instead]
+        last = found.end()
+    return "".join([*pieces, text[last:]])
 
 
 def explain(sentence: str, guard: dict[str, Any]) -> dict[str, Any]:
@@ -1683,7 +1706,7 @@ def _unsupported(text: str, patterns: list[str], disclaimers: list[str], label: 
     errors, denied = [], []
     for sentence in claims.SENTENCE.split(text):
         claimed = False
-        for match in (m for pattern in patterns for m in re.finditer(pattern, sentence, re.I)):
+        for match in (m for pattern in patterns for m in claims.mentions(pattern, sentence)):
             if _disclaimed(*claims.either_side(sentence, match), disclaimers):
                 denied.append(match.group(0))
             else:
@@ -1757,9 +1780,9 @@ def denied_line(span: str, patterns: list[str], lines: list[str]) -> str:
             compiled = re.compile(pattern, re.I)
         except re.error:
             continue
-        if compiled.search(span):
+        if claims.mentions(compiled, span):
             matching.append(compiled)
-    return "\n".join(line for line in lines if any(p.search(text) for p in matching for text in (line, f"50% {line} 50%")))
+    return "\n".join(line for line in lines if any(claims.mentions(p, text) for p in matching for text in (line, f"50% {line} 50%")))
 
 
 def denial_errors(label: str, denied: list[tuple[str, str]], patterns: list[str], unsupported: str, also: str = "") -> list[str]:
@@ -1929,7 +1952,7 @@ def check_text(
 
     # Nothing from the do-not-use list, anywhere.
     for pattern, where in blocked:
-        match = re.search(pattern, text, re.I)
+        match = _first_mention(pattern, text)
         if match:
             errors.append(confidential(label, match, where))
 
@@ -1999,7 +2022,7 @@ def check_text(
         body = set_aside_meetings(body)
     # A confidential term or a disclaimed claim has been dealt with above, so its own words aren't judged again.
     for pattern, _where in blocked:
-        body = re.sub(pattern, " ", body, flags=re.I)
+        body = _without_mentions(pattern, body)
     for span in disclaimed:
         body = body.replace(span, " ")
     ordinary = {w.lower() for w in guard.get("ordinary_words", [])}
@@ -2039,7 +2062,7 @@ def check_text(
         if not denials:
             # A denial's own numbers, read as the body's are: a confidential term is reported above.
             for pattern, _where in blocked:
-                sentence = re.sub(pattern, " ", sentence, flags=re.I)
+                sentence = _without_mentions(pattern, sentence)
             return sentence
         for span in disclaimed:
             sentence = sentence.replace(span, " ")
@@ -2061,7 +2084,7 @@ def check_text(
     # A fiscal year is a year, "FY2018" as "fiscal 2018", in the draft and in the sources, so its digits are read as a
     # year's are (#402).
     measured, known_numbers = FISCAL_YEAR.sub(_fiscal, body), without_contact(FISCAL_YEAR.sub(_fiscal, sources))
-    numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
+    numbers_found = number_errors(label, measured, _numbers_given(known_numbers), "not in the fact bank")
     errors += numbers_found
     unread, counted = figure_warnings(measured, known_numbers, label)
     warnings += unread + count_warnings(counted, known_numbers, label)
@@ -2082,7 +2105,7 @@ def check_text(
     if marked:
         won = set_aside_text(claimed)
         for pattern, _where in blocked:
-            won = re.sub(pattern, " ", won, flags=re.I)
+            won = _without_mentions(pattern, won)
         warnings += _confirmed_wins([row if i in marked else UNCONFIRMED for i, row in enumerate(text.split("\n"))], set_aside_text,
                                     lambda rows: title_errors(rows, held_by, guard, label, kind, title, [], None)
                                     + experience_title_errors(rows, held_by, label), _without_terms(sources, cfg), label)
@@ -2106,11 +2129,11 @@ def check_text(
     # names the role in its own words, and its terms only ever warn.
     # A placeholder is reported above, so "[X]" isn't named again as a term. One line at a time, as above, so a
     # bracket left open on one line and closed on a later one can't hide the words between from this check.
-    # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own.
+    # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own, nor the O of 4O.
     # A title's words are terms like any other, warned about or not: a title the line may claim can't hide a customer's
     # name or a skill inside it, and approving a title's word lets a draft name the title, not hold it.
     named_body = body if kind == "resume" else set_aside_places(body, location)
-    plain_rows = [_clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", row)).strip()) for row in named_body.splitlines()]
+    plain_rows = [_clean_markup(NUMBER.sub(" ", figures.without(PLACEHOLDER.sub(" ", row))).strip()) for row in named_body.splitlines()]
     plain = "\n".join(plain_rows)
     allowed = (vocabulary(f"{company} {title}") if kind == "letter" else set()) | ordinary
     fix = ". Remove them, or add them to profile/approved-terms.txt if they're true."
@@ -6437,24 +6460,31 @@ def _figures_given(sources: str) -> figures.Given:
     return figures.given(f"{sources}\n{IN_WORDS.sub(digits, sources)}")
 
 
+@functools.lru_cache(maxsize=16)
+def _numbers_given(sources: str) -> NumberEvidence:
+    """The numbers the sources give, as the assay holds a draft's to them."""
+    return number_evidence(sources)
+
+
 def figure_warnings(body: str, sources: str, label: str) -> tuple[list[str], str]:
-    """A warning for each figure of a draft that the assay reads past, such as "twentyfold", "x8" or "2/3", and that no source
-    gives in any form (#285), and the body with every such figure blanked, given or not, so count_warnings doesn't ask about
-    its digits as counts. Blocking one is the assay's, and what it learns to read isn't found here."""
+    """A warning for each figure of a draft that the assay reads past, such as "three quarters" or "nine-tenths", and that no
+    source gives in any form (#285), and the body with every such figure blanked, given or not, so count_warnings doesn't ask
+    about its digits as counts. So are those the assay reads by what they say, the 8 of "8 times over". Blocking one is the
+    assay's, and what it reads or has blocked isn't found here."""
     warnings: list[str] = []
     rows = body.split("\n")
     for i, row in enumerate(rows):
-        if row.lstrip().startswith(("#", "@ ")) or not (found := figures.unread(row)):
+        if row.lstrip().startswith(("#", "@ ")):
             continue
-        for figure in found:
+        found = figures.unread(row)
+        blocked = [(told.start, told.end) for told in number_findings(row, _numbers_given(sources))] if found else []
+        for figure in figures.apart(found, blocked):
             if not figures.holds(_figures_given(sources), figure):
                 sentence = next((said for said in _sentences(row) if row[figure.start:figure.end] in said), row)
                 quoted = " ".join(_BULLET.sub("", sentence, count=1).replace("\u2044", "/").split())[:160]
                 warnings.append(f"{label} gives {figure.said}, {figure.read()}, in {quoted!r}, and no line of your sources gives that. "
                                 "If it's true, add it to your fact bank; if not, change the line.")
-        for figure in found:
-            row = f"{row[:figure.start]}{' ' * (figure.end - figure.start)}{row[figure.end:]}"
-        rows[i] = row
+        rows[i] = figures.without(row, found)
     return list(dict.fromkeys(warnings)), "\n".join(rows)
 
 
@@ -7350,8 +7380,8 @@ def _denied_gaps(given: str, text: str, patterns: list[str]) -> tuple[str, list[
     for i, (start, end) in _not_said(plain).items():
         said = plain[i][start:end]
         for pattern in patterns:
-            denied += [match.group(0) for match in re.finditer(pattern, said, re.I) if match.group(0)]
-            said = re.sub(pattern, "it", said, flags=re.I)
+            denied += [match.group(0) for match in claims.mentions(pattern, said) if match.group(0)]
+            said = _without_mentions(pattern, said, "it")
         plain[i] = plain[i][:start] + said + plain[i][end:]
     level = 0  # The level of the heading for gaps this row is under, or 0.
     for i, row in enumerate(rows):
@@ -7373,7 +7403,7 @@ def _denied_gaps(given: str, text: str, patterns: list[str]) -> tuple[str, list[
         if any(said.search(rest) for said in (NO_GAP_AFTER_ALL, USED_BEFORE, _HAS_YEARS)):
             continue
         gap = matchable(found["gap"])
-        spans = [match.group(0) for pattern in patterns for match in re.finditer(pattern, gap, re.I) if match.group(0)]
+        spans = [match.group(0) for pattern in patterns for match in claims.mentions(pattern, gap) if match.group(0)]
         if spans and gap in plain[i]:
             denied += spans
             plain[i] = plain[i].replace(gap, "it", 1)
@@ -7414,7 +7444,7 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
     company, title = _as_name(company, NAME_WORDS["company"]), _as_name(title, NAME_WORDS["title"])
 
     for pattern, where in blocked_patterns(cfg):
-        match = re.search(pattern, text, re.I)
+        match = _first_mention(pattern, text)
         if match:
             errors.append(confidential("Brief", match, where))
 
@@ -7571,7 +7601,7 @@ def _claimed(text: str, patterns: list[str], disclaimers: list[str]) -> bool:
         return bool(errors or denials(sentence, denied, ADVICE_LABEL, disclaimers, errors)[0])
     for sentence in claims.SENTENCE.split(text):
         try:
-            if all(re.search(pattern, sentence, re.I) for pattern in patterns) and all(made(sentence, pattern) for pattern in patterns):
+            if all(claims.mentions(pattern, sentence) for pattern in patterns) and all(made(sentence, pattern) for pattern in patterns):
                 return True
         except re.error:
             continue
@@ -7636,7 +7666,7 @@ def _things_unsupported(line: str) -> tuple[tuple[str, ...], ...]:
 def _near(sentence: str, patterns: tuple[str, ...]) -> bool:
     """Whether a word of its own for each pattern stands among the same few of the sentence."""
     starts = [m.start() for m in re.finditer(r"\S+", sentence)]
-    at = [sorted({bisect.bisect_right(starts, m.start()) for m in re.finditer(pattern, sentence, re.I)}) for pattern in patterns]
+    at = [sorted({bisect.bisect_right(starts, m.start()) for m in claims.mentions(pattern, sentence)}) for pattern in patterns]
     for first in sorted({i for found in at for i in found}):
         taken: set[int] = set()
         for found in at:
@@ -7754,7 +7784,7 @@ def gap_warnings(rows: Iterable[str], patterns: list[str], unsupported: str, lab
 
     def names_one(text: str) -> int:
         """Where the text's first thing under "Unsupported" ends, or 0."""
-        ends = [found.end() for pattern in patterns if (found := re.search(pattern, text, re.I)) and found.group(0).strip()]
+        ends = [found.end() for pattern in patterns if (found := _first_mention(pattern, text)) and found.group(0).strip()]
         return min(ends) if ends else len(text) if any(_near(text, named) for named in things) else 0
 
     warnings: list[str] = []
@@ -8419,7 +8449,7 @@ def unlike_warnings(rows: Iterable[str], sources: str, label: str, patterns: lis
         if line.startswith("## "):
             work = bool(_WORK_SECTION.match(line))
         bullet = _BULLET.match(line)
-        if not work or not bullet or any(re.search(pattern, line, re.I) for pattern in patterns):
+        if not work or not bullet or any(claims.mentions(pattern, line) for pattern in patterns):
             continue
         said = _said_roots(line[bullet.end():])
         if len(said) < 4:
@@ -10609,7 +10639,7 @@ def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[
     if missing and cfg.get("guard"):
         things = [named for line in dict.fromkeys(unsupported_text(cfg).splitlines()) for named in _things_unsupported(line)]
         ruled_out = cfg["guard"]["unsupported"]
-        missing = [term for term in missing if not any(re.search(pattern, term, re.I) for pattern in ruled_out)
+        missing = [term for term in missing if not any(claims.mentions(pattern, term) for pattern in ruled_out)
                    and not any(_near(term, named) for named in things)]
     return {"pct": pct, "covered": covered, "missing": missing, "wanted": wanted}
 
@@ -10735,7 +10765,7 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         text = matchable(printed(row))
         for pattern in [*blocked, *guard.get("unsupported", [])]:
             try:
-                if re.search(pattern, text, re.I):
+                if claims.mentions(pattern, text):
                     return True
             except re.error:
                 continue
