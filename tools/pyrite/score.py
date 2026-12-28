@@ -39,11 +39,13 @@ MOVING_MARGIN = 10
 # read as skills on your record (#561). A reason stored in the old words is said in these, by said_now().
 KEYWORDS_SAID = "asks for what you listed"
 _KEYWORDS_WAS = re.compile(r"^skills (?=[+-]?\d+(?::|$))")
+# And what a title none of them takes says, from before a [[track]] was called a role type everywhere.
+_ROLE_TYPE_WAS = re.compile(r"^(no )track(?= for this title \+0$)")
 
 
 def said_now(reason: str) -> str:
     """A score reason as this version words it, for one stored by an older one on a job no rescore reaches."""
-    return _KEYWORDS_WAS.sub(f"{KEYWORDS_SAID} ", reason)
+    return _ROLE_TYPE_WAS.sub(r"\1role type", _KEYWORDS_WAS.sub(f"{KEYWORDS_SAID} ", reason))
 
 
 # Countries and regions abroad. Their cities are `deadline._TOWNS_ABROAD`, but for Vancouver, which Washington has too.

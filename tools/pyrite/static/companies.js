@@ -334,7 +334,7 @@ function renderCompany(c) {
   const gone = h("details", { class: "company-gone", open: companyOpened.has(goneKey) }, h("summary", {}, `Passed${parts.gone.some((job) => job.left_out) ? ", left out" : ""} or taken down (${parts.gone.length})`));
   const drawGone = () => { if (gone.open && gone.children.length === 1) gone.append(goneList()); };
   const goneList = () => h("ul", { class: "company-jobs" }, parts.gone.map((job) => companyJob(job, parts.gone.map((j) => j.id),
-    [job.status === "new" ? "Posting came down" : jobOutcome(job), shortDate(job.closed_out_at || job.posting_closed_at || job.status_changed_at), clip(closingNote(job), TABLE_REASON)])));
+    [job.status === "new" ? "Posting came down" : jobOutcome(job), shortDate(jobDay(job, job.closed_out_at || job.posting_closed_at || job.status_changed_at)), clip(closingNote(job), TABLE_REASON)])));
   gone.addEventListener("toggle", () => {
     if (gone.open) companyOpened.add(goneKey);
     else companyOpened.delete(goneKey);

@@ -67,6 +67,12 @@ class LastContact(Companies):
         self.conn.execute("UPDATE jobs SET response_at = applied_at WHERE id = ?", (job,))
         self.assertEqual(self.view()["Nimbus"]["last"], (date.today() - timedelta(days=11)).isoformat())
 
+    def test_an_answer_that_closed_a_job_counts_on_the_day_it_closed_there(self):
+        closed = local_noon(date.today() - timedelta(days=4))
+        job = self.sent("Nimbus", "1", "rejected", response_at=closed, closed_out_at=closed, closed_out_day=(date.today() - timedelta(days=5)).isoformat())
+        self.assertEqual(self.view()["Nimbus"]["last"], (date.today() - timedelta(days=5)).isoformat())
+        self.assertEqual(server.job_detail(self.conn, job, CFG)["employer"]["last"], (date.today() - timedelta(days=5)).isoformat())
+
 
 class Theirs(Companies):
     def test_rejected_but_encouraged_closes_the_job_and_marks_the_company(self):

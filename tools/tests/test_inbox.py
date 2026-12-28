@@ -2313,7 +2313,8 @@ class TheExchangeSoFar(Base):
         pieces = [page[page.index(start):page.index(end, page.index(start)) + len(end)] for start, end in (
             ("function repliedMail(", "\n}\n"), ("function repliedThread(", "\n}\n"))]
         app = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
-        pieces += [next(line for line in app.splitlines() if line.startswith(f"const {name} = ")) for name in ("toDate", "appliedDay", "jobDay")]
+        pieces += [next(line for line in app.splitlines() if line.startswith(f"const {name} = ")) for name in ("toDate", "appliedDay")]
+        pieces.append(app[(start := app.index("function jobDay(")):app.index("\n}\n", start) + 3])
         code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps({'events': events})})));"])
         return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 

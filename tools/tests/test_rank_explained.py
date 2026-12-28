@@ -446,6 +446,15 @@ class OnThePage(Base):
         # And postings scored in the old words are scored again by the next sweep.
         self.assertGreater(scoring.VERSION, 7)
 
+    def test_a_title_no_role_type_takes_reads_the_same_however_long_ago_it_was_scored(self):
+        now = scoring.evaluate("Zookeeper", "Madison, WI", "", "Feed the otters.", CFG, added=True).reasons[0]
+        for status in ("shortlisted", "needs_fix", "ready", "applied"):
+            with self.subTest(status):
+                job = self.add(source_id=status, status=status, score_reasons='["no track for this title +0", "local +15"]')
+                self.assertEqual(store.job_dict(store.get_job(self.conn, job))["score_reasons"], [now, "local +15"])
+        # A role type of your own that starts the same way is a name, and stays as you wrote it.
+        self.assertEqual(scoring.said_now("no track for this title title +25"), "no track for this title title +25")
+
     def test_a_ready_card_names_its_priority_when_it_isnt_the_score(self):
         app = (server.STATIC / "app.js").read_text(encoding="utf-8")
         meta = app[app.index("function cardMeta("):app.index("const sendPlace")]

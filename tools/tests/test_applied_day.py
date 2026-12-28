@@ -309,6 +309,8 @@ class OnATrip(OnThePage, Days):
     TRIPS = (("Asia/Tokyo", f"{SENT + timedelta(days=1)}T04:30:00+00:00", SENT + timedelta(days=1)),
              ("America/Los_Angeles", f"{SENT - timedelta(days=1)}T23:00:00+00:00", SENT - timedelta(days=1)))
 
+    TODAY = "() => new Date().toLocaleDateString('en-CA')"
+
     def setUp(self):
         super().setUp()
         self.conn.execute("DELETE FROM events")
@@ -337,6 +339,7 @@ class OnATrip(OnThePage, Days):
             there.add_init_script(support.COUNT_ASKS)
             there.set_default_timeout(10000)
             said = {}
+            self.today = date.fromisoformat(there.evaluate(self.TODAY))
             for name, (where, ready) in places.items():
                 there.goto("about:blank")
                 there.goto(page.url.split("#")[0] + where)
@@ -371,6 +374,51 @@ class OnATrip(OnThePage, Days):
                 with self.subTest(name, zone=zone):
                     self.assertIn(words[name], said)
                     self.assertNotRegex(said, rf"{label(wrong)}\b")
+
+    def test_a_reply_an_interview_or_an_offer_recorded_with_it_is_on_its_day(self):
+        right = label(self.SENT)
+        places = {"Replied": ("#pipeline/replied", ".replied-card .replied-entry"), "Interviewing": ("#pipeline/interviewing", ".interviewing-story"),
+                  "Offer": ("#pipeline/offer", ".offer-steps"), "Companies": ("#companies/contoso", ".company-detail")}
+        words = {"Replied": [f"Heard back {right}, the day you applied · {{ago}}"], "Interviewing": [f"Interviewing since {right}"],
+                 "Offer": [f"Interviewing since {right}", f"Replied {right}", "The offer came {ago}."], "Companies": [f"applied {right}"]}
+        for zone, stamp, wrong in self.TRIPS:
+            self.conn.execute("UPDATE jobs SET applied_at = ? WHERE applied_day IS NOT NULL", (stamp,))
+            self.conn.execute("UPDATE jobs SET status_changed_at = applied_at, response_at = applied_at WHERE id IN (?, ?, ?)",
+                              (self.sent["responded"], self.sent["interviewing"], self.sent["offer"]))
+            self.conn.execute("UPDATE jobs SET interview_at = applied_at WHERE id IN (?, ?)", (self.sent["interviewing"], self.sent["offer"]))
+            self.conn.execute("UPDATE jobs SET offer_at = applied_at WHERE id = ?", (self.sent["offer"],))
+            self.conn.execute("UPDATE events SET ts = ? WHERE kind = 'applied'", (stamp,))
+            for name, said in self.read(places, zone).items():
+                with self.subTest(name, zone=zone):
+                    for each in words[name]:
+                        self.assertIn(each.replace("{ago}", f"{(self.today - self.SENT).days} days ago"), said)
+                    self.assertNotRegex(said, rf"{label(wrong)}\b")
+
+    def test_a_job_closed_on_a_trip_is_on_the_day_it_closed_there(self):
+        day = date.today() - timedelta(days=9)
+        panel = (f"#job-{self.sent['rejected']}", "#drawer .job-number")
+        places = {"Closed": ("#archive", "#archive tbody tr[data-id]"), "Companies": ("#companies/contoso", ".company-detail"),
+                  "overview": panel, "activity": panel, "Offer": ("#pipeline/offer", ".offer-steps")}
+        words = {"Closed": label(day), "Companies": f"closed {label(day)}", "overview": f"Heard back {label(day)}",
+                 "activity": f"{label(day)}Rejected", "Offer": f"Accepted {label(day)}"}
+        self.conn.execute("DELETE FROM events")
+        self.conn.execute("UPDATE jobs SET applied_at = ? WHERE applied_day IS NOT NULL", (support.local_noon(self.SENT),))
+        self.conn.execute("UPDATE jobs SET status = 'accepted' WHERE id = ?", (self.sent["offer"],))
+        store.log_event(self.conn, self.sent["rejected"], "rejected")
+        for (zone, _, _), clock, off in zip(self.TRIPS, ("04:30", "23:00"), (1, -1), strict=True):
+            wrong = day + timedelta(days=off)
+            stamp = f"{wrong}T{clock}:00+00:00"
+            self.conn.execute("UPDATE jobs SET closed_out_at = ?, closed_out_day = ?, status_changed_at = ? WHERE id IN (?, ?)",
+                              (stamp, day.isoformat(), stamp, self.sent["rejected"], self.sent["offer"]))
+            self.conn.execute("UPDATE jobs SET response_at = ? WHERE id = ?", (stamp, self.sent["rejected"]))
+            self.conn.execute("UPDATE events SET ts = ?", (stamp,))
+            for name, said in self.read(places, zone).items():
+                with self.subTest(name, zone=zone):
+                    self.assertIn(words[name], said)
+                    self.assertNotRegex(said, rf"{label(wrong)}\b")
+        # A day an earlier closing left behind isn't this one's.
+        self.conn.execute("UPDATE jobs SET closed_out_day = ? WHERE id = ?", ((day - timedelta(days=30)).isoformat(), self.sent["rejected"]))
+        self.assertIn(f"closed {label(wrong)}", self.read({"Companies": places["Companies"]}, zone)["Companies"])
 
     def test_one_from_before_the_day_was_kept_goes_by_its_stamp(self):
         zone, stamp, read = self.TRIPS[0]

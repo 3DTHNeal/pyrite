@@ -131,7 +131,7 @@ function interviewingMeta(job, when) {
   if (job.next_action_date) {
     parts.push(dayName(job.next_action_date), h("strong", { class: when === "past" ? "interviewing-late" : "" }, dueText(job.next_action_date)));
   } else if (job.interview_at) {
-    parts.push(`Interviewing since ${shortDate(job.interview_at)}`);
+    parts.push(`Interviewing since ${shortDate(jobDay(job, job.interview_at))}`);
   }
   if (job.days_since_applied !== null && job.days_since_applied !== undefined) {
     parts.push(`${plural(job.days_since_applied, "day")} since you applied`);
