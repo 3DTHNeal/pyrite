@@ -1908,8 +1908,8 @@ class GhostedByTheBoardCheck(InboxBase):
         job = self.add(company="Contoso", source_id=f"gone-{applied}-{down}", **kw)
         store.set_status(self.conn, job, "applied")
         at = self.ago(applied).isoformat(timespec="seconds")
-        self.conn.execute("UPDATE jobs SET applied_at = ?, status_changed_at = ?, posting_closed_at = ? WHERE id = ?",
-                          (at, at, self.ago(down).isoformat(timespec="seconds"), job))
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ?, status_changed_at = ?, posting_closed_at = ? WHERE id = ?",
+                          (at, store.local_day(at).isoformat(), at, self.ago(down).isoformat(timespec="seconds"), job))
         self.conn.execute("UPDATE events SET ts = ? WHERE job_id = ?", (at, job))
         self.conn.commit()
         return job
@@ -2270,6 +2270,8 @@ class TheExchangeSoFar(Base):
         page = (Path(server.__file__).parent / "static" / "stages" / "replied.js").read_text(encoding="utf-8")
         pieces = [page[page.index(start):page.index(end, page.index(start)) + len(end)] for start, end in (
             ("function repliedMail(", "\n}\n"), ("function repliedThread(", "\n}\n"))]
+        app = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        pieces += [next(line for line in app.splitlines() if line.startswith(f"const {name} = ")) for name in ("toDate", "appliedDay", "jobDay")]
         code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps({'events': events})})));"])
         return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
