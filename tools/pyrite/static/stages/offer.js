@@ -244,7 +244,7 @@ function offerHead(job, level) {
   const flags = [
     job.status === "accepted" ? pill("good", `Accepted ${shortDate(job.closed_out_at || job.status_changed_at)}`, job.closing_note || null) : null,
     job.possible_reply ? pill("warn", "Possible reply", "Mail that may be about this job") : null,
-    job.scam_alert ? pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`) : null,
+    job.scam_alert ? pill("bad", "Possible scam", scamSaid(job)) : null,
   ].filter(Boolean);
   return h("header", { class: "offer-head" },
     h(level, { class: "offer-title" }, stageOpen(job, { class: "offer-name", title: "Open its panel" },

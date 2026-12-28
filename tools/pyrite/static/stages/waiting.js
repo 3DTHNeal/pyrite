@@ -205,7 +205,7 @@ function waitingNext(job) {
 // What else is true of a job, beyond the group it's in: a warning about it, and a note you've logged.
 function waitingPills(job, kind, state) {
   const pills = [];
-  if (job.scam_alert) pills.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
+  if (job.scam_alert) pills.push(pill("bad", "Possible scam", scamSaid(job)));
   if ((job.changed_after_sending || []).length) pills.push(pill("bad", "Changed after sending", `${noLongerMatch(job.changed_after_sending)} the sent copy`));
   if (job.posting_closed_at && kind !== "down") pills.push(pill("bad", "Posting down", `The posting came down ${dueText(job.posting_closed_at)}.`));
   if (state && state !== kind && state !== "down") pills.push(pill(WAITING_KINDS[state].tone, WAITING_KINDS[state].label));

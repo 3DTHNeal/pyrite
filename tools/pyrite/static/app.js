@@ -1595,7 +1595,7 @@ function cardMeta(job) {
   const sent = !NOT_SENT.includes(job.status);
   const meta = [...urgentPills(job)];
   if (job.possible_reply) meta.push(pill("warn", "Possible reply"));
-  if (job.scam_alert) meta.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
+  if (job.scam_alert) meta.push(pill("bad", "Possible scam", scamSaid(job)));
   if (job.priority && !sent) meta.push(pill("info", "Your pick", "You asked for this one next"));
   else if (!sent && addedPill(job)) meta.push(addedPill(job));
   if (job.score && !sent) meta.push(h("span", { class: "score", title: SCORE_MEANS }, `Score ${job.score}`));
@@ -5668,7 +5668,14 @@ function replyStrip(job) {
 // Mail naming the company that looked like a scam, at the top of the panel on every tab, whether or not there's a possible
 // reply to read: what it warns of matters most when you're about to act on the job.
 const scamWarning = (job) => (job.scam_alert ? h("div", { class: "callout bad scam-warning" }, pill("bad", "Possible scam"),
-  ` Mail naming ${job.company} looked like a scam: ${job.scam_alert.reasons.join("; ")}.`) : null);
+  ` ${scamSaid(job, job.company)}`) : null);
+
+// What a warning's mark says too, on a card and each stage's page. One that may be a real background check says what to ask
+// the employer (mail.background_check).
+const scamSaid = (job, company = "this company") => {
+  const { reasons, check } = job.scam_alert;
+  return `Mail naming ${company} looked like a scam: ${reasons.join("; ")}.${check ? ` ${check}` : ""}`;
+};
 
 function replyBlock(job) {
   const reply = replyShown(job);
@@ -5703,7 +5710,8 @@ function replyBlock(job) {
         toast(press.done(answer), press.undo(answer));
       } }) }, press.label), job.id))),
     h("p", {}, `An automatic match${looks ? " on the sender and company, and a guess at what it says from its words" : ""}, which changes nothing by itself. `
-      + `${looks ? "Read" : "Check the address it's from, read"} the email, then update the status if it's real.${more}`),
+      + (job.status === "accepted" ? `Check the address it's from and read the email. If the offer fell through, press Reopen.${more}`
+        : `${looks ? "Read" : "Check the address it's from, read"} the email, then update the status if it's real.${more}`)),
     reply.excerpt ? [h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)] : null);
 }
 

@@ -145,7 +145,7 @@ function interviewingPills(job, detail, when) {
   if (when === "past") pills.push(pill("bad", "Act now", "It has passed. Log what came of it: the next step, or the outcome."));
   if (when === "today") pills.push(pill("bad", "Act now", "It's today. To do lists it under Act now, or under How it went once a round on it is over."));
   if (job.possible_reply) pills.push(pill("warn", "Possible reply", replyDetailShown(job.possible_reply.detail)));
-  if (job.scam_alert) pills.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
+  if (job.scam_alert) pills.push(pill("bad", "Possible scam", scamSaid(job)));
   pills.push(interviewingBriefPill(job, detail));
   const gaps = detail ? interviewingGapLabels(detail.notes_md) : [];
   if (gaps.length) pills.push(pill("info", plural(gaps.length, "gap"), `To prepare for, from notes.md:\n- ${gaps.join("\n- ")}`));

@@ -395,7 +395,7 @@ function repliedHead(job) {
   const after = took === null ? "" : took <= 0 ? ", the day you applied" : `, ${plural(took, "day")} after you applied`;
   const pills = [
     job.possible_reply ? pill("warn", "New mail", "Mail matched to this job since you logged the reply. It's below.") : null,
-    job.scam_alert ? pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`) : null,
+    job.scam_alert ? pill("bad", "Possible scam", scamSaid(job)) : null,
     job.posting_closed_at ? pill("info", "Posting down", `The listing came down around ${shortDate(job.posting_closed_at)}. They wrote back, so the role may still be open: ask.`) : null,
   ].filter(Boolean);
   return h("div", { class: "replied-head" },

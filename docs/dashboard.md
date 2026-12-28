@@ -340,7 +340,7 @@ Two or more offers start with **Terms**, a table of each one's terms side by sid
 
 **Accept this offer** at the foot of a card moves it to Closed as accepted, and **Decline this offer** as withdrawn, each with your note.
 
-Once you've accepted one, the page shows the offer you took, with its terms and notes and **Reopen as an offer** if it falls through, and beside it what's still open: the applications still in play and the drafts not sent, to withdraw from or pass on once you've told each employer, one at a time or all at once, and a link to turn off the daily run ([When an offer comes](applying.md#when-an-offer-comes)).
+Once you've accepted one, the page shows the offer you took, with its terms and notes, any mail from that employer to read ([Reply detection](mail.md)) and **Reopen as an offer** if it falls through, and beside it what's still open: the applications still in play and the drafts not sent, to withdraw from or pass on once you've told each employer, one at a time or all at once, and a link to turn off the daily run ([When an offer comes](applying.md#when-an-offer-comes)).
 
 ## Companies
 

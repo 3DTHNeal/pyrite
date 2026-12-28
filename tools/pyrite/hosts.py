@@ -39,6 +39,12 @@ TESTING = (
 )
 SIGNING = ("adobesign.com", "docusign.com", "docusign.net", "dropboxsign.com", "echosign.com", "hellosign.com", "pandadoc.com")
 SERVICES = SCHEDULING + TESTING + SIGNING
+# Companies employers have run a background check once there's an offer, by the domain each has its own site and mail at. An
+# address here earns no trust: a warning stays one, and only what it says to do changes, for an employer whose offer you
+# have (mail.background_check).
+SCREENING = {
+    "checkr.com": "Checkr", "fadv.com": "First Advantage", "goodhire.com": "GoodHire", "hireright.com": "HireRight", "sterlingcheck.com": "Sterling",
+}
 TRUSTED = tuple(sorted({domain for domains in BOARDS.values() for domain in domains} | set(OTHER_SYSTEMS)))
 SHARED = tuple(sorted({*TRUSTED, *PAYROLL_AND_SMALLER}))
 
