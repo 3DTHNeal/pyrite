@@ -59,8 +59,8 @@ def _offlimits(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]
             if not term:
                 continue
             made = term_pattern(term)
-            there = any(re.search(made, text, re.I) for text in remaining + adds[kind])
-            blocked = any(re.search(p, term, re.I) for p in patterns)
+            there = any(checks.mentions(made, text) for text in remaining + adds[kind])
+            blocked = any(checks.mentions(p, term) for p in patterns)
             if there and blocked:
                 notes.append(f"“{term}” is blocked already.")
                 continue

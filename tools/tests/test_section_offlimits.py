@@ -52,6 +52,17 @@ class OffLimits(support.ProfileSection):
         self.assertEqual(result["changes"], {})
         self.assertIn("“Falconer” is blocked already.", result["notes"])
 
+    def test_a_figure_already_blocked_in_another_spelling_is_only_noted(self):
+        # Each added a second pattern, and so a second finding in every draft that has the figure.
+        for first, second in (("margin of 35%", "margin of 35 percent"), ("margin of 35 percent", "margin of 35%")):
+            for kind in ("never", "nottrue"):
+                with self.subTest(first, second=second, kind=kind):
+                    result = self.draft("offlimits", {kind: {"add": [first, second]}})
+                    self.assertIn(f"“{second}” is blocked already.", result["notes"])
+                    self.assertIn(first, lf(result, "facts"))
+                    self.assertNotIn(second, lf(result, "facts"))
+                    self.assertEqual(result["preview"]["patterns"][kind][-1], term_pattern(first))
+
     def test_a_listed_but_unblocked_term_gets_only_a_pattern(self):
         facts = profile.read("facts").replace("- Customer names", "- Customer names, such as Globex")
         (self.root / "profile" / "facts.md").write_bytes(facts.encode())

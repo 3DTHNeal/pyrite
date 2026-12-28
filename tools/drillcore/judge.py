@@ -2114,7 +2114,7 @@ def check_names(draft: str, given: Rules) -> Iterator[Found]:
     text = assay_text.matchable(draft)
     for name, pattern in given.name_patterns():
         allowed = given.places_for(name)
-        for match in re.finditer(pattern, text, re.I):
+        for match in assay_claims.mentions(pattern, text):
             if match.end() <= match.start():
                 continue
             where = sorted(places_at(text, match.start(), match.end()) & set(allowed))
@@ -2133,7 +2133,7 @@ def check_judgments(draft: str, given: Rules) -> Iterator[Found]:
     at = 0
     for sentence in assay_claims.SENTENCE.split(text):
         at = text.index(sentence, at)
-        judged = [match.group(0) for pattern in given.judgments for match in re.finditer(pattern, sentence, re.I)
+        judged = [match.group(0) for pattern in given.judgments for match in assay_claims.mentions(pattern, sentence)
                   if match.end() > match.start()]
         if judged:
             said = " ".join(sentence.split())[:140]
@@ -2156,7 +2156,7 @@ def check_claims(draft: str, given: Rules) -> Iterator[Found]:
         at = text.index(sentence, at)
         claimed: list[str] = []
         for pattern in given.unsupported:
-            for match in re.finditer(pattern, sentence, re.I):
+            for match in assay_claims.mentions(pattern, sentence):
                 if match.end() == match.start():
                     continue
                 if assay_claims.disclaimed(*assay_claims.either_side(sentence, match), disclaimers):

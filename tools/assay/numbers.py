@@ -24,11 +24,12 @@ from .findings import Finding
 # A lowercase m, or a letter after a space, is a scale only after a currency sign, as in $3m, $3 MM or $3 mil: on its own
 # 30m is as often minutes, 5 mil a film thickness and 300 K a temperature.
 # A number may start at its decimal point, as in .83 seconds. A currency code against the digits is a currency sign, as in
-# USD900K, which no other reading gives. One before a single digit is as often a name (EUR6), and CAD, INR and NIS are
-# words of their own, so those need a scale or a comma to be money.
+# USD900K or usd900k, which no other reading gives. One before a single digit is as often a name (EUR6), and CAD, INR, NIS
+# and the rest are as often a word or a part's name, so those need a scale, a comma or thousands grouped to be money.
 _SCALED = r"\s?(?:(?i:thousand|million|billion|trillion|bn|mm|mil|mn|k|m|b))\b"
-_CODE = (rf"(?<!\w)(?:(?:USD|EUR|GBP|RMB|CNY|JPY|CHF|HKD|KRW|AUD|ILS)(?=\d[\d,.]*\d|\d{_SCALED})"
-         rf"|(?:CAD|INR|NIS)(?=\d{{1,3}}(?:,\d{{3}})+|\d+(?:\.\d+)?{_SCALED}))")
+_CODES, _OTHER_CODES = "USD|EUR|GBP|RMB|CNY|JPY|CHF|HKD|KRW|AUD|ILS", "CAD|INR|NIS|SGD|SEK|NZD|NOK|DKK|PLN|CZK|MXN|BRL|ZAR|TWD|THB|AED"
+_CODE = (rf"(?<!\w)(?:(?i:{_CODES})(?=\d[\d,.]*\d|\d{_SCALED})"
+         rf"|(?i:{_OTHER_CODES})(?=\d{{1,3}}(?:,\d{{3}})+|\d+(?:\.\d+)?{_SCALED}))")
 _NUMBER = (r"(?:(?P<money>[$€£]{code})\s?|(?<![\w.]))(?P<digits>\d[\d,]*(?:\.\d+)?|\.\d+)"
            r"(?:\s?(?P<word>(?i:thousand|million|billion|trillion|bn))\b|(?P<letter>K|k|M|MM|B)\b"
            r"|(?(money)\s?(?P<cash>(?i:mm|mil|mn|k|m|b))\b|(?!)))?")
@@ -164,72 +165,171 @@ SPACED_THOUSANDS = re.compile(r"(?<![\d,.])\d{1,3}(?: \d{3})+(?!\d|,\d)")
 # widely than a claim, since it may give the figure in another form (`_other_forms`).
 #
 # A letter O for a zero, 4O or 1O,OOO. A small one only between digits, since 4o names a model, and 0o755 is a number in octal.
-_LETTER_O = re.compile(r"(?<![\w.,-])(?<!GPT )(?=[\d,]{1,15}[Oo])(?:[1-9][\dO]{0,2}(?:,[\dO]{3}){1,4}|[1-9](?:\d|O|o(?=\d)){1,15})(?=(?:[KkMB]|MM)?(?!\w))")
+_LETTER_O = re.compile(r"(?:(?<![\w.,-])|(?<=(?<!\w)[xX]))(?<!GPT )(?=[\d,]{1,15}[Oo])(?:[1-9][\dO]{0,2}(?:,[\dO]{3}){1,4}|[1-9](?:\d|O"
+                       r"|o(?=\d)){1,15})(?=(?:[KkMBx×]|MM)?(?!\w))")
 # Thousands grouped by dots or underscores. A dot before three digits is a decimal as often, so only two groups or more
-# are surely thousands, and one is read both ways (`Quantity.also`). Four with no currency sign are an address.
-_DOTTED = re.compile(r"(?:(?:(?<=[$€£])|(?<=[$€£] ))[1-9]\d{0,2}(?:\.\d{3}){2,4}|(?<![\w.,$€£-])(?<![$€£] )[1-9]\d{0,2}(?:\.\d{3}){2})"
-                     r"(?![\w-]|[.,]\d)")
+# are surely thousands, and one is read both ways (`Quantity.also`). Four with no currency sign or code are an address.
+_PRICED = rf"(?:(?<=[$€£])|(?<=[$€£][ -])|(?<=\b(?i:{_CODES}|{_OTHER_CODES}))|(?<=\b(?:{_CODES}|{_OTHER_CODES}) ))"
+_DOTTED = re.compile(rf"(?:{_PRICED}[1-9]\d{{0,2}}(?:\.\d{{3}}){{2,4}}(?=(?:[KkMB]|MM)?(?!\w))(?!-\d|[.,]\d)"
+                     r"|(?<![\w.,$€£-])(?<![$€£] )[1-9]\d{0,2}(?:\.\d{3}){2}(?![\w-]|[.,]\d))")
 _UNDERSCORED = re.compile(r"(?<![\w.,])[1-9]\d{0,2}(?:_\d{3})+(?!\w|\.\d)")
 _ONE_GROUP = re.compile(r"[1-9]\d{0,2}\.\d{3}")
+_ONE_DOT = re.compile(r"\D*" + _ONE_GROUP.pattern)  # The same with its currency, "EUR9.000".
 NEAR = 40  # How far before and after such a figure its words are read, for what it says.
+REACH = 120  # How far back in its sentence a word of change is looked for.
+_BREAK = re.compile(r"[.!?;:](?=\s)|\n\s*(?:[-*•|#]|\n)|\|")  # What ends a sentence, a list's item or a table's cell.
 # Words of a change, before or after a figure. They say that "x8" is a multiple and "by 2/3" a share.
-_CHANGE = re.compile(r"\b(?:cut|cuts|cutting|reduc(?:e[ds]?|ing|tions?)|rais(?:e[ds]?|ing)|improv(?:e[ds]?|ing|ements?)|scal(?:e[ds]?|ing)"
-                     r"|(?:increas|decreas)(?:e[ds]?|ing)|accelerat(?:e[ds]?|ing|ion)|multipl(?:y|ied|ies|ying)|gr[eo]w(?:n|s|ing)?|growth"
-                     r"|(?:boost|speed|lift|jump|climb|gain|lower|expand)(?:s|ed|ing)?|sped|rose|risen|ris(?:es?|ing)|shr[aiu]nk|shrinking"
-                     r"|drop(?:s|ped|ping)?|fell|fallen)\b", re.I)
-_UP_BY = re.compile(r"\b(?:by|up|down)\s+$", re.I)
+_CHANGING = (r"cut|cuts|cutting|reduc(?:e[ds]?|ing|tions?)|rais(?:e[ds]?|ing)|improv(?:e[ds]?|ing|ements?)|scal(?:e[ds]?|ing)|(?:increas"
+             r"|decreas)(?:e[ds]?|ing)|accelerat(?:e[ds]?|ing|ion)|multipl(?:y|ied|ies|ying)|gr[eo]w(?:n|s|ing)?|growth|(?:boost|speed|lift|jump"
+             r"|climb|gain|lower|expand)(?:s|ed|ing)?|sped|rose|risen|ris(?:es?|ing)|shr[aiu]nk|shrinking|drop(?:s|ped|ping)?|fell|fallen")
+_CHANGE = re.compile(rf"\b(?:{_CHANGING})\b", re.I)
+_CHANGE_BY = re.compile(rf"\b(?:{_CHANGING}|up|down|sav(?:e[ds]?|ing)|trim(?:s|med)?|slash(?:ed|es)?|shorten(?:ed|s)?|exceed(?:ed|s)?|beat|outsold"
+                        r"|outperform(?:ed|s)?|slow(?:ed|s)?|tighten(?:ed|s)?|widen(?:ed|s)?)\b", re.I)
 _CHANGED = (r"reductions?|cuts?|drops?|falls?|decreases?|increases?|rises?|gains?|improvements?|savings?|speed-?ups?|growth|returns?")
 _COMPARED = (r"less|more|fewer|faster|slower|lower|higher|shorter|smaller|larger|cheaper|quicker|better|greater|longer")
-_MULTIPLIES = re.compile(rf"\s+(?:{_COMPARED}|{_CHANGED}|the|as\s+(?:many|much|fast|often|quick\w*|large|big|long|high|low))\b", re.I)
+_AS_MUCH = r"as\s+(?:many|much|fast|often|quick\w*|large|big|long|high|low|likely)"
+# What a business or a machine has more or less of, so the figure beside it says how much: "Revenue x8", "the build time 2/3".
+_RATE = (r"(?:revenue|sales|profits?|income|output|throughput|speed-?up|speed|performance|productivity|efficiency|traffic|growth|capacity|yield|usage"
+         r"|adoption|sign-?ups|users)")
+_AMOUNT = (rf"(?:{_RATE}|(?:\w+ )?times?|costs?|spend|spending|scrap|waste|downtime|uptime|latency|backlog|churn|rework|defects|errors|failures|bugs|tickets"
+           r"|power|energy|effort|overhead|memory|headcount|turnover|delays|outages|incidents|expenses|inventory|emissions|noise|prices?|runtime)")
+# What may follow a figure that stands for an amount by itself. A noun there says it counts or measures that: "x8 GPUs", "1/2
+# micron", "layer 2/3 switches".
+_THEN = re.compile(r"\s*(?:$|[.,;:!?()\]|\"”’]|-[x×]\d|[-–—]\s)|\s+(?:[-–—]\s|(?:in|on|for|with|without|within|over|across|while|and|or|but|at|after"
+                   r"|before|since|from|to|through|throughout|during|by|via|using|thanks|when|where|than|versus|vs|compared|against|is|are|was|were"
+                   r"|inside|between|under|because|despite|plus|if|which|that|this|last|each|every|so|then|until|overall|year[ -]o[vn]e?r?[ -]year"
+                   r"|YoY|\w+[a-z]ly|\w+[ -]wide)\b)", re.I)
 # "x8", but not the lanes of a card, "PCIe x8", the name of a processor or a part, "H100 x8", or a count: "x2 monitors",
-# "Dean's List x4". A count and a multiple are written the same, so one that no word of a change is by is left alone.
-_BY = re.compile(r"(?:(?<![\w.,/×-])|(?<=[x×]\d-))(?<!\d )[x×](?!(?:86|64|32)\b)(?P<by>\d{1,3}(?:,\d{3})+|\d{1,4}(?:\.\d+)?)"
-                 r"(?![\w/×]|-(?!x\d)|[.,]\d)")
-_NO_MULTIPLE = re.compile(r"(?:\b(?:PCIe?|PCI[ -]Express|SATA|NVMe|DIMMs?|lanes?|slots?)|(?<!\S)(?![Pp]\d)[A-Za-z(][\w.-]*\d[\w.-]*)\s*$", re.I)
-_NO_MULTIPLE_AFTER = re.compile(r"\s*(?:lanes?|slots?|links?|cards?|risers?|interfaces?|connectors?|modules?|architectures?|processors?)\b", re.I)
-_COUNTED_THINGS = re.compile(rf"\s+(?!(?:{_CHANGED}|across|versus|plus|less|this|its|was|is|has)\b)[a-z]{{2,}}s\b")
+# "Dean's List x4". A count and a multiple are written the same, so only one that the words beside it say is a multiple is read.
+_BY = re.compile(r"(?:(?<![\w.,/\\×-])|(?<=[x×]\d-))(?<!\d )(?P<sign>[xX×])(?P<by>\d{1,3}(?:,\d{3})+|\d{1,4}(?:\.\d+)?)(?![\w/×]|-(?!x\d)|[.,]\d)")
+_PROCESSOR = ("86", "64", "32")
+_NO_MULTIPLE = re.compile(r"(?:\b(?:PCIe?|PCI[ -]Express|SATA|NVMe|DIMMs?|lanes?|slots?)|(?<!\S)(?![PpXx]\d)[A-Za-z(][\w.-]*\d[\w.-]*)\s*$", re.I)
+_COMPARES = re.compile(rf"(?:-[x×]\d+(?:\.\d+)?)?\s+(?:{_COMPARED}|{_AS_MUCH})\b", re.I)
+_MULTIPLIES = re.compile(rf"\s+(?:reduction|cut|drop|fall|decrease|increase|rise|gain|improvement|savings|speed-?up|growth|return"
+                         rf"|the\s+(?:\w+\s+)?(?:{_AMOUNT}|load|volume|work|size|price|value|weight|rate|staff|data|requests|orders|customers"
+                         rf"|leads))\b|\s+{_RATE}(?={_THEN.pattern})", re.I)
+_AFTER_RATE = re.compile(rf"(?<![\w-]){_RATE}\s+(?P<moved>(?:(?:is|are|was|were|went)\s+)?(?:up|down|by)\s+)?$", re.I)
+_HOW_OFTEN = re.compile(r"\s+(?:hour|dai|night|week|month|quarter|year|annual)ly\b|\s+daily\b", re.I)
+_AFTER_CHANGE = re.compile(rf"\b(?:{_CHANGING}|by|up|down)\s+$", re.I)
+_SPEEDUP_OF = re.compile(rf"\b(?:{_CHANGED})\s+(?:of|to)\s+$", re.I)
+_TO = re.compile(r"\bto\s+$", re.I)
+_AMOUNT_OR_IT = re.compile(rf"(?<![\w-])(?:{_AMOUNT}|it|them|that|this)\s+$|[x×]\d+-$", re.I)
+_ANY_AMOUNT = re.compile(rf"(?<![\w-]){_AMOUNT}\b", re.I)
+# A word before "x8" that says what follows is counted or named, whatever changed: "on x16 DRAM", "with x2 pumps", "lots x2 and x3".
+_NAMES_IT = re.compile(r"\b(?:on|with|for|at|from|via|using|in|of|and|or|per|as|an?|the|to)\s+$|\b(?:on|with|for|at|from|via"
+                       r"|using)\s+(?:[\w-]+\s+){1,2}$|[(]\s*$", re.I)
 # "8-times", and "paid for itself 8 times over". "Tested 8 times over 3 weeks" counts, and so does "a 3-times champion".
-_TIMES = re.compile(r"(?<![\w.,-])(?P<times>\d{1,4}(?:\.\d+)?)(?:-times\b|(?P<over>\s+times\s+over)"
-                    r"(?=\s*(?:$|[.,;:)!?\n]|\s(?:in|by|since|while|with)\b)))", re.I)
-_REPAID = re.compile(r"\b(?:paid|pays?|paying|repaid|return\w*|recoup\w*|cover\w*|earn\w*|made)\b", re.I)
-# A sum by its length, "a 7-figure deal". "Drew 7 figures" counts figures, so the plural needs a word for money before it.
-_LONG = re.compile(r"(?<![\w.,-])(?P<long>[4-9]|1[0-2])(?:-figures?\b|\s+figure\b|\s+figures\b(?P<many>))", re.I)
-_MONEY_BEFORE = re.compile(r"\b(?:sav\w+|earn\w*|worth|into|reach\w*|low|mid|high|rais\w+|made|making|paid|clos\w+|sold|won|spen[dt]\w*)\s+$", re.I)
+_TIMES = re.compile(r"(?<![\w.,-])(?P<times>\d{1,4}(?:\.\d+)?)(?:[-\u2010\u2011]times\b|(?P<over>\s+times\s+over)(?=\s*(?:$|[.,;:)!?\n]|\s(?:in|by"
+                    r"|since|while|with)\b)))", re.I)
+_REPAID = re.compile(rf"\b(?:paid|pays?|paying|repaid|return\w*|recoup\w*|cover\w*|earn\w*|made|{_CHANGING})\b", re.I)
+_TIMES_MORE = re.compile(rf"\s+(?:{_COMPARED}|{_CHANGED}|the|{_AS_MUCH})\b", re.I)
+# A sum by its length, "a 7-figure deal". "Drew 7 figures" counts figures, so the plural needs a word for money before it, or
+# after it, as in "managed 7 figures in ad spend".
+_LONG = re.compile(r"(?:(?<![\w.,-])|(?<=\b(?:mid|low)-)|(?<=\bhigh-))(?P<long>[4-9]|1[0-2])(?:[-\u2010\u2011]figures?\b|\s+figure\b"
+                   r"|\s+figures\b(?P<many>))", re.I)
+_MONEY_BEFORE = re.compile(r"\b(?:(?P<sure>sav(?:ed|es?|ing)|earn\w*|worth|spen[dt]\w*|low|mid|high)|sav\w+|into|reach\w*|rais\w+|made|making|paid"
+                           r"|clos\w+|sold|won|hit|to)\s+(?:(?<=ed )(?:us|them|it|(?:the|our)\s+(?:company|firm|business|team|client|city|state|plant"
+                           r"|lab))\s+)?(?:(?:over|about|around|nearly|almost|roughly|just|under|more\s+than|up\s+to|at\s+least|well|into|the|low|mid"
+                           r"|high)\s+)*$", re.I)
 _LISTED = re.compile(r"\s*(?:and|or|in|for|with|of|,)", re.I)
-# A share, "2/3" or "⅔", where the words say it's one: "by 2/3", "2/3 of the fleet", "a 2/3 cut". Not a length, "about ½
-# inch", a day, "delivered by 3/4", or a rating, "rated over 4/5".
+_IN_A_YEAR = re.compile(r"\s+in\s+(?:(?:its|the|our|my|their|a|one)\s+)?(?:(?:first|second|third|last|under|less\s+than)\s+)*(?:an?\s+"
+                        r"|one\s+)?(?:year|months?|quarter|(?:19|20)\d\d|FY|Q[1-4])",
+                        re.I)
+_IN_MONEY = re.compile(r"\s+in\s+(?:[\w-]+\s+){0,2}?(?:spend|spending|revenue|sales|savings|costs?|budgets?|funding|fees|contracts|ARR|profits?"
+                       r"|income|billings|donations|grants|expenses|waste)\b(?!\s+(?!(?:a|per|each|every|for|by|with|from|in|over|across|while|and|at"
+                       r"|on|to|since|during|through)\b)\w)", re.I)
+_DRAWN = re.compile(r"\b(?:dr[ae]w\w*|plot\w*|chart\w*|design\w*|illustrat\w*|publish\w*|present\w*|annotat\w*|prepar\w*|updat\w*|includ\w*|show\w*"
+                    r"|fix\w*)\b", re.I)
+# A share, "2/3" or "⅔", where the words say it's one: "cut it by 2/3", "2/3 of the fleet", "a 2/3 cut". Not a length, "about ½
+# inch", a day, "delivered by 3/4", a rating, "rated over 4/5", or what's numbered, "layer 2/3 of the network".
 _ONE_CHARACTER = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞"
-_SLASHED = re.compile(rf"(?<![\w./⁄$€£-])(?<!\d )(?:(?P<top>\d)\s?[/⁄]\s?(?P<bottom>\d{{1,2}})|(?P<one>[{_ONE_CHARACTER}]))"
+_SLASHED = re.compile(rf"(?<![\w./⁄$€£-])(?<!\d )(?:(?P<top>\d)\s?(?P<bar>[/⁄])\s?(?P<bottom>\d{{1,2}})(?:(?:rd|th)s?\b)?|(?P<one>[{_ONE_CHARACTER}]))"
                       r"(?![\w/⁄-]|\.\d|[\"”″'])")
-_MEASURED = re.compile(r"\s+(?:an?\s+)?(?:(?:hours?|days?|minutes?|seconds?|weeks?|months?|years?|inch(?:es)?|miles?|feet|foot|ft|m?m|cm|k?ms?|"
-                       r"(?:kilo)?met(?:er|re)s?|cups?|points?|steps?|turns?|marathons?|scale|dozen|percent|million|billion|part(?:y|ies)|"
-                       r"rounds?|graders?|grade|time|tons?|tonnes?|pounds?|lbs?|kgs?|ounces?|oz|gallons?|acres?|pages?|credits?|bolts?|pipes?|"
-                       r"plywood|hp|horsepower|watts?|k?W|volts?|V|amps?)\b|in\.)", re.I)
-_OF_IT = re.compile(r"\s+(?:of\b(?!\s{4}|\s+(?:(?:steady|strong|straight|consecutive|solid|record|revenue|sales|profit)\s+)*(?:growth|profits?|results|losses|"
-                    r"(?:19|20)\d\d|fiscal|last|this|next)\b)|"
+_OR_ANOTHER = r"(?:\s*(?:to|or|and|[-–])\s*(?:\d+(?:\.\d+)?(?:\s?[/⁄]\s?\d+)?|[" + _ONE_CHARACTER + r"]))?"
+_MEASURED = re.compile(_OR_ANOTHER + r"\s+(?:(?:of\s+)?(?:an?|one)\s+)?(?:(?:hours?|days?|minutes?|seconds?|weeks?|months?|years?(?![ -]o)"
+                       r"|inch(?:es)?|miles?|feet|foot|ft|yards?|yds?|[munµ]?m|cm|k?ms?|mils?|thou|(?:kilo|centi|milli|micro|nano)?met(?:er|re)s?"
+                       r"|microns?|degrees?|pixels?|px|LSBs?|bits?|bytes?|cups?|points?|steps?|turns?|laps?|octaves?|stops?|notch(?:es)?|marathons?"
+                       r"|scale|dozen|percent|percentage|million|billion|part(?:y|ies)|rounds?|graders?|grade|time|tons?|tonnes?|pounds?|lbs?|kgs?|g"
+                       r"|mg|ounces?|oz|gallons?|quarts?|pints?|lit(?:er|re)s?|m?L|teaspoons?|tablespoons?|acres?|hectares?|pages?|credits?|bolts?"
+                       r"|pipes?|plywood|hp|horsepower|watts?|k?W|volts?|m?V|amps?|m?A|[kMG]?Hz|dB|psi|bar|rpm|sigma|waves?|wavelengths?|FTEs?)\b|°"
+                       r"|in\.|in(?=\s*(?:$|[.,;)])|\s+(?:on|of|per|from|at|with|over|and|or|wide|deep|thick|long|high|tall|in)\b))", re.I)
+_YEAR_OF = r"\s+of\b(?!\s{4}|\s+(?:19|20)\d\d\b)"  # Not a stretch of a year, "2/3 of 2024", nor one set aside.
+_OF_IT = re.compile(r"\s+(?:of\b(?!\s{4}|\s+(?:(?:steady|strong|straight|consecutive|solid|record|revenue|sales|profit)\s+)*(?:growth|profits?"
+                    r"|results|losses|(?:19|20)\d\d|fiscal|last|this|next)\b)|"
                     rf"(?:{_COMPARED}|{_CHANGED}|the|as)\b)", re.I)
 _NEARLY = r"(?:about|around|roughly|nearly|almost|approximately|just|over|under|only|some)"
 _BY_IT = re.compile(rf"\b(?:(?:by|than|least|most|{_NEARLY})\s+)(?:{_NEARLY}\s+)*$", re.I)
-_WHILE = re.compile(rf"\b(?:for|in|within|over|last|past|next|first|final|after|every|each)\s+(?:the\s+)?(?:(?:last|past|next|first|final)\s+)?"
-                    rf"(?:{_NEARLY}\s+)*$", re.I)
-_NUMBERED = re.compile(r"\b(?:phase|tier|level|type|class|stage|version|page|part|step|gen|generation|group|category|grade|season|section|"
-                       r"question|module|lesson|chapter|unit|sprint|week|day|round|milestone|SIL|ASIL)s?\s+$", re.I)
-_DATED_OR_RATED = re.compile(r"\b(?:rat(?:ed|ings?)|scor\w+|averag\w+|stars?|deliver\w*|ship\w*|finish\w*|complet\w*|start\w*|submit\w*|launch\w*|"
-                             r"clos\w+|due|done)\b", re.I)
-# How the evidence may give the same: a fraction in words, "2 of 3", and a multiple in a word or as how often.
+_BY_SO_MUCH = re.compile(rf"\bby\s+(?:(?:up\s+to|as\s+much\s+as|an\s+average\s+of|(?:more|less|better)\s+than|close\s+to|at\s+least|at\s+most"
+                         rf"|{_NEARLY}|well|fully|a)\s+)*[~≈]?\s?$", re.I)
+_WHILE = re.compile(rf"\b(?:for|in|within|over|last|past|next|first|final|after|every|each)\s+(?:the\s+)?(?:(?:last|past|next|first"
+                    rf"|final)\s+)?(?:{_NEARLY}\s+)*$", re.I)
+_NUMBERED = re.compile(r"\b(?:phase|tier|level|type|class|stage|version|page|part|step|gen|generation|group|category|grade|season|section|question"
+                       r"|module|lesson|chapter|unit|sprint|week|day|round|milestone|layer|wave|track|line|lane|zone|gate|port|volume|year|shift"
+                       r"|building|bay|cell|batch|lot|figure|table|item|site|channel|stream|Python|ROS|SIL|ASIL)s?\s+$", re.I)
+# The word before a share of something: a verb, "automated 2/3 of the tests", or one that joins, "on 2/3 of the fleet". A noun
+# there is as often what's numbered.
+_VERB_BEFORE = re.compile(r"(?:^|[^\w\s]|\b(?!(?:building|wing|ring|bearing|string|housing|drawing|spring|ceiling|filing|reading|meeting|offering"
+                          r"|listing|bed|shed|feed|seed|landing|need|speed)\s)[a-z]+(?:ed|ing)|\b(?:to|in|for|at|on|by|with|of|from|across|than|over"
+                          r"|under|about|around|roughly|nearly|almost|only|just|some|least|most|approximately|and|or|but|that|while|now|then|an?|the"
+                          r"|this|its|cuts?|wrote|written|writes?|runs?|ran|made|makes?|builds?|built|leads?|led|wins?|won|holds?|held|takes?|took"
+                          r"|taken|keeps?|kept|saw|sees|sold|sells|drives?|drove|gr[eo]ws?|got|gets|gave|gives|covers?|owns?|uses?|handles?|spends?"
+                          r"|spent|sent|did|does|lost|found|puts?|met|left|rebuilt|rewrote|redid|oversaw|bought|brought|caught|read|set|shut|split"
+                          r"|chose|hit|fed|paid|beat|is|are|was|were|has|had|have|needs?|saves?|produces?|represents?|reach(?:es)?|contains?"
+                          r"|includes?|requires?|replaces?|removes?|completes?|costs?|taught|it|them))\s*$", re.I)
+_NAMED_BEFORE = re.compile(r"(?<=\s)(?:[A-Z][\w.+#-]*|\w*[A-Z]{2,}\w*)\s+$")  # A name: "Physics 1/2", "ROS 1/2".
+_DAY_BEFORE = re.compile(r"\b(?:on|from|since|until|till|by|before|after|start\w*|begin\w*|due|effective)\s+$", re.I)
+# A day: "available by 1/5", "cut scrap and shipped by 2/3". One amount is enough for a change, so after another it's a day
+# too: "cut scrap 10% by 2/3", "grew the team to 12 by 2/3".
+_DATED = (r"(?:deliver|ship|finish|complet|start|submit|launch|clos|install|releas|deploy|approv|sign|relocat|mov|join|begin)(?:e|ed|es|s|ped|ping"
+          r"|ing)?|began|done|due|ready|live|available|online|out|over|running")
+_BY_A_DAY = re.compile(rf"(?<!time to )\b(?:{_DATED})\s+$|(?:\band|\bthen|,|;)\s+(?:\w+\s+)?(?:{_DATED})\b[^,;]*$|[$€£]|(?<!\w)\d", re.I)
+_RATED = re.compile(r"\b(?:rat(?:ed|ings?)|scor\w+|averag\w+|stars?|satisfaction|reviews?|NPS|CSAT|grades?)\b", re.I)
+_AFTER_AMOUNT = re.compile(rf"(?<![\w-]){_AMOUNT}\s+(?:to\s+)?(?:{_NEARLY}\s+)*[~≈]?\s?$", re.I)
+# What moved by itself, with nothing between: "scrap is down 2/3", "sales rose 3/4 in a year", "scrap dropped to 1/3".
+_MOVED = re.compile(rf"(?<![\w-]){_AMOUNT}\s+(?:\w+\s+)?(?:(?:is|are|was|were|went)\s+(?:up|down)|fell|rose|grew|dropped|jumped|climbed"
+                    rf"|shrank)\s+(?:to\s+)?(?:{_NEARLY}\s+)*[~≈]?\s?$", re.I)
+# A plan, whose day comes last: "finish the scrap cut by 3/4", "improve onboarding by 3/4".
+_PLANNED = re.compile(r"\s*(?:[-*•]\s+)?(?:to\s+)?(?:finish|complete|ship|deliver|launch|start|submit|begin|improve|reduce|raise|increase|decrease"
+                      r"|boost|grow|scale|lower|lift|expand|speed|save)\s", re.I)
+_AFTER_LESS = re.compile(r"\b(?:cuts?|cutting|took|taken|takes|sliced|shaved|trimmed|knocked|slashed)\s+$", re.I)
+_WON = re.compile(r"\b(?:won|passed|met|hit|lost|wins?)\s+$", re.I)
+_THINGS = re.compile(r"\s+(?:of\s+)?(?!rounds)[a-z]{3,}s\b")
+# How the evidence may give the same: a fraction in words, "2 of 3", and a multiple in a word or as how often. It's read more
+# widely than a claim is, since it's only looked in for the figure a claim gives.
 _PARTS = {"half": 2, "third": 3, "quarter": 4, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10}
+_SMALL = {**_ONES, "ten": 10}
 _WORDED = re.compile(rf"\b(?P<of>a|{'|'.join(_ONES)}|\d)[- ](?P<part>{'|'.join(_PARTS)}|halve)(?P<more>s?)\b(?![-'’])", re.I)
-_COUNTED_OF = re.compile(r"(?<![\w.,/])(\d) (?:out )?of (?:the |its |our |their )?(\d{1,2})(?![\w/]|[.,]\d)")
-_ANY_SLASHED = re.compile(r"(?<![\w.,/⁄])(\d)\s?[/⁄]\s?(\d{1,2})(?![\w/⁄]|\.\d)")
-_HALF = re.compile(r"\b(?:halv(?:ed|es|ing)|(?:in|by)\s+(?:a\s+)?half)\b", re.I)
-_IN_A_WORD = re.compile(r"\b(?:(?P<two>doubl(?:ed|es|e|ing)|twice|halv(?:ed|es|ing))|(?P<three>tripl(?:ed|es|e|ing)|thrice)"
-                        r"|(?P<four>quadrupl(?:ed|es|e|ing)))\b", re.I)
-_N_TIMES = re.compile(rf"(?<![\w.,])(?P<n>\d{{1,4}}(?:\.\d+)?|(?:{'|'.join(_ONES)}|ten)\b)[- ]times\b", re.I)
-_SUM_SAID = re.compile(r"(?<![\w.,])(\d{1,2})[- ]figures?\b", re.I)
-_CODE_BEFORE = re.compile(r"(?<![A-Za-z])(?:RMB|CNY|USD|EUR|GBP|JPY|CHF|HKD|ILS|NIS|CAD|AUD|KRW|INR)\s?(?=\d)")
+_COUNTED_OF = re.compile(rf"(?<![\w.,/])(?P<top>\d|(?!one )(?:{'|'.join(_SMALL)})\b|one(?= out )) (?P<out>out )?of (?:every |the |its |our "
+                         rf"|their )?(?P<bottom>\d{{1,2}}|(?:{'|'.join(_SMALL)})\b)(?![\w/-]|[.,]\d)", re.I)
+_IN_EVERY = re.compile(rf"(?:(?<![^\n.;:])\s*|\b{_NEARLY}\s+)(?P<top>\d|(?:{'|'.join(_SMALL)})\b) in (?:every )?(?P<bottom>\d{{1,2}}"
+                       rf"|(?:{'|'.join(_SMALL)})\b)(?![\w/-]|[.,]\d)", re.I)
+_ANY_SLASHED = re.compile(r"(?<![\w.,/⁄])(\d)\s?[/⁄]\s?(\d{1,2})(?:(?:rd|th)s?\b)?(?![\w/⁄]|\.\d)")
+# Half of a thing or by half, and not half an hour, half past nine or the first half of the year.
+_HALF = re.compile(r"\b(?:halv(?:ed|es|ing)\b|(?:(?:in|by)\s+(?:a\s+)?"
+                   r"|(?<!first\s)(?<!second\s)(?<!last\s)(?<!latter\s)(?<!former\s)(?<!other\s)(?<!back\s)(?<!front\s))half\b(?P<of>\s+(?:of|the|its"
+                   r"|our|their|as)\b)?)", re.I)
+_BY_HALF = re.compile(r"(?:in|by)\s", re.I)
+# What makes a part a stretch of time or a time of day: "a quarter past nine", "three quarters running", "half the day".
+_STRETCH = re.compile(r"\s+(?:(?:past|to)\s+(?:\d|noon|midnight|" + "|".join((*_SMALL, "eleven", "twelve")) + r")\b|running\b|in\s+a\s+row\b"
+                      r"|straight\b|on\s+end\b|ago\b|later\b|earl(?:y|ier)\b|late\b|(?:of\s+)?(?:the\s+|a\s+)?(?:day|night|week|month|year|decade"
+                      r"|season|shift|game|morning|afternoon|century|(?:19|20)\d\d)\b)", re.I)
+_BY_CHANGE = re.compile(rf"\b(?:{_CHANGING}|up|down)\b[^.;:!?\n]*$", re.I)
+_IN_A_WORD = re.compile(r"\b(?:(?P<two>doubl(?:ed|es|e|ing)|twice|halv(?:ed|es|ing))|(?P<three>tripl(?:ed|es|e|ing)|thrice)|(?P<four>quadrupl(?:ed|es"
+                        r"|e|ing)))\b", re.I)
+_N_TIMES = re.compile(rf"(?<![\w.,])(?P<n>\d{{1,4}}(?:\.\d+)?|(?:{_LARGER}|{'|'.join(_SMALL)}|hundred)\b)[- ]times\b", re.I)
+# "x8" wherever it stands for no lane, slot or thing counted: "speedup: x8".
+_COUNTED_THINGS = re.compile(rf"\s*(?:lanes?|slots?|links?|cards?|risers?|interfaces?|connectors?|modules?|architectures?|processors?)\b"
+                             rf"|\s+(?!(?:{_CHANGED}|{_AMOUNT}|across|versus|plus|less|this|its|was|is|has)\b)(?:[a-z]{{2,}}s|[A-Z]{{2,}}s?)\b")
+_SUM_SAID = re.compile(rf"(?<![\w.,])(?P<n>\d{{1,2}}|(?:{'|'.join(_SMALL)})\b)[- \u2010\u2011](?:figures?\b|digits?\b(?!\s+(?:\w+\s+)?(?:codes?"
+                       rf"|numbers?|ids?|pins?|parts?|serials?|"
+                       r"accounts?|zips?|phones?|displays?|precision|accuracy|years?|keys?|passwords?|SKUs?|counters?)\b))", re.I)
+# A sum with its currency after it, or its amount in words: "a 2.4 million dollar deal", "2M USD".
+_SUM_AFTER = re.compile(rf"(?<![\w.,])(?P<digits>\d[\d,]*(?:\.\d+)?|(?:{'|'.join(FOLD_WORDS)})\b|one\b)(?:[ -]?(?P<scale>thousand|million|billion|bn"
+                        rf"|k|m|b)\b)?[ -]?(?:US[ -]|U\.S\. )?(?:dollars?|euros?|francs?|yen|pounds?(?!\s+(?:of|per)\b)|{_CODES}"
+                        rf"|{_OTHER_CODES})\b", re.I)
+_CODE_BEFORE = re.compile(rf"(?<![A-Za-z])(?:(?:{_CODES}|{_OTHER_CODES})\s?|(?i:{_CODES}|{_OTHER_CODES})|¥\s?)(?=\d)")
 _ANY_DOTTED = re.compile(r"(?<!\d)[1-9]\d{0,2}(?:\.\d{3}){2,}(?!\d)")
-_ANY_UNDERSCORED = re.compile(r"(?<!\d)[1-9]\d{0,2}(?:_\d{3})+(?!\d)")
-_ANY_LETTER_O = re.compile(r"(?<![A-Za-z\d])[1-9](?:[\d,]|O|o(?=\d)){1,20}(?=(?:[KkMB]|MM)?(?!\w))")
+_MAY_HAVE_ONE = re.compile(rf"\d[Oo._]\d|\d[Oo]|[$€£xX×]-?\d|\d\s?[/⁄]|[{_ONE_CHARACTER}]|fold\b|figures?\b|times\b|[A-Za-z]{{3}} ?\d", re.I)
 # "Weekly 1:1s" are meetings of two, and measure nothing.
 ONE_TO_ONES = re.compile(r"(?<![\w.,:/$€£-])1:1['’]?s\b")
 
@@ -242,15 +342,82 @@ def _in_digits(text: str) -> str:
     return _UNDERSCORED.sub(lambda m: m.group(0).replace("_", ","), text)
 
 
-def _is_share(text: str, start: int, end: int) -> bool:
-    """Whether the words around a fraction say it's a share of something."""
-    before, after = text[max(0, start - NEAR):start], text[end:end + NEAR]
-    if _MEASURED.match(after) or _NUMBERED.search(before):
+def _sentence(text: str, at: int, reach: int) -> str:
+    """The words of a figure's own sentence that stand before it, no more than so many characters of them."""
+    before = text[max(0, at - reach):at]
+    return before[max((m.end() for m in _BREAK.finditer(before)), default=0):].lstrip(" \t\r\n-–*•#>\"'“‘(")
+
+
+def _is_share(text: str, m: re.Match[str]) -> bool:
+    """Whether the words around a fraction say it's a share of something, or how much something changed."""
+    start, end = m.span()
+    after, before = text[end:end + NEAR], _sentence(text, start, REACH)
+    near = before[-NEAR:]
+    if _MEASURED.match(after) or _NUMBERED.search(near):
         return False
-    if _OF_IT.match(after):
+    a_day = m.group("bar") == "/"  # "⅔" and "2⁄3" are never one.
+    if _COMPARES.match(after):
+        return not _NAMED_BEFORE.search(near)
+    if _VERB_BEFORE.search(near) and not (_BY_SO_MUCH.search(near) and re.match(r"\s+of\s+an?\b", after, re.I)):  # "By 1/2 of a tooth".
+        if re.match(_YEAR_OF, after) or re.match(rf"\s+(?:{_CHANGED})\b", after, re.I):
+            return True
+        if re.match(r"\s+the\b", after, re.I):
+            return not (a_day and _DAY_BEFORE.search(near))
+    if _AFTER_LESS.search(near) and re.match(r"\s+off\b", after, re.I) or _WON.search(near) and _THINGS.match(after):
         return True
-    by = _BY_IT.search(before)
-    return bool(by) and not (_DATED_OR_RATED.search(before) and not _CHANGE.search(before[:by.start()] if by else before))
+    if not _THEN.match(after):
+        return False
+    if by := _BY_SO_MUCH.search(near):
+        if not a_day:
+            return True
+        said = before[:len(before) - len(near) + by.start()]
+        changed = max((m.end() for m in _CHANGE_BY.finditer(said)), default=0)
+        since = said[changed:]
+        return bool(changed) and not (_BY_A_DAY.search(since) or re.match(r"\s+over\b", since, re.I) or _PLANNED.match(said))  # "Cut over by 2/3".
+    if _RATED.search(before):
+        return False
+    amount = _AFTER_AMOUNT.search(near)
+    return bool(_MOVED.search(near) or amount and _CHANGE_BY.search(before[:len(before) - len(near) + amount.start()]))
+
+
+def _is_multiple(text: str, m: re.Match[str]) -> bool:
+    """Whether the words around an "x8" say it's how many times more."""
+    before, after = _sentence(text, m.start(), REACH), text[m.end():m.end() + NEAR]
+    near = before[-NEAR:]
+    if Decimal(m.group("by").replace(",", "")) <= 1 or _NO_MULTIPLE.search(near):
+        return False
+    if _HOW_OFTEN.match(after):  # "Lifted x3 weekly".
+        return False
+    plain = m.group("sign") != "X" and m.group("by") not in _PROCESSOR  # And no name: "X5", "x64".
+    if _COMPARES.match(after):
+        return m.group("sign") != "X"
+    if plain and _MULTIPLIES.match(after):
+        return True
+    if not _THEN.match(after):
+        return False
+    changed = _CHANGE.search(before)
+    if rate := _AFTER_RATE.search(near):
+        return plain or bool(changed or rate.group("moved"))
+    if not plain:
+        return False
+    if _AFTER_CHANGE.search(near) or _SPEEDUP_OF.search(near) or changed and _TO.search(near) and _ANY_AMOUNT.search(before):
+        return True
+    # After any other word a small one is as often how often: "raised funds x2". So it's to be an amount's, or "it".
+    return bool(changed) and not _NAMES_IT.search(near) and (int(float(m.group("by").replace(",", ""))) > 4 or bool(_AMOUNT_OR_IT.search(near)))
+
+
+def _is_sum(text: str, m: re.Match[str]) -> bool:
+    """Whether "7 figures" is a sum of money, and not seven drawings. "A 7-figure deal" always is."""
+    if m.group("many") is None:
+        return True
+    before = _sentence(text, m.start(), NEAR)
+    if _DRAWN.search(before):
+        return False
+    if _IN_MONEY.match(text, m.end(), m.end() + 2 * NEAR):
+        return True
+    if (money := _MONEY_BEFORE.search(before)) is None:
+        return False
+    return not _LISTED.match(text, m.end()) or bool(money.group("sure") and _IN_A_YEAR.match(text, m.end()))
 
 
 # One figure read by what it says: where it stands, its value as `Quantity.value` has it, its digits if it's a multiple,
@@ -262,25 +429,22 @@ def _times_forms(text: str) -> Iterator[_Form]:
     """Each "8-times" and "8 times over" of a text that says how much something changed. Its 8 is a number too, as the 8
     of 8x is."""
     for m in _TIMES.finditer(text):
-        before = text[max(0, m.start() - NEAR):m.start()]
-        if (_REPAID if m.group("over") else _CHANGE).search(before) or _MULTIPLIES.match(text, m.end(), m.end() + NEAR):
+        before = _sentence(text, m.start(), NEAR)
+        if (_REPAID if m.group("over") else _CHANGE).search(before) or _TIMES_MORE.match(text, m.end(), m.end() + NEAR):
             yield m.start(), m.end(), f"{value(m.group('times'))}x", m.group("times"), (f"x{value(m.group('times'))}",)
 
 
 def _part_forms(text: str) -> Iterator[_Form]:
     """Each "x8", "2/3" and "7-figure" of a text, whose own digits say nothing by themselves."""
     for m in _BY.finditer(text):
-        before = text[max(0, m.start() - NEAR):m.start()]
-        if (Decimal(m.group("by").replace(",", "")) > 1 and not _NO_MULTIPLE.search(before) and not _NO_MULTIPLE_AFTER.match(text, m.end())
-                and not _COUNTED_THINGS.match(text, m.end(), m.end() + NEAR)
-                and (_MULTIPLIES.match(text, m.end(), m.end() + NEAR) or _CHANGE.search(before) or _UP_BY.search(before))):
+        if _is_multiple(text, m):
             yield m.start(), m.end(), f"{value(m.group('by'))}x", m.group("by"), (f"x{value(m.group('by'))}",)
     for m in _SLASHED.finditer(text):
         top, _, bottom = (unicodedata.normalize("NFKD", m.group("one")) if m.group("one") else f"{m.group('top')}⁄{m.group('bottom')}").partition("⁄")
-        if 0 < int(top) < int(bottom) <= 10 and _is_share(text, m.start(), m.end()):
+        if 0 < int(top) < int(bottom) <= 10 and _is_share(text, m):
             yield m.start(), m.end(), f"{top}/{bottom}", "", (f"{top}/{bottom}", *_as_percents(int(top), int(bottom)))
     for m in _LONG.finditer(text):
-        if m.group("many") is None or (_MONEY_BEFORE.search(text[max(0, m.start() - NEAR):m.start()]) and not _LISTED.match(text, m.end())):
+        if _is_sum(text, m):
             yield m.start(), m.end(), f"{m.group('long')}-figure", "", (f"{m.group('long')}-figure",)
 
 
@@ -291,53 +455,81 @@ def _as_percents(top: int, bottom: int) -> tuple[str, ...]:
                                for places in range(3) for how in (ROUND_HALF_UP, ROUND_FLOOR)))
 
 
+def _small(word: str) -> int:
+    """A number of one to a hundred in digits or in words: 8, "eight" or "twenty-five"."""
+    word = word.lower()
+    if word.isdigit():
+        return int(word)
+    return _SMALL.get(word) or _folds(f"{word}fold")
+
+
+def _shares_given(text: str) -> Iterator[str]:
+    """Each share evidence gives, however it's put: "2/3", "two thirds", "2 of 3", "nine in ten", "half the users"."""
+    for m in _ANY_SLASHED.finditer(text):
+        yield f"{m.group(1)}/{m.group(2)}"
+    for m in _SLASHED.finditer(text):
+        if m.group("one"):
+            yield unicodedata.normalize("NFKD", m.group("one")).replace("⁄", "/")
+    for pattern in (_COUNTED_OF, _IN_EVERY):
+        for m in pattern.finditer(text):
+            if pattern is _COUNTED_OF or not _MEASURED.match(text, m.end(), m.end() + NEAR):  # "Nine in ten days".
+                yield f"{_small(m.group('top'))}/{_small(m.group('bottom'))}"
+    for m in _WORDED.finditer(text):
+        of, part = m.group("of").lower(), m.group("part").lower()
+        top, bottom = int(of) if of.isdigit() else _ONES.get(of, 1), _PARTS.get(part, 2)
+        before, after = _sentence(text, m.start(), NEAR), text[m.end():m.end() + NEAR]
+        if not 0 < top < bottom or _MEASURED.match(after) or _STRETCH.match(after) or (top == 1) == bool(m.group("more")):
+            continue
+        said = bool(_OF_IT.match(after) or _BY_IT.search(before) and not (part == "quarter" and _WHILE.search(before)))
+        # A bare one may be an ordinal, "a third vendor", or a stretch of the year, so it's to end what changed: "fell a third".
+        ends = bool(_BY_CHANGE.search(before) and _THEN.match(after)) and not (part == "quarter" and _WHILE.search(before))
+        if said or ends or top > 1 and part != "quarter" or "-" in m.group(0):
+            yield f"{top}/{bottom}"
+    for m in _HALF.finditer(text):
+        ends_at = m.start("of") if m.group("of") else m.end()
+        if ((m.group("of") or m.group(0).lower().startswith("halv") or _BY_HALF.match(m.group(0)))
+                and not _MEASURED.match(text, ends_at, ends_at + NEAR) and not _STRETCH.match(text, ends_at, ends_at + NEAR)):
+            yield "1/2"
+
+
+def _sums_given(text: str) -> Iterator[str]:
+    """The length of each sum of money evidence gives: "7-figure" from $2.4M, "2M USD", "a two million dollar deal" or "seven figures"."""
+    for m in _SUM_SAID.finditer(text):
+        yield f"{_small(m.group('n'))}-figure"
+    amounts = [value(m.group("digits"), m.group("word") or m.group("letter") or m.group("cash") or "") for m in NUMBER.finditer(text) if m.group("money")]
+    for m in _SUM_AFTER.finditer(text):
+        digits = m.group("digits")
+        amounts.append(value(digits if digits[0].isdigit() else str({**FOLD_WORDS, "one": 1}[digits.lower()]), m.group("scale") or ""))
+    for amount in amounts:
+        yield f"{len(amount.partition('.')[0].lstrip('0'))}-figure"
+
+
 def _other_forms(known: str) -> frozenset[str]:
     """What evidence gives that only a figure `Policy.forms` reads is held by (`Quantity.also`): its numbers however
     they're written, "3000000" from $3.000.000, and its percentages, "40%"; a share, "2/3", from "two thirds" or "2 of
     3"; a multiple, "x2", from "doubled" or "2 times"; and the length of a sum, "7-figure", from $2.4M. They're kept
     apart from what evidence held before, so a line with no such figure gets the verdict it always got."""
     text = _read_widely(known)
-    found = {f"{m.group(1)}/{m.group(2)}" for pattern in (_ANY_SLASHED, _COUNTED_OF) for m in pattern.finditer(text)}
-    found |= {unicodedata.normalize("NFKD", m.group("one")).replace("⁄", "/") for m in _SLASHED.finditer(text) if m.group("one")}
-    for m in _WORDED.finditer(text):
-        of, part = m.group("of").lower(), m.group("part").lower()
-        top, bottom = int(of) if of.isdigit() else _ONES.get(of, 1), _PARTS.get(part, 2)
-        before, after = text[max(0, m.start() - NEAR):m.start()], text[m.end():m.end() + NEAR]
-        if not 0 < top < bottom or _MEASURED.match(after) or (top == 1) == bool(m.group("more")):
-            continue
-        if part == "quarter" or of == "a":  # A stretch of the year, or a third of three, unless it's said to be a share.
-            share = bool(_OF_IT.match(after) or _BY_IT.search(before) and not _WHILE.search(before))
-        else:
-            share = "-" in m.group(0) or bool(_OF_IT.match(after) or _BY_IT.search(before))
-        if share:
-            found.add(f"{top}/{bottom}")
-    found |= {form[4][0] for form in (*_times_forms(text), *_part_forms(text))}
-    if _HALF.search(text):
-        found.add("1/2")
+    found = {*_shares_given(text), *_sums_given(text), *(f"{n}%" for n in _percents(text)), *_numbers(text)}
     for m in _IN_A_WORD.finditer(text):
         found.add("x2" if m.group("two") else "x3" if m.group("three") else "x4")
-    found |= {f"{n}%" for n in _percents(text)} | _numbers(text)
     for m in _N_TIMES.finditer(text):
-        n = m.group("n").lower()
-        found.add(f"x{value(str(_ONES.get(n, 10)) if n.isalpha() else n)}")
-    found |= {f"{m.group(1)}-figure" for m in _SUM_SAID.finditer(text)}
-    for phrase in word_multiples(text) if "figure" in text.lower() else ():
-        if re.search(r"figures?$", phrase.group(0), re.I):
-            found.add(f"{FOLD_WORDS[re.split('[- ]', phrase.group(0).lower())[0]]}-figure")
-    for m in NUMBER.finditer(text):
-        if m.group("money"):
-            whole = value(m.group("digits"), m.group("word") or m.group("letter") or m.group("cash") or "").partition(".")[0]
-            found.add(f"{len(whole.lstrip('0'))}-figure")
+        found.add(f"x{value(m.group('n')) if m.group('n')[0].isdigit() else _small(m.group('n'))}")
+    found |= {f"x{of[:-1]}" for of in _multiples(text) if of[0].isdigit()}
+    found |= {f"x{value(m.group('by'))}" for m in _BY.finditer(text)
+              if not _NO_MULTIPLE.search(text[max(0, m.start() - NEAR):m.start()]) and not _COUNTED_THINGS.match(text, m.end(), m.end() + NEAR)}
+    # And each as a claim is read, so a line is always held by itself: only lines that may have one are read again. What a
+    # source writes with one dot before three digits is its decimal, which `_numbers` has: it holds no other.
+    again = "\n".join(line for line in known.split("\n") if _MAY_HAVE_ONE.search(line))
+    found |= {other for q in quantities(again) for other in q.also if not _ONE_DOT.fullmatch(q.text)}
     return frozenset(found)
 
 
 def _read_widely(known: str) -> str:
     """Evidence with thousands grouped by dots or underscores, a letter O for a zero and a currency code before its
-    digits written plainly, wherever they stand, so a claim that writes one so is held by it. A space comes before each,
-    so one written against a letter, as v1.200.300 is, is read too."""
-    text = _ANY_LETTER_O.sub(lambda m: f" {m.group(0).replace('O', '0').replace('o', '0')}" if "o" in m.group(0).lower() else m.group(0), known)
-    text = _ANY_DOTTED.sub(lambda m: f" {m.group(0).replace('.', ',')}", text)
-    text = _ANY_UNDERSCORED.sub(lambda m: f" {m.group(0).replace('_', ',')}", text)
+    digits written plainly, so a claim that writes one so is held by it. A space comes before dotted thousands wherever they
+    stand, so ones written against a letter, as v1.200.300 is, are read too."""
+    text = _ANY_DOTTED.sub(lambda m: f" {m.group(0).replace('.', ',')}", _in_digits(known))
     return _CODE_BEFORE.sub(" $", text)
 
 
@@ -458,7 +650,9 @@ class Policy:
 
     `forms` reads a figure by what it says where its digits alone don't: a multiple written "x8", "8-times" or "8 times
     over"; a share, "2/3" or "⅔", and a sum by its length, "7-figure", both of the kind "multiple"; thousands grouped by
-    dots, "$3.000.000", or underscores; and a letter O for a zero, "4O". The evidence holds one if it gives that figure in
+    dots, "$3.000.000", or underscores; and a letter O for a zero, "4O". A multiple, a share or a sum is read only where the
+    words beside it say a change, a share or an amount: "x8 GPUs", "3/4 of an inch", "layer 2/3 of the network", "available by
+    2/3" and "drew 7 figures" are read by their digits, as they were. The evidence holds one if it gives that figure in
     any form: "two thirds", 67% and "2 of 3" all give 2/3. Nothing is worked out, so "8 of 12" doesn't. One dot before
     three digits, "7.000 hours", is read both ways, and held by either. A figure written in none of these ways is held by
     what held it before: evidence that says "x8" is none for "8x". It's off in `MEASURED`: on a page or in a table,
@@ -639,9 +833,9 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
         return within(m.start(), m.end() - 1) if inner is None else within(inner[m.start()], inner[m.end() - 1])
 
     found = []
-    for first, last, said, digits, also in (*parts, *(_times_forms(whole) if policy.forms else ())):
+    for first, last, said, digits, held in (*parts, *(_times_forms(whole) if policy.forms else ())):
         start, end = within(first, last - 1)
-        found.append(Quantity("multiple", said, text[start:end], start, end, *_amount(digits), also=also))
+        found.append(Quantity("multiple", said, text[start:end], start, end, *_amount(digits), also=held))
     if policy.wide:
         for m in RANGE.finditer(read):
             scale = m.group("word") or m.group("letter") or m.group("cash") or ""
@@ -668,14 +862,16 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
         after = SPACED_LETTER.match(without_percents, m.end()) if plain and not cents else None
         last = (after or cents or m).end() - 1
         start, end = within(places[m.start()], places[last])
-        also = (value(m.group("digits"), scale),) if respelled(m, places[m.start()], places[last]) else ()
+        also: tuple[str, ...] = (value(m.group("digits"), scale),) if respelled(m, places[m.start()], places[last]) else ()
         if policy.forms and not scale and _ONE_GROUP.fullmatch(m.group("digits")):
-            also = (m.group("digits").replace(".", ""),)
+            also = (*also, m.group("digits").replace(".", ""))
         found.append(Quantity("number", value(m.group("digits"), scale), text[start:end], start, end,
                               *_amount(m.group("digits"), scale), spaced=after.group(1).upper() if after else "",
                               cents=bool(cents), money=bool(m.group("money")), scaled=bool(scale),
                               also=also))
-    without_numbers, places = _blanked(number, read)
+    # The "twenty" of "twenty-fold" is no number of its own.
+    without_folds = FOLD.sub(lambda m: " " * len(m.group(0)) if _folds(m.group(0)) > 10 else m.group(0), read) if policy.forms else read
+    without_numbers, places = _blanked(number, without_folds)
     for m in NUMBER_WORD.finditer(without_numbers):
         start, end = place(m, places)
         found.append(Quantity("spelled", m.group(0).lower(), text[start:end], start, end))
@@ -683,10 +879,11 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
         start, end = place(m)
         folds = _folds(m.group(0)) if FOLD.fullmatch(m.group(0)) else 0
         found.append(Quantity("multiple", multiple_value(m.group(0)), text[start:end], start, end,
-                              *(_amount(str(folds)) if folds else (None, 0, 0)), also=(f"x{folds}",) if policy.forms and 10 < folds < 100 else ()))
+                              *(_amount(str(folds)) if folds else (None, 0, 0)), also=(f"x{folds}",) if policy.forms and folds > 10 else ()))
     for m in NUMERIC_MULTIPLE.finditer(read):
         start, end = place(m)
-        found.append(Quantity("multiple", f"{value(m.group(1))}x", text[start:end], start, end, *_amount(m.group(1))))
+        found.append(Quantity("multiple", f"{value(m.group(1))}x", text[start:end], start, end, *_amount(m.group(1)),
+                              also=(f"x{value(m.group(1))}",) if respelled(m, m.start(), m.end() - 1) else ()))
     return sorted(found, key=lambda q: (q.start, q.end, q.kind))
 
 
