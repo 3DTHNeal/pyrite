@@ -4,7 +4,7 @@
 The assay blocks a number no source gives, and these pass it without a word. This finds them, says what each one is, and
 whether a source gives that amount in any form. It judges nothing: checks.figure_warnings warns of one that none does. What the
 assay does read is left to it, so a form it learns to read stops being found here by itself. Numbers it reads so since 1.11,
-"4O", "$3.000.000", "7_000 units" and "USD900K", are found by `respelled`, for the checks that have to know what's in them.
+"$3.000.000", "7_000 units" and "USD900K", are found by `respelled`, for the checks that have to know what's in them.
 """
 import functools
 import re
@@ -131,12 +131,12 @@ _ANY = re.compile(r"fold\b|[x×]\d|\btimes\b|-times|hal(?:f|ves)\b|(?:third|quar
                   r"\d\s?[/⁄]\s?\d|\d\.\d{3}|\d_\d|figure|\d[Oo]", re.I)
 
 
-_CODE = re.compile(r"[A-Za-z]{3}(?=\d)")  # A currency code against its amount, USD900K.
+_CODE = re.compile(r"[A-Z]{3}(?=\d)")  # A currency code against its amount, USD900K.
 
 
 def respelled(text: str) -> list[Quantity]:
-    """The numbers of one line that are written so that their digits alone say something else, "4O", "$3.000.000", "9.000" or
-    "USD900K", and that the assay reads by what they say, each once: "4Ox" is a multiple, and its 40 no other number."""
+    """The numbers of one line that are written so that their digits alone say something else, "$3.000.000", "9.000" or "USD900K",
+    and that the assay reads by what they say, each once: "7_000 times faster" is a multiple, and its 7,000 no other number."""
     read = in_digits(text)
     found = [q for q in quantities(text) if q.also or _CODE.match(q.text) or read[q.start:q.end] != q.text]
     multiples = {q.start for q in found if q.kind == MULTIPLE}
@@ -144,8 +144,8 @@ def respelled(text: str) -> list[Quantity]:
 
 
 def plainly(q: Quantity) -> str:
-    """A number that respelled() finds as it's written most often, in as many characters: "60" for "6O", "9,000" for "9.000" and
-    "  $3M" for "USD3M"."""
+    """A number that respelled() finds as it's written most often, in as many characters: "9,000" for "9.000" and "  $3M" for
+    "USD3M"."""
     return _CODE.sub("  $", q.text.replace(".", ",") if q.also else in_digits(f"{q.text} units")[:len(q.text)])
 
 
@@ -173,7 +173,7 @@ def blanked(text: str, spans: Iterable[tuple[int, int]]) -> str:
 
 
 def without(text: str) -> str:
-    """One line with each number blanked that the assay reads by what it says, so the O of "4O" is no term."""
+    """One line with each number blanked that the assay reads by what it says, so the USD of "USD3M" is no term."""
     return blanked(text, read_by_the_assay(text))
 
 

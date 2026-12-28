@@ -27,8 +27,8 @@ Your approved sources, minus the "Do not use" and "Unsupported" sections of `fac
 - Numbers written as words from eleven up are blocked unless your sources use the same word, so write them as digits.
 - A multiple or fraction is a measurement like any other, however it's worded: 8x, 3-fold, 3 times faster, doubling, twice as fast, cut in half, by a third, a "seven-figure" budget, a change in percentage points.
 - A number keeps its scale: `$3M`, `$3 million`, `$3m` and `$3 mil` are all three million. Without a currency sign, a lowercase m or a letter after a space is left as a unit, since 30m is as often minutes and 300 K a temperature.
-- A number written in a way that can't be anything else is read as that number: "USD900K", "$3.000.000" with dots for its commas, "7_000 hours", and "4O" with a letter for its zero. "7.000 hours" is 7 to some and 7,000 to others, so either in your sources will do. "A 35-percent gain" is 35%, and the ones of "weekly 1:1s" count nothing.
-- Your sources have to give such a number for the same thing. "Hired 6O engineers" still blocks when they give 60 only as logged runs. Where its digits alone wouldn't have blocked it, as with "a USD3M payroll" when the $3 million was a tooling budget, it warns instead, with the line that gives the number.
+- A number written in a way that can't be anything else is read as that number: "USD900K", "$3.000.000" with dots for its commas, and "7_000 hours". "7.000 hours" is 7 to some and 7,000 to others, so either in your sources will do. "A 35-percent gain" is 35%, and the ones of "weekly 1:1s" count nothing.
+- Your sources have to give such a number for the same thing. "Shipped 17.000 robots" still blocks when they give 17,000 only as crates. Where its digits alone wouldn't have blocked it, as with "a USD3M payroll" when the $3 million was a tooling budget, it warns instead, with the line that gives the number.
 - Nothing is worked out for you: 42 s to 9 s doesn't approve "33 seconds" or "79%". Add a derived figure to the fact bank if you want to use it.
 
 **The job's requisition number:**
@@ -45,7 +45,7 @@ Your approved sources, minus the "Do not use" and "Unsupported" sections of `fac
 
 ### Unsupported claims
 
-A sentence that a pattern under `unsupported` in `[guard]` matches blocks a draft, unless it denies the claim. A percentage is the same however it's written: a pattern with `35%` or `\d+\s*%` finds "35 percent", "35-percent", "35 per cent" and "35 pct", and one written with "percent" finds "35%". "4O%" with a letter for its zero is 40%.
+A sentence that a pattern under `unsupported` in `[guard]` matches blocks a draft, unless it denies the claim. A percentage is the same however it's written: a pattern with `35%` or `\d+\s*%` finds "35 percent", "35-percent", "35 per cent" and "35 pct", and one written with "percent" finds "35%".
 
 A pattern that makes an exception, with `(?!12\b)`, `(?<!about )` or `[^%]`, is matched against the draft's own spelling only, so what you let by stays let by: write each spelling you mean into it. All of this is true of a pattern under `forbidden` too, and of **Test a sentence** on Off limits. A confidential figure that two patterns find is reported once.
 
@@ -260,7 +260,9 @@ It warns when what a draft says is on record somewhere, but not for that:
 - **Another tool.** A line of a resume that plainly retells one fact and has another tool where that fact names one, with the fact quoted: "from schematic to release in Altium" where the fact says KiCad. A tool added beside the fact's own, or put anywhere else in the line, isn't noticed.
 - **Like nothing you've written down.** A bullet of a resume's work that shares almost no words with any line of your sources, such as "Rewrote the slowest parts of the motion planner in C++" where nothing mentions a planner. A long one that shares a few words with a line, and has others that none of your sources use, counts too.
 
-It also warns of a figure written in a way the number check reads past, where no source gives that amount in any form: "twentyfold", "x8", "three quarters", "nine-tenths", "2/3" and "7-figure". The warning says what each one is, "2/3, or 67%", and "8 of 12" or "from 40 minutes to 10" in your facts is enough to settle one. These don't block by themselves, since a true line can say the same of something else: "x8" is also a count, "2/3" a day or a pair of numbers, and "4 figures" the drawings in a paper. The digits in one are still read, so "2/3" blocks when your sources have no 3 at all.
+It also warns of a figure written in a way the number check reads past, where no source gives that amount in any form: "twentyfold", "x8", "three quarters", "nine-tenths", "2/3", "7-figure", "9.000.000 units" with dots for its commas, and "4O" with a letter for its zero. The warning says what each one is, "2/3, or 67%", and "8 of 12" or "from 40 minutes to 10" in your facts is enough to settle one.
+
+These don't block by themselves, since a true line can say the same of something else: "x8" is also a count, "2/3" a day or a pair of numbers, "4O" a model's name, and "4 figures" the drawings in a paper. The digits in one are still read, so "2/3" blocks when your sources have no 3 at all.
 
 A letter or an answer may name the job's town to say you live near it or would move there. When it also claims a tie to the town or its state, such as that you grew up or lived there, or have family, friends or a home there, and no line of your sources says so, it warns and quotes the sentence.
 

@@ -92,22 +92,6 @@ class HoweverItsWritten(unittest.TestCase):
                     self.assertEqual(len([error for error in errors if "confidential" in error]), 1, errors)
                     self.assertEqual([warning for warning in warnings if "35" in warning and "anything like" not in warning], [])
 
-    def test_a_zero_written_as_a_letter_is_the_claim_too(self):
-        # Each blocked a resume for its O as a term, before 4O was read as 40, and mustn't pass where a fact gives a 40%.
-        cfg = guarded(r"uptime by \d+%", forbidden=[r"margin of 40%"])
-        for written in ("4O%", "4O percent"):
-            for kind in ("resume", "letter", "answer", "brief"):
-                with self.subTest(written, kind=kind):
-                    errors = judged(f"Raised uptime by {written} on the test rig.", kind, cfg)[0]
-                    self.assertEqual(len([error for error in errors if MAKES in error]), 1, errors)
-            with self.subTest(written, kind="the test box"):
-                seen = checks.explain(f"Raised uptime by {written} on the test rig.", cfg["guard"])
-                self.assertEqual((seen["blocked"], [seen["text"][hit["start"]:hit["end"]] for hit in seen["hits"]]), (True, [f"uptime by {written}"]))
-            with self.subTest(written, kind="confidential"):
-                self.assertTrue([error for error in judged(f"Held a margin of {written} on it.", "letter", cfg)[0] if "confidential" in error])
-            with self.subTest(written, kind="denied"):
-                self.assertEqual(judged(f"I have not raised uptime by {written} on a fleet.", "letter", cfg, "Raised uptime by 40%")[0], [])
-
     def test_two_rules_for_one_confidential_figure_say_it_once(self):
         # Anyone who worked round "35 percent" once passing has both.
         cfg = guarded(forbidden=[r"margin of 35%", r"margin of 35 percent", r"held a margin"])
