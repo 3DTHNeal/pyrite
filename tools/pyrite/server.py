@@ -398,9 +398,10 @@ def _changed_since_check(job: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
 
 
 def _scam_alerts(alerts: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
-    """The latest open scam warning that names each job's company, by job id."""
+    """The latest open scam warning that names each job's company, by job id: one that may be a real background check only
+    where there's no other."""
     by_job: dict[int, dict[str, Any]] = {}
-    for alert in alerts:
+    for alert in sorted(alerts, key=lambda alert: bool(alert["check"])):
         if alert["job_id"] is not None:
             by_job.setdefault(alert["job_id"], alert)
     return by_job
@@ -674,11 +675,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
 
     orders = []
     reach: list[dict[str, Any]] = []
+    advice = "Don't reply, click or pay."
     for alert in alerts:
         # The sender and subject were written by whoever sent the mail, so the page shows them as text only.
         orders.append({"rank": TODO_URGENT, "kind": "Possible scam", "job_id": alert["job_id"], "alert_id": alert["id"],
                        "text": f"{alert['sender']}: {alert['subject'] or '(no subject)'}",
-                       "detail": "; ".join(alert["reasons"]) + ". Don't reply, click or pay. Dismiss this if it's genuine.",
+                       # What to ask the employer goes first, since a narrow window shows only the start.
+                       "detail": joined(alert["check"], f"{'; '.join(alert['reasons'])}.", "" if alert["check"] else advice, "Dismiss this if it's genuine."),
                        "mail_text": alert.get("excerpt") or ""})
     orders += _reply_orders({job["id"]: job["possible_reply"] for job in jobs if job["possible_reply"]})
     for job in jobs:

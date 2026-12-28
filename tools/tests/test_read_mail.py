@@ -183,6 +183,28 @@ class OnThePages(Mailed, test_announce.InTheBrowser):
         self.conn.commit()
         self.assertEqual(self.browse(panel, f"#job-{job}")[0], [])
 
+    def test_a_background_check_after_an_offer_says_to_ask_the_employer_on_every_page(self):
+        """#951: the job's mark, its panel and its stage's page all say so, not that it's a scam and no more."""
+        job = self.add(company="Brightwater Motion", status="offer", applied_at=store.now(), offer_at=store.now())
+        self.conn.execute("INSERT INTO mail_alerts (message_id, ts, job_id, sender, subject, date, reasons, excerpt) VALUES ('a1', ?, ?, ?, ?, ?, ?, '')",
+                          (store.now(), job, "Checkr <no-reply@checkr.com>", "Background check for Brightwater Motion", store.now(),
+                           json.dumps(["Names Brightwater Motion but was sent from checkr.com", "Pushes for speed: \"within 24 hours\""])))
+        self.conn.commit()
+        ask = "Check with Brightwater Motion that they use Checkr before you share anything."
+
+        def look(page):
+            page.wait_for_selector("#drawer .scam-warning")
+            return [page.inner_text("#drawer .scam-warning"), *page.evaluate("""() => {
+                const job = state.jobs[0];
+                const marks = [cardMeta(job), waitingPills(job), interviewingPills(job, null, null), repliedHead(job), offerHead(job, "h3")];
+                const box = h("div", {}, marks);
+                return [...box.querySelectorAll(".pill")].filter((one) => one.textContent === "Possible scam").map((one) => one.title);
+            }""")]
+        said = self.browse(look, f"#job-{job}")
+        self.assertEqual(len(said), 6, said)
+        for words in said:
+            self.assertTrue(words.endswith(ask), words)
+
     def test_the_panel_opens_on_the_warning_reply_or_not_whatever_tab_you_are_on(self):
         job = self.add(company="Brightwater Motion", status="offer", applied_at=store.now(), offer_at=store.now())
         self.conn.execute("INSERT INTO mail_alerts (message_id, ts, job_id, sender, subject, date, reasons, excerpt) VALUES ('a1', ?, ?, 'x', 'y', ?, ?, '')",

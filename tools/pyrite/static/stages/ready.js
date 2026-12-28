@@ -69,7 +69,7 @@ function readyHolds(job) {
   if ((job.scam_signs || []).length) {
     add("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't. Check it on the company's own site before you apply, or pass on it.`);
   }
-  if (job.scam_alert) add("bad", "Possible scam", `Mail naming ${job.company} looked like a scam: ${job.scam_alert.reasons.join("; ")}.`);
+  if (job.scam_alert) add("bad", "Possible scam", scamSaid(job, job.company));
   for (const blocker of job.blockers || []) {
     // A label written as the reason's own opening isn't said twice, and one cut short with … is the reason's start.
     const label = blockerLabel(job, blocker);

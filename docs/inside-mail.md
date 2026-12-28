@@ -125,6 +125,8 @@ Each sign is **strong** or **weak**. One strong sign warns; weak ones need at le
 
 `record_alerts()` keeps each warning once, keyed by message id, with its reasons, tied by `_job_named()` to any tracked job whose company the display name or subject names, so the job's card shows **Possible scam**, and its panel does beside a possible reply. A warning changes no job, and `dismiss_alert()` clears its text at once.
 
+`background_check()` is asked each time warnings are shown, not when one is kept, since the offer may come after the mail. It goes by the address in the last brackets of the kept sender, never the name before them, which can hold anything, and it names the job with the offer, where `_job_named()` may have picked another there. It only changes what a warning says to do, and only when every sign is one a real background check bears (`_fits()`): an allowlist, so a new sign keeps the scam's advice until someone decides otherwise. `_money()` names a payment before an ID, so one asked for beside a Social Security number is never hidden behind it.
+
 ## When a check fails
 
 A broken login must look broken, not like a quiet day. Every check that gets past setup ends in `_record_status()`, a `source_status` row beside the job boards ("Email replies", or "Email replies (Gmail)"). A failure stores the error and leaves `last_ok` alone, so the Sources tab shows it failing and `pyrite doctor` reports it. Neither `inbox.run()` nor `mail.run()` raises for mail trouble, and the board check's [`tasks.py`](../tools/pyrite/tasks.py) `_sweep()` catches anything else and records it with `mail.failed()`, so mail never fails a board check.

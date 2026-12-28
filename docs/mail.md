@@ -64,6 +64,8 @@ One strong sign is enough:
 
 Weaker signs need two together: "you've been selected" wording or flattery such as "based on your LinkedIn", pressure to act within hours, being told to check who they are on LinkedIn rather than a company site, a link shortener, a page on a free host such as `vercel.app` or `netlify.app`, a form to fill in, or a passport, date of birth or travel refund mentioned with no money or chat app beside it. Mail from the company's own domain or a known applicant tracking system gets the benefit of the doubt on wording, because a real offer also mentions deadlines and ID checks; signing for a company never earns it, since anyone can register a domain to match the name they sign with. The rules draw on current FTC, FBI and security research on job scams. A warning changes nothing. Open the mail yourself, don't reply, click, run or pay, and **Dismiss** it if it turns out to be genuine.
 
+**A background check after an offer** can be real, and a real one also asks who you are. So once a job is at Offer or accepted, mail that names that employer and comes from Checkr, First Advantage, GoodHire, HireRight or Sterling, at their own address, is still a warning, but it says "Check with Contoso that they use Checkr before you share anything" in place of "Don't reply, click or pay". Ask the employer by an address or a number you already had. With a chat app, a payment, a code, a hidden link or anyone else's address to reply to in it, or from any other address, it warns as ever. The list is `SCREENING` in `tools/pyrite/hosts.py`.
+
 ## Through IMAP
 
 **Setup.** Until this is done, the command says it isn't set up and exits cleanly.

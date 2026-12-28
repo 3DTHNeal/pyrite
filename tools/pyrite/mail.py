@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import claude_code, hosts, inbox, interviews, mailtext
+from . import claude_code, hosts, inbox, interviews, mailtext, offers
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
 from .inbox import ATS_DOMAINS, CHEAP_ENDINGS, DOMAIN_SHAPE, GENERIC_WORDS, HIRING_SUBJECT, JOB_BOARDS, Message, free_mail, registrable
 from .store import ROOT, SENT, get_meta, local_day, mail_read_back, mail_was_read_back, now, set_meta
@@ -153,6 +153,16 @@ MONEY_OR_ID = re.compile(
 # Real employers and agencies ask for these too: ID for the I-9 on the first day, and travel to an interview paid back.
 # So they count for much only beside a request for money or a chat app.
 ID_OR_REFUND = re.compile(r"\b(passport|date of birth|driver'?s licen[sc]e|reimburse\w*)\b", re.I)
+# What both of those say to do.
+NEVER_PAY = ": never pay, deposit a check or share ID for a job"
+# Of MONEY_OR_ID, what a real background check asks for too.
+WHO_YOU_ARE = ("social security", "ssn")
+# The signs a real background check may bear: it isn't sent from the employer's own address, asks who you are and wants it
+# soon. With any other, such as a chat app, a payment, a code or a link that hides where it goes, a warning stays as it is.
+FITS_A_BACKGROUND_CHECK = re.compile(
+    rf"Names .+ but was sent from \S+|Mentions (?:{'|'.join(WHO_YOU_ARE)}|passport|date of birth|driver'?s licen[sc]e){NEVER_PAY}"
+    r"|Pushes for speed: .+|Too easy: \"congratulations.+", re.I)
+ANSWERS_GO_TO = re.compile(r"Replies would go to ([\w.-]+), not \S+")
 # Task scams: paid "jobs" rating apps or products, run over chat and paid in crypto.
 TASK_PAY = re.compile(
     r"\b(simple (?:online )?tasks|complete (?:\d+ )?(?:tasks|orders|sets) (?:a|per|each) day|app (?:optimi[sz]ation|boosting|rating)"
@@ -892,6 +902,12 @@ def _through_a_service(item: Item, named: list[str], companies: dict[str, set[st
     return not _cheap(site) and any(site in companies[core] for core in named)
 
 
+def _money(text: str) -> str:
+    """What a text says of money or your ID that a scam would, or "". Money is named first, wherever it stands."""
+    found = [match.group(1).lower() for match in MONEY_OR_ID.finditer(text)]
+    return next((said for said in found if said not in WHO_YOU_ARE), found[0] if found else "")
+
+
 def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[str]]:
     """The strong and the weak signs of a job scam in this message.
 
@@ -979,9 +995,9 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     chat = CHAT_APPS.search(text)
     if chat:
         (weak if verified else strong).append(f"Wants to talk over {chat.group(1)}, which real employers don't ask for")
-    money = MONEY_OR_ID.search(text)
+    money = _money(text)
     if money:
-        (weak if verified else strong).append(f"Mentions {money.group(1).lower()}: never pay, deposit a check or share ID for a job")
+        (weak if verified else strong).append(f"Mentions {money}{NEVER_PAY}")
     task = TASK_PAY.search(text)
     if task:
         (weak if verified else strong).append(f"Sounds like a task scam: \"{task.group(1)}\"")
@@ -1005,7 +1021,7 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     if match:
         chat_link = any(inbox._within(host, CHAT_LINKS) for host in item.links)
         paired = not verified and bool(chat or money or task or mule or chat_link)
-        (strong if paired else weak).append(f"Mentions {match.group(1).lower()}: never pay, deposit a check or share ID for a job")
+        (strong if paired else weak).append(f"Mentions {match.group(1).lower()}{NEVER_PAY}")
     if not verified:
         match = TOO_GOOD.search(text)
         if match:
@@ -1061,13 +1077,48 @@ def record_alerts(conn, items: list[Item], jobs: list[sqlite3.Row], companies: d
     return found
 
 
+def background_check(alert: dict[str, Any], offered: list[sqlite3.Row]) -> tuple[int, str] | None:
+    """The job a warning is about and what to do in place of a scam's advice, where the mail may be a real background check:
+    sent from a screening company's own address, naming an employer whose offer you have (`offered`), with no sign one
+    wouldn't bear. None for any other.
+
+    Judged each time it's shown, since the offer may come after the mail, or be gone. The address is the one in the last
+    brackets of `sender`: what's before them is a name, which can hold anything."""
+    name, _, address = alert["sender"].removesuffix(">").rpartition("<")
+    screener = next((who for domain, who in hosts.SCREENING.items() if inbox._within(address.rpartition("@")[2], (domain,))), None)
+    if screener is None:
+        return None
+    said = f"{alert['subject']}\n{alert['excerpt']}"
+    if (money := _money(said)) and money not in WHO_YOU_ARE:
+        return None  # Beside an ID it asks for, which was all an older warning named.
+    for job in offered:
+        core = inbox._core_name(job["company"])
+        if core and inbox._names_company(f"{name}\n{said}", core) and all(_fits(reason, job) for reason in alert["reasons"]):
+            return job["id"], f"Check with {job['company']} that they use {screener} before you share anything."
+    return None
+
+
+def _fits(reason: str, job) -> bool:
+    """Whether a real background check for this job's employer may bear a sign, its own address to reply to among them."""
+    if answers := ANSWERS_GO_TO.fullmatch(reason):
+        return _own_domain(registrable(answers[1]), inbox._core_name(job["company"]), inbox.employer_domains(job, {}))
+    return FITS_A_BACKGROUND_CHECK.fullmatch(reason) is not None
+
+
 def open_alerts(conn) -> list[dict[str, Any]]:
+    """The warnings not dismissed, newest first, each with what to do in place of a scam's advice as its `check`, or ""."""
     rows = conn.execute("SELECT * FROM mail_alerts WHERE dismissed_at IS NULL ORDER BY date DESC, id DESC").fetchall()
+    offered = conn.execute(f"SELECT * FROM jobs WHERE {SENT} AND status IN ('offer', ?) ORDER BY offer_at DESC, id DESC",
+                           (offers.ACCEPTED,)).fetchall() if rows else []
     alerts = []
     for row in rows:
         alert = dict(row)
         alert["reasons"] = json.loads(row["reasons"] or "[]")
         alert["excerpt"] = row["excerpt"] or ""
+        alert["check"] = ""
+        if found := background_check(alert, offered):
+            alert["job_id"], alert["check"] = found
+            alert["reasons"] = [reason.removesuffix(NEVER_PAY) for reason in alert["reasons"]]
         alerts.append(alert)
     return alerts
 

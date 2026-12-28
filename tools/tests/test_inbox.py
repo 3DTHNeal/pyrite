@@ -3382,6 +3382,57 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class BackgroundChecks(MailBase):
+    """#951: a screening company's own mail once there's an offer, which someone who's told not to answer could lose the job by."""
+    CHECK = "Check with Contoso that they use Checkr before you share anything."
+    ASKS = "Contoso has asked us to run your background check. Have your Social Security number at hand."
+
+    def order(self, status="offer", sender="no-reply@checkr.com", subject="Your background check for Contoso", body=ASKS, **kw):
+        """What To do says of one message, with the job it's on and what that job's marks go by."""
+        for table in ("events", "mail_alerts", "jobs", "meta", "source_status"):
+            self.conn.execute(f"DELETE FROM {table}")
+        self.first = self.applied(title="Test Technician")
+        self.job = self.applied(title="Controls Engineer", status=status)
+        self.scan(exported(sender, subject, body=body, **{"id": "c1", "from_name": "Checkr", **kw}))
+        state = server.build_state(self.conn, CFG)
+        order = next(order for order in state["orders"] if order["kind"] == "Possible scam")
+        return order, {job["id"]: job["scam_alert"] for job in state["jobs"]}
+
+    def test_with_an_offer_there_it_says_to_ask_the_employer(self):
+        for status in ("offer", "accepted"):
+            with self.subTest(status=status):
+                order, alerts = self.order(status)
+                self.assertEqual(order["detail"], f"{self.CHECK} Mentions social security; Names Contoso but was sent from checkr.com. Dismiss this if it's genuine.")
+                self.assertEqual((order["job_id"], alerts[self.first], alerts[self.job]["check"]), (self.job, None, self.CHECK))
+
+    def test_an_answer_to_the_employer_is_as_genuine(self):
+        order, _ = self.order(reply_to="hr@contoso.com", from_name="Contoso via Checkr", subject="Background check", body="Please answer within 48 hours.")
+        self.assertIn(self.CHECK, order["detail"])
+
+    def test_anything_else_is_warned_of_as_before(self):
+        for name, kw in {
+            "before an offer": {"status": "interviewing"}, "after a no": {"status": "rejected"},
+            "another employer": {"subject": "Your background check for the Fabrikam job", "body": "Have your Social Security number at hand."},
+            "a lookalike": {"sender": "no-reply@checkr-verify.example"}, "its name in front": {"sender": "no-reply@checkr.com.verify.example"},
+            "only its name": {"sender": "hr@verify.example", "from_name": "Checkr <no-reply@checkr.com>"},
+            "a chat app": {"body": f"{self.ASKS} Message us on WhatsApp."}, "a chat link": {"links": ["wa.me"]},
+            "a payment": {"body": f"{self.ASKS} There is a processing fee."}, "a bank account": {"body": f"{self.ASKS} And your bank account."},
+            "a code": {"body": f"{self.ASKS} Send us the verification code."}, "someone else to answer": {"reply_to": "hr@verify.example"},
+            "a hidden link": {"links": ["bit.ly"]},
+        }.items():
+            with self.subTest(name):
+                order, alerts = self.order(**kw)
+                self.assertIn("Don't reply, click or pay.", order["detail"])
+                self.assertNotIn("before you share anything", order["detail"])
+                self.assertFalse(any(alert and alert["check"] for alert in alerts.values()))
+
+    def test_a_scam_beside_it_is_what_the_job_shows(self):
+        self.order()
+        self.scan(exported("contoso.hr@gmx.com", "Contoso offer", from_name="Contoso", body="Buy gift cards first.", id="s1", date="2026-11-05T16:30:00Z"))
+        self.conn.execute("UPDATE mail_alerts SET job_id = ?", (self.job,))
+        self.assertIn("gift card", server.job_detail(self.conn, self.job, CFG)["scam_alert"]["reasons"][-1])
+
+
 class GmailRun(MailBase):
     """A run of Claude Code whose Gmail calls and results are all there to read."""
 
