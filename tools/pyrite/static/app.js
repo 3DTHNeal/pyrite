@@ -10,6 +10,8 @@ let openJobId = null;
 let hashBeforeJob = "";
 // The address the page is at, as it last followed or wrote it. One that says something else is a move still to be followed.
 let addressAt = "";
+// What that step of the browser's history is marked with, if a job was opened over a company's page (companies.js).
+let addressStep = null;
 let refreshWatch = null;
 // The longest text each box takes, as server.py refuses longer: a note with an update, your notes and the next step.
 const LIMITS = { note: 2000, notes: 5000, nextStep: 300, bonus: 120, equity: 160 };
@@ -6860,7 +6862,8 @@ async function openJob(id, list, advance = false, still = () => true) {
   if (job.status === "new" && !job.seen && !state.demo) markSeen(id);
   openJobId = id;
   // The address names the job while its panel is open, so it can be bookmarked or linked from a note.
-  addressPut(`#job-${id}`);
+  if (!wasOpen && location.hash.startsWith("#companies/") && history.state !== OVER) companyLeaveFor(`#job-${id}`);
+  else addressPut(`#job-${id}`, history.state);
   clearTimeout(refreshWatch);
   if (working(job)) refreshWatch = setTimeout(() => watchRefresh(id), 5000);
   const noteEl = h("input", { placeholder: "Add a note to this update (optional)", "aria-label": "Note for this update", style: "width:100%",
@@ -7515,7 +7518,7 @@ function closeDrawer() {
   placeDrawer();
   markOpenJob();
   // Back to the tab's own address, as it was before the panel opened.
-  if (/^#job-\d+$/.test(location.hash)) addressPut(hashBeforeJob);
+  if (/^#job-\d+$/.test(location.hash)) addressPut(hashBeforeJob, history.state);
   hashBeforeJob = "";
   // Back to what opened it, or to the job where it is now (focus.js).
   focusKeep();
@@ -7674,10 +7677,11 @@ function addressSettle(tab, section) {
   addressPut(`#${tab}${section ? `/${section}` : ""}`);
 }
 
-// Puts `hash` in the address, or none, in place of what's there.
-function addressPut(hash) {
-  if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
+// Puts `hash` in the address, or none, in place of what's there. `step` is what companies.js keeps with a step of its own.
+function addressPut(hash, step = null) {
+  if (location.hash !== hash) history.replaceState(step, "", hash || location.pathname + location.search);
   addressAt = location.hash;
+  addressStep = history.state;
 }
 
 // An address that named something the page doesn't have says so, rather than showing something else without a word.

@@ -10,5 +10,5 @@
 - In the work search record, an offer you turned down says **Offer, declined**, not **Withdrew**. A note logged with **Reached out** that names no one is in the notes, not under who you contacted.
 - A mail from a signing or scheduling service such as DocuSign or Calendly, whose answers go to the employer's own known address, is no longer a scam warning for that alone. Every other sign in it still counts, and so does an address that only looks like the employer's.
 - With an offer on record, an answer such as "unfortunately we can't move on base" is no longer marked as looking like a rejection.
-- "5 more jobs for you", a job alert and "complete your profile", from an employer you applied to, are no longer possible replies, and don't hold back a follow-up. An answer in the same words from a person still shows.
+- "5 more jobs for you", a job alert and "complete your profile", from an employer you applied to, are no longer possible replies when that's plainly all they are, and don't hold back a follow-up. One that may be meant for you still shows, such as a profile your application waits on.
 - A scam warning about mail naming a job's company is at the top of the job's panel on every tab, whether or not there's a possible reply. It showed only beside one.

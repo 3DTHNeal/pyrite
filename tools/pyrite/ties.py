@@ -91,12 +91,18 @@ def found_in(sentence: str, places: re.Pattern[str], earlier: str = "") -> Itera
             yield Tie(kind, place)
 
 
-def backed(tie: Tie, sources: str, places: re.Pattern[str], states: frozenset[str]) -> bool:
-    """Whether a line of your sources says the tie, to the same town. A tie to the state is backed by one to any place in it.
+def backed(tie: Tie, sources: str, places: re.Pattern[str], states: dict[str, str]) -> bool:
+    """Whether a line of your sources says the tie, to the same town. A tie to one of the `states`, whose codes these are by
+    name, is backed by one to any place in it, such as "Madison, WI" for Wisconsin.
     Having lived there is backed by your address and by a job you had there too."""
     town = " ".join(tie.place.split(",")[0].split()).lower()
+    in_state = re.compile(rf",\s*{states[town]}(?![\w-])") if town in states else None
     for line in sources.splitlines():
-        if not places.search(line) or town not in states and not re.search(rf"(?<!\w){re.escape(town)}(?!\w)", line.lower()):
+        if in_state:
+            there = places.search(line) or in_state.search(line)
+        else:
+            there = places.search(line) and re.search(rf"(?<!\w){re.escape(town)}(?!\w)", line.lower())
+        if not there:
             continue
         if _BACKS[tie.kind].search(line) or tie.kind == LIVED and _YOUR_ADDRESS.search(line):
             return True

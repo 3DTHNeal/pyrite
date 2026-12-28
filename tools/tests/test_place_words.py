@@ -102,6 +102,18 @@ class ATieToTheTown(unittest.TestCase):
             with self.subTest(fact, text=text):
                 self.assertEqual(not self.ties(text, sources=f"{SOURCES}\n- {fact}"), backed)
 
+    def test_a_town_by_its_states_two_letters_is_in_that_state(self):
+        for line, text, backed in (
+                ("Jordan Ellis | Madison, WI | jordan@example.com", "I have lived in Wisconsin for ten years.", True),
+                ("Jordan Ellis | Madison, WI 53703 | (555) 010-0142", "I have lived in Wisconsin for ten years.", True),
+                ("Jordan Ellis | Madison, Wisconsin | jordan@example.com", "I have lived in Wisconsin for ten years.", True),
+                ("- Family near Madison, WI", "I have family in Wisconsin.", True), ("- Family near Madison, WI", "I have friends in Wisconsin.", False),
+                ("Jordan Ellis | Fargo, ND | jordan@example.com", "I have lived in Wisconsin for ten years.", False),
+                ("Jordan Ellis | Madison, WI | jordan@example.com", "I have lived in Middleton for ten years.", False),
+                ("Jordan Ellis | wired, wi and jordan@example.com", "I have lived in Wisconsin for ten years.", False)):
+            with self.subTest(line, text=text):
+                self.assertEqual(checks.tie_warnings(text, line, "Middleton, WI", "Letter", []) == [], backed)
+
     def test_a_long_row_takes_no_longer_a_word(self):
         for piece in ("I have family and friends and a home near Dayton and ", "my sister and my brother and my friends and "):
             assert_linear(self, lambda size, piece=piece: checks.tie_warnings((piece * (size // len(piece) + 1))[:size], "", self.DAYTON, "Letter", []),

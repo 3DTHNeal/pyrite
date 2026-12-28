@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
 
-from support import CFG, Base
+from support import CFG, Base, assert_linear
 
 from mail_wordings import CANDIDATE, COLLEAGUE, FORWARDS, REJECTIONS
 from pyrite import claude_code, cli, discover, hosts, inbox, interviews, mailtext, server, sources, store, tasks
@@ -615,6 +615,15 @@ MAILINGS = (
     ("Job alert: Firmware Engineer II at Contoso", PLAIN), ("Your Contoso job alert", PLAIN), ("Contoso Job Alerts", "2 new jobs. Interview tips inside."),
     ("Complete your profile", PLAIN), ("Jordan, complete your candidate profile", "Tell us about your skills so we can match you."),
     ("Finish your Contoso profile", PLAIN), ("Reminder: finish your profile", PLAIN), ("Update your career profile", PLAIN),
+    ("Job alert: Test Technician", "Hi Jordan,\nNew jobs match your saved search.\nTest Technician\nFargo, ND | Full-time\nPosted 2 days ago\n"
+                                   "Buyer II\nDuluth, MN\nView all jobs\nUnsubscribe | Privacy policy"),
+    ("Contoso: new openings matching you", "Systems Technician, Duluth. Buyer, Fargo. View all jobs."),
+    ("Matching jobs for you", "Machinist II. Test Technician. Field Engineer. See details."), ("Your weekly job alert", "We found 4 new jobs near you. View all jobs."),
+    ("Recommended jobs for you", "Based on your profile, we picked these. Buyer. Planner. Welder. See more."),
+    ("20 new jobs for you", "We're hiring! See all open positions."), ("Jobs for you", "Welcome to Contoso Careers! Browse open roles."),
+    ("Your job alert", "4 new jobs match your saved search. Edit your alert settings or unsubscribe at any time."),
+    ("Complete your profile", "Join the Contoso talent community and hear about new jobs first."),
+    ("Complete your profile", "Add your skills so recruiters can find you."), ("Finish your profile", "Finish your profile and get job alerts. Visit our careers site."),
 )
 # The same words from someone answering you, and others near them.
 NOT_MAILINGS = (
@@ -626,6 +635,40 @@ NOT_MAILINGS = (
     ("Another role for you", PLAIN), ("Is this the right role for you?", PLAIN), ("The job is yours", PLAIN), ("An interview with our founder", PLAIN),
     ("Next steps in robotics", PLAIN), ("A few questions for you", PLAIN), ("Your profile", PLAIN), ("We looked at your profile", PLAIN),
     ("Complete your coding test", PLAIN), ("Complete your background form", PLAIN), ("Other jobs for you to consider", PLAIN),
+    # From a person's own address, whatever it says.
+    ("5 more jobs for you", PLAIN), ("Complete your profile", PLAIN),
+)
+# What an employer writes to you alone in a mailing's words, from the address its mailings come from. Every one shows.
+TO_YOU_ALONE = (
+    ("Next step: complete your candidate profile", "To move your application forward we need you to complete your candidate profile by Friday."),
+    ("Please finish your profile", "Congratulations, you have been selected for the next stage. Please finish your profile."),
+    ("Complete your profile to schedule your phone screen", PLAIN), ("Complete your profile for Dana", "See our careers page."),
+    ("Complete your online profile", "We'd like to invite you to complete an online assessment."),
+    ("Action required: update your profile", "We are unable to process your application. Update your profile or your application will be withdrawn."),
+    ("A few more roles for you", "Unfortunately the role has been filled but I have two that suit you better. Can we talk this week? Dana"),
+    ("3 more roles for you", "Hi Jordan, following on from our chat, here are the three. Dana"),
+    ("Complete your profile", "We need this from you by Monday to go on."), ("Complete your job profile", ""),
+    ("Update your profile", "Your resume did not attach. Please upload it again within 5 days."),
+    ("Two new roles for you", "The Firmware Engineer II role has closed. We put you forward for these two instead."),
+    ("2 more jobs for you", "Would you be open to either of these? They report to the same manager you met."),
+    ("Job alert", "I saw you'd be good for this one too. Shall I send your resume over?"),
+    ("Complete your talent profile", "You've been shortlisted. Fill in the form so the panel has it."),
+    ("Recommended roles for you", "You didn't get this one, but the manager asked us to pass these on."),
+    ("Job alert: position reopened", "You applied for this before. We have reopened it and would like to look at you again."),
+    # The same with a mailing's own lines beside it, or in one.
+    ("Complete your profile", "It was lovely seeing you at the plant. See the open roles on our careers site and pick your favorite."),
+    ("2 more jobs for you", "The firmware role went to someone inside. See these jobs on our careers page."),
+    ("Complete your profile", "Your profile has no phone number, so nobody could ring you. Add it on our careers site."),
+    ("Job alert", "Your old role at Contoso is open again and the lead wants you back. See job."),
+    ("Recommended jobs for you", "We hired another person for the one you wanted. See more jobs here."),
+    ("Update your profile", "You're through to the final four. Update your careers page login."),
+    ("New roles for you", "It's a no for this one. See our open roles."), ("5 more jobs for you", "Rejected: Firmware Engineer. View all jobs."),
+    ("More roles for you", "Firmware Engineer II\nStatus: Not chosen\nView all jobs"), ("More roles for you", "Firmware Engineer: No\nSee more jobs"),
+    ("Complete your profile", "Welcome to Contoso! Add your skills on our careers site."), ("Job alert", "Contoso Has Picked You. View Details."),
+    ("Complete your profile", "PLEASE FINISH BY FRIDAY. SEE OUR CAREERS PAGE."), ("Complete your profile: Position Filled", "View all jobs."),
+    ("Complete your profile", "Sam wants your profile finished on our careers site."), ("More jobs for you", "See details\nDana Lee\nRecruiter"),
+    ("Update your profile", "Add your certifications on our careers site so the lab lead can sign off."),
+    ("More roles for you", "The first role went elsewhere, so see our open roles."), ("Job alert", "Hi Jordan we want you back! See all jobs."),
 )
 
 
@@ -681,6 +724,28 @@ class EmployersMailings(InboxBase):
         for subject, body in NOT_MAILINGS:
             with self.subTest(subject=subject, body=body):
                 self.assertIsNotNone(self.shown("Sam Lee <sam@contoso.com>", subject, body))
+
+    def test_a_request_or_an_answer_from_the_same_address_is(self):
+        """An employer asks for a profile when your application waits on it, and one hidden is never seen."""
+        for sender in ("Contoso Careers <careers@contoso.com>", "Contoso <contoso@myworkday.com>"):
+            for subject, body in TO_YOU_ALONE:
+                with self.subTest(sender=sender, subject=subject, body=body):
+                    self.assertIsNotNone(self.shown(sender, subject, body))
+
+    def test_nor_is_one_whose_text_isnt_all_there(self):
+        """Gmail's preview is cut, and it refuses the text of some."""
+        start = f"{PLAIN} We're hiring! See all open positions. View all jobs. Browse open roles."
+        for more in ({"snippet": start}, {"snippet": ""}):
+            with self.subTest(more):
+                job = self.applied(title="Firmware Engineer II")
+                mailcheck.ingest(self.conn, GMAIL_CFG, mailcheck.parse_export(json.dumps([exported("careers@contoso.com", "5 more jobs for you", **more)])))
+                self.assertEqual(len(self.replies(job)), 1)
+                for table in ("events", "reply_mail", "jobs", "meta"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_a_long_one_takes_no_longer_a_word(self):
+        for piece in ("View all jobs. ", "Buyer in Fargo ", "welcome to Contoso ", "hi Jordan "):
+            assert_linear(self, lambda size, piece=piece: inbox._said_to_all(piece * (size // len(piece)) + "View all jobs."), 20_000)
 
     def test_a_jobs_own_title_doesnt_make_it_one(self):
         self.assertIsNotNone(self.shown("Sam Lee <sam@contoso.com>", "Job Alerts Engineer", PLAIN, title="Job Alerts Engineer"))

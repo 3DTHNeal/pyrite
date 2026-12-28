@@ -532,6 +532,49 @@ class OnThePage(Browser):
             return seen
         self.assertEqual(self.page(look), ["#companies/nimbus", "#companies/abc", "#companies/klm"])
 
+    def test_back_from_a_job_goes_to_the_company_it_was_opened_from(self):
+        """The job's address took the place of its company's, so Back went to the company before that one (#742)."""
+        for title, source_id in (("Fitter", "k1"), ("Welder", "k2")):
+            self.add(company="Klm", source_id=source_id, title=title)
+        self.conn.commit()
+
+        def look(page, dialogs):
+            shown = "(name) => { const at = document.querySelector('#view-companies:not([hidden]) .company-detail h3'); return !openJobId && at && at.textContent === name; }"
+            page.evaluate("location.hash = '#prospects'")
+            page.evaluate("location.hash = '#companies/abc'")
+            page.wait_for_function(shown, arg="Abc")
+            page.click(".company-lens button:has-text('All')")
+            page.click("#company-list .company-row:has-text('Klm')")
+            page.wait_for_function(shown, arg="Klm")
+
+            def job(name):
+                page.click(f".company-detail .company-job button:text-is('{name}')")
+                page.wait_for_function("(name) => openJobId && document.querySelector('#drawer h2').textContent.includes(name)", arg=name)
+            job("Fitter")
+            page.go_back()
+            page.wait_for_function(shown, arg="Klm")
+            seen = [page.evaluate("location.hash"), page.is_hidden("#drawer")]
+            page.go_forward()
+            page.wait_for_function("() => openJobId !== null")
+            page.go_back()
+            page.wait_for_function(shown, arg="Klm")
+            # Closed instead, however many were opened, and one Back is still one company back.
+            for name in ("Fitter", "Welder"):
+                job(name)
+                page.keyboard.press("Escape")
+                page.wait_for_function(shown, arg="Klm")
+            seen.append(page.evaluate("location.hash"))
+            page.go_back()
+            page.wait_for_function(shown, arg="Abc")
+            page.go_forward()
+            page.wait_for_function(shown, arg="Klm")
+            page.go_back()
+            page.wait_for_function(shown, arg="Abc")
+            page.go_back()
+            page.wait_for_selector("#view-radar:not([hidden])")
+            return seen
+        self.assertEqual(self.page(look), ["#companies/klm", True, "#companies/klm"])
+
     def watched(self, name: str, *urls: str):
         """What Companies to watch opens with from `name`'s page, whose postings are at `urls`, and what it asked to save."""
         for n, url in enumerate(urls):

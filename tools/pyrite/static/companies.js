@@ -143,9 +143,29 @@ function companyAddressed(c, picked = false) {
   if (picked && !openJobId && location.hash.startsWith("#companies") && location.hash !== `#companies/${word}`) {
     history.pushState(null, "", `#companies/${word}`);
     addressAt = location.hash;
+    addressStep = null;
   } else if (openJobId) hashBeforeJob = `#companies${word ? `/${word}` : ""}`;
   else addressSettle("companies", word);
 }
+
+// A job opened from a company's page is a step after it, so Back goes to that page. Closing the job puts the company's
+// address back in the job's step, and the two steps then have one address, so Back and Forward pass over the second.
+const UNDER = "under", OVER = "over";
+
+function companyLeaveFor(hash) {
+  history.replaceState(UNDER, "");
+  history.pushState(OVER, "", hash);
+  addressAt = location.hash;
+  addressStep = OVER;
+}
+
+window.addEventListener("popstate", () => {
+  const [was, at] = [addressStep, addressAt];
+  addressStep = history.state;
+  if (location.hash !== at) return;
+  if (was === OVER && history.state === UNDER) history.back();
+  else if (was === UNDER && history.state === OVER) history.forward();
+});
 
 function companyMarkRow(row, key) {
   if (row.dataset.key === key) row.setAttribute("aria-current", "true");

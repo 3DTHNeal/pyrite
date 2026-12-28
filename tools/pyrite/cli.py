@@ -1157,7 +1157,7 @@ def cmd_status(args, conn):
             sys.exit(f"Job {job_id} {sent} `pyrite status {job_id} withdrawn` takes it out of the running.")
         if args.on is not None and (job["status"] != args.status or job["left_out"]):
             try:
-                tracking.day_moved(job, args.status, args.on)
+                tracking.day_moved(conn, job, args.status, args.on)
             except ValueError as err:
                 sys.exit(f"Job {job_id}: {err}" + (" I applied on the dashboard asks, and records it once you say so."
                                                    if isinstance(err, tracking.BeforeFound) else ""))
@@ -1189,7 +1189,7 @@ def cmd_status(args, conn):
                 if args.status == "applied":
                     answers.record_as_shown(before[job_id], args.keep)
                 set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"], keep=args.keep,
-                           on=tracking.day_moved(before[job_id], args.status, args.on) if args.on is not None else None)
+                           on=tracking.day_moved(conn, before[job_id], args.status, args.on) if args.on is not None else None)
             except store.WhichSent as err:
                 sys.exit(f"Job {job_id}: {err} {WHICH_SENT}")
             except ValueError as err:

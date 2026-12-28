@@ -19,7 +19,7 @@ from pathlib import Path
 import support
 from support import CFG, Base
 
-from pyrite import backup, checks, cli, demo, discover, doctor, launch, profile, refresh, server, store, tasks, words, worksearch, workspace
+from pyrite import backup, checks, cli, demo, discover, doctor, interviews, launch, profile, refresh, server, store, tasks, words, worksearch, workspace
 from pyrite import score as scoring
 from pyrite.sections import history as history_section
 
@@ -407,7 +407,7 @@ class CommandLine185(Command):
 
         before = [tuple(row) for row in self.conn.execute("SELECT * FROM jobs")]
         for status, day, why in (("withdrawn", ago(-1).isoformat(), "hasn't come yet"), ("withdrawn", "12/20", "YYYY-MM-DD"), ("withdrawn", "", "YYYY-MM-DD"),
-                                 ("offer", ago(10).isoformat(), "before the day you applied"), ("applied", ago(4).isoformat(), "already on record as sent")):
+                                 ("offer", ago(11).isoformat(), "before the day you applied"), ("applied", ago(4).isoformat(), "already on record as sent")):
             with self.subTest(status, day=day):
                 code, _, _ = self.command("status", str(other), str(job), status, "--on", day)
                 self.assertIn(why, str(code))
@@ -416,6 +416,48 @@ class CommandLine185(Command):
         self.conn.commit()
         for status in ("passed", "applied"):
             self.assertIn("Pyrite found this posting on", str(self.command("status", str(new), status, "--on", ago(6).isoformat())[0]))
+
+    def test_a_status_isnt_dated_before_what_the_job_came_to_already(self):
+        """`status 1 rejected --on` a day before its reply and its interview closed it before it had either (#938)."""
+        ago = lambda days: date.today() - timedelta(days=days)
+        sent = {"first_seen": support.local_noon(ago(40)), "applied_at": support.local_noon(ago(38)), "applied_day": ago(38).isoformat()}
+        talked = {"response_at": support.local_noon(ago(26)), "interview_at": support.local_noon(ago(25))}
+        for number, (had, status, day, why) in enumerate((
+                ({"status": "interviewing", **talked}, "rejected", 37, f"is before the reply on record, {ago(26):%b} {ago(26).day}."),
+                ({"status": "interviewing", **talked}, "withdrawn", 26, "is before the interview on record"),
+                ({"status": "interviewing", **talked}, "offer", 26, "is before the interview on record"),
+                ({"status": "offer", **talked, "offer_at": support.local_noon(ago(20))}, "accepted", 21, "is before the offer on record"),
+                ({"status": "ghosted", **talked}, "interviewing", 27, "is before the reply on record"),
+                ({"status": "interviewing", **talked}, "rejected", 25, ""), ({"status": "interviewing", **talked}, "responded", 30, ""),  # Back a stage, which takes the interview off.
+                # A reply with the day it was sent says nothing of when it came.
+                ({"status": "responded", "response_at": sent["applied_at"]}, "rejected", 38, ""))):
+            with self.subTest(number):
+                job = self.add(source_id=f"m{number}", title=f"Lead {number}", **sent, **had)
+                other = self.add(source_id=f"o{number}", title=f"Other {number}", status="applied", **sent)
+                self.conn.commit()
+                code, _, err = self.command("status", *([str(other)] if why else []), str(job), status, "--on", ago(day).isoformat())
+                self.assertEqual(store.get_job(self.conn, job)["status"], had["status"] if why else status, err)
+                self.assertEqual(store.get_job(self.conn, other)["status"], "applied", "none moves when one can't")
+                self.assertIn(why, str(code))
+
+    def test_a_close_isnt_dated_before_an_interview_that_happened(self):
+        ago = lambda days: date.today() - timedelta(days=days)
+        for number, (written, why) in enumerate(((ago(8), "is before the interview on record"), (ago(30), ""))):
+            with self.subTest(number):
+                job = self.add(source_id=f"r{number}", title=f"Lead {number}", status="applied", first_seen=support.local_noon(ago(40)),
+                               applied_at=support.local_noon(ago(38)), applied_day=ago(38).isoformat())
+                interviews.add_round(self.conn, job, {"at": ago(10).isoformat(), "kind": "onsite"})
+                self.conn.execute("UPDATE rounds SET created_at = ? WHERE job_id = ?", (support.local_noon(written), job))
+                self.conn.commit()
+                # One written down before that day was called off by it, and one written since tells of a talk you had.
+                self.assertIn(why, str(self.command("status", str(job), "rejected", "--on", ago(20).isoformat())[0]))
+                self.assertEqual(store.get_job(self.conn, job)["status"], "applied" if why else "rejected")
+
+    def test_a_day_to_come_says_so_of_what_was_asked(self):
+        job = self.add(status="applied", applied_at=support.local_noon(date.today() - timedelta(days=3)))
+        self.conn.commit()
+        said = str(self.command("status", str(job), "responded", "--on", (date.today() + timedelta(days=2)).isoformat())[0])
+        self.assertIn("The day you gave hasn't come yet. Record it once it has.", said)
 
     def test_queue_on_a_terminal_doesnt_call_a_posting_new_beside_its_age(self):
         said = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": 2, "is_new": True, "fit": "good"})
