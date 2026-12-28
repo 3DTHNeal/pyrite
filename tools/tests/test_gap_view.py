@@ -3,6 +3,7 @@ waits for it once, and it's never an old answer. A Profile section says it's loa
 import json
 import os
 import threading
+import time
 import unittest
 import unittest.mock as mock
 
@@ -67,7 +68,7 @@ class WorkedOutOnce(Workspace):
         self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), self.globex))
         self.assertEqual((globex()["status"], globex()["sent"]), ("applied", True))
         notes = self.root / globex()["folder"] / "notes.md"
-        os.utime(notes, (notes.stat().st_atime, notes.stat().st_mtime + 86400))
+        os.utime(notes, (time.time() + 86400,) * 2)  # From now: the copy's own day is the checkout's.
         self.assertTrue(rust()["raised_again"])
         self.assertEqual(worked.call_count, 0)
 
