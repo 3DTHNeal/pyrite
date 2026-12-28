@@ -45,7 +45,9 @@ class ATieToTheTown(unittest.TestCase):
         "I would move to Dayton, where I grew up.", "I would move to Dayton, where my sister lives.", "I'm from Dayton.",
         "I would love to move to Dayton, since I have family there.", "I would move to Dayton. I have family there.",
         "I'd relocate to Dayton to be closer to family in the area.", "Dayton is my hometown.", "I grew up on a farm outside Dayton.",
-        "I do not live in Dayton, but I have family there.", "I grew up\nnear Dayton.",
+        "I do not live in Dayton, but I have family there.", "I grew up\nnear Dayton.", "I was brought up in Dayton.",
+        "I was born and brought up in Dayton.", "Brought up in Dayton, I know the area.", "My wife was brought up near Dayton.", "I built a house in Dayton.",
+        "I built my home in Dayton.", "My partner lives in Dayton.", "Our kids were born in Dayton.",
     )
     PLAIN = (
         "I would move to Dayton.", "I live near Dayton.", "I live an hour from Dayton.", "I'm 40 minutes from Dayton.", "I am near Dayton.",
@@ -56,7 +58,10 @@ class ATieToTheTown(unittest.TestCase):
     )
     # Work, and names that share a word with a tie. Any of these may name Dayton as a term, and none as a tie.
     WORK = ("Our sister plant in Dayton built the drives.", "I have a family of drives running in Dayton.", "I raised yield at the plant in Dayton.",
-            "I grew up fixing tractors, and I ran a plant in Dayton.", "I would be glad to work with your partner teams in Dayton.")
+            "I grew up fixing tractors, and I ran a plant in Dayton.", "We brought up our first board in Dayton.",
+            "I brought up the motor board at the lab in Dayton.", "I designed and brought up the drives in Dayton.", "Brought up the motor board in Dayton.",
+            "The board was brought up in Dayton.", "The product was born in Dayton.", "I built a home automation controller in Dayton.",
+            "I built home energy meters in Dayton.", "I've lived the problem you describe in Dayton.", "I worked with our partner in Dayton.", "I would be glad to work with your partner teams in Dayton.")
 
     def ties(self, text, check=letter, sources=SOURCES, location=DAYTON):
         # With the town in the sources, as one you've worked in is, no other warning names it.
