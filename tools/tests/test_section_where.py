@@ -233,7 +233,7 @@ class Where(unittest.TestCase):
                 self.assertEqual(tested["tab"], {here: "", cities: "settings/ranking", refused: "settings/dealbreakers"}[setting])
 
     def test_an_industry_kept_anywhere_is_named_for_a_place_left_out(self):
-        config = profile.read("config")
+        config = profile.read("config").replace("\r\n", "\n")
         self.assertIn("[[promote.industry]]\n", config)
         (self.root / "profile" / "search.toml").write_text(config.replace("[[promote.industry]]\n", "[[promote.industry]]\nanywhere = true\n", 1),
                                                           encoding="utf-8", newline="")
