@@ -674,7 +674,9 @@ The copy stays in your workspace's `data/` while it's used, and is deleted eithe
 
 It only ever moves forward, so it never merges or throws work away. A code folder on another branch, with every commit of that branch already in GitHub's `main`, such as the branch of a pull request that has since been merged, gets **Switch to main and update** instead: it switches the folder to `main` first and keeps the branch.
 
-If git can't write one of the files, as when an editor, a sync folder or a virus scanner has it open, the code is put back as it was, and the dialog says which file. If the update is cut off partway, as by the power going, Pyrite puts the code right when it next starts or next looks for an update, and says so. When it can't yet, it says why, and starts all the same if its code loads: [When something goes wrong](upkeep.md#when-something-goes-wrong) says what to do. Any file of yours in the folder is left as it is, and an update that brings a file or a folder where you have a file of your own doesn't begin.
+If git can't write one of the files, as when an editor, a sync folder or a virus scanner has it open, the code is put back as it was, and the dialog says which file. If the update is cut off partway, as by the power going, Pyrite puts the code right when it next starts or next looks for an update, and says so. When it can't yet, it says why, and [When something goes wrong](upkeep.md#when-something-goes-wrong) says what to do.
+
+Any file of yours in the folder is left as it is, and an update that brings a file or a folder where you have a file of your own doesn't begin.
 
 It does nothing when the code folder has edits of your own to files git tracks, or commits GitHub's `main` doesn't. It says which, and the git commands to run in the folder, and **Check again** reads the folder again once you have.
 
