@@ -3,4 +3,4 @@
 # It was mirrored with the tools/assay beside it, whose digest is on the assay line.
 version 0.1.0
 sha256 51cef23307c397fcc703c3558a067b211772021754ee633d5c6636d627aea8e0
-assay 03c9fb26d1a14892f896fccb983c45dee454ac8efd562beb514c4bcfac9a36e3
+assay e4c63bff19498e9292a949362c6c63dbdc7065e00ab089467830a8cf9915e4ef

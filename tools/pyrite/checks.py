@@ -29,7 +29,7 @@ from assay.factbank import unsupported_claims, without_contact
 from assay.links import link, own_links
 from assay.names import JOIN, PLAIN_NAME, confidential, flexible, respelled, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
-from assay.numbers import NOT_MEASURED, NUMBER, Quantity, number_errors, number_findings
+from assay.numbers import NOT_MEASURED, NUMBER, Quantity, in_digits, number_errors, number_findings
 from assay.numbers import Evidence as NumberEvidence
 from assay.numbers import Policy as NumberPolicy
 from assay.numbers import evidence as number_evidence
@@ -150,12 +150,12 @@ DRAFTER_VERSION = "3"
 # bullet that only shares a few words with a fact (#944).
 # 25: a sentence of a letter or an answer that reads the same as a line confirmed for it claims no tie to the job's town
 # that needs a source.
-# 26: a figure is held to your sources by what it says, "x8", "7-figure", "2/3" or "$3.000.000", and "35-percent" is 35%
-# (assay 1.11, #285); an unsupported claim or a confidential figure is found however its percentage is written, "35 percent"
+# 26: a number is held to your sources by what it says, "$3.000.000", "USD900K" or "4O", and "35-percent" is 35% (assay
+# 1.11, #285); an unsupported claim or a confidential figure is found however its percentage is written, "35 percent"
 # or "35%" (#285); a job or an address over several lines of your sources backs a tie to its town (#951).
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "26"  # 26: a figure is judged by what it says, however it's written
+CHECKS_VERSION = "26"  # 26: a number is judged by what it says, however it's written
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -1151,10 +1151,10 @@ def disclaimer_patterns(guard: dict[str, Any]) -> list[str]:
 
 def mentions(pattern: str | re.Pattern[str], text: str) -> list[claims.Mention]:
     """Each place a text says what a pattern under [guard] looks for, as `assay.claims.mentions` finds them, a percentage
-    being the same however it's written, and so is a number: "4O%" with a letter for its zero is 40% (figures.in_digits).
+    being the same however it's written, and so is a number: "4O%" with a letter for its zero is 40% (assay.numbers.in_digits).
     Every check that reads those patterns in a text finds them so, or one would let by what another blocks (#285)."""
     found = claims.mentions(pattern, text)
-    read = figures.in_digits(text)
+    read = in_digits(text)
     if read != text:
         known = {mention.span() for mention in found}
         found += [claims.Mention(text, mention.span()) for mention in claims.mentions(pattern, read) if mention.span() not in known]
@@ -1195,7 +1195,7 @@ def explain(sentence: str, guard: dict[str, Any]) -> dict[str, Any]:
     `assay.claims.explain`: a sentence that passes there passes in a draft."""
     patterns = disclaimer_patterns(guard)
     seen = claims.explain(sentence, guard.get("forbidden", []), guard.get("unsupported", []), patterns)
-    if (read := figures.in_digits(seen["text"])) != seen["text"]:  # As mentions() reads a draft.
+    if (read := in_digits(seen["text"])) != seen["text"]:  # As mentions() reads a draft.
         again = claims.explain(read, guard.get("forbidden", []), guard.get("unsupported", []), patterns)["hits"]
         seen["hits"] = sorted([*seen["hits"], *(hit for hit in again if hit not in seen["hits"])], key=lambda hit: (hit["start"], -hit["end"]))
     # A plain lack of your own denies in a draft (#463), and a denial that negates twice, or asks, makes its claim
@@ -6496,33 +6496,30 @@ def _numbers_given(sources: str) -> NumberEvidence:
 
 
 def figure_warnings(body: str, sources: str, label: str) -> tuple[list[str], str]:
-    """A warning for each figure of a draft that the assay reads past, such as "three quarters" or "nine-tenths", and that no
-    source gives in any form (#285), and the body with every such figure blanked, given or not, so count_warnings doesn't ask
-    about its digits as counts. So is each multiple or share the assay reads by what it says, the 8 of "8 times over"; a number
-    it reads so, the 60 of "6O", is asked about as any other is. Blocking one is the assay's, and what it reads or has blocked
-    isn't found here."""
+    """A warning for each figure of a draft that the assay reads past, such as "twentyfold", "x8" or "2/3", and that no source
+    gives in any form (#285), and the body with every such figure blanked, given or not, so count_warnings doesn't ask about
+    its digits as counts. Blocking one is the assay's, and what it learns to read isn't found here: the 60 of "6O" is asked
+    about as any other number is."""
     warnings: list[str] = []
     rows = body.split("\n")
     for i, row in enumerate(rows):
         if row.lstrip().startswith(("#", "@ ")):
             continue
         found = figures.unread(row)
-        blocked = [(told.start, told.end) for told in number_findings(row, _numbers_given(sources))] if found else []
-        for figure in figures.apart(found, blocked):
+        for figure in found:
             if not figures.holds(_figures_given(sources), figure):
                 sentence = next((said for said in _sentences(row) if row[figure.start:figure.end] in said), row)
                 quoted = " ".join(_BULLET.sub("", sentence, count=1).replace("\u2044", "/").split())[:160]
                 warnings.append(f"{label} gives {figure.said}, {figure.read()}, in {quoted!r}, and no line of your sources gives that. "
                                 "If it's true, add it to your fact bank; if not, change the line.")
         for q in figures.respelled(row):
-            if q.kind == "number" and _gives(_numbers_given(sources), q):  # So "9.000" is asked about as 9,000, and not as 9.
+            if _gives(_numbers_given(sources), q):  # So "9.000" is asked about as 9,000, and not as 9.
                 row = f"{row[:q.start]}{figures.plainly(q)}{row[q.end:]}"
-        rows[i] = figures.blanked(row, [*((figure.start, figure.end) for figure in found),
-                                        *((q.start, q.end) for q in figures.respelled(row) if q.kind == "multiple")])
+        rows[i] = figures.blanked(row, ((figure.start, figure.end) for figure in found))
     return list(dict.fromkeys(warnings)), "\n".join(rows)
 
 
-# As the check read a figure before it read "4O", "x8" or "2/3" by what it says: by its digits alone.
+# As the check read a number before it read "4O" or "$3.000.000" by what it says: by its digits alone.
 _BY_DIGITS = NumberPolicy(forms=False)
 
 
@@ -6549,18 +6546,18 @@ class Elsewhere(NamedTuple):
 
 
 def _gives(evidence: NumberEvidence, q: Quantity) -> bool:
-    """Whether evidence gives a figure, "9.000" only as 9,000."""
-    return any(other in evidence.forms for other in q.also) if figures.two_ways(q) else number_held(evidence, q)
+    """Whether evidence gives a number, "9.000" only as 9,000."""
+    return q.also in evidence.numbers if q.also else number_held(evidence, q)
 
 
 def figures_elsewhere(body: str, sources: str, label: str, terms: Callable[[str], list[str]] | None = None) -> list[Elsewhere]:
-    """Each figure that's read by what it says and not by its digits, such as "6O", "$3.000.000", "x8" or "2/3", that the sources give
+    """Each number that's read by what it says and not by its digits, such as "6O", "$3.000.000" or "USD900K", that the sources give
     in some form but not for what the draft says it of. Read by its digits it was blocked, most often, and the same figure for
     something else is no reason to let it by: "Hired 6O engineers" isn't in "60 logged runs" (#285). `terms` gives the terms a text
     would be blocked for, in a document that is. Where it can't be told what a figure is of, it's taken to be of something else."""
     found: list[Elsewhere] = []
     given = _numbers_given(sources)
-    told: dict[tuple[str, tuple[str, ...]], tuple[str, ...]] = {}
+    told: dict[tuple[str, str, str], tuple[str, ...]] = {}
     for i, row in enumerate(body.split("\n")):
         # "9.000" is 9,000 here only where they give that. Where they give a 9 alone, figure_warnings has it.
         written = [q for q in figures.respelled(row) if _gives(given, q)]
@@ -6570,9 +6567,9 @@ def figures_elsewhere(body: str, sources: str, label: str, terms: Callable[[str]
         held = _digits_given(sources)
         unheld = [q for q in digits if not number_held(held, q, _BY_DIGITS)]
         for q in written:
-            quotes = told.get((q.value, q.also))
+            quotes = told.get((q.kind, q.value, q.also))
             if quotes is None:
-                quotes = told[q.value, q.also] = tuple(said for said, evidence in _sentences_given(sources) if _gives(evidence, q))
+                quotes = told[q.kind, q.value, q.also] = tuple(said for said, evidence in _sentences_given(sources) if _gives(evidence, q))
             start, end = max(0, q.start - MEASURE_REACH), q.end + MEASURE_REACH
             around, at = row[start:end], q.start - start
             for sentence in _sentences(around):
@@ -6581,27 +6578,26 @@ def figures_elsewhere(body: str, sources: str, label: str, terms: Callable[[str]
                     around, at = sentence, at - begins
                     break
             to = at + len(q.text)
-            if _of_the_same(around, at, to, "" if q.kind == "multiple" else figures.plainly(q), quotes, sources):
+            if _of_the_same(around, at, to, "" if q.kind == figures.MULTIPLE else figures.plainly(q), quotes, sources):
                 continue
-            # "Twentyfold" was never read by its digits, having none.
-            blocks = any(other.start < q.end and q.start < other.end for other in unheld) and not q.text.lower().endswith("fold")
+            blocks = any(other.start < q.end and q.start < other.end for other in unheld)
             if not blocks and terms:
-                near = [(other.start - start, other.end - start) for other in digits if start <= other.start and other.end <= end]
+                others = [other for other in written if (other.start, other.end) != (q.start, q.end)]  # Or the O of one hides behind another's.
+                near = [(other.start - start, other.end - start) for other in digits + others if start <= other.start and other.end <= end]
                 left = figures.blanked(row[start:end], near)
                 blocks = bool(set(terms(_clean_markup(left))) - set(terms(_clean_markup(figures.blanked(left, [(q.start - start, q.end - start)])))))
             line = " ".join(_BULLET.sub("", around, count=1).replace("\u2044", "/").split())[:160]
             only = ", ".join(map(repr, _distinct_quotes([_quoted_at(said, q.value) for said in _nearest(around, quotes)])[:3]))
-            as_read = q.text if q.kind == "multiple" else figures.plainly(q).strip()
-            written_so = q.text.replace("\u2044", "/") + (f", or {as_read}," if as_read != q.text else "")
+            as_read = figures.plainly(q).strip()
             told_as = f": {only}" if only else ""
-            found.append(Elsewhere(i, q.start, q.end, f"{label} gives {written_so} in {line!r}, but your sources give that only for something "
+            found.append(Elsewhere(i, q.start, q.end, f"{label} gives {q.text}, or {as_read}, in {line!r}, but your sources give that only for something "
                                    f"else{told_as}. If the line is true, add it to your fact bank; if not, change the line.", blocks))
     return found
 
 
 def _of_the_same(sentence: str, start: int, end: int, read: str, quotes: tuple[str, ...], sources: str) -> bool:
     """Whether one of these source sentences, which all give the figure at sentence[start:end], gives it for what the sentence
-    does. `read` is the figure as it's written most often, or "" for a multiple or a share. It's told by the noun it counts and
+    does. `read` is the figure as it's written most often, or "" for a multiple. It's told by the noun it counts and
     the unit it's in, as count_warnings reads them, then by what it measures, or where neither is said, by any word of its own
     the two share."""
     alone = figures.blanked(sentence, [(q.start, q.end) for q in number_quantities(sentence) if q.end <= start or q.start >= end])

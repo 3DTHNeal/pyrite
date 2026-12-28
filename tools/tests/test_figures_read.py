@@ -1,5 +1,6 @@
-"""A figure no source gives blocks a draft however it's written, "twentyfold", "x8", "2/3" and "$3.000.000" among them, and one
-the assay reads past, such as "three quarters", since a true line says the same, is worth a look (#285)."""
+"""Figures the assay reads past, "twentyfold", "x8", "three quarters" and "2/3" among them, are worth a look when no source gives
+them, and none blocks, since a true line says the same. A number written in a way that can't be anything else, "$3.000.000" or
+"4O", is held to the sources as any other is (#285)."""
 import re
 import unittest
 
@@ -9,57 +10,45 @@ from pyrite import checks, figures
 
 SAYS = "and no line of your sources gives"
 
-# Each line a draft may have whose figure the assay reads by what it says (1.11), what its finding calls it, and facts that
-# give it in some form. By its digits alone, or not read at all, a made-up one passed with a warning.
+# Each line a draft may have whose number the assay reads by what it says (1.11), what its finding calls it, and facts that
+# give it. By its digits alone, or not read at all, a made-up one passed.
 BLOCKS = [
-    ("Cut the build time twentyfold.", "20x", ("Cut the build time 20x", "Cut the build time twentyfold")),
-    ("Cut the build time fiftyfold.", "50x", ("Made the build 50 times faster",)),
-    ("Made the build x8 faster.", "8x", ("Made the build 8x faster", "An eightfold gain in the build", "Ran the build 8 times as often")),
-    ("Made the build ×8 faster.", "8x", ("Made the build ×8 faster",)),
-    ("Made the build x2.5 faster.", "2.5x", ("Made the build 2.5x faster",)),
-    ("Sped up the build 8-times.", "8x", ("Made the build 8x faster",)),
-    ("Paid for the bench 8 times over.", "8x", ("The bench made back 8x its cost",)),
-    ("Cut the build time by 2/3.", "2/3", ("Cut the build time by two thirds", "Cut the build time 66%", "Cut the build time 66.7%")),
-    ("2/3 of the fleet runs it.", "2/3", ("2 out of 3 robots run it",)),
-    ("Cut the build time by about ⅔.", "2/3", ("Cut the build time by 2/3",)),
-    ("Cut the build time by ¾.", "3/4", ("Cut the build time by ¾", "Cut the build time by three quarters")),
-    ("Wrote 2/3 as much code.", "2/3", ("Wrote two thirds as much code",)),
-    ("Cut the build time x3-x4.", "3x, 4x", ("Cut the build time threefold, even fourfold",)),
-    ("Sales rose 3/4.", "3/4", ("Sales rose 75%", "Sales rose by three quarters")),
     ("Saved $3.000.000 a year.", "3000000", ("Saved $3M a year", "Saved $3,000,000 a year", "Saved $3 million a year")),
     ("Raised USD900K.", "900000", ("Raised $900K", "Raised $900,000")),
     ("Shipped 9.000.000 units.", "9000000", ("Shipped 9 million units",)),
     ("Ran it for 5.000 hours.", "5", ("Ran it for 5,000 hours", "Milled it to 5 mm")),  # To some it's five.
     ("Shipped 9_000 units.", "9000", ("Shipped 9,000 units",)),
-    ("Closed a 7-figure deal.", "7-figure", ("Closed a deal worth $2.4M", "Closed a seven-figure deal", "Closed a $1,200,000 deal")),
-    ("Saved 7 figures a year.", "7-figure", ("Saved $4 million a year",)),
     ("Ran 4O test benches.", "40", ("Ran 40 test benches",)),
     ("Ran 1OO test benches.", "100", ("Ran 100 test benches",)),
     ("Cut the build time 4O%.", "40%", ("Cut the build time 40%",)),
 ]
-# A figure worked out from two others is in no source, as "2.5x" never was from "5 minutes to 2".
-WORKED_OUT = [
-    ("Cut the build time twentyfold.", "20x", "Cut the build time from 40 hours to 2 hours"),
-    ("Made the build x2.5 faster.", "2.5x", "The build went from 5 minutes to 2"), ("2/3 of the fleet runs it.", "2/3", "8 of 12 robots run it"),
-    ("Cut the build time by ¾.", "3/4", "The build went from 40 minutes to 10"),
-]
 
-# Each line whose figure the assay leaves, since a true line reads the same, what the warning calls it, and facts that give it.
+# Each line a draft may have, what the warning calls the figure, and facts that give it.
 FIGURES = [
+    ("Cut the build time twentyfold.", "twentyfold, or 20x", ("Cut the build time 20x", "Cut the build time from 40 hours to 2 hours", "Cut the build time twentyfold")),
+    ("Cut the build time fiftyfold.", "fiftyfold, or 50x", ("Made the build 50 times faster",)),
+    ("Made the build x8 faster.", "x8, or 8x", ("Made the build 8x faster", "An eightfold gain in the build", "Ran the build 8 times as often")),
+    ("Made the build ×8 faster.", "×8, or 8x", ("Made the build ×8 faster",)),
+    ("Made the build x2.5 faster.", "x2.5, or 2.5x", ("The build went from 5 minutes to 2",)),
+    ("Sped up the build 8-times.", "8-times, or 8x", ("Made the build 8x faster",)),
+    ("Paid for the bench 8 times over.", "8 times over, or 8x", ("The bench made back 8x its cost",)),
     ("Cut the build time by three quarters.", "three quarters, or 75%", ("Cut the build time 75%", "Cut the build time by 3/4", "The build went from 40 minutes to 10")),
     ("Three quarters of the fleet runs it.", "Three quarters, or 75%", ("9 of 12 robots run it", "About 75 percent of the fleet runs it")),
     ("Cut the build time by three-fourths.", "three-fourths, or 75%", ("Cut the build time by three-quarters",)),
     ("Cut the build time by one-third.", "one-third, or 33%", ("Cut the build time by a third", "Cut the build time 33%")),
     ("Cut the build time by a half.", "a half, or 50%", ("Halved the build time", "Cut the build time by half", "Cut the build time 50%")),
+    ("Cut the build time by 2/3.", "2/3, or 67%", ("Cut the build time by two thirds", "Cut the build time 66%", "Cut the build time 66.7%")),
+    ("2/3 of the fleet runs it.", "2/3, or 67%", ("8 out of 12 robots run it",)),
+    ("Cut the build time by about ⅔.", "2/3, or 67%", ("Cut the build time by 2/3",)),
+    ("Cut the build time by ¾.", "3/4, or 75%", ("Cut the build time by ¾",)),
+    ("Wrote 2/3 as much code.", "2/3, or 67%", ("Wrote two thirds as much code",)),
+    ("Cut the build time x3-x4.", "x3, or 3x", ("Cut the build time threefold",)),
     ("Nine-tenths of the fleet runs it.", "Nine-tenths, or 90%", ("90% of the fleet runs it",)),
     ("Raised uptime by seven eighths.", "seven eighths, or 88%", ("Raised uptime 87.5%",)),
-    ("Ran the new build on the bench x8.", "x8, or 8x", ("Ran the build 8 times",)),
-    ("Cut call volume 2/3.", "2/3, or 67%", ("Cut call volume by two thirds", "Cut call volume 67%")),
-    ("Cut the review's cost 7/8 in a year.", "7/8, or 88%", ("Cut the review's cost 87.5%",)),
-    ("Saved 7 figures for the client.", "7 figures, a sum 7 figures long", ("Saved the client $2.4M",)),
-    ("Bought x19 servers.", "x19, or 19", ("Bought 19 servers",)),  # A count, so a 19 is enough.
-    ("Passed the audit (x19).", "x19, or 19", ("Passed the audit 19 times",)),
-    ("Saved €9.000 a year.", "€9.000, or 9,000", ("Saved €9,000 a year", "Saved €9K a year")),  # The sources have a 9 already.
+    ("Saved €9.000 a year.", "€9.000, or 9,000", ("Saved €9,000 a year", "Saved €9K a year")),
+    ("Set the count to 7_000.", "7_000, or 7,000", ("Counted 7,000 of them",)),  # A part's name as easily, with nothing after it.
+    ("Closed a 7-figure deal.", "7-figure, a sum 7 figures long", ("Closed a deal worth $2.4M", "Closed a seven-figure deal", "Closed a $1,200,000 deal")),
+    ("Saved 7 figures a year.", "7 figures, a sum 7 figures long", ("Saved $4 million a year",)),
 ]
 
 # The same shapes, saying something else.
@@ -70,9 +59,16 @@ SOMETHING_ELSE = [
     "Grew the team in one quarter.", "Worked a half day.", "Moved the start by a half hour.", "Fitted a PCIe x8 card.", "Built for x86 and x64.",
     "Printed 3 x 4 grids.", "Set the address to 192.168.100.200.", "Drew a report with 7 figures and 3 tables.", "Fixed Figure 7.",
     "Measured 3.300 V rails.", "Used GPT-4o and CO2 sensors.", "Read H2O levels.", "Ran a third-party audit.", "Tuned the l2 norm.",
-    "Cut the shaft by 3/4 of an inch.", "Tuned layer 2/3 of the network.",
-    "Delivered the rig by 1/5.", "Cut scrap 10% by 2/3.", "Shipped the build on 2/3.", "Rated 4/5 after the change.", "Drew 7 figures for the report.",
     "Turned manifold data into maps.", "Released v1.200.300.", "Launched the third quarter's plan.", "Ran it 8 times.", "Kept I2C and O2 lines.",
+]
+
+# True lines, with a source that has the digits for something else, or says it another way. None blocks, and each is asked about once
+# at most.
+TRUE = [
+    ("Ranked first in the region in sales x3.", "Top of the region for sales in 2019, 2021 and 2022. Ran 3 crews"), ("VP Sales x3.", "VP of Sales at 3 firms"),
+    ("Trimmed the paper to 4 figures.", "Cut the paper from 9 figures to 4"), ("Shaved 1/8 off the flange to clear the bolt.", "Took 0.125 in off the flange; 1 bolt of 8 was hitting"),
+    ("Moved the mount by 3/4 of an inch.", "Moved the mount 0.75 inch; 3 mounts, 4 bolts"), ("Tuned layer 2/3 of the network.", "Tuned layers 2 and 3"),
+    ("Wrapped up the pilot by 3/4.", "Pilot ended March 4; 3 sites, 4 crews"), ("Fitted x2 larger tanks.", "Fitted 2 larger tanks"), ("Drew 7 figures in the paper.", "7 figures"),
 ]
 
 
@@ -110,11 +106,6 @@ class Figures(unittest.TestCase):
                     errors, warnings = judged(line, [fact])
                     self.assertEqual((errors, [warning for warning in warnings if SAYS in warning]), (clean, []))
 
-    def test_one_worked_out_from_two_others_blocks(self):
-        for line, said, fact in WORKED_OUT:
-            with self.subTest(line, fact=fact):
-                self.assertIn(said, blocked(line, [fact])[0])
-
     def test_one_given_only_for_something_else_still_blocks(self):
         # Each blocked by its digits, or for its letter O as a term, and mustn't pass because a source has the same amount of something
         # else. The example's facts have 60 logged runs, a fleet of 1,400 robots and 300 past pull requests.
@@ -122,16 +113,12 @@ class Figures(unittest.TestCase):
                 ("Hired 6O engineers.", "6O, or 60,", (), ("resume", "answer")), ("Shipped 1,4OO invoices to a fleet.", "1,4OO, or 1,400,", (), ("resume", "letter", "answer")),
                 ("Raised revenue 3OO points.", "3OO, or 300,", (), ("resume", "answer")), ("Raised output by 4O%.", "4O%, or 40%,", ("Cut scrap by 40%",), ("resume", "answer")),
                 ("Raised output by 4O percent.", "4O percent, or 40 percent,", ("Cut scrap by 40%",), ("resume", "answer")),
-                ("Raised USD3M for payroll.", "USD3M", ("Held a $3 million tooling budget",), ("resume", "answer")),
+                ("Raised USD3M for payroll.", "USD3M, or $3M,", ("Held a $3 million tooling budget",), ("resume", "answer")),
                 ("Shipped 7_000 robots.", "7_000, or 7,000,", ("Shipped 7,000 crates",), ()),
                 ("Shipped 17.000 robots.", "17.000, or 17,000,", ("Shipped 17,000 crates",), ("resume", "letter", "answer")),
                 ("Ran a $3.000.000 payroll.", "$3.000.000, or $3,000,000,", ("Held a $3 million tooling budget",), ()),
                 ("Ran a $7.300.000 payroll.", "$7.300.000, or $7,300,000,", ("Held a $7.3 million tooling budget",), ("resume", "letter", "answer")),
-                ("Made the build x137 faster.", "x137", ("Ran the bench 137 times as often",), ()), ("Made the build x137 faster.", "x137", ("Ran the bench 137x as often",), ()),
-                ("Cut the build time twentyfold.", "twentyfold", ("Ran the bench 20 times",), ()), ("Made the build 5O faster.", "5O, or 50,", ("Made the bench 50 faster",), ("resume", "letter", "answer")),
-                ("Cut the build time by ⅚.", "5/6", ("Five of six robots run it",), ("resume", "letter", "answer")),
-                ("Cut the build time by 5/6.", "5/6", ("Five of six robots run it",), ("resume", "letter", "answer")),
-                ("Closed an 11-figure deal.", "11-figure", ("Held a $24,000,000,000 tooling budget",), ("resume", "letter", "answer"))):
+                ("Made the build 5O faster.", "5O, or 50,", ("Made the bench 50 faster",), ("resume", "letter", "answer"))):
             for kind in ("resume", "letter", "answer"):
                 with self.subTest(line, facts=facts, kind=kind):
                     errors, warnings = judged(line, facts, kind)
@@ -140,12 +127,17 @@ class Figures(unittest.TestCase):
                     self.assertIn(f" gives {said}", found[0])
                     self.assertEqual(found[0] in errors, kind in kinds, found)
 
+    def test_two_in_a_line_each_block(self):
+        # The letter O of one is the same term as the other's.
+        errors = judged("Hired 6O engineers and 3O clerks.", ["Ran 30 test benches"])[0]
+        self.assertEqual([error.split(" in ")[0] for error in errors], ["Resume gives 6O, or 60,", "Resume gives 3O, or 30,"])
+
     def test_one_given_for_the_same_thing_is_said_nothing_of(self):
         for line, facts in (
                 ("Compared it against 6O logged runs.", ()), ("Shipped firmware to 1,4OO robots.", ()), ("Cut nightly test time by 4O%.", ("Cut nightly test time 40%",)),
                 ("Held a USD3M tooling budget.", ("Held a $3 million tooling budget",)), ("Shipped 7_000 crates.", ("Shipped 7,000 crates",)),
-                ("Shipped 7.000 crates.", ("Shipped 7,000 crates",)), ("Ran a 7-figure tooling budget.", ("Held a $2.4M tooling budget",)),
-                ("Made the bench x137 faster.", ("Made the bench 137x faster",)), ("Ran the spindle at 6O rpm.", ("Spindle speed of 60 rpm",))):
+                ("Shipped 7.000 crates.", ("Shipped 7,000 crates",)), ("Made the bench 13Ox faster.", ("Made the bench 130x faster",)),
+                ("Ran the spindle at 6O rpm.", ("Spindle speed of 60 rpm",))):
             for kind in ("resume", "letter", "answer"):
                 with self.subTest(line, facts=facts, kind=kind):
                     errors, warnings = judged(line, facts, kind)
@@ -202,6 +194,13 @@ class Figures(unittest.TestCase):
         for line in SOMETHING_ELSE:
             with self.subTest(line):
                 self.assertEqual([warning for warning in warned(line) if SAYS in warning], [])
+
+    def test_a_true_line_is_asked_about_once_at_most(self):
+        for line, fact in TRUE:
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    self.assertEqual(blocked(line, [fact], kind), [])
+                    self.assertLessEqual(len([warning for warning in warned(line, [fact], kind) if SAYS in warning or "something else" in warning]), 1)
 
     def test_what_the_assay_reads_is_left_to_it(self):
         for line in ("Cut the build time tenfold.", "Cut the build time by two thirds.", "Halved the build time.", "Cut the build time 20x.",

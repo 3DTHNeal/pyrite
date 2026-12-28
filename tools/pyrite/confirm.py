@@ -195,9 +195,11 @@ def unblocked(before: dict[str, str], after: dict[str, str], said: list[str] | N
 
 
 def _blocks(patterns: list[str], term: str) -> bool:
+    from . import checks  # As unblocked() imports it.
+
     for pattern in patterns:
         try:
-            if re.search(pattern, term, re.I):
+            if checks.mentions(pattern, term):  # As a draft is read, so a rule written "35 percent" blocks 35% too.
                 return True
         except re.error:
             continue  # `doctor` names a pattern that won't compile. It blocks nothing.
