@@ -315,12 +315,15 @@ def model_documents(root: Path) -> list[str]:
 
 def master_documents(root: Path) -> list[str]:
     """Your master resume and letter, for a run whose notes name no model document that's there: the headings its draft is
-    held to have to reach it. Neither one still as a new workspace has it, with nothing of yours in it yet."""
+    held to have to reach it. Neither one still as a new workspace has it, with no more of yours in it than your name."""
+    from .doctor import unwritten  # Here, since doctor reads this module.
+
     found = []
-    for name, path in store.masters(_rules(store.source_bytes(root / SEARCH))).items():
-        blank = (store.BLANK_PROFILE / name).read_text(encoding="utf-8")
-        if path not in PROFILE_FILES and (root / path).is_file() and given(root, path).split() != blank.split():
-            found.append(path)
+    for path in store.masters(_rules(store.source_bytes(root / SEARCH))).values():
+        if path not in PROFILE_FILES and (root / path).is_file():
+            text = given(root, path)
+            if not unwritten(text) or any(row.strip().startswith("### ") for row in text.splitlines()):
+                found.append(path)
     return found
 
 

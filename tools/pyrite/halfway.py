@@ -10,9 +10,13 @@ What was under way decides the end: git moves HEAD last, so the code goes to whi
 one the update started from. A file is only ever written or deleted when what's in it is the other commit's, byte for byte,
 or the beginning of either's, as git leaves one it was cut off writing. Anything else is somebody's own and stays as it is.
 
+A mend that can't be made never keeps Pyrite from starting while its code still loads: it says what it found and starts. It
+refuses only code that doesn't load, and says how to get Pyrite again without git.
+
 Standard library only, with nothing imported from Pyrite. at_start(), run by an older or a newer tools/pyrite.py than this one,
 and the marker's name and place are a promise to every copy out there.
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -35,12 +39,28 @@ NOWHERE = "0" * 40
 LINK = "120000"
 
 
-# What's true until it's put right, wherever that's said.
+# What's true until it's put right, wherever that's said: of files seen to be the other commit's, and with nothing seen.
 HALF = "Part of Pyrite's code is the newer one's, and it can't be put right yet."
+MAYBE = "Some of Pyrite's code may be the newer one's, and that can't be checked or put right yet."
+# For someone who has never used git.
+WAY_OUT = ("get Pyrite again into a new folder, as https://github.com/3DTHNeal/pyrite#get-pyrite says, copy the file .pyrite-home into it "
+           "if there is one here, and start that one. Your job search isn't kept in this folder, so none of it is lost.")
+# Set to the marker a start has tried and gone on without, so that the same start doesn't try and say it all again.
+TRIED = "PYRITE_CUT_OFF_TRIED"
 
 
 class Stuck(Exception):
-    """Why the code can't be put right yet, and what to do."""
+    """Why the code can't be put right yet, and what to do. `half` is whether part of it is known to be the other commit's, and
+    `hopeless` that trying again can't help, since git no longer has what it needs."""
+
+    def __init__(self, why: str, half: bool = False, hopeless: bool = False):
+        super().__init__(why)
+        self.half, self.hopeless = half, hopeless
+
+
+def whats_true(err: Exception) -> str:
+    """What to say of the code after this kept it from being put right."""
+    return HALF if isinstance(err, Stuck) and err.half else MAYBE
 
 
 def folder(repo: Path) -> Path:
@@ -128,8 +148,41 @@ def _write(path: Path, data: bytes) -> None:
         raise
 
 
+def _index(repo: Path) -> Path:
+    """git's index, its list of what's in the code folder."""
+    return repo / _git(repo, "rev-parse", "--git-path", "index").decode("utf-8").strip()
+
+
+def _index_whole(repo: Path, index: Path) -> bool:
+    """Whether git's index is there and as git wrote it. git doesn't put it on the disk itself, so the power going can leave it
+    empty, or nothing but its length, and git reads one only partly lost with no word of it. It ends in the hash of the rest."""
+    try:
+        data = index.read_bytes()
+    except FileNotFoundError:
+        return False
+    if any(data[-size:] == hashlib.new(kind, data[:-size]).digest() for kind, size in (("sha1", 20), ("sha256", 32)) if len(data) > size):
+        return True
+    if data[-20:].strip(b"\0") or not data.startswith(b"DIRC"):
+        return False
+    with suppress(Stuck):  # git leaves the hash out where it's told to.
+        return _git(repo, "config", "--type=bool", "--get", "index.skipHash").strip() == b"true"
+    return False
+
+
+def _mend_index(repo: Path, at: str) -> None:
+    """Write git's index again from the commit `at` when it was lost. An update only begins with nothing staged, so it held
+    nothing else, and without it no git command here works, or every file counts as deleted."""
+    index = _index(repo)
+    if _index_whole(repo, index):
+        return
+    index.unlink(missing_ok=True)
+    _git(repo, "read-tree", "-m", at)  # With -m, folders a sparse clone leaves out stay left out.
+
+
 def _flush(repo: Path, names: list[str]) -> None:
-    """Have the system put these files on the disk, before the marker that says they may not be whole goes."""
+    """Have the system put these files and git's index on the disk, before the marker that says they may not be whole goes."""
+    with suppress(Stuck):
+        names = [*names, str(_index(repo))]
     for name in names:
         with suppress(OSError):
             if not (repo / name).is_symlink():
@@ -158,6 +211,11 @@ def begin(repo: Path, old: str, new: str) -> None:
         if before is None and name.casefold() not in gone and os.path.lexists(repo / name):
             raise Stuck(f"The newer Pyrite has a file at {repo / name}, where you have something of your own. Move or rename yours, then try "
                         "again.")
+        for above in Path(name).parents if before is None else ():
+            path = repo / above
+            if above.as_posix().casefold() not in gone and (path.is_symlink() or path.is_file()):
+                raise Stuck(f"The newer Pyrite has a folder at {path}, where you have a file of your own. Move or rename yours, then try "
+                            "again.")
     place = folder(repo)
     (place / SAID).unlink(missing_ok=True)
     _write(place / FINISH, Path(__file__).read_bytes())
@@ -198,6 +256,8 @@ def _contents(repo: Path, ids: set[str]) -> dict[str, bytes]:
     said, at = _git(repo, "cat-file", "--batch", given="".join(f"{each}\n" for each in asked).encode()) if asked else b"", 0
     for each in asked:
         end = said.index(b"\n", at)
+        if said[at:end].endswith(b" missing"):
+            raise Stuck("git no longer has all of the code it was moving.", hopeless=True)
         size = int(said[at:end].split(b" ")[2])
         found[each] = said[end + 1:end + 1 + size]
         at = end + 1 + size + 1
@@ -308,7 +368,7 @@ def _settle(repo: Path, at: str, other: str) -> tuple[int, list[str]]:
         name, why = stuck[0]
         more = f" and {len(stuck) - 1} more" if len(stuck) > 1 else ""
         raise Stuck(f"{repo / name}{more} couldn't be put right ({why.rstrip('.')}). Close whatever has it open, such as an editor, a sync "
-                    "folder or a virus scanner, or restart the computer.")
+                    "folder or a virus scanner, or restart the computer.", half=True)
     return mended, left
 
 
@@ -335,14 +395,15 @@ def _output(command: list[str]) -> str | None:
 def git_runs(repo: Path, locked: bool) -> bool:
     """Whether a git command is running in this folder. Where the system doesn't say which folder one is in, as Windows
     doesn't, any that's running counts, but only while this folder is `locked` as git has it. git's own file watcher never
-    does, since it runs for good and holds nothing."""
+    does, nor one that an editor keeps to read files with, since they run for good and hold nothing. Nor does a program that
+    only has git in its name, such as gitui: the git that moves code is called git."""
     inside = repo.resolve()
-    watcher = "fsmonitor--daemon"
+    idle = ("fsmonitor--daemon", "cat-file")
     if Path("/proc/self/cwd").exists():
         for process in Path("/proc").glob("[0-9]*"):
             with suppress(OSError):  # It has ended, or it's someone else's.
-                if (process / "comm").read_text(encoding="utf-8", errors="replace").startswith("git") \
-                        and watcher.encode() not in (process / "cmdline").read_bytes():
+                if (process / "comm").read_text(encoding="utf-8", errors="replace").strip() == "git" \
+                        and not any(each.encode() in (process / "cmdline").read_bytes() for each in idle):
                     at = Path(os.readlink(process / "cwd"))
                     if at == inside or inside in at.parents:
                         return True
@@ -355,10 +416,10 @@ def git_runs(repo: Path, locked: bool) -> bool:
         if said is None or "asked" not in said:
             said = _output(["tasklist", "/FI", "IMAGENAME eq git.exe", "/FO", "CSV", "/NH"]) or ""
             return "git.exe" in said.lower()
-        return any(line.startswith("git ") and watcher not in line for line in said.splitlines())
+        return any(line.startswith("git ") and not any(each in line for each in idle) for line in said.splitlines())
     for line in (_output(["ps", "-axo", "pid=,comm="]) or "").splitlines():
         pid, _, name = line.strip().partition(" ")
-        if os.path.basename(name.strip()).startswith("git") and watcher not in (_output(["ps", "-o", "command=", "-p", pid]) or watcher):
+        if os.path.basename(name.strip()) == "git" and not any(each in (_output(["ps", "-o", "command=", "-p", pid]) or each) for each in idle):
             where = [Path(each[1:]) for each in (_output(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"]) or "").splitlines() if each.startswith("n")]
             if not where or where[0] == inside or inside in where[0].parents:
                 return True
@@ -390,7 +451,14 @@ def finish(repo: Path, wait: float = GIT_WAIT) -> dict[str, Any]:
     if head not in (old, new):
         _forget(repo)  # Someone has moved the folder to other code since, by hand.
         return {"moved": False, "mended": 0, "left": []}
+    for commit in (old, new):
+        try:
+            _git(repo, "cat-file", "-e", f"{commit}^{{tree}}")
+        except Stuck:
+            raise Stuck("git no longer has all of the code it was moving.", hopeless=True) from None
+    _mend_index(repo, head)
     mended, others = _settle(repo, head, old if head == new else new)
+    _flush(repo, [])
     _forget(repo)
     return {"moved": head == new, "mended": mended, "left": others}
 
@@ -405,8 +473,9 @@ def recover(repo: Path, wait: float = GIT_WAIT, update_wait: float = 0) -> str:
             return ""  # It wasn't cut off: another Pyrite was doing it, and has finished.
         try:
             found = finish(repo, wait)
-        except (Stuck, OSError) as err:
-            raise Stuck(f"The last update was cut off partway. {HALF} {err}") from None
+        except Exception as err:  # Whatever it is, the marker stays, and what calls this can still start Pyrite.
+            hopeless = isinstance(err, Stuck) and err.hopeless
+            raise Stuck(f"The last update was cut off partway. {whats_true(err)} {err}", hopeless=hopeless) from None
         said = ""
         if found["mended"] or found["left"]:
             said = "The last update was cut off partway, so " + (
@@ -428,15 +497,95 @@ def cut_off(repo: Path) -> str:
         return ""
 
 
+def give_up(repo: Path) -> None:
+    """Take the marker away, for an update that trying again can't help, once it's known that the code loads."""
+    _forget(repo)
+
+
+# Imports what a start does. Python's exit code says whether it could. A package of someone else's that isn't there is said by
+# the start itself, and so is a workspace that isn't.
+LOADS = """
+import importlib, importlib.util, sys
+from pathlib import Path
+tools = Path(sys.argv[1])
+sys.path.insert(0, str(tools))
+compile((tools / "pyrite.py").read_bytes(), "pyrite.py", "exec")
+for name in ("pyrite.__main__", "pyrite.cli", "pyrite.server"):
+    try:
+        if importlib.util.find_spec(name):
+            importlib.import_module(name)
+    except ModuleNotFoundError as err:
+        if (err.name or "").split(".")[0] in ("pyrite", "assay", "drillcore"):
+            raise
+    except SystemExit:
+        pass
+"""
+
+
+def _loads(repo: Path) -> bool:
+    """Whether Pyrite's code can be imported as it is now, tried in a Python of its own."""
+    env = {**os.environ, "PYRITE_WORKSPACE_MAY_BE_MISSING": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        return subprocess.run([sys.executable, "-c", LOADS, str(repo / "tools")], cwd=repo, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=120, creationflags=NO_WINDOW).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return True  # Nothing says it can't.
+
+
+def _marked(repo: Path) -> str:
+    """Which marker is there, or "" for none."""
+    try:
+        return str((folder(repo) / MARKER).stat().st_mtime_ns)
+    except (OSError, ValueError):
+        return ""
+
+
+def _refuse(why: str) -> None:
+    """End the program, with why. Under pythonw, which has nowhere to say it, the log of what broke says that it did."""
+    said = f"{why} Then start Pyrite again. If it keeps saying this, {WAY_OUT}"
+    if sys.stderr is None and "pyrite.__main__" not in sys.modules:  # Pyrite's own start logs what ended it.
+        with suppress(Exception):
+            sys.path.insert(0, str(Path(sys.argv[0]).resolve().parent))
+            from pyrite import errorlog
+
+            errorlog.note(SystemExit(said), "Pyrite didn't start: an update was cut off, and the code left doesn't load")
+    sys.exit(said)
+
+
 def at_start(repo: Path) -> None:
-    """recover(), as Pyrite starts, before anything else of it is imported. Ends the program, with why, when the code isn't fit to run."""
+    """recover(), as Pyrite starts, before anything else of it is imported. When that can't be done, Pyrite starts all the same if
+    its code loads, and the program ends, with why and a way out, if it doesn't."""
+    if os.environ.get(TRIED, "") == _marked(repo) != "":
+        return  # Earlier in this same start.
     try:
         said = recover(repo, update_wait=UPDATE_WAIT)
-    except (Stuck, OSError) as err:
-        sys.exit(f"{err} Then start Pyrite again.")
+    except Exception as err:
+        if not _loads(repo):
+            _refuse(str(err))
+        said = f"{err} Pyrite is starting all the same, since its code loads"
+        if isinstance(err, Stuck) and err.hopeless:
+            give_up(repo)
+            said += "."
+        else:
+            os.environ[TRIED] = _marked(repo)
+            said += ", and tries that again at its next start."
+        said += f" If something in it doesn't work, {WAY_OUT}"
+    if said and sys.stderr:
+        print(said, file=sys.stderr, flush=True)
+
+
+def at_launch(repo: Path) -> None:
+    """at_start(), as the launchers run it before tools/pyrite.py, which may be the file that isn't whole. When the code loads,
+    what's left to try, to wait for and to say is that one's."""
+    try:
+        said = recover(repo, wait=0, update_wait=UPDATE_WAIT)
+    except Exception:
+        if not _loads(repo):
+            at_start(repo)
+        return
     if said and sys.stderr:
         print(said, file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
-    at_start(Path(sys.argv[1]).resolve())
+    at_launch(Path(sys.argv[1]).resolve())

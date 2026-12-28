@@ -315,7 +315,8 @@ class PlainText(Tmp):
             self.assertEqual([row for row in found.text.splitlines() if row.startswith("###")],
                              ["### Lakeview Hospital", f"#### Charge Nurse, 4 West Telemetry | {place} | Mar 2019 – Present",
                               f"#### Staff Nurse, Med-Surg | {place} | Jun 2015 – Mar 2019", f"#### Staff Nurse, Intake | {place} | 2012 – 2015"])
-            self.assertEqual(found.notes, [])
+            # Each is a guess, so each is named to check.
+            self.assertEqual([note.split("'")[1] for note in found.notes], ["Staff Nurse, Med-Surg", "Staff Nurse, Intake"])
 
     def test_a_later_title_and_team_unlike_the_first_is_named(self):
         found = self.draft("Contoso, Tacoma, WA\nSenior Software Engineer     Jan 2022 – Present\n- Ran services\n"
@@ -329,6 +330,11 @@ class PlainText(Tmp):
         self.assertIn("### Contoso\n#### Platform Lead | Duluth, MN | Jan 2022 – Present\n- Ran services\n"
                       "#### Software Engineer | Mill Bay, WI, near Duluth, MN | 2017 – 2021\n", found.text)
         self.assertEqual(found.notes, [])
+        # The second town was made an employer, "### then Duluth, MN".
+        for line in ("Software Engineer, Akron, OH, then Duluth, MN     2017 – 2021", "Software Engineer     Akron, OH, then Duluth, MN     2017 – 2021"):
+            found = self.draft(f"Contoso, Duluth, MN\nPlatform Lead     Jan 2022 – Present\n- Ran services\n{line}\n- Built refunds\n")
+            self.assertIn("- Ran services\n#### Software Engineer | Akron, OH, then Duluth, MN | 2017 – 2021\n- Built refunds", found.text)
+            self.assertEqual(found.notes, [])
 
     def test_an_employer_after_a_later_title_is_still_an_employer(self):
         for line, name in (("Software Engineer at Quillmesh", "Quillmesh"), ("Software Engineer, Quillmesh Inc.", "Quillmesh Inc."),
@@ -339,6 +345,58 @@ class PlainText(Tmp):
         # Each job with its employer on its own dated line: there's no employer's line for the next one to be under.
         found = self.jobs("Software Engineer, Contoso     2020 – 2021\n- Ran it\nSoftware Engineer, Quillmesh     2017 – 2020\n- Built it\n")
         self.assertEqual(found.count("### Contoso\n") + found.count("### Quillmesh\n"), 2)
+
+    def test_a_job_at_another_employer_isnt_a_title_at_the_one_above(self):
+        # Every draft is held to this, so a true one was blocked and a false one passed.
+        top = "Harbor Bank, Toledo, OH\nBranch Manager     Jan 2018 – Present\n- Ran the branch.\n"
+        for line, title, name, place in (
+                ("Sales Associate, Big Oak Grocers, Toledo, OH     2012 – 2014", "Sales Associate", "Big Oak Grocers", "Toledo, OH"),
+                ("Software Engineer | Quillmesh | Toledo, OH | 2012 – 2014", "Software Engineer", "Quillmesh", "Toledo, OH"),
+                ("Software Engineer | Quillmesh | 2012 – 2014", "Software Engineer", "Quillmesh", ""),
+                ("Business Analyst, Pemberton Labs     2012 – 2014", "Business Analyst", "Pemberton Labs", ""),
+                ("Data Analyst, First Data     2012 – 2014", "Data Analyst", "First Data", ""),
+                ("Sales Associate, Big Oak Grocers, Toledo OH     2012 – 2014", "Sales Associate", "Big Oak Grocers", "Toledo, OH")):
+            with self.subTest(line):
+                found = self.draft(f"{top}{line}\n- Did it.\n")
+                self.assertIn(f"### {name}\n#### {title} |{' ' + place if place else ''} | 2012 – 2014\n- Did it.", found.text)
+                self.assertTrue(any(f"Read {name!r} as the employer of {title!r}" in note and "'Harbor Bank'" in note for note in found.notes),
+                                found.notes)
+
+    def test_several_jobs_on_a_line_each_after_an_employers_own_line_are_each_their_own(self):
+        found = self.jobs("Lakeview Hospital, Duluth, MN\nCharge Nurse     2019 – Present\n- Led a shift.\n"
+                          "Registered Nurse, Pine Hollow Care Center, Duluth, MN     2015 – 2019\n- Cared for 14.\n"
+                          "Registered Nurse, Harbor Clinic, Duluth, MN     2012 – 2015\n- Gave vaccines.\n")
+        self.assertEqual([row for row in found.splitlines() if row.startswith("### ")],
+                         ["### Lakeview Hospital", "### Pine Hollow Care Center", "### Harbor Clinic"])
+
+    def test_a_job_over_the_next_employers_line_keeps_its_own_employer(self):
+        found = self.jobs("Sales Associate, Big Oak Grocers     2016 – 2019\nHarbor Bank, Toledo, OH\nTeller     2012 – 2016\n")
+        self.assertIn("### Big Oak Grocers\n#### Sales Associate | | 2016 – 2019", found)
+        self.assertIn("### Harbor Bank", found)
+
+    def test_an_employer_whose_name_ends_in_an_everyday_title_is_kept(self):
+        # It was left out, as a second title, and the job had no employer.
+        for name, title in (("Ohio National Guard", "Motor Transport Operator"), ("Army National Guard", "Truck Driver"),
+                            ("Coach", "Store Manager"), ("Thomas Cook", "Travel Agent"), ("Anderson Baker", "Sales Associate")):
+            for job, place in ((f"{name}, Toledo, OH\n{title}     2010 – 2016", " Toledo, OH "), (f"{name}\n{title}     2010 – 2016", " "),
+                               (f"{title}, {name}, Toledo, OH     2010 – 2016", " Toledo, OH "), (f"{title}, {name}     2010 – 2016", " "),
+                               (f"{title} at {name}     2010 – 2016", " "), (f"{title}     2010 – 2016\n{name}, Toledo, OH", " Toledo, OH "),
+                               (f"{name} | {title} | Toledo, OH | 2010 – 2016", " Toledo, OH ")):
+                with self.subTest(job):
+                    found = self.draft(f"{job}\n- Did it.\n")
+                    self.assertIn(f"### {name}\n#### {title} |{place}| 2010 – 2016\n- Did it.", found.text)
+                    if not name.endswith("Guard") and " at " not in job and not job.startswith(f"{title}  "):
+                        self.assertTrue(any(f"Guessed {name!r} is the employer" in note for note in found.notes), found.notes)
+
+    def test_an_everyday_title_is_still_a_title_beside_another(self):
+        found = self.jobs("Harbor Diner, Toledo, OH\nCrew Lead, Forklift Driver     2016 – 2019\n- Did it.\nLine Cook     2014 – 2016\n- Cooked.\n")
+        self.assertIn("### Harbor Diner\n#### Crew Lead, Forklift Driver | Toledo, OH | 2016 – 2019", found)
+        self.assertIn("#### Line Cook | Toledo, OH | 2014 – 2016", found)
+        self.assertIn("### U.S. Coast Guard\n#### Boatswain's Mate | | 2008 – 2014", self.jobs("Boatswain's Mate, U.S. Coast Guard     2008 – 2014\n- Did it.\n"))
+
+    def test_an_employer_with_its_dates_over_a_title_is_kept(self):
+        found = self.jobs("Coach     2016 – 2019\nStore Manager, Toledo, OH\n- Ran it.\n")
+        self.assertIn("### Coach | 2016 – 2019\n#### Store Manager | Toledo, OH", found)
 
     def test_a_title_and_its_team_over_the_employers_line(self):
         found = self.draft("Software Engineer, Payments     Jan 2020 – Present\nContoso | Tacoma, WA\n- Moved the ledger\n")
@@ -397,6 +455,20 @@ class PlainText(Tmp):
     def test_volunteer_work_is_a_section_of_its_own(self):
         path = self.write("r.txt", f"{self.TOP}Education\nDiploma, 2009\nVolunteer Work\n- Free Clinic, 2021\n")
         self.assertIn("## Education\n- Diploma, 2009\n\n## Volunteer Work\n- Free Clinic, 2021\n", resumeimport.draft(path).text)
+
+    def test_community_service_over_a_dated_title_is_an_employer(self):
+        # It ended Experience, so the job under it was in no list of jobs, and nothing said so.
+        top = f"{self.TOP}Experience\nHarbor Shelter, Toledo, OH\nOffice Manager     2019 – Present\n- Ran it.\n"
+        for name in ("Community Service", "Volunteer Work"):
+            found = resumeimport.draft(self.write("r.txt", f"{top}{name}\nProgram Assistant     2016 – 2018\n- Filed.\n"))
+            self.assertIn(f"### {name}\n#### Program Assistant | | 2016 – 2018\n- Filed.", found.text)
+            self.assertTrue(any(f"Read {name!r} as an employer" in note for note in found.notes), found.notes)
+        for under in ("Food Bank of Toledo, 2015 – 2018\n", "- Program Assistant, 2015 – 2018\n"):
+            self.assertIn("\n## Volunteer Work\n", resumeimport.draft(self.write("r.txt", f"{top}Volunteer Work\n{under}")).text)
+        lines = resumeimport._wrapped(f"{top}Volunteer Work\nProgram Assistant     2016 – 2018\n- Filed.\n")
+        for line in lines:
+            line.heading = line.text == "Volunteer Work"  # As Word's own Heading style is read.
+        self.assertIn("\n## Volunteer Work\n", resumeimport.convert(lines, "Jordan Ellis").text)
 
     def test_a_street_address_is_left_off_the_contact_line_and_named(self):
         rest = "419-555-0177\nsam@example.com\n\n"

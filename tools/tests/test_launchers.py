@@ -245,6 +245,19 @@ class WindowsLauncher(unittest.TestCase):
         self.assertEqual(remake.split("goto makevenv", 1)[0].strip().splitlines()[-1].strip(), "rmdir /s /q .venv")
 
 
+    def test_what_is_left_after_a_mend_is_in_one_block(self):
+        # Putting a cut-off update right can change Pyrite.cmd, and cmd.exe goes on from the same place in the changed file. A
+        # bracketed block it has read whole, up to where it ends for good.
+        rows = (CODE_ROOT / "Pyrite.cmd").read_text(encoding="utf-8").split("\n:open\n", 1)[1].split("\n:", 1)[0].splitlines()
+        rows = [row for row in rows if row and not row.strip().startswith("rem ")]
+        self.assertEqual((rows[0], rows[-2:]), ("(", ["    exit /b 0", ")"]))
+        inside = "\n".join(rows[1:-1])
+        self.assertTrue(all(row.startswith("    ") for row in rows[1:-1]), rows)
+        self.assertLess(inside.index("finish.py"), inside.index("tools\\pyrite.py open"))
+        self.assertNotIn("%", inside)  # A variable in a block is read before any of it runs.
+        self.assertNotIn("goto", inside)
+
+
 class SystemdUnits(unittest.TestCase):
     """The units docs/schedule.md has you copy on Linux: one service and timer for each run, as Settings › Daily run
     makes on Windows."""

@@ -13,21 +13,24 @@ if errorlevel 1 goto remakevenv
 
 :open
 rem An update that was cut off, as by the power going, is put right first, in case tools\pyrite.py is a file it was cut off
-rem writing. tools\pyrite.py does it too, however else Pyrite is started.
-if not exist ".git\pyrite-update\marker.json" goto whole
-".venv\Scripts\python.exe" .git\pyrite-update\finish.py .
-if errorlevel 1 (
-    pause
-    exit /b 1
+rem writing. tools\pyrite.py does it too, however else Pyrite is started. That can change this file as well, and cmd reads a
+rem batch file on from the same place in it, so all that's left to do is in one block, which it has read whole.
+(
+    if exist ".git\pyrite-update\marker.json" (
+        ".venv\Scripts\python.exe" .git\pyrite-update\finish.py .
+        if errorlevel 1 (
+            pause
+            exit /b 1
+        )
+    )
+    ".venv\Scripts\python.exe" tools\pyrite.py open
+    rem Anything it had to say, such as that the workspace named can't be found or another program holds the port, stays on screen.
+    if errorlevel 1 (
+        pause
+        exit /b 1
+    )
+    exit /b 0
 )
-:whole
-".venv\Scripts\python.exe" tools\pyrite.py open
-rem Anything it had to say, such as that the workspace named can't be found or another program holds the port, stays on screen.
-if errorlevel 1 (
-    pause
-    exit /b 1
-)
-exit /b 0
 
 :makevenv
 echo Setting Pyrite up in this folder for the first time. This takes a minute or two, and only happens once.

@@ -280,8 +280,14 @@ def _history(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) 
         if heading == profile.FILES["resume"]:
             # No draft passes without these sections, and headings can't be typed in Master resume and letter, so a resume
             # that lacks one gets it here, with what the Timeline has for it, whether or not anything else changes.
-            if moves and (not _has(resume, "## Experience") or not _has(resume, "### ")):
-                if not _has(resume, "### "):
+            over = _over_the_jobs(resume, {name for m in moves for name in (m["name"], m["old"].name if m["old"] else "")})
+            if moves and over is not None and not _has(resume, "## Experience"):
+                # The jobs are there, under a heading of its own words or none.
+                resume = _headed_experience(resume, over)
+                notes.append(f"The jobs in {profile.FILES['resume']} aren't under a heading that says ## Experience, which every draft "
+                             "needs, so saving puts them under one.")
+            elif moves and (not _has(resume, "## Experience") or not _has(resume, "### ")):
+                if over is None:
                     moves = [{**m, "old": None, "roles": [{"old": None, "new": r["new"]} for r in m["roles"]]} for m in moves]
                 resume = _with_section(resume, "Experience", [], before="Education")
                 notes.append(f"{profile.FILES['resume']} lacks the Experience section or the employer headings every draft needs, "
@@ -425,6 +431,41 @@ def _with_section(text: str, name: str, rows: list[str], before: str = "") -> st
     else:
         blank = [""] if doc.lines and doc.bare(len(doc.lines) - 1).strip() else []
         doc.insert(len(doc.lines), [*blank, f"## {name}", *rows])
+    return doc.render()
+
+
+def _over_the_jobs(text: str, employers: set[str]) -> int | None:
+    """The line of the ## heading that the resume's jobs are under, or of the first job where none is over it but another
+    section's. None when the resume heads no job: it has no ### heading, or only those of a section such as Projects."""
+    from ..resumeimport import KNOWN, OTHER_SECTIONS  # Here, since resumeimport reads this module's patterns.
+
+    doc = factsdoc.Doc(text)
+    found: list[tuple[int, int]] = []  # How surely each line is the one, surest first, and the line.
+    over: int | None = None
+    title, empty = "", True
+    for index in range(len(doc.lines)):
+        row = doc.bare(index).strip()
+        if row.startswith("## "):
+            over, title, empty = index, " ".join(row[3:].rstrip(": ").lower().replace("&", "and").split()), True
+        elif row.startswith("### "):
+            named = re.split(r"\s*\|\s*", row[4:].strip())[0] in employers
+            another = over is None or KNOWN.get(title, "Experience") != "Experience" or title in OTHER_SECTIONS
+            if named or not another:
+                rank = 3 if another else 0 if named else 1 if title in KNOWN else 2
+                found.append((rank, index if over is None or (another and not empty) else over))
+            empty = False
+        elif row:
+            empty = False
+    return min(found)[1] if found else None
+
+
+def _headed_experience(text: str, at: int) -> str:
+    """The resume with the ## heading at this line renamed "## Experience", or with one put over the job there."""
+    doc = factsdoc.Doc(text)
+    if doc.bare(at).strip().startswith("### "):
+        doc.insert(at, ["## Experience"])
+    else:
+        doc.lines[at] = "## Experience" + doc.lines[at][len(doc.bare(at)):]
     return doc.render()
 
 
