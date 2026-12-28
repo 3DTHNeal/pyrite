@@ -1233,6 +1233,12 @@ def to_keep(description: str, today: date | None = None, place: str = "",
     return (found.when.isoformat(), found.firm) if found else (None, True)
 
 
+def held(description: str, today: date, place: str = "", places: tuple[str, ...] = (), link: str = "") -> tuple[str, str]:
+    """The closing date gone by of a posting that says it takes applications until a later day, and that day, or "" for each."""
+    found = _in_posting(description, today, place, nearby._stamp("place"), tuple(places), link or "")
+    return (found.when.isoformat(), found.later.isoformat()) if found and found.held and found.later else ("", "")
+
+
 def sentence(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = (), link: str = "") -> str:
     """The sentence that gives the closing date `in_posting` finds, or "" where it finds none."""
     found = _in_posting(description, today, place, nearby._stamp("place"), tuple(places), link or "")

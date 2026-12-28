@@ -1383,9 +1383,13 @@ def _date_moved(job, before: str, posting: sources.Posting, today: date, places:
         return when if when and sure else ""
     was = firm(before, job["location"] or "") if job["board_closes_on"] is None else job["board_closes_on"]
     now_ = firm(posting.description, posting.location or job["location"] or "")
-    if was == now_:
-        return None
-    return now_, _moved_said(was, now_)
+    if was != now_:
+        return now_, _moved_said(was, now_)
+    # One held open by a later day it gave gives no firm date, but it did give a day, which its notes may have too.
+    held = deadline.held(before, today, job["location"] or "", places, link) if job["board_closes_on"] is None and not was else ("", "")
+    if held[0] and held != deadline.held(posting.description, today, posting.location or job["location"] or "", places, link):
+        return "", _moved_said(held[0], "")
+    return None
 
 
 def _moved_said(was: str, now_: str) -> str:
