@@ -313,14 +313,28 @@ def model_documents(root: Path) -> list[str]:
     return found
 
 
-def master_documents(root: Path) -> list[str]:
+def _models_a_resume(root: Path, path: str) -> bool:
+    """Whether a model document is a resume: by its name, or by an employer or role heading with a field after it, as "### Employer |
+    dates" has. The other two names are never one, since notes on a job have headings of their own."""
+    name = path.rsplit("/", 1)[-1]
+    return name == "resume.md" or name not in MODEL_NAMES and any(
+        row.strip().startswith(("### ", "#### ")) and "|" in row for row in given(root, path).splitlines())
+
+
+def master_documents(root: Path, named: list[str] | tuple[str, ...] = ()) -> list[str]:
     """Your master resume and letter, for a run whose notes name no model document that's there: the headings its draft is
-    held to have to reach it. Neither one still as a new workspace has it, with no more of yours in it than your name."""
+    held to have to reach it. Where they name some and none is a resume, the resume, and the letter too if all they name is
+    notes. Neither one still as a new workspace has it, with no more of yours in it than your name."""
     from .doctor import unwritten  # Here, since doctor reads this module.
 
+    if any(_models_a_resume(root, path) for path in named):
+        return []
+    lettered = any(not path.endswith("/notes.md") for path in named)
     found = []
-    for path in store.masters(_rules(store.source_bytes(root / SEARCH))).values():
-        if path not in PROFILE_FILES and (root / path).is_file():
+    for name, path in store.masters(_rules(store.source_bytes(root / SEARCH))).items():
+        if name == "cover-letter.md" and lettered:
+            continue
+        if path not in PROFILE_FILES and path not in named and (root / path).is_file():
             text = given(root, path)
             if not unwritten(text) or any(row.strip().startswith("### ") for row in text.splitlines()):
                 found.append(path)
@@ -330,14 +344,15 @@ def master_documents(root: Path) -> list[str]:
 def files_section(root: Path, folder: str, drafts: tuple[str, ...], models: bool = True) -> str:
     """The workspace files a writing run needs, in the prompt itself, so it spends its turns writing rather than reading.
 
-    The fact bank, run notes and approved terms, then the model documents the run notes name, or your master resume and
-    letter where they name none (neither if `models` is false), the job's posting, and whichever of `drafts` already exist in its folder. A file that doesn't
-    exist is left out. The posting is fenced as a job board's, and the drafts as written after reading it.
+    The fact bank, run notes and approved terms, then the model documents the run notes name, with your master resume and
+    letter where they name none and the resume where they name no resume (none of these if `models` is false), the job's
+    posting, and whichever of `drafts` already exist in its folder. A file that doesn't exist is left out. The posting is
+    fenced as a job board's, and the drafts as written after reading it.
     """
     posting = f"{folder}/posting.md"
     written = [f"{folder}/{name}" for name in drafts]
     named = model_documents(root) if models else []
-    masters = master_documents(root) if models and not named else []
+    masters = master_documents(root, named) if models else []
     paths = [*PROFILE_FILES, *named, *masters, posting, *written]
     blocks = []
     for path in paths:
@@ -346,6 +361,11 @@ def files_section(root: Path, folder: str, drafts: tuple[str, ...], models: bool
     said = " and ".join(f"`{path}`" for path in masters)
     start = (f"The run notes name no model documents, so start from the candidate's own masters: {said}. Where these instructions say the "
              "model resume, the model letter or the model documents, they mean these.\n\n") if masters else ""
+    if masters and named:
+        lacking = ["letter" if path.endswith("/cover-letter.md") else "resume" for path in masters]
+        start = (f"The model documents the run notes name include no {' or '.join(lacking)}, so use the candidate's own "
+                 f"master{'s' if masters[1:] else ''}: {said}. Where these instructions say {' or '.join(f'the model {kind}' for kind in lacking)}, "
+                 f"they mean {'these' if masters[1:] else 'this'}.\n\n")
     return ("\n## The files\n\nEach file below is given in full, under its path. Any file that isn't here doesn't exist.\n\n"
             + start + "\n".join(blocks))
 
