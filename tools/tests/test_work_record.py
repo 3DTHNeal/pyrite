@@ -306,6 +306,29 @@ class RecordedTwice(Base):
         kept = store.get_job(self.conn, first)
         self.assertEqual(kept["response_at"], kept["applied_at"])
 
+    def test_the_day_applied_isnt_held_to_a_reply_the_other_came_to(self):
+        """One turned down in November, and one sent in December: the day it was sent can still be put right."""
+        first = self.sent(1, "2026-11-10", status="rejected", response_at=local_noon("2026-11-20"))
+        second = self.sent(2, "2026-12-10", url=f"{LINK}/apply", first_seen=local_noon("2026-11-01"))
+        move = lambda day: tracking.move_day_applied(self.conn, store.get_job(self.conn, second), day, None)
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        self.assertEqual(move("2026-12-08"), "Applied on: 2026-12-10 → 2026-12-08")
+        third = self.sent(3, "2026-11-05", status="rejected", response_at=local_noon("2026-11-15"))
+        recorded_twice.answer(self.conn, RULE, [second, third], True, TODAY)
+        self.assertEqual(store.get_job(self.conn, second)["response_at"], local_noon("2026-11-15"))
+        self.assertEqual(move("2026-12-07"), "Applied on: 2026-12-08 → 2026-12-07")
+        # Nor is the day of a move.
+        self.assertEqual(tracking.day_moved(self.conn, store.get_job(self.conn, second), "rejected", "2026-12-07"), date(2026, 12, 7))
+
+    def test_the_day_applied_is_still_held_to_a_reply_of_its_own(self):
+        first = self.sent(1, "2026-11-10", status="rejected", response_at=local_noon("2026-11-20"))
+        second = self.sent(2, "2026-12-10", url=f"{LINK}/apply", status="responded", response_at=local_noon("2026-12-14"), first_seen=local_noon("2026-11-01"))
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        self.assertEqual(store.get_job(self.conn, second)["response_at"], local_noon("2026-11-20"))
+        with self.assertRaisesRegex(ValueError, "can't be after the reply on record, Dec 14"):
+            tracking.move_day_applied(self.conn, store.get_job(self.conn, second), "2026-12-15", None)
+        self.assertTrue(tracking.move_day_applied(self.conn, store.get_job(self.conn, second), "2026-12-13", None))
+
     def test_two_that_both_moved_on_cant_be_joined(self):
         first = self.sent(1, "2026-12-15", status="interviewing", interview_at=local_noon("2027-01-02"))
         second = self.sent(2, "2026-12-29")

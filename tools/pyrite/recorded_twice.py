@@ -222,9 +222,28 @@ def _take(conn, aside: int, kept: int) -> dict[str, list[str | None]]:
 def _give_back(conn, kept: int, taken: dict[str, list[str | None]], since: int) -> None:
     """Take from the job kept what _take() gave it: it has what it had, or else what it came to itself after `since`."""
     for stamp, (had, given) in taken.items():
-        marks = ", ".join("?" * len(TAKEN[stamp]))
-        own = conn.execute(f"SELECT MIN(ts) FROM events WHERE job_id = ? AND id > ? AND kind IN ({marks})", (kept, since, *TAKEN[stamp])).fetchone()[0]
-        conn.execute(f"UPDATE jobs SET {stamp} = ? WHERE id = ? AND {stamp} = ?", (had or own, kept, given))
+        conn.execute(f"UPDATE jobs SET {stamp} = ? WHERE id = ? AND {stamp} = ?", (had or _came_since(conn, kept, stamp, since), kept, given))
+
+
+def _came_since(conn, kept: int, stamp: str, since: int) -> str | None:
+    marks = ", ".join("?" * len(TAKEN[stamp]))
+    return conn.execute(f"SELECT MIN(ts) FROM events WHERE job_id = ? AND id > ? AND kind IN ({marks})", (kept, since, *TAKEN[stamp])).fetchone()[0]
+
+
+def own_stamp(conn, job, stamp: str) -> str | None:
+    """A job's reply, interview or offer as it came to it itself. One its second record gave it may have come before it was
+    sent, so its own days aren't held to that."""
+    at = job[stamp]
+    given = []
+    for row in conn.execute("SELECT id FROM jobs WHERE joined_to = ?", (job["id"],)):
+        changed = json.loads(store.get_meta(conn, f"{store.JOINED}{row[0]}") or "{}")
+        if stamp in changed.get("taken", {}):
+            given.append((*changed["taken"][stamp], max(changed.get("events", []), default=0)))
+    # What one gave may stand over what another did, so it's taken off one at a time.
+    while found := next((one for one in given if one[1] == at), None):
+        given.remove(found)
+        at = found[0] or _came_since(conn, job["id"], stamp, found[2])
+    return at
 
 
 def undo(conn, jobs: Any) -> None:

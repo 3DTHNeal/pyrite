@@ -30,7 +30,7 @@ def oldest_day(today: date) -> date:
     return today.replace(year=year, day=28) if (today.month, today.day) == (2, 29) else today.replace(year=year)
 
 
-def past_day(raw: str, label: str = "The day") -> date:
+def past_day(raw: str, label: str = "The day", then: str = "Record an application once you've sent it.") -> date:
     """A day given as YYYY-MM-DD that has come, today if empty, and no more than OLDEST_YEARS ago."""
     today = datetime.now().astimezone().date()
     if not raw:
@@ -43,7 +43,7 @@ def past_day(raw: str, label: str = "The day") -> date:
     except ValueError:
         raise ValueError(f"{label} isn't a date. Give it as YYYY-MM-DD.") from None
     if day > today:
-        raise ValueError(f"{label} hasn't come yet. Record an application once you've sent it.")
+        raise ValueError(f"{label} hasn't come yet. {then}")
     oldest = oldest_day(today)
     if day < oldest:
         raise ValueError(f"{label}, {day.isoformat()}, is more than five years ago. Check the year: the earliest it "
@@ -73,27 +73,48 @@ def day_sent(job, raw: str, anyway: Any = None) -> date | None:
     return _asked(job, raw, anyway) if raw else None
 
 
-def day_moved(job, status: str, raw: str) -> date:
+def day_moved(conn, job, status: str, raw: str) -> date:
     """The day `pyrite status --on` gives a move to `status` (#938): for the first applied as I applied has it, and for any
-    other no day before the one you applied, or before the posting was found for one you never sent."""
+    other no day before the one you applied, or before the posting was found for one you never sent. Nor is it one before a
+    reply, an interview or an offer the job keeps, since those came first."""
     if not raw.strip():
         raise ValueError("Give the day as YYYY-MM-DD.")
     if status == "applied":
         day = day_sent(job, raw)
         assert day  # Only an empty one gives none.
         return day
-    day = past_day(raw, "The day you gave")
+    day = past_day(raw, "The day you gave", "Record it once it has.")
     if job["applied_at"] and day < (applied := store.day_applied(job)):
         raise ValueError(f"The day you gave, {day:%b} {day.day}, is before the day you applied, {applied:%b} {applied.day}.")
     if not job["applied_at"] and day < (found := store.local_day(job["first_seen"])):
         raise ValueError(f"Pyrite found this posting on {found:%b} {found.day}, after the day you gave, {day:%b} {day.day}.")
+    for what, then in _came_first(conn, job, status, day):
+        if day < then:
+            raise ValueError(f"The day you gave, {day:%b} {day.day}, is before {what} on record, {then:%b} {then.day}.")
     return day
+
+
+def _came_first(conn, job, status: str, day: date) -> list[tuple[str, date]]:
+    """What came to a job before it was moved to `status` on `day`, each with its own day: a reply, an interview or an offer of an
+    earlier stage, or any of them for a job that closes. And an interview it had, but for one that closing it then called off."""
+    from . import recorded_twice  # which imports modules that import this one
+    undone = store.undone_milestones(job["status"], status)
+    called = {"response_at": "the reply", "interview_at": "the interview", "offer_at": "the offer"}
+    came = [(called[stamp], store.local_day(at)) for stamp, stage in store.MILESTONES
+            if stamp not in undone and (status not in ACTIVE or ACTIVE.index(stage) < ACTIVE.index(status))
+            and (at := recorded_twice.own_stamp(conn, job, stamp)) and at != job["applied_at"]]
+    if status not in ACTIVE:
+        closed = {**dict(job), "status": status, "closed_out_at": store.noon(day), "closed_out_day": day.isoformat()}
+        came += [("the interview", date.fromisoformat(row["at"][:10])) for row in interviews.rounds(conn, job["id"])
+                 if row["kind"] != "take_home" and interviews.round_state({**closed, **dict(row)}, datetime.now()) == interviews.HELD]
+    return came
 
 
 def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) -> str | None:
     """Put the day an application was sent right. What was dated by it alone goes with it: its timeline line, its
     follow-up, and for an earlier application, whose outcome has no day of its own, the day that came. Undo puts it all
     back. Answers the timeline line, or None when that's the day already on record."""
+    from . import recorded_twice  # which imports modules that import this one
     was = job["applied_at"]
     if not was:
         raise ValueError("This one hasn't been sent, so it has no day to change.")
@@ -104,7 +125,8 @@ def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) 
     if day == old:
         return None
     for key, what in (("response_at", "the reply"), ("closed_out_at", "the day it closed")):
-        if job[key] and job[key] != was and day > (then := store.local_day(job[key])):
+        at = recorded_twice.own_stamp(conn, job, key) if key == "response_at" else job[key]
+        if at and at != was and day > (then := store.local_day(at)):
             raise ValueError(f"The day you applied can't be after {what} on record, {then:%b} {then.day}.")
     before = before_change(conn, job["id"])
     ts = now() if day == datetime.now().astimezone().date() else store.noon(day)
