@@ -1442,11 +1442,15 @@ const NOT_SENT = ["new", "shortlisted", "needs_fix", "ready"];
 // With its year when that isn't this one, as shortDate has it, so a day typed with the wrong year doesn't look right.
 const dayName = (iso) => toDate(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: toDate(iso).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 
+// A day gone by that the posting gives in words that may not be its closing date, as "accepted through" is.
+const tookUntil = (job) => `The posting takes applications until ${dayName(job.deadline)}, and that has passed, so it may close any day. Check it's still up.`;
+
 // When the posting stops taking applications. Only worth showing until you've sent one.
 function deadlinePill(job) {
   const days = job.days_to_deadline;
   if (days === null || days === undefined || !NOT_SENT.includes(job.status)) return null;
   const on = shortDate(job.deadline);
+  if (days < 0 && job.deadline_unsure) return pill("muted", "May close any day", tookUntil(job));
   if (days < 0 && job.deadline_gone) {
     return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed. It gives no year, so no board check passes on it. Check it's still up.");
   }
@@ -1614,7 +1618,7 @@ function cardMeta(job) {
   if (job.reached_out && sent) meta.push(pill("info", "Reached out"));
   if (job.days_since_applied !== null && job.status === "applied") meta.push(h("span", {}, `Applied ${daysAgo(job.days_since_applied)}`));
   if (job.location_kind === "local") meta.push(h("span", {}, job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local"));
-  if (job.location_kind === "remote") meta.push(h("span", {}, "Remote"));
+  if (job.location_kind === "remote") meta.push(h("span", {}, remoteWhere(job)));
   meta.push(...flagPills(job));
   return [...meta, ...(sent ? [] : freshnessPills(job, false))];
 }
@@ -1730,6 +1734,9 @@ function payFigure(text) {
 }
 
 const wholeNumber = (id) => ($(id).value.trim() === "" || !Number.isFinite(Number($(id).value)) ? null : Math.round(Number($(id).value)));
+// A remote job's place on a row, with the country its board files it under where it gives one, set off by a no-break space
+// (score.with_country).
+const remoteWhere = (job) => `Remote${(/\u00a0\([^()]+\)$/.exec(job.location || "") || [""])[0]}`;
 // The places a posting lists, as shortPlace splits them.
 const placesOf = (location) => (location || "").split(/\s*[|;]\s*/).filter(Boolean);
 // A year's pay in the currency [pay] compares in, as $120k or €1.2M.
@@ -5204,6 +5211,7 @@ function beforeApplyBlock(job) {
   if (days !== null && days !== undefined) {
     const on = dayName(job.deadline);
     lines.push(days < 0 && job.deadline_firm === false && !job.deadline_gone ? `It took applications at least until ${on}, so it may close any day.`
+      : days < 0 && job.deadline_unsure ? tookUntil(job)
       : days < 0 ? `The posting's stated deadline, ${on}, has passed. Check it's still up before you spend time on it.`
         : job.deadline_firm === false ? `It takes applications at least until ${on}${days === 0 ? ", today" : days === 1 ? ", tomorrow" : `, in ${days} days`}. That's a floor, not a closing date, so applying by then is safest.`
         : days === 0 ? `Apply today. The posting gives ${on} as its deadline.`

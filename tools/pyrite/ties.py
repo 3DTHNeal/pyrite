@@ -12,17 +12,22 @@ from typing import NamedTuple
 GREW, LIVED, FAMILY, FRIENDS, HOME = "grew", "lived", "family", "friends", "home"
 
 _KIN = (r"(?:famil(?:y|ies)(?!\s+of\b)|relatives|folks|(?:grand)?parents|in-laws|kids|children|siblings|(?:grand)?(?:mother|father|son|daughter)s?|"
-        r"mom|mum|dad|sisters?|brothers?|wife|husband|partner|spouse|fianc[eé]e?|girlfriend|boyfriend|cousins?|aunts?|uncles?|nieces?|nephews?)"
+        r"mom|mum|dad|sisters?|brothers?|wife|husband|(?<!our )partner|spouse|fianc[eé]e?|girlfriend|boyfriend|cousins?|aunts?|uncles?|nieces?|nephews?)"
         # Not "our sister plant" or "a partner site".
         r"(?!\s+(?:plants?|sites?|compan(?:y|ies)|facilit(?:y|ies)|offices?|teams?|labs?|firms?|brands?|programs?|products?|stores?)\b)")
 _WHOSE = r"\b(?:my|our|have|having|had|has|['’]ve|with|visit(?:ing)?|near|closer\s+to|close\s+to|see(?:ing)?|got)\s+(?:(?!I\b|we\b)[\w'’-]+\s+){0,3}?"
-# The word that makes a tie, the last of them before the place.
+# The word that makes a tie, the last of them before the place. What was built, brought up or born at work isn't one: "I brought up
+# the motor board", "the product was born in Austin", "I built home energy meters".
+_BROUGHT_UP = (rf"\b(?:I|we|who|{_KIN})\s+(?:(?:was|were|had\s+been|have\s+been)\s+)(?:(?:mostly|largely|partly|born\s+and)\s+)?brought\s+up\b"
+               r"|\bborn\s+and\s+brought\s+up\b|^\W*brought\s+up(?=\s*$)")
 _TIES = re.compile(
-    r"(?P<grew>\bgrew\s+up|\b(?:born|brought\s+up)\b|\b(?:was|were|and)\s+raised|\bspent\s+my\s+(?:\w+\s+)?(?:childhood|youth|summers)|"
+    rf"\b(?:the|this|that|its|their|our)\s+(?!{_KIN})(?:[\w-]+\s+){{1,3}}(?:was|were|is)\s+born\b|"
+    rf"(?P<grew>\bgrew\s+up|\bborn\b(?!\s+and\s+brought)|{_BROUGHT_UP}|\b(?:was|were|and)\s+raised|\bspent\s+my\s+(?:\w+\s+)?(?:childhood|youth|summers)|"
     r"\b(?:my|have|has|deep|with|family)\s+roots|\bmy\s+(?:childhood|hometown)|\b(?:am|['’]m|come|came)\s+(?:originally\s+)?(?=from\s))|"
-    r"(?P<lived>\b(?:lived|resided|used\s+to\s+live|been\s+living)\b)|"
+    r"(?P<lived>\b(?:lived(?!\s+(?:through|and\s+breathed|the\s+(?:problems?|challenges?|pain))\b)|resided|used\s+to\s+live|been\s+living)\b)|"
     rf"(?P<family>{_WHOSE}{_KIN}(?:['’]s?)?(?![\w-]))|(?P<friends>{_WHOSE}friends?\b)|"
-    r"(?P<home>\b(?:have|has|['’]ve|own|owned|bought|keep|kept|built)\s+(?:[\w'’-]+\s+){0,3}?(?:home|house|farm|cabin|cottage|condo|apartment)\b(?!\s+(?!and\b)[a-z]+\s*$))",
+    r"(?P<home>\b(?:have|has|['’]ve|own|owned|bought|keep|kept|built)\s+(?:[\w'’-]+\s+){0,3}?(?:home|house|farm|cabin|cottage|condo|apartment)\b"
+    r"(?!\s+(?!and\b)[a-z]+\s*$|\s+(?:automation|energy|security|audio|theat(?:er|re)|network\w*|appliances?|batter(?:y|ies)|robots?|health|heating|charg\w+)\b))",
     re.I)
 _FAR = r"(?:an?|half\s+an|\d{1,3}|one|two|a\s+few|a\s+couple\s+of)\s+(?:short\s+)?(?:hours?|minutes?|miles?)(?:['’]s?)?(?:\s+drive)?\s+"
 _NEAR = re.compile(

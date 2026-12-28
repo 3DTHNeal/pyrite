@@ -104,7 +104,7 @@ class Brief(unittest.TestCase):
         said = sends.brief(CFG, Path("/nowhere"))
         for key in sends.BRIEF:
             with self.subTest(key=key):
-                self.assertTrue(said[key].startswith(sends.LEAD), said[key])
+                self.assertTrue(said[key].startswith(sends.LEAD.format(sends.ANTHROPIC)), said[key])
                 self.assertLessEqual(len(said[key].split()), 40, said[key])
                 self.assertEqual(said[key].count(". "), 0, said[key])
         self.assertIn("your fact bank, run notes and how your recent applications went", said[tasks.CLAUDE])
@@ -179,7 +179,7 @@ class OneJobQuestions(Spend):
         for one in (kept, week):
             self.assertEqual(len(re.findall(r"[.!?](?:\s|$)", one)), 1, one)
         self.assertTrue(week.startswith("In the last 7 days: "), week)
-        self.assertTrue(sent.startswith(sends.LEAD), sent)
+        self.assertTrue(sent.startswith(sends.LEAD.format(sends.ANTHROPIC)), sent)
         self.assertTrue(sent.endswith("Help › What leaves this computer has the full list."), sent)
         self.assertLessEqual(len(" ".join(paragraphs[:-1]).split()), 85)
         self.assertLessEqual(len(sent.split()), 45, sent)

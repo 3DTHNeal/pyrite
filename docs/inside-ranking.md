@@ -45,6 +45,8 @@ A posting you added yourself is never dropped for its title: it scores nothing f
 
 All four get the location kind `elsewhere` and the flag **Outside your area**, and all but relocation get no points for the place, "so a local or remote role of the same kind still ranks above it", as the comment in `evaluate()` puts it.
 
+A remote job its board files under a country that would be out for you, as "Remote (India)" does for someone in the US, scores 3 points for its place rather than 10, unless its title or text speaks of the US or of working from anywhere (`_SPEAKS_OF_US`): a state, a US time zone, pay in USD. The 7 points don't count against `min_score`, so it's kept wherever a plain "Remote" would be.
+
 ## The filter score
 
 `evaluate()` adds up four parts, each a constant at the top of [`score.py`](../tools/pyrite/score.py), then takes off the flags:

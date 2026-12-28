@@ -318,7 +318,9 @@ def markings(job: dict[str, Any], cfg: dict[str, Any] | None = None) -> list[str
     if job.get("deadline"):
         when = deadline.label(job["deadline"])
         days = job.get("days_to_deadline")
-        if job.get("deadline_gone"):
+        if job.get("deadline_unsure"):
+            lines.append(f"- Deadline: the posting takes applications until {when}, and that has gone by, so it may close any day")
+        elif job.get("deadline_gone"):
             lines.append(f"- Deadline: the posting gives {when}, with no year, as its closing date, and that has gone by")
         elif not job.get("deadline_firm", True):
             lines.append(f"- Deadline: applications accepted at least until {when}, a floor rather than a closing date")

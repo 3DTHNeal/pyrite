@@ -7,7 +7,7 @@ from unittest import mock
 
 from support import CFG, LETTER, OnThePage, settled
 
-from pyrite import checks, discover, keepdraft, pipeline, refresh, server, sources, store, tracking, words
+from pyrite import checks, discover, keepdraft, pipeline, refresh, score, server, sources, store, tracking, words
 from test_coming_back import FAR, HOME, REMOTE, SETTINGS, TEXT, TITLE, Boards
 from test_keepdraft import BAD, GOOD, Stopping
 from test_posting_covered import ASKS, SILENT, SKILL
@@ -90,8 +90,8 @@ class OnABoardThatSendsTheText(Edits):
 
     def test_a_country_an_older_version_left_out_is_no_news(self):
         self.found(location="Remote", workplace="remote")
-        self.check(self.posting(text=PAID, location="Remote (India)", workplace="remote"))
-        self.assertEqual((self.job()["location"], self.job()["left_out"], self.said("posting_changed")), ("Remote (India)", "location", []))
+        self.check(self.posting(text=PAID, location=score.with_country("Remote", "India"), workplace="remote"))
+        self.assertEqual((score.split_country(self.job()["location"]), self.job()["left_out"], self.said("posting_changed")), (("Remote", "India"), None, []))
 
     def test_pay_that_only_pyrite_reads_otherwise_is_no_news(self):
         self.found()

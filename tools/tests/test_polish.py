@@ -440,6 +440,17 @@ class CommandLine185(Command):
                 self.assertEqual(store.get_job(self.conn, other)["status"], "applied", "none moves when one can't")
                 self.assertIn(why, str(code))
 
+    def test_a_reply_dated_before_the_rejection_of_a_reopened_job_is_the_reply_on_record(self):
+        # It said "Recorded on" the day given, and the reply on record stayed the day of the rejection.
+        ago = lambda days: date.today() - timedelta(days=days)
+        job = self.add(status="applied", first_seen=support.local_noon(ago(40)), applied_at=support.local_noon(ago(38)), applied_day=ago(38).isoformat())
+        self.conn.commit()
+        for status, day, reply in (("rejected", 10, 10), ("applied", None, 10), ("responded", 12, 12), ("interviewing", 8, 12), ("rejected", 5, 12)):
+            code, _, err = self.command("status", str(job), status, *(["--on", ago(day).isoformat()] if day else []))
+            self.assertIn(code, (0, None), err)
+            self.assertEqual(store.local_day(store.get_job(self.conn, job)["response_at"]), ago(reply), status)
+        self.assertEqual(store.local_day(store.get_job(self.conn, job)["interview_at"]), ago(8))
+
     def test_a_close_isnt_dated_before_an_interview_that_happened(self):
         ago = lambda days: date.today() - timedelta(days=days)
         for number, (written, why) in enumerate(((ago(8), "is before the interview on record"), (ago(30), ""))):
@@ -1047,6 +1058,23 @@ class Floor426(Dashboard):
         self.assertIn("has passed", block)
         self.assertNotIn("at least until", block)
         self.assertEqual((floor, line, floor_line), ("May close any day", False, True))
+
+    def test_a_remote_job_s_row_gives_the_country_its_board_files_it_under(self):
+        rows = self.js("""(places) => places.map((location) => { const job = { status: 'new', location, location_kind: 'remote', days_since_applied: null };
+          return [remoteWhere(job), tailoringWhere(job), shortPlace(location)].map((said) => said.replace(/\\s/g, ' ')); })""",
+                       [scoring.with_country("Remote", "India"), "Remote", "Remote - US | Austin, TX"])
+        self.assertEqual(rows, [["Remote (India)"] * 3, ["Remote"] * 3, ["Remote", "Remote", "Remote - US | Austin, TX"]])
+
+    def test_a_day_gone_by_that_may_not_be_the_closing_date_says_it_may_close_any_day(self):
+        pill, tone, why, block, risk = self.js("""() => {
+          const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+          const job = { status: 'ready', deadline: day, days_to_deadline: -1, deadline_firm: false, deadline_gone: true, deadline_unsure: true, decide_soon: false };
+          const shown = deadlinePill(job);
+          return [shown.textContent, shown.className, shown.title, beforeApplyBlock(job).textContent, tailoringAtRisk(job, { run: 2 }, null, false)]; }""")
+        self.assertEqual((pill, tone, risk), ("May close any day", "pill muted", False))
+        for said in (why, block):
+            self.assertIn("takes applications until", said)
+            self.assertIn("may close any day", said)
 
 
 def workspace_told():

@@ -2260,6 +2260,11 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     # Whatever sets a status, it's no longer one only your filters left out (#815).
     fields: dict[str, Any] = {"status": status, "status_changed_at": now() if at or on and status != "applied" else ts, "left_out": None}
 
+    def reached(stamp: str) -> str:
+        """The first day it came that far, which is the day you give where what's on record came later, as a rejection's does for a
+        reply you add once the job is open again."""
+        return min(job[stamp], ts) if on and job[stamp] else job[stamp] or ts
+
     if status == "ready" and not job["ready_at"]:
         fields["ready_at"] = ts
     if status == "applied":
@@ -2268,14 +2273,14 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
         fields["next_action"] = "Follow up"
         fields["next_action_date"] = (day + timedelta(days=follow_up_days)).isoformat()
     if status in ("responded", "interviewing", "offer", "accepted"):
-        fields["response_at"] = job["response_at"] or ts
+        fields["response_at"] = reached("response_at")
         if job["next_action"] == "Follow up":
             fields["next_action"] = ""
             fields["next_action_date"] = None
     if status == "interviewing":
-        fields["interview_at"] = job["interview_at"] or ts
+        fields["interview_at"] = reached("interview_at")
     if status in ("offer", "accepted"):
-        fields["offer_at"] = job["offer_at"] or ts
+        fields["offer_at"] = reached("offer_at")
     if status == "rejected" and job["applied_at"]:
         # A rejection is still hearing back, so it counts toward the response rate.
         fields["response_at"] = job["response_at"] or ts

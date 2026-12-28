@@ -408,20 +408,6 @@ def find_comp(text: str, title: str = "") -> str:
 _BARE_REMOTE = re.compile(
     r"(?:remote(?:ly)?|fully|100\s?%|wfh|virtual(?:ly)?|work(?:ing)?|from|at|home|office|based|tele-?(?:work|commut)\w*"
     r"|[\s\-–(),:/])+", re.I)
-# What in a posting speaks of the US, or of anyone anywhere, whatever country its board files it under. A country leaves a job out
-# only where nothing does, so any mention counts, in capitals but not in a heading such as "ABOUT US": the US, a state by
-# name, a US time zone, or what only a US employer offers or asks.
-_SPEAKS_OF_US = re.compile(
-    r"(?<!ABOUT )(?<!JOIN )(?<!CONTACT )(?<!WITH )(?<!WHY )(?<!FOLLOW )(?<!TELL )(?<!LIKE )(?<!FIND )\bUS\b|\bUSD\b|(?<![\w.])U\.\s?S\."
-    r"|\b(?:EST|EDT|CST|CDT|MST|MDT|PST|PDT)\b|\d\s?(?i:[ap]\.?m\.?)?\s?\(?(?:ET|CT|MT|PT)\b"
-    r"|\b(?i:USA|United States|North America|the Americas|(?:Eastern|Central|Mountain|Pacific)\s+(?:Standard\s+|Daylight\s+)?(?:Time|hours)"
-    r"|(?:50|fifty|all) states"
-    r"|401\s?\(?k\b|W-?2\b|E-?Verify|worldwide|globally|anywhere|everywhere|wherever|any (?:country|location|time ?zone)"
-    r"|location[- ]agnostic|hir\w+[^.\n]{0,40}\bcountries|(?:in|within|across) the us)\b"
-    r"|\b(?<!Latin )(?<!South )(?<!Central )American?s?\b"
-    rf"|\b(?:{'|'.join(map(re.escape, score.US_STATES.values()))})\b")
-# A state's code after a town, or beside pay as "CA: $150,000" has it.
-_STATE_CODE = re.compile(rf"(?<=, )(?P<town>{'|'.join(score.US_STATES)})\b|\b(?:{'|'.join(score.US_STATES)})\b[^.\n$\w]{{0,6}}\$\s?\d")
 # The US as boards name it, and the places its codes give a code of their own.
 _US = re.compile(r"(?:US|USA|U\.S\.(?:A\.)?|United States(?: of America)?|America|PR|GU|VI|AS|MP|UM|Puerto Rico|Guam)", re.I)
 
@@ -437,23 +423,15 @@ def country_named(said: Any) -> str:
     return score.country_of(said) or said
 
 
-def _open_past(country: str, text: str) -> bool:
-    """Whether a posting's text speaks of the US or of anyone anywhere, so its board's country alone doesn't close it to you.
-    "Bengaluru, IN" isn't Indiana. "San Jose, CA" is California."""
-    return (_SPEAKS_OF_US.search(text) is not None
-            or any(found["town"] in (None, "CA") or score.country_of(found["town"]) != country for found in _STATE_CODE.finditer(text)))
-
-
-def remote_in(location: str, workplace: str, country: Any, text: str, title: str = "") -> str:
-    """The place of a remote job that names none, with the country its board files it under: "Remote (India)". The place goes
-    unread by every filter otherwise, and a job open only there counts as open to you. Left as it is where the place names
-    one, the country is the US, or the posting's own words speak of the US or of anyone anywhere, and where there are no words
-    yet to say so, as in a board's light listing."""
+def remote_in(location: str, workplace: str, country: Any) -> str:
+    """The place of a remote job that names none, with the country its board files it under: "Remote (India)". Left as it is where
+    the place names one, or the country is the US. It's there to be seen: it never leaves a job out, since boards file a job open
+    in several countries under one of them, and only `score.evaluate` weighs it (`score.with_country`)."""
     named = country_named(country)
     remote = score.workplace_kind(workplace) == "remote" or score.REMOTE.search(location) is not None
-    if not named or not remote or not text.strip() or not all(_BARE_REMOTE.fullmatch(place) for place in location.split("|") if place.strip()):
+    if not named or not remote or not all(_BARE_REMOTE.fullmatch(place) for place in location.split("|") if place.strip()):
         return location
-    return location if _open_past(named, f"{title}\n{text}") else f"{location.strip() or 'Remote'} ({named})"
+    return score.with_country(location.strip() or "Remote", named)
 
 
 def _request_bytes(url: str, payload: dict[str, Any] | None = None, retries: int = 3,
@@ -614,7 +592,7 @@ def fetch_lever(board: str, company: str, eu: bool = False) -> list[Posting]:
         title = _text(job.get("text"))
         workplace = job.get("workplaceType", "") or ""
         postings.append(Posting(
-            key, str(job["id"]), company, title, remote_in(" | ".join(filter(None, places)), workplace, job.get("country"), description, title),
+            key, str(job["id"]), company, title, remote_in(" | ".join(filter(None, places)), workplace, job.get("country")),
             workplace, job.get("hostedUrl", ""), description,
             comp or find_comp(description, title), posted,
         ))
@@ -678,7 +656,7 @@ def workday_detail(spec: dict[str, Any], company: str, path: str) -> Posting:
     workplace = (info.get("remoteType") or "").lower()
     return Posting(
         f"workday:{spec.get('board') or spec['tenant']}", path, company, info.get("title", "").strip(),
-        remote_in(" | ".join(filter(None, places)), workplace, info.get("country"), description, info.get("title", "")), workplace,
+        remote_in(" | ".join(filter(None, places)), workplace, info.get("country")), workplace,
         info.get("externalUrl") or f"{site}{path}", description, find_comp(description, info.get("title", "")),
         info.get("startDate"),
     )
@@ -881,7 +859,7 @@ def fetch_recruitee(subdomain: str, company: str) -> list[Posting]:
         description = "\n\n".join(filter(None, (html_to_text(offer.get("description") or ""),
                                                 html_to_text(offer.get("requirements") or ""))))
         title = str(offer.get("title") or "").strip()
-        location = remote_in(location, workplace, offer.get("country"), description, title)
+        location = remote_in(location, workplace, offer.get("country"))
         postings.append(Posting(
             key, str(offer["id"]), company, title, location, workplace, str(offer.get("careers_url") or ""),
             description, find_comp(description, title), offer.get("published_at") or offer.get("created_at"),
@@ -1004,7 +982,7 @@ def _oracle_posting(board: str, company: str, job: dict[str, Any], posted: Any, 
     location = " | ".join(dict.fromkeys(filter(None, map(_text, [job.get("PrimaryLocation"), *others]))))
     workplace = next((said for said in ("remote", "hybrid") if said in kind), "")
     return Posting(
-        f"oracle:{board}", ident, company, title, remote_in(location, workplace, job.get("PrimaryLocationCountry"), description, title),
+        f"oracle:{board}", ident, company, title, remote_in(location, workplace, job.get("PrimaryLocationCountry")),
         workplace, _oracle_address(board)[2] + _segment(ident),
         description, find_comp(description, title), posted,
     )

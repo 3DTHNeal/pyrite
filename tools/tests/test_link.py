@@ -11,7 +11,7 @@ from pathlib import Path
 
 from support import Base, assert_linear
 
-from pyrite import cli, link, net, sources, store
+from pyrite import cli, link, net, score, sources, store
 
 POSTING = {
     "@context": "https://schema.org/",
@@ -60,7 +60,7 @@ class StructuredData(unittest.TestCase):
             job = {**POSTING, "jobLocation": None, "jobLocationType": "TELECOMMUTE", "applicantLocationRequirements": list(asked), **more}
             return link.parse(page(job))["location"]
         india, us = {"@type": "Country", "name": "India"}, {"@type": "Country", "name": "USA"}
-        self.assertEqual(place(india), "Remote (India)")
+        self.assertEqual(score.split_country(place(india)), ("Remote", "India"))
         for asked in ((us,), (india, us), (), ({"@type": "State", "name": "Georgia"},)):
             with self.subTest(asked):
                 self.assertEqual(place(*asked), "Remote")
