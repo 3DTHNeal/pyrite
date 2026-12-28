@@ -174,7 +174,7 @@ class RecordedTwice(Base):
         self.assertEqual(self.asked(), [[first, second]])
 
     def everything(self):
-        return [[tuple(row) for row in self.conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2")] for table in ("jobs", "events", "work_search_off", "meta")]
+        return [[tuple(row) for row in self.conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2")] for table in ("jobs", "events", "rounds", "work_search_off", "meta")]
 
     def taken(self):
         return sorted(tuple(row) for row in self.conn.execute("SELECT activity, day FROM work_search_off"))
@@ -337,6 +337,75 @@ class RecordedTwice(Base):
         discover._reopen_if_closed(self.conn, store.get_job(self.conn, second), store.now())
         self.assertEqual(tuple(store.get_job(self.conn, second)), row)
 
+    def ahead(self, days, job, kind="take_home", **fields):
+        """A round this many days from now, which is what To do goes by."""
+        return interviews.add_round(self.conn, job, {"at": (date.today() + timedelta(days=days)).isoformat(), "kind": kind, **fields})
+
+    def to_do(self, job):
+        return sorted((order["kind"], order.get("round_id")) for order in server.build_state(self.conn, {**CFG, **RULE})["orders"]
+                      if order.get("job_id") == job and order["kind"] in ("Upcoming", "Act now", "How it went"))
+
+    def test_the_rounds_of_the_job_put_aside_go_to_the_one_kept(self):
+        # Its panel has no rounds, so one that's over asked how it went with nowhere to write it.
+        first, second = self.two()
+        soon, over = self.ahead(1, second), self.ahead(-2, second)
+        before = self.everything()
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        self.assertEqual((self.to_do(first), self.to_do(second)), ([("How it went", over), ("Upcoming", soon)], []))
+        self.assertEqual(store.get_job(self.conn, first)["next_action"], "Take-home")
+        recorded_twice.undo(self.conn, [first, second])
+        self.assertEqual(self.everything(), before)
+
+    def test_what_you_did_with_them_meanwhile_goes_back_with_them(self):
+        first, second = self.two()
+        soon, over = self.ahead(1, second), self.ahead(-2, second)
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        interviews.update_round(self.conn, first, over, {"notes": "Asked for a driver."})
+        own = self.ahead(3, first)
+        later = (date.today() + timedelta(days=5)).isoformat()
+        interviews.update_round(self.conn, first, soon, {"at": later})
+        recorded_twice.undo(self.conn, [first, second])
+        self.assertEqual([(row["id"], row["notes"]) for row in interviews.rounds(self.conn, second)], [(over, "Asked for a driver."), (soon, "")])
+        self.assertEqual([row["id"] for row in interviews.rounds(self.conn, first)], [own])
+        self.assertEqual([store.get_job(self.conn, job)["next_action_date"] for job in (first, second)],
+                         [(date.today() + timedelta(days=3)).isoformat(), later])
+
+    def test_a_next_step_goes_where_the_one_kept_has_none_and_is_told_of_where_it_has(self):
+        day = (date.today() + timedelta(days=1)).isoformat()
+        said = f" Job {{}}'s next step stays on it, since job {{}} has its own: Send the portfolio, {interviews._day_words(day)}."
+        for at, (ours, moves) in enumerate(((("", None), True), (("Follow up", "2027-01-20"), True), (("Call Wen", "2027-01-20"), False),
+                                            (("Send the portfolio", day), False))):
+            with self.subTest(ours):
+                link = f"https://careers.contoso.example/jobs/{at}"
+                first, second = (self.sent(f"{at}-{n}", f"2026-12-{15 + n}", "responded", title=f"Engineer {at}", url=link) for n in (1, 2))
+                self.conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (*ours, first))
+                self.conn.execute("UPDATE jobs SET next_action = 'Send the portfolio', next_action_date = ? WHERE id = ?", (day, second))
+                before = self.everything()
+                answer = recorded_twice.answer(self.conn, {}, [first, second], True, TODAY)["said"]
+                kept = store.get_job(self.conn, first)
+                self.assertEqual((kept["next_action"], kept["next_action_date"]), ("Send the portfolio", day) if moves else ours)
+                week = " This changes the week of Dec 13, 2026 on your work search record."
+                self.assertEqual(answer, f"Recorded as one application, job {first}.{week}" + (said.format(second, first) if ours[0] == "Call Wen" else ""))
+                recorded_twice.undo(self.conn, [first, second])
+                self.assertEqual(self.everything(), before)
+
+    def test_a_next_step_you_changed_since_stays_on_undo(self):
+        first, second = self.two()
+        self.ahead(1, second)
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        self.conn.execute("UPDATE jobs SET next_action = 'Call Wen', next_action_date = '2027-01-20' WHERE id = ?", (first,))
+        recorded_twice.undo(self.conn, [first, second])
+        self.assertEqual([store.get_job(self.conn, job)["next_action"] for job in (first, second)], ["Call Wen", "Take-home"])
+
+    def test_removing_the_one_kept_leaves_the_other_its_rounds(self):
+        first = self.sent(1, "2026-12-15", source_key="manual")
+        second = self.sent(2, "2026-12-29")
+        theirs, own = self.ahead(1, second), self.ahead(2, first)
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        self.assertEqual([row["id"] for row in interviews.rounds(self.conn, first)], [theirs, own])
+        tracking.remove(self.conn, first)
+        self.assertEqual([row["id"] for row in interviews.rounds(self.conn, second)], [theirs])
+
     def test_removing_the_one_kept_makes_the_other_the_application_again(self):
         first = self.sent(1, "2026-12-15", source_key="manual")
         second = self.sent(2, "2026-12-29")
@@ -393,7 +462,12 @@ class RecordedTwiceOnThePage(Panel):
             page.wait_for_selector(item, state="detached")
             said = page.inner_text("#toast span")
             listed = page.evaluate("() => state.jobs.filter((j) => j.company === 'Contoso').map((j) => j.id)")
-            page.evaluate(f"() => openJob({second})")
+            # The job put aside is in no list, so the line that names it is the way to it, and to its Undo.
+            page.evaluate(f"() => openJob({first})")
+            page.click("#drawer [role=tab]:text-is('Activity')")
+            page.focus(f".timeline button:text-is('Job {second}')")
+            line = page.inner_text(f".timeline li:has(button:text-is('Job {second}')) .detail")
+            page.keyboard.press("Enter")
             page.wait_for_selector("#recorded-twice")
             aside = page.inner_text("#recorded-twice p"), page.locator("#drawer .job-actions").count()
             page.click("#recorded-twice button:text-is('Undo')")
@@ -401,11 +475,12 @@ class RecordedTwiceOnThePage(Panel):
             page.wait_for_selector("#drawer .job-actions")
             page.evaluate("() => closeDrawer()")
             page.wait_for_selector(item)
-            return asked, fits, said, listed, aside
-        asked, fits, said, listed, aside = self.panel(look, "Overview", width=390)
+            return asked, fits, said, listed, aside, line
+        asked, fits, said, listed, aside, line = self.panel(look, "Overview", width=390)
         self.assertTrue(fits)
         self.assertIn(f"Contoso, Firmware Engineer: jobs {first} and {second} are the same posting, so it counts as two applications.", asked)
         self.assertTrue(said.startswith(f"Recorded as one application, job {first}."), said)
+        self.assertEqual(line, f"Job {second} is a second record of this application.")
         self.assertEqual((listed, aside), ([first], (f"Recorded twice. The application is job {first}.", 0)))
 
 

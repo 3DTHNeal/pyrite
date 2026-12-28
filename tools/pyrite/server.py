@@ -1703,7 +1703,10 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # What became of each email is store's to say, not the page's to work out: a reply logged from one is dated when it
     # was sent (#909), so by their times it comes before the line of the email it answered.
     became = store.mail_by_job(conn).get(job_id, {})
+    twice = recorded_twice.asides(conn, job_id)
     for event in job["events"]:
+        if event["kind"] == store.RECORDED_TWICE:
+            event["opens"] = twice.get(event["id"])
         if event["kind"] == store.REPLY_DETECTED:
             event["mail_text"] = texts.get(event["detail"]) or ""
             event["settled"] = became.get(event["detail"], store.WAITING) > store.WAITING

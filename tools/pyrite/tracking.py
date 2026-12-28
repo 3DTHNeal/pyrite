@@ -344,6 +344,8 @@ def remove(conn, job_id: int) -> None:
         raise ValueError("Only a posting you added can be removed. A board's posting would only come back on the next check: pass on it instead.")
     if job["app_folder"]:
         raise ValueError("This one has an application folder, so it can't be removed from here. Pass on it instead.")
+    from . import recorded_twice  # Here, since it's built on modules that read this one.
+    recorded_twice.removing(conn, job_id)
     # Its activities come off the work search record with it, so nothing there is left taken off for a job that's gone.
     outreach = [f"outreach-{row[0]}" for row in conn.execute("SELECT id FROM events WHERE job_id = ? AND kind = ?", (job_id, store.REACHED_OUT))]
     # A day another job's round shares at the same employer stays off, though.

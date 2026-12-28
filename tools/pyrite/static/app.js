@@ -4316,6 +4316,12 @@ function joinedBlock(job) {
     } }, "Undo")));
 }
 
+// The timeline line of a job's second record. That one is in no list, so its number here is the way to it, and to its Undo.
+function namingJob({ opens, detail }) {
+  const [before, ...after] = detail.split(`Job ${opens}`);
+  return [before, h("button", { class: "linkish", type: "button", onclick: () => { drawerTab = "overview"; openJob(opens); } }, `Job ${opens}`), after.join(`Job ${opens}`)];
+}
+
 async function dismissAlert(id) {
   try {
     await api(`/api/alert/${id}/dismiss`, {});
@@ -6955,7 +6961,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.detail) : null,
+        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
         e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };
