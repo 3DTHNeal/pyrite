@@ -18,15 +18,15 @@ from .util import FileStamp
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
 # The line says why it was last raised, so two branches that both raise it conflict when they merge, rather than sharing
 # one number (#831).
-VERSION = 14  # 14: a town the US has too is abroad where the posting asks for the right to work in the other country
+VERSION = 15  # 15: a whole state under places counts every town in it
 # The first that keeps a posting naming your town with no state (names_your_town). One left out before it is read again.
 TOWN_ALONE_VERSION = 10
 # The first that counts a city as its area, keeps a preferred city's postings outside yours, and takes a title with no
 # senior word near home. One left out for its title or place before it is read again.
 AREA_VERSION = 11
 # The first that takes a town around a place of yours, named with no state, as one that may be yours, and a town's state in
-# words. The same is read again.
-SUBURB_VERSION = 13
+# words, or, since 15, every town in a state you list. The same is read again.
+SUBURB_VERSION = 15
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
@@ -740,31 +740,109 @@ def _qualified(place: str) -> bool:
     return len(words) > 1 and bool(_state_at_end(words) or _country_at_end(words))
 
 
-def place_matchers(places: tuple[str, ...], stamp: FileStamp | None = None) -> tuple[tuple[str, re.Pattern[str], str], ...]:
+# A place you list that is a whole state: "Ohio", "OH", "US-OH", "State of Ohio" or "Ohio, USA". New York and Washington by name
+# are the cities unless "State" is with them.
+_WHOLE_STATE = re.compile(
+    r"(?:(?:US|USA|United States)[\s,\-–]+)?(?:(?:all\s+of|anywhere\s+in)\s+)?(?:(?P<of>(?:the\s+)?(?:whole\s+)?state\s+of)\s+)?"
+    rf"(?:(?P<code>{'|'.join(US_STATES)})|(?P<name>{'|'.join(US_STATES.values())})(?P<said>\s+state)?)(?:\s*\(whole state\))?"
+    r"(?:[\s,\-–]+(?:US|USA|United States(?: of America)?))?", re.I)
+# What reads as a US state and isn't one: a state of Mexico, and the country with its towns.
+_NO_US_STATE = {"CA": re.compile(r"\bbaja california\b", re.I),
+                "GA": re.compile(r"\b(?:tbilisi|batumi|kutaisi|rustavi|zugdidi)\b|\brepublic of georgia\b|\bgeorgia\s*\(country\)", re.I)}
+# The codes that are words too. In a place all in capitals, one counts only set apart: not in "WORK IN OFFICE".
+_WORD_CODES = frozenset(("IN", "OR", "ME", "OK", "HI", "LA"))
+# Where one place in a list ends and the next begins, with a slash or a line between them too: "Austin, TX / Dayton, OH".
+_LISTED_APART = re.compile(r"[|;\n•·]|\s+(?:or|and|&|/)\s+")
+
+
+@lru_cache(maxsize=1024)
+def whole_state(place: str) -> str:
+    """The code of the state a place you list is the whole of, as "Ohio" and "OH" are Ohio's, or ""."""
+    found = _WHOLE_STATE.fullmatch(" ".join(place.replace(".", "").split()))
+    if not found:
+        return ""
+    if found["code"]:
+        return found["code"].upper()
+    name = found["name"].lower()
+    return "" if name in ("new york", "washington") and not (found["of"] or found["said"]) else nearby._state_names()[name]
+
+
+@lru_cache(maxsize=20000)
+def _in_state(states: str, code: str, _places: FileStamp) -> bool:
+    """Whether a posting lists a place in a US state, given as read_place reads it with `states`, so "Bengaluru, IN" is in
+    India by now."""
+    return any(_piece_in_state(piece, code) for piece in _LISTED_APART.split(states[:nearby.MAX_READ]) if piece.strip())
+
+
+def _piece_in_state(piece: str, code: str) -> bool:
+    """Whether one place is in a state: where a town's state, or a state alone, is read so (nearby.places_named), where its
+    code stands in it, or where its name does and no other state is named. "Central Ohio" is in Ohio. "Ohio City, TX" isn't,
+    nor is "Charleston, West Virginia" in Virginia."""
+    from . import deadline  # Imported here, as it imports this module.
+    if code in _NO_US_STATE and _NO_US_STATE[code].search(piece):
+        return False
+    if (region := _regions_abroad(code)) and region.search(piece):
+        return False
+    named = nearby.places_named(piece)
+    here = [each["town"] for each in named if each.get("state") == code]
+    # A city Pyrite knows abroad before a region's code there, as in "Chennai, TN".
+    away = [towns for towns in here if any(deadline._codes_abroad(code, town) and not deadline.in_us(town, code) for town in towns)]
+    if here:
+        return len(away) < len(here)
+    others = any(each.get("state") for each in named)
+    # Beside another state, only a code set apart is one: not in "VA Hospital, Dayton, OH".
+    before, after = ((r"(?:^|[,(/–-])\s*", r"(?=\s*(?:$|[,)/–-]))") if others or (code in _WORD_CODES and piece.isupper())
+                     else (r"(?<!\w)", r"(?!\w)"))
+    if re.search(f"{before}{code}{after}", piece):
+        return not _foreign(piece)
+    return not others and re.search(rf"(?<!\w)(?<!\bwest ){_words(US_STATES[code].split())}(?!\w)", piece, re.I) is not None
+
+
+@lru_cache(maxsize=len(US_STATES))
+def _regions_abroad(code: str) -> re.Pattern[str] | None:
+    """What says a state's code is a region's abroad: the region's country beside it, as in "Perth, WA, Australia" and
+    "BR-SC-Joinville", or for one that is also its country's, a region of it, as in "CA-ON-Toronto"."""
+    ways = [rf"^\s*{code}-(?:{'|'.join(sorted(regions(code) - US_STATES.keys()))})-"] if regions(code) else []
+    for country, codes in _REGIONS_OF.items():
+        if code in codes:
+            names = "|".join(_country_name(name) for name in (country, *COUNTRIES[country]) if name not in US_STATES)
+            ways.append(rf"(?<!\w){code}[\s,()\d–-]+(?:{names})(?!\w)|(?<!\w)(?:{names})[\s,()–-]+{code}(?!\w)")
+    return re.compile("|".join(ways)) if ways else None
+
+
+def place_matchers(places: tuple[str, ...], stamp: FileStamp | None = None,
+                   whole_states: bool = False) -> tuple[tuple[str, re.Pattern[str], str], ...]:
     """Each place you list with its pattern and what a posting's place is matched against: "read", the place with each
-    code a US state shares with a country read as the country written out (read_place), for plain words, so your
-    "Illinois" matches "Chicago, Illinois" but not "Chicago, IL", as your "Texas" doesn't match "Austin, TX"; "states",
+    code a US state shares with a country read as the country written out (read_place), for plain words, so a
+    refused "Illinois" matches "Chicago, Illinois" but not "Chicago, IL"; "states",
     the place with every such code written out, for a place of yours that ends in a state or a country, so "Salem, IN",
     which the Census list has in Indiana, isn't your "Salem, India"; or "either", that or the place as the posting
     writes it, for a place of yours that ends in such a code with nothing to say which it means (place_code), as
-    "Kassel, DE" before the Census list, which matches a posting's "Kassel, DE" whatever that pays."""
-    return _place_matchers(tuple(places), stamp or nearby._stamp("place"))
+    "Kassel, DE" before the Census list, which matches a posting's "Kassel, DE" whatever that pays. With `whole_states`, as
+    where you'll work is read, a state you list is matched as every place in it (whole_state), by its code here."""
+    return _place_matchers(tuple(places), stamp or nearby._stamp("place"), whole_states)
 
 
 @lru_cache(maxsize=256)
-def _place_matchers(places: tuple[str, ...], _places: FileStamp) -> tuple[tuple[str, re.Pattern[str], str], ...]:
+def _place_matchers(places: tuple[str, ...], _places: FileStamp, whole_states: bool) -> tuple[tuple[str, re.Pattern[str], str], ...]:
     found = []
     for place in places:
         mode = ("either" if place_code(place)[0] == "unsure" else "states") if _qualified(place) else "read"
+        if whole_states:
+            mode = whole_state(place) or mode
         found.append((place, re.compile(plain_pattern(place, place=True), re.I), mode))
     return tuple(found)
 
 
-def matched_place(matchers: tuple[tuple[str, re.Pattern[str], str], ...], raw: str, read: str, states: str) -> str | None:
+def matched_place(matchers: tuple[tuple[str, re.Pattern[str], str], ...], raw: str, read: str, states: str,
+                  stamp: FileStamp | None = None) -> str | None:
     """The first place of `place_matchers` that a posting's place matches, given as it's written (`raw`) and read
     (read_place, without and with `states`), or None."""
     for place, pattern, mode in matchers:
-        if pattern.search(read if mode == "read" else states) or (mode == "either" and pattern.search(raw)):
+        if mode in US_STATES:
+            if _in_state(states, mode, stamp or nearby._stamp("place")):
+                return place
+        elif pattern.search(read if mode == "read" else states) or (mode == "either" and pattern.search(raw)):
             return place
     return None
 
@@ -796,7 +874,7 @@ def code_notes(places: list[str]) -> list[str]:
 def your_place(location: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str | None:
     """The first place you list that a posting's place matches, as classify_location matches them (place_matchers),
     or None."""
-    matchers = place_matchers(tuple(_plain((cfg.get("location") or {}).get("places"))))
+    matchers = place_matchers(tuple(_plain((cfg.get("location") or {}).get("places"))), whole_states=True)
     if not matchers:
         return None
     raw = split_country(location)[0]
@@ -1004,7 +1082,7 @@ def placed(location: str, workplace: str, cfg: dict[str, Any], description: str 
     seen = (raw, text) if text != raw else (raw,)
 
     def yours(raw: str, text: str, states: str) -> bool:
-        return bool(matched_place(place_matchers(tuple(_plain(loc_cfg.get("places"))), stamp), raw, text, states)
+        return bool(matched_place(place_matchers(tuple(_plain(loc_cfg.get("places"))), stamp, whole_states=True), raw, text, states, stamp)
                     or any(_any(loc_cfg.get("local", []), each) or _any(loc_cfg.get("local_exact", []), each, flags=0)
                            for each in dict.fromkeys((raw, text))))
     in_yours = yours(raw, text, states)

@@ -40,9 +40,11 @@ Where you'll work and which roles you want can be written in plain words, with n
 
 Each is matched as whole words in any case, with any spacing, commas, hyphens, periods or parentheses between them. So `Springfield, IL` matches "springfield il" but not "Springfield, MO", `St. Louis` matches "St Louis", and `data engineer` matches "Senior Data Engineer" but not "Data Engineering Manager".
 
-They work beside the `local` and `title` patterns, so add a pattern only for what plain words can't say, such as a whole state. A blank workspace starts with `places` and shows `titles` in its example track.
+They work beside the `local` and `title` patterns, so add a pattern only for what plain words can't say, such as one employer's name for a site. A blank workspace starts with `places` and shows `titles` in its example track.
 
 **A place that ends in a US state** matches the state written either way and on either side, so `Springfield, IL` also matches "Springfield, Illinois" and "US-IL-Springfield". A posting that names only that town, as "Springfield", "Springfield HQ" or "Greater Springfield", is kept too, for a home with its miles as for a place, but as a place Pyrite isn't sure of: it scores 3 points where a local one scores 15. It's dropped when something says it's another Springfield: a town better known abroad, as Dublin is, or the posting's pay, link or text.
+
+**A whole state** can be a place under `[location]`, by its name or its code. `Ohio` and `OH` each take "Dayton, OH", "US-OH-Dayton" and "Columbus, Ohio", and not "Ohio City, TX". `New York` and `Washington` by name are the cities, so write `NY` or `WA` for the state. A code that's a country's too is the state's here, and a posting in that country isn't in it: `IN` takes "Gary, IN" and not "Bengaluru, IN". Under **Settings › Dealbreakers** and among your preferred cities, a state's name still matches only a posting that writes that name.
 
 **A posting that lists several places** has each one read alone, and a town goes only with the state written beside it: "Columbus, GA / Cleveland, OH" is nowhere near Columbus, OH. It's dropped for its place only when every place it lists is somewhere else. "Multiple Locations", "Nationwide", "United States" and your own state's name leave it open, so those are kept as places Pyrite isn't sure of.
 

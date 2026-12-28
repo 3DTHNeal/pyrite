@@ -351,14 +351,14 @@ class Filtering(unittest.TestCase):
             self.assertFalse(score.evaluate(title, "Remote - DE", "remote", "", delaware, link="https://karriere.example.de/42").keep)
             self.assertTrue(score.evaluate(title, "Remote - DE", "remote", dollars, delaware).keep)
             # A town Pyrite or the Census list places in the state isn't your place of that name abroad, and a state
-            # written alone still matches only a posting that writes it out, as before.
+            # written alone matches every posting in it, however it writes the state.
             namesakes = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": False,
                                              "places": ["Wilmington, Germany", "Indianapolis, India", "Illinois"]}}
-            for location in ("Wilmington, DE", "Indianapolis, IN", "IN-Indianapolis", "Chicago, IL"):
+            for location in ("Wilmington, DE", "Indianapolis, IN", "IN-Indianapolis"):
                 with self.subTest(location):
                     self.assertEqual(score.classify_location(location, "", namesakes, euros), "out")
                     self.assertIsNone(score.your_place(location, namesakes, euros))
-            for location in ("Wilmington", "Wilmington, Germany", "Indianapolis, India", "Chicago, Illinois"):
+            for location in ("Wilmington", "Wilmington, Germany", "Indianapolis, India", "Chicago, Illinois", "Chicago, IL"):
                 with self.subTest(location):
                     self.assertEqual(score.classify_location(location, "", namesakes), "local")
             # The deadline and the score never disagree on which country it is.

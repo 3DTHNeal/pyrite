@@ -296,7 +296,7 @@ profileStep("where", {
         around),
       h("section", { class: "panel stack", "aria-label": "Your places" },
         h("h3", { class: "profile-sub" }, "Places that count as local too"),
-        h("small", { class: "muted" }, "Write each as you would: a town, a city and state, or a whole state. Each word is matched whole in any case, so “Springfield, IL” also matches “springfield il” and “Springfield, Illinois”, but not Springfield, Missouri. One with its state counts with the towns around it."),
+        h("small", { class: "muted" }, "Write each as you would: a town, a city and state, or a whole state. Each word is matched whole in any case, so “Springfield, IL” also matches “springfield il” and “Springfield, Illinois”, but not Springfield, Missouri. One with its state counts with the towns around it. For all of New York or Washington state, write NY or WA: the name alone is the city."),
         placesBox,
         adder("A place, such as Springfield, IL", "Add place", form.places),
         profileField("Miles around a city", areaInput, "How far past the city's edge its area reaches, for these and for your preferred cities. 0 is the city alone."),
