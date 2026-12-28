@@ -107,6 +107,37 @@ class ATieToTheTown(unittest.TestCase):
             with self.subTest(fact, text=text):
                 self.assertEqual(not self.ties(text, sources=f"{SOURCES}\n- {fact}"), backed)
 
+    def test_a_sentence_you_confirmed_word_for_word_is_yours_to_say(self):
+        said = "I have friends in Dayton and would like to live closer to them."
+        for facts, text, warned in (
+                (f"- {said}", said, []),
+                (f"- {said}", f"I would move to Dayton for this role. {said} Could we talk?", []),
+                (f"- {said} <!-- where: cover letter -->", said, []),
+                (f"- {said} <!-- where: an answer -->", said, [said]),
+                (f"- {said} <!-- where: resume, Experience -->", said, [said]),
+                (f"- {said}", "I have friends in Dayton.", ["I have friends in Dayton."]),
+                (f"- {said}", "I grew up in Dayton.", ["I grew up in Dayton."]),
+                (f"- {said}", f"{said} I grew up there.", ["I grew up there."]),
+                (f"- {said} I grew up in Dayton.", "I grew up in Dayton.", ["I grew up in Dayton."])):
+            with self.subTest(facts, text=text):
+                confirmed = checks.confirmed_lines(CFG, f"## Confirmed lines\n{facts}\n")
+                draft = LETTER.replace(corpus.CLOSING, f"{text} {corpus.CLOSING}")
+                # With the town in the sources, as in ties() above, so no other warning names it first.
+                with_town = f"{SOURCES}\n- Commissioned drives at a customer's plant in Dayton, Ohio"
+                warnings = checks.check_text(draft, "letter", CFG, with_town, *corpus.RIVERA.letter_role, posting=POSTING,
+                                             location=self.DAYTON, confirmed=confirmed)[1]
+                found = [warning for warning in warnings if self.TIE in warning]
+                self.assertEqual(len(found), len(warned), found)
+                for one, warning in zip(warned, found, strict=True):
+                    self.assertIn(one, warning)
+
+    def test_a_confirmed_tie_approves_no_other_claim_of_the_place(self):
+        confirmed = checks.confirmed_lines(CFG, "## Confirmed lines\n- I have friends in Dayton.\n")
+        draft = LETTER.replace(corpus.CLOSING, f"I have friends in Dayton. I ran a plant in Dayton. {corpus.CLOSING}")
+        warnings = checks.check_text(draft, "letter", CFG, SOURCES, *corpus.RIVERA.letter_role, posting=POSTING,
+                                     location=self.DAYTON, confirmed=confirmed)[1]
+        self.assertTrue([warning for warning in warnings if NAMED in warning and "Dayton" in warning], warnings)
+
     def test_a_town_by_its_states_two_letters_is_in_that_state(self):
         for line, text, backed in (
                 ("Jordan Ellis | Madison, WI | jordan@example.com", "I have lived in Wisconsin for ten years.", True),
