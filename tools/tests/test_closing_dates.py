@@ -357,6 +357,14 @@ class PutOff(ReadsDates):
         gone = deadline.for_stored({**job, "board_closes_on": ""}, None, BEFORE)
         self.assertEqual((gone["deadline"], gone["deadline_later"]), (None, None))
 
+    def test_to_do_and_the_page_give_both_days(self):
+        text = f"{self.FIRST} {self.TAKEN[0]}"
+        for today, said in ((BEFORE, "Apply by Dec 20, in 10 days."), (BETWEEN, "It took applications at least until Dec 20, so it may close any day.")):
+            job = deadline.for_job(text, None, today)
+            self.assertEqual(server._deadline_text(job), f"{said} It also says it takes applications until Jan 8.")
+        self.assertEqual(server._deadline_text(deadline.for_job(self.FIRST, None, BEFORE)), "Apply by Dec 20, in 10 days.")
+        self.assertEqual(server._deadline_text(deadline.for_job("We build pumps.", None, BEFORE)), "")
+
     def test_a_board_that_moved_the_first_day_passes_on_nothing_for_it(self):
         # Its new date is kept apart from the words, and the words have the later day.
         for kept in ({"description": f"{self.FIRST} {self.TAKEN[0]}"}, {"description": "Apply by December 10, 2026.", "board_text": f"{self.FIRST} {self.TAKEN[0]}"}):

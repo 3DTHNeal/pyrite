@@ -1443,7 +1443,10 @@ const NOT_SENT = ["new", "shortlisted", "needs_fix", "ready"];
 const dayName = (iso) => toDate(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: toDate(iso).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 
 // A day gone by that the posting gives in words that may not be its closing date, as "accepted through" is.
-const tookUntil = (job) => `The posting takes applications until ${dayName(job.deadline)}, and that has passed, so it may close any day. Check it's still up.`;
+const tookUntil = (job) => `The posting takes applications until ${dayName(job.deadline)}, and that has passed, so it may close any day. Check it's still up.${laterDay(job)}`;
+
+// The day after its closing date that a posting says it still takes applications until, beside the first, which is the one to go by.
+const laterDay = (job) => (job.deadline_later ? ` It also says it takes applications until ${dayName(job.deadline_later)}.` : "");
 
 // When the posting stops taking applications. Only worth showing until you've sent one.
 function deadlinePill(job) {
@@ -1455,19 +1458,19 @@ function deadlinePill(job) {
     return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed. It gives no year, so no board check passes on it. Check it's still up.");
   }
   if (days < 0 && job.deadline_firm === false) {
-    return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
+    return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.${laterDay(job)}`);
   }
   if (days < 0 && job.deadline_kept) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed. You kept it anyway, so no board check passes on it.");
   if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next board check passes on it. Undo the pass if it's still up.");
   // A floor to come, such as a priority date, isn't when it closes, so it isn't "Apply by" and never turns red.
   if (job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", `Open until at least ${on}`,
-      `It takes applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date: it may stay open after it, so applying by then is safest.`);
+      `It takes applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date: it may stay open after it, so applying by then is safest.${laterDay(job)}`);
   }
   const label = days === 0 ? "Apply today" : days === 1 ? "Apply by tomorrow" : `Apply by ${on}`;
   // Red when it's urgent, amber while there's still time to tailor before it closes, which is when to decide.
   return pill(days <= 2 ? "bad" : job.decide_soon ? "warn" : "muted", label,
-    `The posting gives ${dayName(job.deadline)} as its deadline${job.decide_soon ? ". Decide now: tailor it or pass." : ""}`);
+    `The posting gives ${dayName(job.deadline)} as its deadline.${laterDay(job)}${job.decide_soon ? " Decide now: tailor it or pass." : ""}`);
 }
 
 // Your limit on applications at one company, which doesn't count where they asked for more.
@@ -5210,12 +5213,13 @@ function beforeApplyBlock(job) {
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined) {
     const on = dayName(job.deadline);
-    lines.push(days < 0 && job.deadline_firm === false && !job.deadline_gone ? `It took applications at least until ${on}, so it may close any day.`
+    lines.push((days < 0 && job.deadline_firm === false && !job.deadline_gone ? `It took applications at least until ${on}, so it may close any day.`
       : days < 0 && job.deadline_unsure ? tookUntil(job)
       : days < 0 ? `The posting's stated deadline, ${on}, has passed. Check it's still up before you spend time on it.`
         : job.deadline_firm === false ? `It takes applications at least until ${on}${days === 0 ? ", today" : days === 1 ? ", tomorrow" : `, in ${days} days`}. That's a floor, not a closing date, so applying by then is safest.`
         : days === 0 ? `Apply today. The posting gives ${on} as its deadline.`
-          : `Apply by ${on}${days === 1 ? ", tomorrow" : `, in ${days} days`}.`);
+          : `Apply by ${on}${days === 1 ? ", tomorrow" : `, in ${days} days`}.`)
+      + (days < 0 && job.deadline_unsure ? "" : laterDay(job)));
   }
   const same = job.same_title_applied;
   if (same) lines.push(`You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`);
