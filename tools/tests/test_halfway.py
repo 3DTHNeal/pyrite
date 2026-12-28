@@ -4,8 +4,10 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 import unittest.mock as mock
+from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CODE_ROOT
@@ -96,8 +98,8 @@ class Halfway(Clones):
             halfway.begin(self.copy, self.old, self.new)
         self.cut()
 
-    def start(self):
-        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    def start(self, **env):
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **env}
         return subprocess.run([sys.executable, str(self.copy / "tools" / "pyrite.py")], cwd=self.copy.parent, env=env, capture_output=True,
                               text=True, timeout=120)
 
@@ -180,10 +182,114 @@ class Halfway(Clones):
             found = self.check()
             self.assertIn("unable to unlink old 'long.md'", found["why_not"])
             self.assertNotIn("edits of your own", found["why_not"])
-            with self.assertRaisesRegex(SystemExit, "Then start Pyrite again"):
+            with self.assertRaisesRegex(SystemExit, "Then start Pyrite again") as refused:  # Half of each doesn't load.
                 halfway.at_start(self.copy)
+            self.assertIn("get Pyrite again into a new folder", str(refused.exception))
         self.assertIsNone(self.check()["why_not"])
         self.assert_as_it_was()
+
+    def test_an_index_the_power_cut_off_is_written_again(self):
+        # Every start stopped at "index file smaller than expected", though every file was whole.
+        index = self.copy / ".git" / "index"
+        for what in ("zeros", "empty", "gone", "its end lost"):
+            for moved in (True, False):
+                with self.subTest(index=what, moved=moved):
+                    self.git(self.copy, "reset", "-q", "--hard", self.old)
+                    self.put(self.mine)
+                    with halfway.held(self.copy):
+                        halfway.begin(self.copy, self.old, self.new)
+                    if moved:
+                        self.git(self.copy, "merge", "-q", "--ff-only", self.new)
+                    else:
+                        self.cut()
+                        (self.copy / ".git" / "index.lock").unlink()
+                    held = index.read_bytes()
+                    index.unlink()
+                    if what != "gone":
+                        index.write_bytes({"zeros": b"\0" * len(held), "empty": b"", "its end lost": held[:60] + b"\0" * (len(held) - 60)}[what])
+                    done = self.start()
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertEqual(self.files(), self.after if moved else self.before)
+                    self.assertEqual(self.git(self.copy, "status", "--porcelain", "--untracked-files=no"), "")
+                    self.assertFalse(halfway.pending(self.copy))
+
+    def test_code_that_loads_starts_when_it_cant_be_put_right(self):
+        # What can't be done here is told apart from what keeps Pyrite from running, which only code that doesn't load does.
+        nowhere = {"PATH": str(self.copy.parent / "nothing-here")}
+        for what, env, said in (("no git", nowhere, "Some of Pyrite's code may be the newer one's"),
+                                ("a folder in the way", {}, "Part of Pyrite's code is the newer one's")):
+            with self.subTest(what):
+                with halfway.held(self.copy):
+                    halfway.begin(self.copy, self.old, self.new)
+                if not env:
+                    self.cut()
+                    self.put({"tools/pyrite/__main__.py": self.OLD["tools/pyrite/__main__.py"], "swap/mine.md": "Mine.\n"})
+                done = self.start(**env)
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, "ran old"), done.stderr)
+                self.assertEqual(done.stderr.count("The last update was cut off partway"), 1, done.stderr)
+                self.assertIn(said, done.stderr)
+                self.assertIn("Pyrite is starting all the same", done.stderr)
+                self.assertIn("get Pyrite again into a new folder", done.stderr)
+                self.assertTrue(halfway.pending(self.copy))  # The next start may be able to.
+                if not env:
+                    shutil.rmtree(self.copy / "swap")
+                self.assertEqual(self.start().returncode, 0)
+                self.assert_as_it_was()
+
+    def test_what_git_no_longer_has_is_given_up_once_the_code_loads(self):
+        with halfway.held(self.copy):
+            halfway.begin(self.copy, self.old, self.new)
+        marker = halfway.folder(self.copy) / halfway.MARKER
+        marker.write_text(marker.read_text(encoding="utf-8").replace(self.new, "1" * 40), encoding="utf-8")
+        done = self.start()
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "ran old"), done.stderr)
+        self.assertIn("git no longer has all of the code it was moving", done.stderr)
+        self.assertFalse(halfway.pending(self.copy))
+        self.assertEqual(self.start().stderr, "")
+
+    def test_code_that_doesnt_load_says_how_to_get_pyrite_again(self):
+        with halfway.held(self.copy):
+            halfway.begin(self.copy, self.old, self.new)
+        self.cut()
+        for _again in range(2):
+            done = self.start(PATH=str(self.copy.parent / "nothing-here"))
+            self.assertEqual((done.returncode, done.stdout), (1, ""))
+            self.assertIn("git, which it needs for that, can't be found", done.stderr)
+            self.assertIn("get Pyrite again into a new folder, as https://", done.stderr)
+        self.assertEqual(self.start().stdout.strip(), "ran old")
+
+    def test_the_launchers_step_leaves_code_that_loads_to_the_start(self):
+        with halfway.held(self.copy):
+            halfway.begin(self.copy, self.old, self.new)
+        env = {**os.environ, "PATH": str(self.copy.parent / "nothing-here")}
+        step = [sys.executable, str(self.copy / ".git" / "pyrite-update" / "finish.py"), str(self.copy)]
+        done = subprocess.run(step, env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.put({"tools/pyrite.py": "import os\n\ndef mend("})
+        done = subprocess.run(step, env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("get Pyrite again", done.stderr)
+
+    def test_a_refusal_with_no_window_is_in_the_log_of_what_broke(self):
+        from pyrite import errorlog
+        with mock.patch.object(errorlog, "path", return_value=self.copy.parent / "errors.log"), mock.patch.object(sys, "stderr", None), \
+                self.assertRaises(SystemExit):
+            halfway._refuse("Why.")
+        self.assertIn("Pyrite didn't start: an update was cut off", (self.copy.parent / "errors.log").read_text(encoding="utf-8"))
+
+    def test_a_file_of_yours_where_the_new_code_has_a_folder_is_named(self):
+        # What it said was git's last line, "Aborting".
+        for name in ("deep", "deep/er"):
+            with self.subTest(name):
+                self.put({name: "Mine.\n"})
+                with self.assertRaisesRegex(ValueError, f"The newer Pyrite has a folder at .*{name}, where you have a file of your own"):
+                    update.apply(self.copy)
+                self.assertEqual((self.copy / name).read_text(encoding="utf-8"), "Mine.\n")
+                self.assertFalse(halfway.pending(self.copy))
+                (self.copy / name).unlink()
+        shutil.rmtree(self.copy / "deep")
+        update.apply(self.copy)  # "swap", a file of Pyrite's own that becomes a folder, isn't yours.
+        self.assertEqual(self.files(), self.after)
 
     def test_a_file_of_yours_where_the_new_code_has_one_stops_it_before_it_begins(self):
         for name, text in (("deep/er/added.md", "Mine.\n"), ("deep/er/added.md", self.NEW["deep/er/added.md"]), ("tools/pyrite/added.py", "")):
@@ -249,6 +355,28 @@ class Halfway(Clones):
         self.put({"tools/pyrite/__main__.py": self.NEW["tools/pyrite/__main__.py"]})
         done = self.start()
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ran old"), done.stderr)
+
+
+@unittest.skipUnless(shutil.which("git") and Path("/proc/self/cwd").exists(), "needs git, and a system that says what runs where")
+class WhatRuns(unittest.TestCase):
+    """Which programs in the folder are a git that could still be moving the code."""
+
+    def running(self, name, *args):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.run(["git", "init", "-q", str(folder / "code")], check=True)
+        program = shutil.which("git") if name == "git" else shutil.copy(shutil.which("sleep"), folder / name)
+        process = subprocess.Popen([str(program), *args], cwd=folder / "code", stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.stdin.close)
+        self.addCleanup(process.kill)
+        return halfway.git_runs(folder / "code", locked=True)
+
+    def test_only_git_itself_counts_and_not_one_kept_to_read_with(self):
+        # A start waited a minute for gitui to end, then stopped.
+        self.assertFalse(self.running("gitui", "60"))
+        self.assertFalse(self.running("git-cola", "60"))
+        self.assertFalse(self.running("git", "cat-file", "--batch"))
+        self.assertTrue(self.running("git", "hash-object", "--stdin"))
 
 
 class WhatsPyrites(unittest.TestCase):

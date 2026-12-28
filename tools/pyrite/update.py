@@ -252,7 +252,9 @@ def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:
     try:
         halfway.recover(repo, wait=RECOVER_SECONDS)  # An update that was cut off, before its files are taken for edits of yours.
     except (halfway.Stuck, OSError) as err:
-        half = f"{err} Then check again."
+        half = f"{err} Then check again. If it keeps saying this, {halfway.WAY_OUT}"
+        if isinstance(err, halfway.Stuck) and err.hopeless:
+            halfway.give_up(repo)  # The code loads, as this is running.
     try:
         when, failed = _fetched.get(str(repo), (None, None))
         if fresh or when is None or time.monotonic() - when >= CHECK_EVERY:
@@ -458,7 +460,7 @@ def _move(repo: Path, found: dict[str, Any], target: str) -> dict[str, Any]:
                 try:
                     moved = halfway.finish(repo)["moved"]
                 except (halfway.Stuck, OSError) as stuck:
-                    raise ValueError(f"The update didn't go through: {err} {halfway.HALF} {stuck} Then try again.") from None
+                    raise ValueError(f"The update didn't go through: {err} {halfway.whats_true(stuck)} {stuck} Then try again.") from None
                 if not moved:  # git can finish and still end badly, as when a hook of your own fails.
                     raise
             else:

@@ -22,7 +22,11 @@ def mend():
         import runpy
         from pathlib import Path
 
-        runpy.run_path(os.path.join(left, "finish.py"))["at_start"](Path(code))
+        try:
+            at_start = runpy.run_path(os.path.join(left, "finish.py"))["at_start"]
+        except Exception:
+            return  # It isn't whole itself. The package's own copy tries it next.
+        at_start(Path(code))
 
 
 if __name__ == "__main__":
