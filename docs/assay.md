@@ -254,7 +254,9 @@ It warns when what a draft says is on record somewhere, but not for that:
 
 It also warns of a figure written in a way the number check reads past, where no source gives that amount in any form: "twentyfold", "x8", "three quarters", "nine-tenths", "2/3", "7-figure", "$3.000.000" with dots for its commas, and "4O" with a letter for its zero. The warning says what each one is, "2/3, or 67%", and "8 of 12" or "from 40 minutes to 10" in your facts is enough to settle one. These should block, as "8x" and "two thirds" do, and will once the number check itself reads them.
 
-A letter or an answer may name the job's town to say you live near it or would move there. When it also claims a tie to the town or its state, such as that you grew up or lived there, or have family, friends or a home there, and no line of your sources says so, it warns and quotes the sentence. An address or a job there in your sources is enough for having lived there. One line in your fact bank settles it for every letter. So does the sentence itself, written by hand under **Confirmed lines** on a line of its own with the town or state in it: a letter or an answer may then say it word for word, and it approves nothing else about the place.
+A letter or an answer may name the job's town to say you live near it or would move there. When it also claims a tie to the town or its state, such as that you grew up or lived there, or have family, friends or a home there, and no line of your sources says so, it warns and quotes the sentence. An address or a job there in your sources is enough for having lived there.
+
+One line in your fact bank settles it for every letter. So does the sentence itself, written by hand under **Confirmed lines** on a line of its own with the town or state in it: a letter or an answer may then say it word for word, and it approves nothing else about the place.
 
 It gives none of the warnings in this section while your fact bank has fewer than five lines.
 
