@@ -22,7 +22,7 @@ import json
 import re
 import sqlite3
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parseaddr, parsedate_to_datetime
@@ -162,6 +162,16 @@ WHO_YOU_ARE = ("social security", "ssn")
 FITS_A_BACKGROUND_CHECK = re.compile(
     rf"Names .+ but was sent from \S+|Mentions (?:{'|'.join(WHO_YOU_ARE)}|passport|date of birth|driver'?s licen[sc]e){NEVER_PAY}"
     r"|Pushes for speed: .+|Too easy: \"congratulations.+", re.I)
+# What one has no reason to ask you for, in words too plain to be a sign of a scam in other mail: money, a card, a bank, a code
+# or an app to chat on. Said to be free, and pay stubs, ID cards and a ZIP code, are none of them.
+NOT_IN_A_CHECK = re.compile(
+    r"(?<!won't be asked to )(?<!nothing to )\bpay(?:s|ing|able|ments?)?\b(?![ -]?(?:stubs?|slips?|statements?|records?|history)\b)|\b(?:pre-?)?paid\b"
+    r"|(?<!\bno )\bfees?\b|\bdeposit\w*|\bwir(?:e|es|ed|ing)\b|\brefund\w*|\breimburs\w*|\bmoney\b|\bcash\b|\binvoices?\b|\b(?:buy|purchase)\b"
+    r"|\$\s?\d(?:[\d,.]*\d)?|\b\d+ (?:dollars|usd)\b|\busd ?\d|\bbank(?:ing|s)?\b|\brouting\b|\bpaypal\b|\bzelle\b|\bvenmo\b|\bcrypto\w*|\bbitcoins?\b"
+    r"|(?<!security )(?<!\bgreen )(?<!\bid )(?<!identity )(?<!identification )(?<!resident )(?<!insurance )\b(?:gift)?cards?\b"
+    r"|(?<!\bzip )(?<!postal )(?<!area )(?<!country )\bcodes?\b|\bpasscodes?\b|\botp\b"
+    r"|\bsignal\b|\bwhats ?app\b|\btelegram\b|\bwe ?chat\b|\bmessenger\b|\bviber\b|\bdiscord\b|\bsnapchat\b|\bskype\b|\bgoogle (?:chat|voice)\b"
+    r"|\b(?:text|chat with) (?:me|(?-i:[A-Z][a-z]+))\b", re.I)
 ANSWERS_GO_TO = re.compile(r"Replies would go to ([\w.-]+), not \S+")
 # Task scams: paid "jobs" rating apps or products, run over chat and paid in crypto.
 TASK_PAY = re.compile(
@@ -1064,6 +1074,8 @@ def record_alerts(conn, items: list[Item], jobs: list[sqlite3.Row], companies: d
         key = item.message_id or item.detail(exact=False)
         if not reasons or key in known:
             continue
+        if _screener(item.address) and (asks := _not_in_a_check(f"{item.subject}\n{item.whole}", jobs)):
+            reasons.append(f'Mentions "{asks}"')  # Its text is kept only in part, and for a month.
         known.add(key)
         job_id = _job_named(item, jobs)
         sender = f"{item.name} <{item.address}>" if item.name else item.address
@@ -1077,6 +1089,20 @@ def record_alerts(conn, items: list[Item], jobs: list[sqlite3.Row], companies: d
     return found
 
 
+def _screener(address: str) -> str:
+    """The screening company an address is at, or ""."""
+    return next((who for domain, who in hosts.SCREENING.items() if inbox._within(address.rpartition("@")[2], (domain,))), "")
+
+
+def _not_in_a_check(text: str, jobs: Iterable[sqlite3.Row]) -> str:
+    """What a text says that a real background check wouldn't (NOT_IN_A_CHECK), or "", but for the names and titles of the
+    jobs it may be about: Fargo Bank, or a Wire Technician."""
+    for job in jobs:
+        text = inbox._rest_of(text, job)
+    found = NOT_IN_A_CHECK.search(text.replace("\u2019", "'"))
+    return found[0].lower() if found else ""
+
+
 def background_check(alert: dict[str, Any], offered: list[sqlite3.Row]) -> tuple[int, str] | None:
     """The job a warning is about and what to do in place of a scam's advice, where the mail may be a real background check:
     sent from a screening company's own address, naming an employer whose offer you have (`offered`), with no sign one
@@ -1085,15 +1111,15 @@ def background_check(alert: dict[str, Any], offered: list[sqlite3.Row]) -> tuple
     Judged each time it's shown, since the offer may come after the mail, or be gone. The address is the one in the last
     brackets of `sender`: what's before them is a name, which can hold anything."""
     name, _, address = alert["sender"].removesuffix(">").rpartition("<")
-    screener = next((who for domain, who in hosts.SCREENING.items() if inbox._within(address.rpartition("@")[2], (domain,))), None)
-    if screener is None:
+    if not (screener := _screener(address)):
         return None
     said = f"{alert['subject']}\n{alert['excerpt']}"
     if (money := _money(said)) and money not in WHO_YOU_ARE:
         return None  # Beside an ID it asks for, which was all an older warning named.
     for job in offered:
         core = inbox._core_name(job["company"])
-        if core and inbox._names_company(f"{name}\n{said}", core) and all(_fits(reason, job) for reason in alert["reasons"]):
+        if core and inbox._names_company(f"{name}\n{said}", core) and all(_fits(reason, job) for reason in alert["reasons"]) \
+                and not _not_in_a_check(said, [job]):
             return job["id"], f"Check with {job['company']} that they use {screener} before you share anything."
     return None
 

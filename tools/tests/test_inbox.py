@@ -628,6 +628,15 @@ MAILINGS = (
     *(("5 more jobs for you", f"Buyer, Fargo\n{line}\nView all jobs") for line in (
         "$60,000 - $80,000", "$25.50 - $31.00", "USD 120 000 - 140 000", "24/7", "Requisition 2026-10234", "Job ID: 1002345678", "Job ID: 6085550142",
         "R0012345678", "JR-100234", "Fargo, ND 58102", "Fargo, ND 58102-1234", "January 2027", "2026 - 2027", "100%")),
+    # The day a job was posted, the week a list is for, the day at its top and the number in its footer are no interview's.
+    *(("5 more jobs for you", f"Buyer, Fargo\n{line}\nView all jobs") for line in (
+        "Posted Jan 6", "Posted 12/27/2026", "Posted 12/27/2026 5:00 PM", "Posted: Dec 27, 2026", "Posted On\n12/27/2026",
+        "Posted 27 December 2026", "Posted 2026-12-26", "Reposted Dec 27", "Posted Date: 1/5", "Posting Date: 12/27/2026",
+        "Week of December 28", "Week of Dec 28 - Jan 3", "Week of December 28 - 31", "Week of 12/28/2026")),
+    ("Job alert: week of December 28", "Buyer, Fargo\nView all jobs"), ("Your weekly job alert", "December 28, 2026\n\n4 new jobs match your saved search.\n\nSee all jobs"),
+    ("Your job alert", "Buyer\nFargo, ND\nView all jobs\n\nContoso, 100 Main Avenue, Fargo, ND 58102 | (701) 555-0142\nUnsubscribe"),
+    # Nor are the days and hours of a shift, or pay with no sign.
+    *(("5 more jobs for you", f"Buyer, Fargo\n{line}\nView all jobs") for line in ("Mon-Fri 8-5", "Sat & Sun 6-6", "19.50 - 22.50", "Full-Time: 10 jobs")),
 )
 # The same words from someone answering you, and others near them.
 NOT_MAILINGS = (
@@ -679,7 +688,11 @@ TO_YOU_ALONE = (
     *(("Update your candidate profile", f"Fargo, ND\n{line}\nSee our careers page.") for line in (
         "10:00", "9:30 AM", "2 PM", "2 P.M.", "14:00 - 15:00", "January 6", "JAN 6", "Jan. 6", "6 January", "6 Jan 2027", "Sept 14, 2027",
         "May 5", "1/6", "01/06/2027", "6.1.2027", "2027-01-06", "(608) 555-0142", "608.555.0142", "6085550142", "+1 608 555 0142",
-        "+1(608)555-0142", "Dana,608 555 0142", "Tel.608 555-0142", "555-0142", "+1 (608) 555 0142", "+45 555 014", "020 7946 0018", "01 23 45 67 89")),
+        "+1(608)555-0142", "Dana,608 555 0142", "Tel.608 555-0142", "555-0142", "+1 (608) 555 0142", "+45 555 014", "020 7946 0018", "01 23 45 67 89",
+        "10.30", "Noon", "12 NOON", "Tue 10-11", "Thu. 2", "Mon or Tue 10-11", "Time: 10", "Time: 10.30 - 11.15", "Zoom ID 91234567890",
+        # Beside the day a job was posted or a week, what's left still says when or whom to ring.
+        "Posted Jan 2\n10:00", "Posted Jan 2\nJan 6", "Posted Jan 2\nDana Lee, 608 555 0142", "Posted Jan 2 at 9:00 AM, Jan 6", "Week of January 4\nWed 10-11",
+        "Week of January 4, 10:00", "Week of January 4 - 10 AM", "January 6, 2027", "100 Main Avenue, Fargo, ND 58102 | (701) 555-0142")),
     ("Update your candidate profile, Jan 6", PLAIN), ("Job alert: 10:00", PLAIN),
 )
 
@@ -824,7 +837,7 @@ class EmployersMailings(InboxBase):
     def test_a_long_one_takes_no_longer_a_word(self):
         for piece in ("View all jobs. ", "Buyer in Fargo ", "welcome to Contoso ", "hi Jordan "):
             assert_linear(self, lambda size, piece=piece: inbox._said_to_all(piece * (size // len(piece)) + "View all jobs."), 20_000)
-        for piece in ("608 555 ", "0 1 2-", "+4 ", "Jan ", "1/", "12", "Job ID "):
+        for piece in ("608 555 ", "0 1 2-", "+4 ", "Jan ", "1/", "12", "Job ID ", "Posted ", "Posted Jan 6 ", "week of Jan 6 - ", "Mon-", "Mon, ", "\n", "ND 58102 "):
             assert_linear(self, lambda size, piece=piece: inbox._says_when_or_number(piece * (size // len(piece))), 20_000)
 
     def test_a_jobs_own_title_doesnt_make_it_one(self):
@@ -854,6 +867,35 @@ class EmployersMailings(InboxBase):
                     self.scan(alert)
                     self.assertNotIn(inbox.BODY_FETCH, [command[-1] for command in self.fake.commands])
                 self.assertEqual([o["kind"] for o in server.build_state(self.conn, CFG)["orders"] if o["job_id"] == job], ["Follow up"])
+
+
+class MailingsOnToDo(InboxBase):
+    """Where mail that shows under a mailing's subject goes on To do (#951): below what else has no label."""
+
+    def listed(self, *messages):
+        """The subjects To do lists, in order, of mail each sent a minute after the one before."""
+        self.applied(title="Firmware Engineer II")
+        self.scan(*(mail("Contoso Careers <careers@contoso.com>", subject, date=f"Fri, 06 Nov 2026 16:{minute:02}:00 +0000", body=body)
+                    for minute, (subject, body) in enumerate(messages)))
+        return [inbox.subject_of(order["reply"]) for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Possible reply"]
+
+    def test_one_goes_after_the_other_mail_with_no_label(self):
+        said = "Fargo, ND\nApply by January 15\nView all jobs"
+        self.assertEqual(self.listed(("Test Technician", "January 6, 10:00"), ("Complete your profile for your visit", said), ("5 new jobs for you", said),
+                                     ("Contoso job alert", said), ("Re: 5 new jobs for you", "See you then.")),
+                         ["Re: 5 new jobs for you", "Complete your profile for your visit", "Test Technician", "Contoso job alert", "5 new jobs for you"])
+
+    def test_an_answer_with_a_label_still_comes_first_whatever_its_subject(self):
+        self.assertEqual(self.listed(("Complete your profile", "We'd like to schedule an interview with you."), ("Hello", "January 6, 10:00"),
+                                     ("Job alert", "Unfortunately, we have decided to move forward with other candidates."), ("Job alert", "Apply by January 15")),
+                         ["Job alert", "Complete your profile", "Hello", "Job alert"])
+
+    def test_an_interview_there_lifts_the_other_mail_and_not_a_mailing(self):
+        """Mail about a job you've interviewed for goes with the answers, but an employer you've met still sends its lists."""
+        self.applied("Fabrikam", title="Buyer", status="interviewing")
+        self.scan(mail("careers@fabrikam.com", "Job alert", date="Fri, 06 Nov 2026 18:00:00 +0000", body="Apply by January 15"),
+                  mail("careers@fabrikam.com", "Hello", date="Fri, 06 Nov 2026 17:00:00 +0000", body="January 6, 10:00"))
+        self.assertEqual(self.listed(("Test Technician", "January 6, 10:00")), ["Hello", "Test Technician", "Job alert"])
 
 
 class FromAShorterAddress(InboxBase):
@@ -1908,8 +1950,8 @@ class GhostedByTheBoardCheck(InboxBase):
         job = self.add(company="Contoso", source_id=f"gone-{applied}-{down}", **kw)
         store.set_status(self.conn, job, "applied")
         at = self.ago(applied).isoformat(timespec="seconds")
-        self.conn.execute("UPDATE jobs SET applied_at = ?, status_changed_at = ?, posting_closed_at = ? WHERE id = ?",
-                          (at, at, self.ago(down).isoformat(timespec="seconds"), job))
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ?, status_changed_at = ?, posting_closed_at = ? WHERE id = ?",
+                          (at, store.local_day(at).isoformat(), at, self.ago(down).isoformat(timespec="seconds"), job))
         self.conn.execute("UPDATE events SET ts = ? WHERE job_id = ?", (at, job))
         self.conn.commit()
         return job
@@ -2270,6 +2312,8 @@ class TheExchangeSoFar(Base):
         page = (Path(server.__file__).parent / "static" / "stages" / "replied.js").read_text(encoding="utf-8")
         pieces = [page[page.index(start):page.index(end, page.index(start)) + len(end)] for start, end in (
             ("function repliedMail(", "\n}\n"), ("function repliedThread(", "\n}\n"))]
+        app = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        pieces += [next(line for line in app.splitlines() if line.startswith(f"const {name} = ")) for name in ("toDate", "appliedDay", "jobDay")]
         code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps({'events': events})})));"])
         return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
@@ -3425,6 +3469,50 @@ class BackgroundChecks(MailBase):
                 self.assertIn("Don't reply, click or pay.", order["detail"])
                 self.assertNotIn("before you share anything", order["detail"])
                 self.assertFalse(any(alert and alert["check"] for alert in alerts.values()))
+
+    # What a real one says of money, cards and codes, beside asking who you are.
+    GENUINE = (
+        "Upload two recent pay stubs.", "Have your Social Security card or a green card at hand.", "There is no fee, and nothing to pay.", "You won't be asked to pay.",
+        "Enter your current ZIP code.", "We look for pending criminal charges.", "This may include a credit report and any bankruptcy.",
+        "You may ask for a free copy of your report within 60 days.", "Reply STOP to end text messages.", "Complete it within 48 hours.",
+    )
+    # What none has a reason to ask of you, each in words the signs of a scam don't know.
+    ASKS_FOR_MORE = (
+        "Pay the $39 screening fee online.", "Pay a refundable deposit first.", "Wire the fee.", "Your verification code is 1234, reply with it.",
+        "Text Dana at 555-0142 on Signal.", "Send a photo of your debit card.", "A payment of 39 dollars is due.", "Have your bank at hand.", "Buy two giftcards.",
+        "Message us on WeChat.", "Text Dana at 555-0142.", "The $39 is refunded with your first check.", "Send it by PayPal.", "Read us the one-time passcode.",
+        "There is no fee, only a deposit.", "If you do not pay, the offer ends.",
+    )
+
+    def test_what_a_real_one_says_keeps_its_words(self):
+        for said in self.GENUINE:
+            with self.subTest(said):
+                self.assertIn(self.CHECK, self.order(body=f"{self.ASKS} {said}")[0]["detail"])
+
+    def test_one_that_asks_for_money_or_a_code_says_not_to_answer_or_pay(self):
+        """Wherever it stands: To do keeps only the start of the text, and none of it after a month."""
+        for said in self.ASKS_FOR_MORE:
+            for body in (f"{self.ASKS} {said}", f"{self.ASKS} {'We check records in every state. ' * 60}{said}"):
+                for cleared in (False, True):
+                    with self.subTest(said, length=len(body), cleared=cleared):
+                        order, _ = self.order(body=body)
+                        if cleared:
+                            self.conn.execute("UPDATE mail_alerts SET excerpt = ''")
+                            order = next(order for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Possible scam")
+                        self.assertIn("Don't reply, click or pay.", order["detail"])
+                        self.assertNotIn("before you share anything", order["detail"])
+
+    def test_one_kept_before_its_words_were_is_judged_by_its_text(self):
+        self.order(body=f"{self.ASKS} Wire the fee.")
+        self.conn.execute("UPDATE mail_alerts SET reasons = ?", (json.dumps(["Names Contoso but was sent from checkr.com"]),))
+        self.assertEqual([alert["check"] for alert in self.alerts()], [""])
+
+    def test_an_employer_or_a_job_named_for_one_of_the_words_isnt_asking(self):
+        job = self.applied("Fargo Bank", title="Wire Technician", status="offer")
+        self.scan(exported("no-reply@checkr.com", "Your background check for Fargo Bank", from_name="Checkr", id="b1",
+                           body="Fargo Bank has asked us to run your background check for Wire Technician. Have your Social Security number at hand."))
+        self.assertEqual([(alert["job_id"], alert["check"]) for alert in self.alerts()],
+                         [(job, "Check with Fargo Bank that they use Checkr before you share anything.")])
 
     def test_a_scam_beside_it_is_what_the_job_shows(self):
         self.order()
