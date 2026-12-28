@@ -330,6 +330,11 @@ class PlainText(Tmp):
         self.assertIn("### Contoso\n#### Platform Lead | Duluth, MN | Jan 2022 – Present\n- Ran services\n"
                       "#### Software Engineer | Mill Bay, WI, near Duluth, MN | 2017 – 2021\n", found.text)
         self.assertEqual(found.notes, [])
+        # The second town was made an employer, "### then Duluth, MN".
+        for line in ("Software Engineer, Akron, OH, then Duluth, MN     2017 – 2021", "Software Engineer     Akron, OH, then Duluth, MN     2017 – 2021"):
+            found = self.draft(f"Contoso, Duluth, MN\nPlatform Lead     Jan 2022 – Present\n- Ran services\n{line}\n- Built refunds\n")
+            self.assertIn("- Ran services\n#### Software Engineer | Akron, OH, then Duluth, MN | 2017 – 2021\n- Built refunds", found.text)
+            self.assertEqual(found.notes, [])
 
     def test_an_employer_after_a_later_title_is_still_an_employer(self):
         for line, name in (("Software Engineer at Quillmesh", "Quillmesh"), ("Software Engineer, Quillmesh Inc.", "Quillmesh Inc."),

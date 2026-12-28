@@ -55,6 +55,9 @@ LONE_MARK = re.compile(r"^(?:[•●▪■◦○◆◇➢➤►▸✓✔‣⁃�
 FIELD_SEP = re.compile(r"\s*(?:\||\t+| {3,})\s*|\s+[•·●◦]\s+|\s+[–—-]\s+")
 PLACE = re.compile(r"^(?:[A-Z][A-Za-z.' -]+,\s*(?:[A-Z]{2}|[A-Z][a-z]+(?: [A-Z][a-z]+)?)(?:\s+\d{5})?|Remote|Hybrid)$")
 TRAILING_PLACE = re.compile(r",\s*(?P<place>[A-Z][A-Za-z.' -]+,\s*[A-Z]{2})$")
+# Two places a job was at, or one by the other: "Akron, OH, then Duluth, MN", "Mill Bay, WI, near Duluth, MN".
+_TOWN = r"[A-Z][A-Za-z.' -]+,\s*[A-Z]{2}"
+TWO_PLACES = re.compile(rf"(?:^|,\s*)(?P<place>{_TOWN},?\s+(?:and|later|near|now|then)\s+{_TOWN})$")
 TITLE_WORD = re.compile(
     r"\b(?:engineer|engineering|manager|director|developer|analyst|lead|leader|specialist|consultant|designer|"
     r"scientist|architect|intern|officer|coordinator|administrator|president|vp|head|technician|associate|assistant|"
@@ -705,9 +708,9 @@ def _fields(text: str) -> list[str]:
         part = _trim(part)
         if not part:
             continue
-        trailing = TRAILING_PLACE.search(part)
+        trailing = TWO_PLACES.search(part) or TRAILING_PLACE.search(part)
         if trailing and not PLACE.match(part):
-            parts += [part[:trailing.start()].strip(" ,"), trailing["place"]]
+            parts += [piece for piece in (part[:trailing.start()].strip(" ,"), trailing["place"]) if piece]
         else:
             parts.append(part)
     return parts
@@ -750,7 +753,7 @@ def _comma_fields(text: str) -> list[str]:
     for part in (_trim(p) for p in text.split(",")):
         if not part:
             continue
-        if out and (_region(part) or COMPANY_ENDINGS.match(part)):
+        if out and (_region(part) or COMPANY_ENDINGS.match(part) or (_kind(out[-1]) == "place" and re.match(r"(?:and|later|near|now|then)\s+[A-Z]", part))):
             out[-1] = f"{out[-1]}, {part}"
             continue
         town = TOWN_AND_STATE.match(part)
@@ -825,6 +828,8 @@ def _sure_title(part: str) -> bool:
 def _kind(part: str) -> str:
     if isinstance(part, Employed):
         return "org"
+    if TWO_PLACES.match(part):
+        return "place"
     if PLACE.match(part) and (_real_place(part) or not _titled(part.rsplit(",", 1)[-1])):
         return "place"  # And not "Crew Lead, Forklift Driver", which has a place's shape.
     return "title" if _titled(part) else "org"
@@ -990,9 +995,6 @@ class _Experience:
             return False
         if any(COMPANY_ENDINGS.match(p.split()[-1]) for p in team) or re.search(rf"\s(?:at|@)\s+{re.escape(team[0])}", rest):
             return False  # "Engineer at Acme" and "Engineer, Acme Inc." name an employer.
-        if employer and employer.headed and not places and len(team) == 1 and "," in team[0] and _region(team[0].rsplit(",", 1)[1].strip()):
-            self._add_role(title, team[0], dates, rest)  # "Mill Bay, WI, near Duluth, MN" is where it was.
-            return True
         whole = ", ".join([title, *team])
         first, *others = whole.split(", ")
         a_team = _kind(first) == "title" and all(TEAM.fullmatch(p) or _sure_title(p) for p in others)
