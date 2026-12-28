@@ -95,7 +95,8 @@ class Lifecycle(Base):
         # Late yesterday evening here: under a day ago for most of today, and still yesterday on the page.
         midnight = datetime.combine(date.today(), datetime.min.time()).astimezone()
         late = (midnight - timedelta(hours=2)).astimezone(UTC).isoformat(timespec="seconds")
-        self.conn.execute("UPDATE jobs SET applied_at = ?, status_changed_at = ? WHERE id = ?", (late, late, job))
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ?, status_changed_at = ? WHERE id = ?",
+                          (late, (date.today() - timedelta(days=1)).isoformat(), late, job))
         found = next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == job)
         self.assertEqual((found["days_since_applied"], found["days_in_status"]), (1, 1))
 

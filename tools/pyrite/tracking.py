@@ -546,7 +546,11 @@ def undo(conn, job_id: int) -> str:
     if _too_long_ago(kept):
         conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
         raise ValueError(f"That was too long ago to undo.{_instead(job)}")
-    fields = {key: kept["fields"].get(key) for key in UNDO_FIELDS}
+    # One kept by the version before an update may lack a field that this one has, which then stays as it is.
+    fields = {key: kept["fields"].get(key, job[key]) for key in UNDO_FIELDS}
+    for stamp, day in store.DAY_OF.items():
+        if day not in kept["fields"] and fields[stamp] != job[stamp]:
+            fields[day] = store.local_day(fields[stamp]).isoformat() if fields[stamp] else None
     if job["applied_at"] and not fields["applied_at"] and _met(conn, job_id):
         raise ValueError("This application has interview rounds or people on it now, so it can't be unsent. Take those off first.")
     if added:

@@ -306,7 +306,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     """One job as the page shows it. `context` is what judging pay and rarity needs to know about the other jobs:
     without it, those two are left out."""
     job = job_dict(row, include_description)
-    job["days_since_applied"] = quiet_days_since(job["applied_at"])
+    job["days_since_applied"] = quiet_days_since(job["applied_at"] and (job["applied_day"] or job["applied_at"]))
     job["days_in_status"] = quiet_days_since(job["status_changed_at"])
     job["follow_up_due"] = bool(job["next_action_date"] and job["next_action_date"] <= today)
     job["url"] = safe_url(job["url"])
@@ -1278,7 +1278,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         max((datetime.fromisoformat(j["response_at"]) - datetime.fromisoformat(j["applied_at"])).days, 0)
         for j in replied if interviews.reply_known(j)
     ]
-    this_week = [j for j in applied if (quiet_days_since(j["applied_at"]) or 0) < 7]
+    this_week = [j for j in applied if (j["days_since_applied"] or 0) < 7]
     radar = [j for j in jobs if j["status"] == "new"]
 
     sendable = [j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"]]

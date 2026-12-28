@@ -55,6 +55,51 @@ class AnotherZone(Base):
             with self.subTest(away), zone(away):
                 self.assertEqual(self.record(), home)
 
+    def test_how_long_ago_it_was_sent_is_counted_from_that_day(self):
+        with zone(HOME):
+            day = datetime.now().astimezone().date() - timedelta(days=7)
+            late = datetime.combine(day, datetime.min.time().replace(hour=23, minute=30)).astimezone().isoformat()
+        job = self.sent(late, first_seen="2026-12-01T12:00:00+00:00")
+        for where in (HOME, EAST):
+            with self.subTest(where), zone(where):
+                state = server.build_state(self.conn, CFG)
+                shown = next(row for row in state["jobs"] if row["id"] == job)
+                self.assertEqual((state["stats"]["applied_week"], shown["days_since_applied"]),
+                                 (0, (datetime.now().astimezone().date() - day).days))
+
+    def test_undo_of_what_the_version_before_an_update_did_keeps_the_day(self):
+        # What it kept for Undo has no day of its own, so the application lost its day and moved with the next trip.
+        late, days = "2026-12-20T23:30:00-08:00", tuple(store.DAY_OF.values())
+
+        def by_the_old_version(job):
+            kept = store.get_job(self.conn, job)["undo"]
+            for part in ("fields", "after"):
+                kept = self.conn.execute(f"SELECT json_remove(?, {', '.join('?' * len(days))})", (kept, *(f"$.{part}.{day}" for day in days))).fetchone()[0]
+            self.conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (kept, job))
+
+        def day(job):
+            return store.get_job(self.conn, job)["applied_day"]
+        with zone(HOME):
+            sent = self.sent(late, first_seen="2026-12-01T12:00:00+00:00")
+            before = tracking.before_change(self.conn, sent)
+            store.set_status(self.conn, sent, "rejected")
+            tracking.keep_undo(self.conn, sent, before)
+            by_the_old_version(sent)
+            tracking.undo(self.conn, sent)
+            job = store.get_job(self.conn, sent)
+            self.assertEqual((job["applied_day"], job["closed_out_day"], job["status"]), ("2026-12-20", None, "applied"))
+            tracking.move_day_applied(self.conn, store.get_job(self.conn, sent), "2026-12-18", None)
+            by_the_old_version(sent)
+            tracking.undo(self.conn, sent)
+            self.assertEqual(day(sent), "2026-12-20")
+            unsent = self.add(source_id="2", company="Quillmesh", status="ready")
+            before = tracking.before_change(self.conn, unsent)
+            store.set_status(self.conn, unsent, "applied")
+            tracking.keep_undo(self.conn, unsent, before)
+            by_the_old_version(unsent)
+            tracking.undo(self.conn, unsent)
+            self.assertIsNone(day(unsent))
+
     def test_one_taken_off_stays_off_and_comes_back_on_its_day(self):
         job = self.sent("2027-01-09T23:30:00-08:00")
         with zone(HOME):
