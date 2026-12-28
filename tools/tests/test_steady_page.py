@@ -246,7 +246,7 @@ class AMessageWithUndoStays(Steady):
                 page.click(f"#radar tr[data-id='{ids[at]}'] button:text-is('Pass')")
                 page.wait_for_selector("#toast button:text-is('Undo')")
                 with page.expect_response(lambda response: "gaps/chat" in response.url or "suggest-picks" in response.url):
-                    waiting[0].fulfill(json={"message": "How many?", "proposals": [], "left_out": 0, "lead": [], "also": []})
+                    waiting[0].fulfill(json={"message": "How many?", "proposals": [], "taken_back": [], "left_out": 0, "lead": [], "also": []})
                 page.wait_for_function("(heard) => toastsWaiting.some(([text]) => text === heard) || document.getElementById('toast').textContent === heard", arg=heard)
                 said.append(page.locator("#toast button:visible").count())
                 page.evaluate("toastDone()")

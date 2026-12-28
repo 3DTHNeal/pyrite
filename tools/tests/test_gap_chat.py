@@ -90,6 +90,12 @@ class LongChat(Chat):
             with self.subTest(joined):
                 assert_linear(self, read, 30)
 
+    def test_each_verb_is_read_against_what_is_near_it(self):
+        # Where a line's second verb is said over and over of someone else, each of those is read, so none may look all the way back.
+        def read(times):
+            plainly.said_plainly("Led the crews and ran the store", "I led the crews and " + "they ran the store and " * times)
+        assert_linear(self, read, 120)
+
     def test_what_a_verb_far_into_a_run_on_message_says_is_marked_not_cleared(self):
         filler = "in the shop by the yard with the crews " * 40
         for said, plain in ((f"I led the crews {filler}", True), (f"I wish I had time {filler} and ran the store", False),
