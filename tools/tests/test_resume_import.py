@@ -785,6 +785,111 @@ class Pdfs(Tmp):
         self.assertEqual(found.problems, [])
 
 
+class Columns(Tmp):
+    """Resumes in two columns, from the text pdftotext -layout gave for each page, kept in fixtures/columns."""
+
+    FOLDER = Path(__file__).parent / "fixtures" / "columns"
+    JOBS = ["### Contoso", "#### Operations Manager | Fargo, ND | Jan 2021 – Present",
+            "### Quillmesh", "#### Shift Supervisor | Duluth, MN | Jun 2018 – Dec 2020",
+            "### Ternbase", "#### Warehouse Associate | Moorhead, MN | Aug 2015 – May 2018"]
+    REACH = "@ Fargo, ND · (701) 555-0142 · jordan.ellis@example.com"
+    LINK = " · linkedin.com/in/jordan-ellis-example"
+
+    def read(self, name, text=None, own="Jordan Ellis\n"):
+        """The draft from a page laid out as in the file `name`. `own` is what pdftotext gives in its own order."""
+        text = text or (self.FOLDER / f"{name}.txt").read_bytes()
+
+        def pdftotext(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, text if "-layout" in cmd else own.encode(), b"")
+
+        with mock.patch.object(shutil, "which", return_value="pdftotext"), mock.patch.object(subprocess, "run", side_effect=pdftotext):
+            return resumeimport.draft(self.write("r.pdf", ""), "Jordan Ellis")
+
+    def test_each_column_is_read_by_itself(self):
+        more = ["### Kestrel Foods", "#### Dock Lead | Bismarck, ND | Mar 2012 – Jul 2015", "### Osprey Freight",
+                "#### Loader | Minot, ND | May 2009 – Feb 2012", "### Harbor Lane", "#### Stock Clerk | Minot, ND | Jun 2006 – Apr 2009"]
+        for name, reach, jobs in (("left", self.REACH + self.LINK, self.JOBS), ("right", self.REACH + self.LINK, self.JOBS), ("strip", self.REACH, self.JOBS),
+                                  ("table", self.REACH + self.LINK, self.JOBS), ("signs", self.REACH, self.JOBS), ("under", self.REACH, self.JOBS),
+                                  ("two-pages", self.REACH + self.LINK, self.JOBS + more)):
+            with self.subTest(name=name):
+                found = self.read(name)
+                self.assertEqual(found.text.splitlines()[0], "# Jordan Ellis")
+                self.assertEqual([row for row in found.text.splitlines() if row.startswith("@")], [reach])
+                self.assertEqual([row for row in found.text.splitlines() if row.startswith(("### ", "#### "))], jobs)
+                self.assertIn("- Kept the forklift logs for a fleet of 8.\n", found.text)
+                self.assertIn("- Forklift certified\n" if name != "strip" else "Forklift certified, SQL and Excel", found.text)
+                self.assertEqual([note for note in found.notes if "two columns" not in note and "in capitals" not in note], [])
+
+    def test_the_sections_beside_your_jobs_come_after_them_whole(self):
+        found = self.read("left").text
+        self.assertEqual(re.findall(r"(?m)^## .*", found), ["## Summary", "## Experience", "## Skills", "## Education", "## Certifications"])
+        self.assertTrue(found.endswith("## Certifications\n- OSHA 30, 2019\n- Lean Green Belt, 2021\n"), found)
+        self.assertIn("= Operations Manager\n", found)
+        # What runs across the page under them stays a section of its own.
+        self.assertTrue(self.read("under").text.endswith("## Education\n- B.S., Business Administration, Lakeview State University, with a year "
+                                                         "abroad and a minor in statistics, 2015\n"))
+
+    def test_details_named_by_a_word_or_a_sign_go_on_the_contact_line(self):
+        found = self.read("labels")
+        self.assertIn("\n@ Fargo, ND 58102 · (701) 555-0142 · jordan.ellis@example.com\n", found.text)
+        self.assertIn("## Contact\n- United States citizen\n", found.text)  # What isn't a way to reach you isn't lost.
+        self.assertIn("1200 Elm Street", " ".join(found.notes))
+
+    def test_only_an_address_that_goes_on_takes_the_line_under_it(self):
+        for said, reach in ((("jordan.ellis@example.com", "she/her"), ["jordan.ellis@example.com"]),
+                            (("jordan.ellis@", "example.com"), ["jordan.ellis@example.com"]),
+                            (("linkedin.com/in/jordan-", "ellis"), ["linkedin.com/in/jordan-ellis"]),
+                            (("Email", "jordan.ellis@example.com", "(701) 555-0142"), ["jordan.ellis@example.com", "(701) 555-0142"])):
+            with self.subTest(said=said):
+                found, _ = resumeimport._contact_details([resumeimport.Line(text) for text in said])
+                self.assertEqual([line.text for line in found], reach)
+
+    def test_a_column_with_no_usual_heading_over_its_jobs(self):
+        # The jobs show which column is which, and a skill that ends in "experience" isn't a heading over any.
+        for was, now in (("EXPERIENCE", "WHERE I WORKED"), ("Safety audits", "Retail experience")):
+            page = (self.FOLDER / "left.txt").read_text(encoding="utf-8")
+            self.assertIn(was, page)
+            found = self.read("", page.replace(was, now).encode()).text
+            with self.subTest(now=now):
+                self.assertTrue(found.startswith(f"# Jordan Ellis\n= Operations Manager\n{self.REACH}{self.LINK}\n"), found)
+
+    def test_jobs_that_run_from_one_column_into_the_next(self):
+        found = self.read("jobs-in-both")
+        self.assertEqual([row for row in found.text.splitlines() if row.startswith(("### ", "#### "))],
+                         [*self.JOBS, "### Kestrel Foods", "#### Dock Lead | Bismarck, ND | Mar 2012 – Jul 2015"])
+
+    def test_columns_that_cant_be_told_apart_are_refused(self):
+        for name in ("three", "touching"):
+            with self.subTest(name=name), self.assertRaisesRegex(resumeimport.Refused, r"can't tell which lines belong together\. Import the \.docx"):
+                self.read(name, own="Jordan Ellis\nContoso\nOperations Manager, Jan 2021 – Present\n")
+
+    def test_headings_set_out_to_the_left_are_one_column(self):
+        found = self.read("headings-left")
+        self.assertEqual([row for row in found.text.splitlines() if row.startswith(("## ", "### ", "#### "))],
+                         ["## Experience", *self.JOBS, "## Education", "## Skills"])
+        self.assertEqual(found.notes, [])
+
+    def test_a_list_of_skills_in_two_isnt_a_page_in_two(self):
+        rows = ["Jordan Ellis", "Fargo, ND | jordan.ellis@example.com", "", "Skills", "Scheduling            Leadership", "Forklift              Training",
+                "Safety audits         Technologies", "", "Experience", "Operations Manager                                      Jan 2021 – Present",
+                "Contoso | Fargo, ND", "• Run two shifts of 24 people across a site of 90,000 square feet."]
+        found = self.read("", "\n".join(rows).encode())
+        self.assertEqual(re.findall(r"(?m)^#+ .*", found.text), ["# Jordan Ellis", "## Skills", "## Experience", *self.JOBS[:2]])
+
+    def test_windows_line_endings_change_nothing(self):
+        for name in ("left", "right", "two-pages"):
+            unix = (self.FOLDER / f"{name}.txt").read_bytes().replace(b"\r\n", b"\n")
+            with self.subTest(name=name):
+                self.assertEqual(self.read("", unix.replace(b"\n", b"\r\n")).text, self.read("", unix).text)
+
+    def test_a_long_page_takes_time_in_step_with_its_length(self):
+        def read(times):
+            rows = [f"Skill {n % 7}        word    Ran the dock {n}    EXPERIENCE" for n in range(times)]
+            resumeimport._splits(rows)
+            resumeimport._signs_of_columns("\n".join(rows))
+        support.assert_linear(self, read, 500)
+
+
 class Command(Tmp):
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
