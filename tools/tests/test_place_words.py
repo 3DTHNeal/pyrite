@@ -109,6 +109,7 @@ class ATieToTheTown(unittest.TestCase):
 
     def test_a_sentence_you_confirmed_word_for_word_is_yours_to_say(self):
         said = "I have friends in Dayton and would like to live closer to them."
+        TITLE = corpus.RIVERA.letter_role[1]
         for facts, text, warned in (
                 (f"- {said}", said, []),
                 (f"- {said}", f"I would move to Dayton for this role. {said} Could we talk?", []),
@@ -118,7 +119,17 @@ class ATieToTheTown(unittest.TestCase):
                 (f"- {said}", "I have friends in Dayton.", ["I have friends in Dayton."]),
                 (f"- {said}", "I grew up in Dayton.", ["I grew up in Dayton."]),
                 (f"- {said}", f"{said} I grew up there.", ["I grew up there."]),
-                (f"- {said} I grew up in Dayton.", "I grew up in Dayton.", ["I grew up in Dayton."])):
+                (f"- {said} I grew up in Dayton.", "I grew up in Dayton.", ["I grew up in Dayton."]),
+                (f"- {said}", f"- {said}", []),
+                # Held to what prints, not to the body, which has lost the job's title and the length of a meeting.
+                (f"- {said}", said.replace("friends", f"{TITLE} friends"), ["friends in Dayton"]),
+                (f"- {said}", f"{said} {said.replace('friends', f'{TITLE} friends')}", ["friends in Dayton"]),
+                (f"- {said}", said.replace("friends", "friends*"), ["friends"]),
+                ("- I lived in Dayton for 10 years.", "I lived in Dayton for 1⁰ years.", ["I lived in Dayton"]),
+                (f"- I have friends in Dayton and want the {TITLE} role.", f"I have friends in Dayton and want the {TITLE} role.", []),
+                ("- I have friends in Dayton and would welcome a 30-minute call.", "I have friends in Dayton and would welcome a 30-minute call.", []),
+                # "There" may be any town.
+                ("- I have friends there.", "I would move to Dayton. I have friends there.", ["I have friends there."])):
             with self.subTest(facts, text=text):
                 confirmed = checks.confirmed_lines(CFG, f"## Confirmed lines\n{facts}\n")
                 draft = LETTER.replace(corpus.CLOSING, f"{text} {corpus.CLOSING}")

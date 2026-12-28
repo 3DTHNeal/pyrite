@@ -8,9 +8,9 @@ where you can read it, change it or take it off like any other line there.
 A confirmed line is no source. Its words, titles and numbers approve nothing anywhere else, so it's left out of the
 sources every check reads, as "Do not use" and "Unsupported" are. It only lets through a line of a draft that reads the
 same, character for character once markup and citations are out: that line skips the title, role and win
-checks, and nothing else but the warning about a tie to the job's town, which a whole sentence of a letter skips too. Its numbers still need the fact bank, its terms a source and its citations a fact, and "Do not use" and
-"Unsupported" stay absolute, so a line that names either can't be confirmed, and a confirmed line that names one is
-still blocked for it.
+checks, and nothing else but one warning: that a sentence of a letter or an answer claims a tie to the job's town. Its
+numbers still need the fact bank, its terms a source and its citations a fact, and "Do not use" and "Unsupported" stay
+absolute, so a line that names either can't be confirmed, and a confirmed line that names one is still blocked for it.
 
 Adding a line lets drafts say more, so the dashboard asks for a code first, as approving a term does
 (confirm.loosening), and a run that finds one added while Claude wrote stops and says so.
