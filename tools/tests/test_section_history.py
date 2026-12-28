@@ -423,6 +423,24 @@ class NoJob(support.ProfileSection):
         self.files_are(resume=text + "\n## Projects\n### Widget\n- Made it\n")
         self.assertEqual(self.listed(), [])
 
+    def test_a_heading_with_a_title_and_dates_is_a_job_the_timeline_lacks(self):
+        for block, text in (("### Fargo Pumps | Service Technician | 2012 – 2014\n- Rebuilt pumps\n", "Fargo Pumps | Service Technician | 2012 – 2014"),
+                            ("### Fargo Pumps\nService Technician, 2012 – 2014\n- Rebuilt pumps\n", "Fargo Pumps"),
+                            ("### Fargo Pumps | 2012 – 2014\nService Technician\n", "Fargo Pumps | 2012 – 2014")):
+            with self.subTest(block=block):
+                was = profile.read("resume")
+                self.resume_with(block)
+                self.assertEqual(self.listed(), [])
+                self.assertEqual([(row["file"], row["text"]) for row in self.view["unlisted"]], [("resume", text)])
+                with self.assertRaisesRegex(ValueError, "Reload and try again"):
+                    self.take(self.view["unlisted"][0])  # Nothing takes its bullets with it.
+                self.files_are(resume=was)
+
+    def test_dates_or_a_title_word_alone_dont_make_a_job(self):
+        self.resume_with(self.BREAK + "### Travel\nWorked as a cook in a hostel, 2018 – 2019.\n### Sabbatical\n- Kitchen Manager, 2011 – 2012\n")
+        self.assertEqual([text for _, text in self.listed()], ["Career break | 2016 – 2017", "Travel", "Sabbatical"])
+        self.assertEqual(self.view["unlisted"], [])
+
     def test_a_hidden_comment_and_the_next_job_stay(self):
         note = "<!-- keep\n\n### this\n-->\n"
         was = self.resume_with("### Career break <!-- ask Dana -->\n- Cared for a parent\n" + note + "- Took a course\n")
@@ -476,7 +494,8 @@ class NoJobPage(OnProfile):
 
     def test_take_it_off_and_keep_it(self):
         resume = "# Jordan Lee\n\n## Experience\n### Quillmesh\n#### Technician | | Jan 2018 – Mar 2020\n- Built probes\n" \
-                 "### Career break | 2016 – 2017\n- Cared for a parent\n\n## Education\n- B.S., 2015\n"
+                 "### Career break | 2016 – 2017\n- Cared for a parent\n### Fargo Pumps | Service Technician | 2012 – 2014\n- Rebuilt pumps\n" \
+                 "\n## Education\n- B.S., 2015\n"
         facts = profile.read("facts").replace("\r\n", "\n")
         for key, text in (("resume", resume), ("facts", facts.replace("## Timeline\n", "## Timeline\n- **Quillmesh,** Technician, Jan 2018 – Mar 2020\n", 1))):
             (self.root / profile.FILES[key]).write_bytes(text.encode())
@@ -489,6 +508,10 @@ class NoJobPage(OnProfile):
                 go("history")
                 row = page.locator(".profile-jobless")
                 self.assertIn("Career break | 2016 – 2017", row.inner_text())
+                job = page.locator(".callout", has_text="Not in your Timeline")
+                self.assertEqual((job.locator("li").inner_text(), job.get_by_role("button").count()),
+                                 ("Fargo Pumps | Service Technician | 2012 – 2014 in your master resume", 0))
+                self.assertIn("If it was a job, add it above.", job.inner_text())
                 wide.append(page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth"))
             button = row.get_by_role("button")
             said = [button.inner_text()]

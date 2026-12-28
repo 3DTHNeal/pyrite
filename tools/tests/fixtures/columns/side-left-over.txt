@@ -1,0 +1,59 @@
+CONTACT                     Jordan Ellis
+(701) 555-0142              Operations Manager
+jordan.ellis@example.com
+                            SUMMARY
+Fargo, ND
+                            Operations manager with ten years in warehouses, from the
+EDUCATION                   dock to the planning desk, known for calm shifts and counts that
+B.S., Business              match.
+Lakeview State University
+                            EXPERIENCE
+2015
+                            Contoso, Fargo, ND
+SKILLS                      Operations Manager
+Inventory planning          Jan 2021 – Present
+Shift scheduling               • Run two shifts of 24 people across one site.
+Forklift certified             • Cut late orders from 9% to 3% in a year.
+SQL and Excel                  • Trained 6 shift leads.
+
+Safety audits                  • Extra duty number 0 at the site of Contoso.
+
+Vendor contracts            Quillmesh, Duluth, MN
+Team training               Shift Supervisor
+Lean methods                Jun 2018 – Dec 2020
+Cycle counts                   • Led a night crew of 11 through a move.
+Dock layout                    • Rewrote the count sheet for the whole site.
+Freight rates                  • Extra duty number 0 at the site of Quillmesh.
+
+Budgeting                   Ternbase, Moorhead, MN
+Hiring                      Warehouse Associate
+Coaching                    Aug 2015 – May 2018
+Root cause                     • Picked and packed up to 180 orders a shift.
+5S                             • Kept the forklift logs for a fleet of 8.
+Kaizen                         • Extra duty number 0 at the site of Ternbase.
+WMS setup
+RF scanners
+Power BI
+Returns
+Cold chain
+Hazmat
+Customs
+Yard moves
+Night shift
+Union rules
+First aid
+Inventory planning basics
+Shift scheduling basics
+Forklift certified basics
+SQL and Excel basics
+Safety audits basics
+Vendor contracts basics
+Team training basics
+Lean methods basics
+Cycle counts basics
+Dock layout basics
+Freight rates basics
+Budgeting basics
+Hiring basics
+Coaching basics
+

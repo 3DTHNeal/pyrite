@@ -1,0 +1,48 @@
+CONTACT                     Jordan Ellis
+(701) 555-0142              Operations Manager
+jordan.ellis@example.com
+Fargo, ND                   SUMMARY
+                            Operations manager with ten years in warehouses, from the dock to the
+EDUCATION                   planning desk, known for calm shifts and counts that match.
+B.S., Business
+                            EXPERIENCE
+Lakeview State University
+2015                        Operations Manager                                     Jan 2021 – Present
+                            Contoso, Fargo, ND
+                               • Run two shifts of 24 people across one site.
+                               • Cut late orders from 9% to 3% in a year.
+                               • Trained 6 shift leads.
+                               • Extra duty number 0 at the site of Contoso.
+
+                            Shift Supervisor                                     Jun 2018 – Dec 2020
+                            Quillmesh, Duluth, MN
+                               • Led a night crew of 11 through a move.
+                               • Rewrote the count sheet for the whole site.
+                               • Extra duty number 0 at the site of Quillmesh.
+                            Warehouse Associate                                  Aug 2015 – May 2018
+                            Ternbase, Moorhead, MN
+                               • Picked and packed up to 180 orders a shift.
+                               • Kept the forklift logs for a fleet of 8.
+                               • Extra duty number 0 at the site of Ternbase.
+Dock Lead                                              Mar 2012 – Jul 2015
+Kestrel Foods, Bismarck, ND
+                                                                             SKILLS
+   • Loaded 30 trucks a day with a crew of five.                             Inventory planning
+   • Kept the dock log and the yard board.                                   Shift scheduling
+   • Moved the night load to a new door plan.                                Forklift certified
+   • Extra duty number 0 at the site of Kestrel Foods.                       SQL and Excel
+Loader                                             May 2009 – Feb 2012       Safety audits
+Osprey Freight, Minot, ND                                                    Vendor contracts
+   • Loaded and strapped flatbeds.                                           Team training
+   • Checked bills of lading.                                                Lean methods
+   • Extra duty number 0 at the site of Osprey Freight.                      Cycle counts
+Stock Clerk                                         Jun 2006 – Apr 2009      Dock layout
+Harbor Lane, Minot, ND                                                       Freight rates
+   • Stocked 12 aisles overnight.                                            Budgeting
+   • Ran the returns cage.                                                   Hiring
+   • Extra duty number 0 at the site of Harbor Lane.                         Coaching
+                                                                             Root cause
+                                                                             5S
+                                                                             Kaizen
+                                                                             WMS setup
+
