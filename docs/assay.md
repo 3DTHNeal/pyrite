@@ -42,6 +42,10 @@ Your approved sources, minus the "Do not use" and "Unsupported" sections of `fac
 - Under a block for a number or term, the job's panel quotes the fact a number most likely contradicts and names the honest ways past it: **Refresh resume** when Claude wrote the line and it isn't true, add it to your fact bank if it is (**Add it to your fact bank** opens Profile › Achievements with each blocked line written in as a fact, for you to make true and save, and isn't offered for a line your record goes against), or write the line as your fact bank does, giving a sum's parts, such as "3 PhD students and 2 MSc theses", rather than the sum.
 - Confirming a line can't clear a number or a term.
 
+### Unsupported claims
+
+A sentence that a pattern under `unsupported` in `[guard]` matches blocks a draft, unless it denies the claim. A percentage is the same however it's written: a pattern with `35%` or `\d+\s*%` finds "35 percent", "35-percent", "35 per cent" and "35 pct", and one written with "percent" finds "35%". So does a pattern under `forbidden`, and **Test a sentence** on Off limits.
+
 ### Disclaimers
 
 A sentence may name an unsupported claim only to deny it: "I have not led that", or "the posting lists it, and I have not done it". A disclaimer under `[guard]` written with a straight apostrophe, as `"n't\\b"`, matches a curly one too, so "I haven’t" denies as "I haven't" does.
