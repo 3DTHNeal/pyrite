@@ -146,9 +146,11 @@ DRAFTER_VERSION = "3"
 # file (#782). Worth a look: a figure the number check reads past, "x8" or "2/3" (#285), a bullet under another role at the
 # same employer (#910), a lesser win on a line confirmed for its title (#734), another tool where a fact names one, and a long
 # bullet that only shares a few words with a fact (#944).
+# 25: a sentence of a letter or an answer that reads the same as a line confirmed for it claims no tie to the job's town
+# that needs a source.
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "24"  # 24: holds a draft to its posting.md too
+CHECKS_VERSION = "25"  # 25: a confirmed line may say a tie to the town
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -968,19 +970,41 @@ def _set_aside_in(text: str, places: re.Pattern[str]) -> str:
     return places.sub(blank, text)
 
 
-def tie_warnings(body: str, sources: str, location: str, label: str, flagged: list[str]) -> list[str]:
+# Where a paragraph ends for the tie check: at a blank row, or where a bullet starts.
+TIE_PARAGRAPH = re.compile(r"\n[^\S\n]*\n|\n(?=\s*[-*•]\s)")
+
+
+def confirmed_ties(text: str, lines: set[str], location: str, read: Callable[[str], str]) -> Counter[str]:
+    """How often each sentence you confirmed stands in a letter or an answer, as `read` leaves it in the body tie_warnings
+    judges. `text` is the draft as it prints and `lines` the confirmed lines for its kind of document, by their keys. A
+    sentence is held to a line as every confirmed line is, by what prints, since the body reads "10" and "1⁰" as one and has
+    lost the job's title and employer. One that says only "there" may mean any town, so it's never yours without its place."""
+    places = _place_pattern(location)
+    return Counter(" ".join(read(matchable(_BULLET.sub("", sentence, count=1))).split())
+                   for paragraph in TIE_PARAGRAPH.split(text) if lines
+                   for sentence in _sentences(" ".join(paragraph.split()))
+                   if confirmations.key(sentence) in lines and places.search(matchable(sentence)))
+
+
+def tie_warnings(body: str, sources: str, location: str, label: str, flagged: list[str],
+                 yours: Counter[str] | None = None) -> list[str]:
     """A warning for each sentence of a letter or an answer that claims a tie to the job's town or state, such as family
     there, that no line of your sources gives (#948). A place in `flagged`, the terms already named as not on record, isn't
-    named again. Read by the paragraph, as set_aside_places does."""
+    named again. Read by the paragraph, as set_aside_places does. `yours` is the sentences you confirmed, from
+    confirmed_ties: that many of each say no tie that needs a source."""
+    left = Counter(yours or {})
     places, states = _place_pattern(location), {name.lower(): code for code, name in score.US_STATES.items()}
     named = {word for term in flagged for word in term.lower().split()}
     warnings: list[str] = []
-    for paragraph in re.split(r"\n[^\S\n]*\n|\n(?=\s*[-*•]\s)", body):
+    for paragraph in TIE_PARAGRAPH.split(body):
         earlier = ""
         for sentence in _sentences(" ".join(paragraph.split())):
             found = next((tie for tie in ties.found_in(sentence, places, earlier) if not re.fullmatch(_COUNTRY, tie.place)
                           and not named & set(re.findall(r"\w+", tie.place.lower())) and not ties.backed(tie, sources, places, states)), None)
-            if found:
+            said = " ".join(_BULLET.sub("", sentence, count=1).split())
+            if found and left[said] > 0:
+                left[said] -= 1
+            elif found:
                 warnings.append(f"{label} claims a tie to {found.place} that no line of your sources gives, in "
                                 f"{_BULLET.sub('', sentence, count=1)[:160]!r}. If it's true, add it to your fact bank; if not, take it out.")
             earlier = next((place[0] for place in places.finditer(sentence)), "")
@@ -1853,7 +1877,7 @@ def check_text(
     own text, ids and all, for binding each number to the fact it cites; by default it's read from the workspace.
     terms_out, when given, gains each term a resume is blocked for as not in the sources, for the blocked words inbox.
     confirmed is the lines you confirmed as honest, as confirmed_lines() gives them and by default read from the
-    workspace: a line that reads the same skips the title, role and win checks, and no other (#417). Its numbers, terms and
+    workspace: a line that reads the same skips the title, role and win checks, and no other but tie_warnings (#417). Its numbers, terms and
     citations, and "Do not use" and "Unsupported", are checked as on any line.
     claims_out, when given, gains each title, role and win finding, the ones a confirmation can cover.
     where_out, when given, gains for each finding that lists numbers or terms the lines of `text` where the check read
@@ -1878,7 +1902,7 @@ def check_text(
     unnoted = COMMENT.sub("", text)
     spots = confirmations.places(unnoted, kind) if confirmed else []
     marked = {i for i, row in enumerate(unnoted.split("\n")) if confirmations.covers(confirmed, confirmations.key(row), spots[i])} if confirmed else set()
-    text = printed(text)
+    text = as_printed = printed(text)
     guard = cfg["guard"]
     blocked = blocked_patterns(cfg) if blocked is None else blocked
     label = {"resume": "Resume", "letter": "Cover letter", "answer": "Answer"}[kind]
@@ -2152,7 +2176,9 @@ def check_text(
         note_terms(message, denied_terms[:15], lambda row: _novel_terms(row, vocab, allowed))
 
     if kind in ("letter", "answer") and location:
-        warnings += tie_warnings(body, _without_terms(sources, cfg), location, label, [*novel, *denied_terms])
+        warnings += tie_warnings(body, _without_terms(sources, cfg), location, label, [*novel, *denied_terms],
+                                 confirmed_ties(as_printed, confirmations.lines_at(confirmed, confirmations.DOCUMENTS[kind]), location,
+                                                set_aside_text))
 
     def copied(said: str, already: list[str]) -> list[str]:
         return list(dict.fromkeys(term for asks in (posting, written_from) if asks for term in _borrowed_terms(said, asks, vocab, allowed, already)))
