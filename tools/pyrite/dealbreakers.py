@@ -162,7 +162,7 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
     if found["places"]:
         # Read as Where you'll work reads a place (score.your_place), with these places as yours too, so "Kassel, DE"
         # paying in euros is in Germany, and in Germany for your "Kassel, Germany" whatever it pays.
-        location, link = job.get("location") or "", job.get("url") or ""
+        location, link = score.split_country(job.get("location") or "")[0], job.get("url") or ""
         yours = (*found["places"], *score._plain((cfg.get("location") or {}).get("places")))
         raw, plain, written = ([place for place in re.split(r"[|;]", each) if place.strip()]
                                for each in (location, *score._readings(location, body, link, cfg, yours)))

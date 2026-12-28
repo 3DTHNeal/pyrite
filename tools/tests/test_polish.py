@@ -1059,6 +1059,23 @@ class Floor426(Dashboard):
         self.assertNotIn("at least until", block)
         self.assertEqual((floor, line, floor_line), ("May close any day", False, True))
 
+    def test_a_remote_job_s_row_gives_the_country_its_board_files_it_under(self):
+        rows = self.js("""(places) => places.map((location) => { const job = { status: 'new', location, location_kind: 'remote', days_since_applied: null };
+          return [remoteWhere(job), tailoringWhere(job), shortPlace(location)].map((said) => said.replace(/\\s/g, ' ')); })""",
+                       [scoring.with_country("Remote", "India"), "Remote", "Remote - US | Austin, TX"])
+        self.assertEqual(rows, [["Remote (India)"] * 3, ["Remote"] * 3, ["Remote", "Remote", "Remote - US | Austin, TX"]])
+
+    def test_a_day_gone_by_that_may_not_be_the_closing_date_says_it_may_close_any_day(self):
+        pill, tone, why, block, risk = self.js("""() => {
+          const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+          const job = { status: 'ready', deadline: day, days_to_deadline: -1, deadline_firm: false, deadline_gone: true, deadline_unsure: true, decide_soon: false };
+          const shown = deadlinePill(job);
+          return [shown.textContent, shown.className, shown.title, beforeApplyBlock(job).textContent, tailoringAtRisk(job, { run: 2 }, null, false)]; }""")
+        self.assertEqual((pill, tone, risk), ("May close any day", "pill muted", False))
+        for said in (why, block):
+            self.assertIn("takes applications until", said)
+            self.assertIn("may close any day", said)
+
 
 def workspace_told():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \

@@ -128,6 +128,22 @@ def workplace_kind(said: str) -> str:
     return next((kind for kind in ("remote", "hybrid", "onsite") if kind in found), "")
 
 
+# The country a board files a remote job under, beside a place that names none: "Remote (India)". A no-break space stands before
+# it, which reads as any other, and tells it from a place the posting itself gives so, as "Remote (India)" with a plain one.
+_BOARD_COUNTRY = re.compile(r"\u00a0\(([^()|;]+)\)$")
+
+
+def with_country(place: str, country: str) -> str:
+    """A remote job's place with the country its board files it under, to be shown."""
+    return f"{place}\u00a0({country})"
+
+
+def split_country(location: str) -> tuple[str, str]:
+    """A posting's own place, which is all the filters read, and the country with_country put beside it, or ""."""
+    found = _BOARD_COUNTRY.search(location or "")
+    return ((location or "")[:found.start()], found[1]) if found else (location or "", "")
+
+
 # "Boston, MA +2 more", "Boston, MA & New York, NY" and "boston, ma" as places listed the usual way.
 _MORE = re.compile(rf"\s*(?:\+|&|\band\b|,)\s*(\d+)\s+(?:more|others?)(?:\s+{_SITES})?\s*(?=$|[|;)])", re.I)
 _AND = re.compile(rf"(,\s*{_STATE})\s+(?:&|and)\s+(?=[A-Z])")
@@ -136,6 +152,7 @@ _LOWER_CODE = re.compile(r"(?<=[a-z]),\s*([a-z]{2})(?=\s*(?:$|[|;,/]))")
 
 def _as_listed(location: str) -> str:
     """A posting's place with each place it lists apart and its states in capitals, as the filters read them."""
+    location = split_country(location)[0]
     if len(location) > nearby.MAX_READ:
         return location  # Nobody lists places at this length, and reading it this way would be slow.
     if location.islower():
@@ -782,7 +799,7 @@ def your_place(location: str, cfg: dict[str, Any], description: str = "", link: 
     matchers = place_matchers(tuple(_plain((cfg.get("location") or {}).get("places"))))
     if not matchers:
         return None
-    raw = location or ""
+    raw = split_country(location)[0]
     return matched_place(matchers, raw, *_readings(raw, description, link, cfg))
 
 
@@ -981,7 +998,7 @@ def placed(location: str, workplace: str, cfg: dict[str, Any], description: str 
     """classify_location's answer before whether you'd relocate comes into it: FAR for an onsite job in a town or a country
     that isn't yours, so each is one you'd move for, whichever setting keeps it (#763)."""
     loc_cfg = cfg["location"]
-    raw = location or ""
+    raw = split_country(location)[0]
     stamp = nearby._stamp("place")
     text, states = _readings(raw, description, link, cfg, stamp=stamp)
     seen = (raw, text) if text != raw else (raw,)
@@ -1419,6 +1436,39 @@ def place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str 
     return kind
 
 
+# What in a posting speaks of the US, or of anyone anywhere, whatever country its board files it under. Any mention counts, in
+# capitals but not in a heading such as "ABOUT US": the US, a state by name, a US time zone, or what only a US employer
+# offers or asks.
+_SPEAKS_OF_US = re.compile(
+    r"(?<!ABOUT )(?<!JOIN )(?<!CONTACT )(?<!WITH )(?<!WHY )(?<!FOLLOW )(?<!TELL )(?<!LIKE )(?<!FIND )\bUS\b|\bUSD\b|(?<![\w.])U\.\s?S\b"
+    r"|\b(?:EST|EDT|CST|CDT|MST|MDT|PST|PDT|ET|PT)\b|\d\s?(?i:[ap]\.?m\.?)?\s?\(?(?:CT|MT)\b|\bthe States\b|\bN?AMER\b"
+    r"|\b(?i:USA|us-based|United States|North America|the Americas"
+    r"|(?:Eastern|Central|Mountain|Pacific)\s+(?:Standard\s+|Daylight\s+)?(?:Time(?:\s?zones?)?|hours)"
+    r"|(?:50|fifty|all) states|401\s?\(?k\b|W-?2\b|E-?Verify|H-?1B|green card"
+    r"|worldwide|globally|remote\W{1,4}(?:global|international)|all over the world|anywhere|everywhere|wherever"
+    r"|any (?:country|location|time ?zone)|all (?:locations|time ?zones)|no (?:location|geographic) (?:requirements?|restrictions?)"
+    r"|location[- ](?:agnostic|independent)|hir\w+[^.\n]{0,40}\bcountries|(?:in|within|across) the us)\b"
+    r"|\b(?<!Latin )(?<!South )(?<!Central )American?s?\b"
+    rf"|\b(?:{'|'.join(map(re.escape, US_STATES.values()))})\b")
+# A state's code after a town, or beside pay as "CA: $150,000" has it.
+_STATE_CODE = re.compile(rf"(?<=, )(?P<town>{'|'.join(US_STATES)})\b|\b(?:{'|'.join(US_STATES)})\b[^.\n$\w]{{0,6}}\$\s?\d")
+
+
+def _open_past(country: str, text: str) -> bool:
+    """Whether a posting's text speaks of the US or of anyone anywhere, so its board's country may not be the only one.
+    "Bengaluru, IN" isn't Indiana. "San Jose, CA" is California."""
+    return (_SPEAKS_OF_US.search(text) is not None
+            or any(found["town"] in (None, "CA") or country_of(found["town"]) != country for found in _STATE_CODE.finditer(text)))
+
+
+def _filed_abroad(location: str, workplace: str, title: str, description: str, cfg: dict[str, Any]) -> str:
+    """The country a board files a remote job under (`with_country`), where a place that said so itself would be closed to you by
+    your settings and nothing in the posting speaks of the US. "" otherwise."""
+    place, country = split_country(location)
+    away = bool(country) and placed(f"{place} ({country})", workplace, cfg) == "out"
+    return country if away and not _open_past(country, f"{title}\n{description}") else ""
+
+
 def evaluate(title: str, location: str, workplace: str, description: str, cfg: dict[str, Any], company: str = "",
              added: bool = False, link: str = "") -> Verdict:
     """Whether a posting passes the filters, and its score with the reasons for it.
@@ -1451,6 +1501,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
 
     reasons = [f"{track} title +{TITLE_POINTS}"] if track else ["no track for this title +0"]
     score = TITLE_POINTS if track else 0
+    withheld = 0
     if level_points:
         score += level_points
         reasons.append(f"seniority +{level_points}")
@@ -1467,6 +1518,12 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
         score += location_points
         said = f", kept for {', '.join(kept_for)}" if kept_for else ", kept since you'd relocate" if moving else ""
         reasons.append(f"outside your area{said} +{location_points}")
+    elif kind == "remote" and (country := _filed_abroad(location, workplace, title, description, cfg)):
+        # Its board may file a job open to you under another country, so it has an unclear place's points and is never left out for it.
+        location_points = PLACE_POINTS["unknown"]
+        withheld = PLACE_POINTS["remote"] - location_points
+        score += location_points
+        reasons.append(f"remote, in {country} by its board +{location_points}")
     else:
         location_points = PLACE_POINTS[kind]
         score += location_points
@@ -1494,6 +1551,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
             score -= penalty
             reasons.append(f"{label.lower()} {f'-{penalty}' if penalty > 0 else f'+{-penalty}'}")
 
+    least -= withheld
     score = max(0, min(100, score))
     if score < least and not added:
         return Verdict(False, "score", score=score, track=track, location_kind=kind)

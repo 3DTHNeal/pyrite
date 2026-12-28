@@ -21,7 +21,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qs, parse_qsl, unquote, urljoin, urlparse
 
-from . import net
+from . import net, score
 from .postings import workday_posting
 from .sources import Posting, _Text, fetch_ashby, find_comp, greenhouse_detail, html_to_text, is_workday_closed, remote_in, strip_invisible, workday_detail
 
@@ -176,6 +176,12 @@ def _place(place: object) -> str:
     return town or _name(address.get("addressCountry"))
 
 
+def _where(location: str) -> str:
+    """A board's place as one line, with the country beside a remote one kept apart from it (`score.with_country`)."""
+    place, country = score.split_country(location)
+    return score.with_country(_line(place), country) if country else _line(place)
+
+
 def _location(job: dict[str, Any]) -> str:
     places = job.get("jobLocation")
     named = [_place(place) for place in (places if isinstance(places, list) else [places])]
@@ -188,8 +194,7 @@ def _location(job: dict[str, Any]) -> str:
         asked = asked if isinstance(asked, list) else [asked]
         countries = [each for each in asked if not isinstance(each, dict) or each.get("@type") in (None, "Country")]
         if len(asked) == len(countries) == 1:
-            unique = [remote_in("Remote", "remote", countries[0], job["description"] if isinstance(job.get("description"), str) else "-",
-                                _line(job.get("title")))]
+            unique = [remote_in("Remote", "remote", countries[0])]
     return " | ".join(unique)[:MAX_FIELD]
 
 
@@ -403,7 +408,7 @@ def _from_workday(url: str, detail: Callable[..., Posting]) -> dict[str, Any] | 
         return None
     if not posting.description:
         return None
-    return {"company": "", "title": _line(posting.title), "location": _line(posting.location),
+    return {"company": "", "title": _line(posting.title), "location": _where(posting.location),
             "description": posting.description[:MAX_DESCRIPTION]}
 
 
@@ -447,7 +452,7 @@ def _from_embedded(kind: str, number: str, markup: str) -> dict[str, Any]:
     for board in _boards_named(kind, markup) if number else ():
         posting = _on_board(kind, board, number)
         if posting and posting.title and posting.description:
-            places, text = _line(posting.location), posting.description
+            places, text = _where(posting.location), posting.description
             if posting.workplace == "remote" and "remote" not in places.lower():
                 places = " | ".join(filter(None, (places, "Remote")))
             if posting.comp and not find_comp(text):

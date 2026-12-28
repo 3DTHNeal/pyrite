@@ -177,7 +177,7 @@ function readyHead(job) {
       h("button", { class: "btn small", type: "button", title: "The notes, the posting's text and the timeline, at the side",
         onclick: () => openJob(job.id, stageOrder().length ? stageOrder() : [job.id]) }, "Open job panel")),
     h("p", { class: "ready-facts" },
-      h("span", {}, job.location_kind === "remote" ? "Remote" : [shortPlace(job.location), milesTag(job)]),
+      h("span", {}, job.location_kind === "remote" ? remoteWhere(job) : [shortPlace(job.location), milesTag(job)]),
       job.comp ? h("span", { title: job.comp }, shortPay(job.comp)) : null,
       job.age_days !== null && job.age_days !== undefined ? h("span", {}, `Posted ${daysAgo(job.age_days)}`) : null,
       job.ready_at ? h("span", {}, `Ready since ${shortDate(job.ready_at)}`) : null,
@@ -418,7 +418,7 @@ const readyPass = (ctx, job) => stageTriage(job, "pass", "Pass", "btn", () => re
 // A draft in the list, as one button that puts it on the desk. Numbered by its place in line if it can go now, with
 // what would stop or slow it, or why it can't go.
 function readyPick(ctx, job, { position = 0, on = false, pills = [] } = {}) {
-  const facts = [!job.fit ? "Not judged" : job.fit !== "skip" ? `${capitalized(job.fit)} fit` : "", job.location_kind === "remote" ? "Remote" : shortPlace(job.location),
+  const facts = [!job.fit ? "Not judged" : job.fit !== "skip" ? `${capitalized(job.fit)} fit` : "", job.location_kind === "remote" ? remoteWhere(job) : shortPlace(job.location),
     job.age_days !== null && job.age_days !== undefined ? `posted ${daysAgo(job.age_days)}` : ""].filter(Boolean);
   return h("li", {}, h("button", { type: "button", class: `stage-open ready-pick${on ? " on" : ""}${position ? "" : " plain"}`, "data-job": String(job.id),
     "aria-current": on ? "true" : null, title: on ? "On the desk" : "Put it on the desk", onclick: () => readyChoose(ctx, job) },

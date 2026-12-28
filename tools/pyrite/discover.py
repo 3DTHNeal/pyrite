@@ -1304,7 +1304,8 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
             changed.update(place)
         how = "" if posting.workplace in posting.location.lower() else f", {posting.workplace}"
         # The country an older version left out (sources.remote_in) is no news of the posting.
-        if not re.fullmatch(re.escape(job["location"] or "Remote") + r" \([^()]+\)", posting.location):
+        own, country = scoring.split_country(posting.location)
+        if not country or own != (job["location"] or "Remote"):
             news.append(f"place is now {posting.location}{how}")
             what.append("place")
 
@@ -1378,7 +1379,7 @@ def _date_moved(job, before: str, posting: sources.Posting, today: date, places:
     link = job["url"] or ""
 
     def firm(text: str, place: str) -> str:
-        when, sure = deadline.in_posting(text, today, place, places, link)
+        when, sure = deadline.to_keep(text, today, place, places, link)
         return when if when and sure else ""
     was = firm(before, job["location"] or "") if job["board_closes_on"] is None else job["board_closes_on"]
     now_ = firm(posting.description, posting.location or job["location"] or "")
@@ -1644,14 +1645,14 @@ def _may_have_moved(conn, job, cfg: dict[str, Any]) -> bool:
 def _known_by(job, today: date, places: tuple[str, ...]) -> tuple[str | None, bool]:
     """The closing date a job's board is known to give it, and whether it's firm."""
     return ((job["board_closes_on"], True) if job["board_closes_on"]
-            else deadline.in_posting(_text(job), today, job["location"] or "", places, job["url"] or ""))
+            else deadline.to_keep(_text(job), today, job["location"] or "", places, job["url"] or ""))
 
 
 def _moved_to(job, posting: sources.Posting, today: date, places: tuple[str, ...]) -> str | None:
     """The closing date to act on in place of one that has gone by, from the job's posting as it is today: the one it gives,
     if that hasn't gone by too, though it may never have moved, as where your notes had another. "" where it gives no firm
     one any more, or None where it has nothing to say against the one gone by."""
-    when, firm = deadline.in_posting(posting.description, today, job["location"] or "", places, job["url"] or "")
+    when, firm = deadline.to_keep(posting.description, today, job["location"] or "", places, job["url"] or "")
     if when and firm:
         return when if when >= today.isoformat() else None
     return None if (when, firm) == _known_by(job, today, places) else ""
