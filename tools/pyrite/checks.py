@@ -972,7 +972,7 @@ def tie_warnings(body: str, sources: str, location: str, label: str, flagged: li
     """A warning for each sentence of a letter or an answer that claims a tie to the job's town or state, such as family
     there, that no line of your sources gives (#948). A place in `flagged`, the terms already named as not on record, isn't
     named again. Read by the paragraph, as set_aside_places does."""
-    places, states = _place_pattern(location), frozenset(name.lower() for name in score.US_STATES.values())
+    places, states = _place_pattern(location), {name.lower(): code for code, name in score.US_STATES.items()}
     named = {word for term in flagged for word in term.lower().split()}
     warnings: list[str] = []
     for paragraph in re.split(r"\n[^\S\n]*\n|\n(?=\s*[-*•]\s)", body):
