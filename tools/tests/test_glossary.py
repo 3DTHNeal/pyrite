@@ -8,7 +8,7 @@ from pathlib import Path
 import support
 
 import test_announce
-from pyrite import daily, guide, health, store, words
+from pyrite import daily, guide, health, profile, store, words
 
 PACKAGE = store.CODE_ROOT / "tools" / "pyrite"
 PAN = re.compile(r"\bpan(s|ned|ning)?\b", re.I)
@@ -81,8 +81,20 @@ class RoleTypeTests(unittest.TestCase):
         for path in sorted(store.CODE_ROOT.glob("docs/*.md")):
             for line in path.read_text(encoding="utf-8").splitlines():
                 told = re.sub(r"`[^`]*`", "", self.FILES.sub("", line))
-                if re.search(r"\btracks?\b", told, re.I) and "**no track for this title +0**" not in line:
+                if re.search(r"\btracks?\b", told, re.I):
                     found.append(f"{path.name}: {line[:160]}")
+        self.assertEqual("\n".join(found), "", "Say role type, as Roles you want does.")
+
+    def test_what_the_server_says_says_it(self):
+        found = []
+        for path in sorted(PACKAGE.glob("**/*.py")):
+            found += [f"{path.name}: {text.strip()[:160]}" for text in said_in_python(path)
+                      if re.search(r"\b(?:a|any|each|every|no|same|this|your) tracks?\b", self.FILES.sub("", text))]
+        for path in sorted(PACKAGE.glob("*.md")):  # What a run is asked to do.
+            found += [f"{path.name}: {line[:160]}" for line in path.read_text(encoding="utf-8").splitlines()
+                      if re.search(r"\btracks?\b", self.FILES.sub("", line), re.I)]
+        found += [f"Profile, {step['label']}: {step['why']}" for step in profile.STEPS
+                  if step["id"] in ("coverage", "roles") and self.TRACK.search(step["why"])]
         self.assertEqual("\n".join(found), "", "Say role type, as Roles you want does.")
 
     def test_a_job_at_a_terminal_says_it(self):

@@ -242,10 +242,11 @@ def _touched(conn) -> tuple[set[int], dict[int, str]]:
 def _last(jobs: list[dict[str, Any]], signs: list[dict[str, Any]], touched: dict[int, str]) -> str:
     """The last day anything passed between you: an application, a note, an answer, a round or a sign. Giving up on a
     job, as ghosted or withdrawn, isn't one. Empty when nothing has."""
-    stamps = [job[key] for job in jobs if job["applied_at"]
+    # What has the application's own stamp goes by the day you applied, wherever this is read.
+    dates = [store.day_applied(job) if job[key] == job["applied_at"] else store.local_day(job[key]) for job in jobs if job["applied_at"]
               for key in ("applied_at", "response_at", "interview_at", "offer_at", *(["closed_out_at"] if job["status"] in ANSWERED else []))
               if job[key]]
-    days = [store.local_day(stamp).isoformat() for stamp in stamps] + [sign["day"] for sign in signs]
+    days = [day.isoformat() for day in dates] + [sign["day"] for sign in signs]
     return max([*days, *(touched[job["id"]] for job in jobs if job["id"] in touched)], default="")
 
 
@@ -296,6 +297,6 @@ def of_job(conn, job) -> dict[str, Any] | None:
     key = company_key(job["company"])
     if not key:
         return None
-    columns = "id, company, status, applied_at, response_at, interview_at, offer_at, closed_out_at, posting_closed_at"
+    columns = "id, company, status, applied_at, applied_day, response_at, interview_at, offer_at, closed_out_at, posting_closed_at"
     jobs = [dict(row) for row in conn.execute(f"SELECT {columns} FROM jobs WHERE joined_to IS NULL") if company_key(row["company"]) == key]
     return _one(key, jobs, said(conn).get(key), _touched(conn))

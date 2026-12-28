@@ -180,7 +180,7 @@ class Mail(Employers):
     def test_an_email_that_may_be_about_two_jobs_there_names_one_employer(self):
         first, second = ({"id": n, "company": company, "title": "Tester", "interviewed": False} for n, company in ((1, "Contoso"), (2, "Contoso, Inc.")))
         message = {"detail": "2026-12-20: Next steps", "also": [second], "kind": "", "excerpt": ""}
-        (order,) = server._reply_orders({1: {"job": first, "waiting": [message]}})
+        (order,) = server._reply_orders({1: {"job": first, "waiting": [message], "to_do": True}})
         self.assertEqual(order["text"], "Contoso, Inc.: may be about 2 jobs")
 
 

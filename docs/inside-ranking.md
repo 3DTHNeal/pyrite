@@ -32,7 +32,7 @@ Steps 1 to 3 are `evaluate()`. Step 4 is [`quality.py`](../tools/pyrite/quality.
 
 `match_track()` reads the title in a fixed order. **`exclude_titles`** come first, each as a whole word so "intern" doesn't catch "Internal", and any match rules the posting out. Then **seniority**, from `level()`: a `level_top` word makes it "top", a `level_mid` word "mid". Then **each `[[track]]` in the order the file lists them**: the first whose `title` patterns or plain `titles` match takes the posting, so order matters when a title fits two role types. One with `needs_level` skips a title with no senior word, except in your area or a preferred city's, where one is taken when no role type takes the title as it is (`nearby_any_level` turns that off). A role type with `local_only` takes only postings in your area. A role type with `industries` takes only postings in those industries, judged as preferred industries are (below). Since a board's listing often has no description until Pyrite fetches it, [`discover.py`](../tools/pyrite/discover.py) `_is_candidate()` treats such a role type as matching for now, so the description is fetched and the industry judged from it.
 
-A posting you added yourself is never dropped for its title: it scores nothing for that part, says **no track for this title +0**, and gets the role type **Added by you**.
+A posting you added yourself is never dropped for its title: it scores nothing for that part, says **no role type for this title +0**, and gets the role type **Added by you**.
 
 ## The place, in brief
 

@@ -1583,10 +1583,11 @@ def ghosting(conn, cfg: dict[str, Any], clock: datetime | None = None) -> dict[i
         held = [date.fromisoformat(row["at"][:10]) for row in rounds if interviews._over(row["at"], clock)]
         # The first of two on one day is the one named, so the posting's own day is, unless something came after it.
         since, counted = max([(local_day(job["posting_closed_at"]), ""),
-                              *([(local_day(job["applied_at"]), "when you applied")] if job["applied_at"] else []),
+                              *([(store.day_applied(job), "when you applied")] if job["applied_at"] else []),
                               *((day, "your last interview") for day in held),
                               *((outreach._sent_day(row), "your last note") for row in outreach._sent(conn, job["id"])),
-                              *([(local_day(job["status_changed_at"]), "your last update")] if job["status_changed_at"] else [])],
+                              *([(local_day(job["status_changed_at"]), "your last update")]
+                                if job["status_changed_at"] and job["status_changed_at"] != job["applied_at"] else [])],
                              key=lambda event: event[0])
         waits = not days or len(held) < len(rounds)
         found[job["id"]] = {"on": None if waits else since + timedelta(days=days), "since": since, "counted": counted}

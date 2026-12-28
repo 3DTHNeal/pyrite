@@ -173,7 +173,7 @@ def _lean_text(lean: dict[str, Any] | None) -> str:
                 "with how the candidate uses AI tools, from the lines of their AI usage review given below and the facts. "
                 "Keep the rest of the record, shorter, so the resume still reads as the whole candidate.")
     where = ("the section of `profile/facts.md` it comes from" if lean["source"] == "facts"
-             else "what `profile/run-notes.md` says to lead with for this track")
+             else "what `profile/run-notes.md` says to lead with for this role type")
     lines = "\n".join(f"- {line}" for line in lean["lines"])
     return (f"Lean towards: {lean['label']}\n\nLead the headline, the summary, the skills and the order of bullets with "
             f"this strength, still only from the facts. Here is {where}:\n\n{lines}\n\nKeep the rest of the record, "

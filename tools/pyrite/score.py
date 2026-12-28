@@ -1577,7 +1577,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     if kind == "out" and cities and not anywhere and not moving:
         least = max(least, moving_score(cfg))
 
-    reasons = [f"{track} title +{TITLE_POINTS}"] if track else ["no track for this title +0"]
+    reasons = [f"{track} title +{TITLE_POINTS}"] if track else ["no role type for this title +0"]
     score = TITLE_POINTS if track else 0
     withheld = 0
     if level_points:

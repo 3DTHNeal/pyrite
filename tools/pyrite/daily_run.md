@@ -69,7 +69,7 @@ Start from the model resume named in `run-notes.md`, or from the copy of the mas
 
 - **Keep exactly:** the name and contact lines, and every `###` and `####` heading (employers, titles, places, dates).
 - **The top third decides.** The headline names the title family of this job, in words that are true of the candidate. Any title, on the headline or anywhere else, is one the candidate held as their role headings write it, or that one with words left out. Never put a new title together from true words. The summary is two or three lines with one scope statement and one hard number, and the posting's three to five must-haves appear above the fold in its own words where they're true.
-- **Reorder and rewrite for the role:** the skills (8 to 15 items, each backed by a bullet) and the choice and order of bullets. Lead with what this job cares about, in its vocabulary where that's truthful, using roughly 60 to 80% of its skill terms. `run-notes.md` says what to emphasize for each track.
+- **Reorder and rewrite for the role:** the skills (8 to 15 items, each backed by a bullet) and the choice and order of bullets. Lead with what this job cares about, in its vocabulary where that's truthful, using roughly 60 to 80% of its skill terms. `run-notes.md` says what to emphasize for each role type.
 - **Keep a `Scope:` bullet under each leadership role,** and make every bullet one that survives a follow-up question, with the basis of each number labeled.
 - **Must fit on two pages.** Cut the least relevant bullets to get there.
 - **Word results as the facts allow,** under hard rule 3.
