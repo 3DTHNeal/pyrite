@@ -249,6 +249,29 @@ class TitleRoom(Seeded):
         self.assertEqual(self.columns(1920)["folds"], [])
 
 
+class HeadedRoleType(Seeded):
+    def test_the_longer_heading_takes_no_more_room_than_track_did(self):
+        def look(page):
+            page.set_default_timeout(8000)
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            found = {}
+            for name in ("QA", "Robotics", "Embedded, controls and simulation"):
+                found[name] = page.evaluate("""(name) => {
+                  state.jobs.forEach((job) => { job.track = name; job.title = "Engineer"; });
+                  renderRadar();
+                  const head = document.querySelector("#radar th.col-track"), wide = () => head.getBoundingClientRect().width;
+                  const said = head.innerText.replace(/\\s+/g, " "), now = wide();
+                  const cut = [...head.children].some((el) => el.scrollWidth > el.clientWidth);
+                  head.textContent = "Track";
+                  return [said, cut, now, wide()];
+                }""", name)
+            return found
+        for name, (said, cut, now, before) in self.browse(look, "#radar", width=1600, height=900).items():
+            with self.subTest(name):
+                self.assertEqual((said, cut), ("ROLE TYPE", False))
+                self.assertLessEqual(now, before)
+
+
 class NothingUnderTheButtons(Seeded):
     """Past its last fold the table scrolled sideways with Tailor and Pass over it, so Pay read "$1" until it was (#889)."""
     # The words of each cell the first row's buttons lie over, and whether the list has to be scrolled sideways.

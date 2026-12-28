@@ -541,7 +541,7 @@ def _replies(conn) -> dict[int, dict[str, Any]]:
             started.add(row["id"])
     found = {job_id: reply for job_id, reply in found.items() if job_id not in over}
     named = {row["id"]: {**dict(row), "interviewed": row["id"] in talked} for row in conn.execute(
-        f"SELECT id, company, title, applied_at FROM jobs WHERE id IN ({', '.join('?' * len(found))}) ORDER BY id", tuple(found))}
+        f"SELECT id, company, title, applied_at, applied_day FROM jobs WHERE id IN ({', '.join('?' * len(found))}) ORDER BY id", tuple(found))}
     on: dict[str, list[dict[str, Any]]] = {}  # The jobs each email waits on, those with an interview first.
     for job_id in sorted(found, key=lambda job_id: (job_id not in talked, job_id)):
         for message in found[job_id]["waiting"]:

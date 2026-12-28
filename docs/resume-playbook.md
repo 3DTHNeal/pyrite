@@ -55,7 +55,7 @@ Applied by `tools/build_resume.py`, `tools/pyrite/checks.py` and the tailoring i
 
 1. **Qualify.** Meets most hard requirements, location and level work, and the posting isn't a stale repost. Pyrite's priority and ghost signals cover the last part.
 2. **Find the humans.** Hiring manager and recruiter names, and any first- or second-degree connection who could refer. Ask for the referral before applying: it's the single biggest lever for staff, principal and manager roles. [PE1][GM2]
-3. **Pick the track version** from the model documents, then do a 15-to-30-minute pass: headline, summary, top bullets, skills, scope lines, keyword band. Run the checker.
+3. **Pick the version for the role type** from the model documents, then do a 15-to-30-minute pass: headline, summary, top bullets, skills, scope lines, keyword band. Run the checker.
 4. **Decide on the letter** by the rule above.
 5. **Apply on the company's site,** not Easy Apply, within the first day or two of the posting. [H1][LI1]
 6. **Form fields.** Salary: blank if optional, a tight range inside the posted band, a single number only if forced, never 0. Years of experience: the honest integer the resume dates support, since it's a knockout threshold. "How did you hear": the truth, naming the referrer. Self-identification: honest or decline; it isn't linked to the application in Greenhouse. Workday never fills Skills from a resume, so that step is always typed. [HF1][GH4][W3]

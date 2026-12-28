@@ -77,7 +77,7 @@ function readyHolds(job) {
     else add("bad", label, blocker.startsWith(label) ? blocker.slice(label.length).replace(/^[.:?!]\s*/, "") : blocker, "blocker");
   }
   const same = job.same_title_applied;
-  if (same) add("bad", "Same title sent", `You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`, "history");
+  if (same) add("bad", "Same title sent", `You applied for ${same.title} here on ${shortDate(appliedDay(same))}. This may be another listing of the same job.`, "history");
   if (job.over_limit) {
     add("warn", `${job.applied_here} sent here`, `You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`, "history");
   }

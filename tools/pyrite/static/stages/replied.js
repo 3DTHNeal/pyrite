@@ -88,10 +88,10 @@ function repliedThread(detail) {
     } else if (event.kind === "reached_out") {
       entries.push({ ts: event.ts, them: false, wrote: event.detail || "" });
     } else if (event.kind === "applied" && !event.settles_nothing) {
-      entries.push({ ts: event.ts, them: false, applied: true, note: event.detail || "" });
+      entries.push({ ts: event.ts, day: jobDay(detail, event.ts), them: false, applied: true, note: event.detail || "" });
     } else if (event.kind === "responded" && !event.settles_nothing && (!event.settled_mail || event.detail)) {
       // Logging the reply after its mail only repeats the mail, unless you wrote a note with it.
-      entries.push({ ts: event.ts, them: !event.settled_mail, logged: true, afterMail: event.settled_mail, note: event.detail || "" });
+      entries.push({ ts: event.ts, day: jobDay(detail, event.ts), them: !event.settled_mail, logged: true, afterMail: event.settled_mail, note: event.detail || "" });
     }
   }
   // A note on a reply bears its email's own time, and comes after it.
@@ -101,7 +101,7 @@ function repliedThread(detail) {
 // One line of the exchange: when, who, and what was said. Reaching out is logged as "On Dec 1, 2026, to Sam Lee. A note.",
 // and the day in it is the one you gave, which can be before the day you logged it.
 function repliedEntry(id, entry) {
-  let day = shortDate(entry.ts);
+  let day = shortDate(entry.day || entry.ts);
   let who;
   let said = "";
   if (entry.applied) {
@@ -121,7 +121,7 @@ function repliedEntry(id, entry) {
     said = rest.startsWith(", to ") ? `To ${rest.slice(5)}` : rest.replace(/^\.\s*/, "");
   }
   return h("li", { class: `replied-entry ${entry.them ? "them" : "you"}` },
-    h("time", { datetime: entry.ts }, day),
+    h("time", { datetime: entry.day || entry.ts }, day),
     h("div", {}, h("span", { class: "replied-who" }, who), said ? h("span", { class: "replied-said" }, said) : null,
       entry.text ? mailFold(`${id} ${entry.line}`, entry.text, "") : null));
 }
@@ -391,7 +391,7 @@ function repliedOutreach(ctx, job) {
 
 function repliedHead(job) {
   const heard = repliedHeard(job);
-  const took = job.applied_at && heard ? repliedDaysBetween(job.applied_at, heard) : null;
+  const took = job.applied_at && heard ? repliedDaysBetween(appliedDay(job), jobDay(job, heard)) : null;
   const after = took === null ? "" : took <= 0 ? ", the day you applied" : `, ${plural(took, "day")} after you applied`;
   const pills = [
     job.possible_reply ? pill("warn", "New mail", "Mail matched to this job since you logged the reply. It's below.") : null,

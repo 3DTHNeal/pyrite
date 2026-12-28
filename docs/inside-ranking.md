@@ -30,9 +30,9 @@ Steps 1 to 3 are `evaluate()`. Step 4 is [`quality.py`](../tools/pyrite/quality.
 
 ## Matching the title
 
-`match_track()` reads the title in a fixed order. **`exclude_titles`** come first, each as a whole word so "intern" doesn't catch "Internal", and any match rules the posting out. Then **seniority**, from `level()`: a `level_top` word makes it "top", a `level_mid` word "mid". Then **each `[[track]]` in the order the file lists them**: the first whose `title` patterns or plain `titles` match takes the posting, so order matters when a title fits two role types. A track with `needs_level` skips a title with no senior word, except in your area or a preferred city's, where one is taken when no track takes the title as it is (`nearby_any_level` turns that off). A track with `local_only` takes only postings in your area. A track with `industries` takes only postings in those industries, judged as preferred industries are (below). Since a board's listing often has no description until Pyrite fetches it, [`discover.py`](../tools/pyrite/discover.py) `_is_candidate()` treats such a track as matching for now, so the description is fetched and the industry judged from it.
+`match_track()` reads the title in a fixed order. **`exclude_titles`** come first, each as a whole word so "intern" doesn't catch "Internal", and any match rules the posting out. Then **seniority**, from `level()`: a `level_top` word makes it "top", a `level_mid` word "mid". Then **each `[[track]]` in the order the file lists them**: the first whose `title` patterns or plain `titles` match takes the posting, so order matters when a title fits two role types. One with `needs_level` skips a title with no senior word, except in your area or a preferred city's, where one is taken when no role type takes the title as it is (`nearby_any_level` turns that off). A role type with `local_only` takes only postings in your area. A role type with `industries` takes only postings in those industries, judged as preferred industries are (below). Since a board's listing often has no description until Pyrite fetches it, [`discover.py`](../tools/pyrite/discover.py) `_is_candidate()` treats such a role type as matching for now, so the description is fetched and the industry judged from it.
 
-A posting you added yourself is never dropped for its title: it scores nothing for that part, says **no track for this title +0**, and gets the track **Added by you**.
+A posting you added yourself is never dropped for its title: it scores nothing for that part, says **no track for this title +0**, and gets the role type **Added by you**.
 
 ## The place, in brief
 
@@ -53,7 +53,7 @@ A remote job its board files under a country that would be out for you, as "Remo
 
 | Part | Points |
 |---|---|
-| A track matched the title | `TITLE_POINTS`, 25 |
+| A role type matched the title | `TITLE_POINTS`, 25 |
 | Seniority (`LEVEL_POINTS`) | 10 for a `level_top` word, 5 for `level_mid` |
 | Place (`PLACE_POINTS`) | 15 local, 10 remote, 3 unknown, 0 elsewhere |
 | Skills | each `keywords` pattern found in the title or description adds its weight once, up to `KEYWORD_CAP`, 40 |
@@ -102,9 +102,9 @@ The mark itself costs nothing, though age and reposts already have. In the READM
 - A range with no currency, or one not in `CODES`, isn't read: "unread is better than taken for dollars".
 - A year's pay of `MOST_PAY` (a million) or more in a dollar-sized currency is revenue or funding (#321), and `find_comp()` prefers a range named by words for pay over one about project values or cloud spend (#361).
 
-**Comparing.** The yardstick is the position, not you. `judge()` compares the range's middle with the median middle of other postings like it (`_yardstick()`): same track and level, then the whole track, then every track, taking the narrowest with `MIN_PEERS` (5). The posting is left out of its own group. Pay's `level()` reads "manager" in a Product or Program Manager's title as the role, not a rung, and compares entry-level titles only with each other, "since senior pay says nothing about what a junior role should pay". The peers come from every job in the database, in the `[pay]` currency.
+**Comparing.** The yardstick is the position, not you. `judge()` compares the range's middle with the median middle of other postings like it (`_yardstick()`): same role type and level, then the whole role type, then every role type, taking the narrowest with `MIN_PEERS` (5). The posting is left out of its own group. Pay's `level()` reads "manager" in a Product or Program Manager's title as the role, not a rung, and compares entry-level titles only with each other, "since senior pay says nothing about what a junior role should pay". The peers come from every job in the database, in the `[pay]` currency.
 
-A posting in your area is compared with the others there first, at its level and then in its track (`NEAR`), since remote and big-city roles pay what their own market does. With fewer than five of those it's compared with postings everywhere, which can put it under the going rate but never make it too low to bother, so its place alone never keeps it from being judged (#757). `score.maybe_local()` gives the same to a posting that may be in your area: one that names your town, or one in your area, with no state, or no town at all, as "2 Locations" and your own state alone do. A posting that writes the town with another state isn't, whether as "Columbus, GA", "Columbus (Georgia)" or "Columbus GA" (`_states_said()`), and nor is a remote role. It earns no points for its place, and one kept only because you'd relocate is compared with every place, as before. The sentence under the pay says which postings it was compared with.
+A posting in your area is compared with the others there first, at its level and then in its role type (`NEAR`), since remote and big-city roles pay what their own market does. With fewer than five of those it's compared with postings everywhere, which can put it under the going rate but never make it too low to bother, so its place alone never keeps it from being judged (#757). `score.maybe_local()` gives the same to a posting that may be in your area: one that names your town, or one in your area, with no state, or no town at all, as "2 Locations" and your own state alone do. A posting that writes the town with another state isn't, whether as "Columbus, GA", "Columbus (Georgia)" or "Columbus GA" (`_states_said()`), and nor is a remote role. It earns no points for its place, and one kept only because you'd relocate is compared with every place, as before. The sentence under the pay says which postings it was compared with.
 
 | Result | Rule | Priority |
 |---|---|---|
@@ -114,7 +114,7 @@ A posting in your area is compared with the others there first, at its level and
 | **Wide range** | The top is `WIDE` (1.8 times) the bottom or more | None: it spans levels |
 | **Paid in** another currency | Not the `[pay]` currency | None, not compared |
 
-Too low needs a comparison at the posting's own level because it's the one result that keeps Claude from judging it; a whole track mixes levels. It's only as good as the postings your filters kept.
+Too low needs a comparison at the posting's own level because it's the one result that keeps Claude from judging it; a whole role type mixes levels. It's only as good as the postings your filters kept.
 
 ## Moving for it: take-home and cost of living
 
@@ -122,7 +122,7 @@ A job that would make you move gets a separate comparison, [`relocate.py`](../to
 
 ## Rarity, distance and past rejections
 
-- **Rare near you** (`signals.rarity()`): a local posting in a track with at most `rare_max` (2) other local postings first seen in `RARE_DAYS` (90) earns `rare_points` (5), since there may not be another soon. Remote roles never count, as they compete with the whole country, and it waits until Pyrite has watched boards for `RARE_WATCHED_DAYS` (30), long enough to know.
+- **Rare near you** (`signals.rarity()`): a local posting in a role type with at most `rare_max` (2) other local postings first seen in `RARE_DAYS` (90) earns `rare_points` (5), since there may not be another soon. Remote roles never count, as they compete with the whole country, and it waits until Pyrite has watched boards for `RARE_WATCHED_DAYS` (30), long enough to know.
 - **In your area** (`signals.near()`): a local posting earns `near_points` (15) until it's sent. It's worth one or two of the age steps, so it leads a remote posting of the same age and score without burying a much fresher one. That is also why points alone can't promise it a judging: see [What Claude adds](#what-claude-adds).
 - **Outside your area** (`signals.elsewhere()`): a job you'd have to move for, whichever setting kept it, loses `elsewhere_penalty` (30), until Claude calls it a strong fit. A job you added never loses it.
 - **Turned down here before** ([`outcomes.py`](../tools/pyrite/outcomes.py) `employer()`): an employer that turned you down before any interview in `turned_down_days` (180) costs its other openings `turned_down_penalty` (10) per rejection, two at most, since "a third says little the second didn't". A rejection after an interview, by the stage or by a round held (`interviews.interviewed()`), means the resume worked, so it doesn't count, and nor does a ghosted application. Nor does one that a sign of the employer's interest came with or after (`companies.unanswered()`).
@@ -149,7 +149,7 @@ The verdict's reach is narrow. Skip passes the job; anything else moves it to Be
 A stored score goes stale when the scoring code changes or the settings it reads change. The `meta` table records both, and `discover.rescore_if_outdated()` checks them at the start of every board check, before any board is read, so a new listing of a prospect it leaves out is judged by its own place.
 
 - **`score.VERSION`** is raised by any change to what `evaluate()`, `quality.rejection()` or `gate()` returns for a stored posting. Changes to `freshness()`, `promotion()` and signals don't need it, since they're worked out on every load. It came from #27: an update's scoring fixes reached old postings only after a manual `pyrite rescore`, nothing said one was due, and in one workspace a later rescore dropped 2 of 69 prospects. Its line says why it was last raised, so two branches that both raise it conflict when they merge instead of sharing one number (#831).
-- **`settings_key()`** fingerprints the settings `evaluate()` reads: places, tracks, `[scoring]`, the industries that let a track or place through, and `min_score`. `[freshness]`, city points and dealbreakers aren't in it, so changing them drops nothing.
+- **`settings_key()`** fingerprints the settings `evaluate()` reads: places, role types, `[scoring]`, the industries that let a role type or place through, and `min_score`. `[freshness]`, city points and dealbreakers aren't in it, so changing them drops nothing.
 
 `rescore()` then scores every prospect still new from a board again. One that still passes gets its new score and reasons. One that doesn't is left out, unless you've acted on it (`acted_on()`: a note, a pick, a verdict, a status of your own, or adding it yourself): then it stays, with its new score. It's never deleted (#815): its status becomes `passed`, `jobs.left_out` has the reason, which tells it from one you passed on, and its timeline gets a `left_out` line. A later rescore that takes it puts it back. `set_status()` clears `left_out`, so any status you set makes it yours. Postings you added are rescored and never left out; jobs past new keep the score they were decided on, and one that becomes a prospect again is scored as it does (`score_returned()`, #809): one you brought back stays, and one its board did follows the rules. Two things are left alone on purpose: a prospect that fails only for a town that can't be measured while the Census list of places is missing, since by name alone a nearby town would be left out; and the deadline gate, since a rescore mustn't leave out a job for a date, so the sweep passes on those instead and their record stays.
 
@@ -159,7 +159,7 @@ The database can't be regenerated, so a board check's rescore first copies `data
 
 One fictional posting, scored with the example workspace's `search.toml` on December 13, 2026. Globex Automation posts **Senior Firmware Engineer, Motion Control** in **Sunnydale, WI** on December 9. It asks for embedded firmware in C++ for the motion control boards in a robot arm, PID loops, sensor and actuator bring-up, simulation tests in Python, cross-functional work, "5+ years of embedded C++ experience" and "5+ years with the Matter protocol", and says "The base salary range for this role is $120,000 - $140,000 per year."
 
-**Title and place.** No `exclude_titles` word matches. "Senior" is `level_mid`. The first matching track is "Embedded, controls and simulation", which needs a senior word and has one. "Sunnydale, WI" matches `, WI\b` under `local_exact`: local.
+**Title and place.** No `exclude_titles` word matches. "Senior" is `level_mid`. The first matching role type is "Embedded, controls and simulation", which needs a senior word and has one. "Sunnydale, WI" matches `, WI\b` under `local_exact`: local.
 
 **Score.**
 
@@ -173,7 +173,7 @@ asks for what you listed +40: embedded, firmware, simulation, pid, c++, python, 
 
 The ten keywords found add up to 41 (sensor and cross-functional too, since the reason names only the first eight), and the cap holds them to 40. No flag matches. 85 clears `min_score` (40) and `tailor_min_score` (55), and with no scam's tells or deadline it's stored.
 
-**Priority.** Suppose Pyrite has watched boards for 60 days, has seen five other senior postings in the track with middles of $150k, $160k, $170k, $175k and $190k, and no other local one in 90 days.
+**Priority.** Suppose Pyrite has watched boards for 60 days, has seen five other senior postings in the role type with middles of $150k, $160k, $170k, $175k and $190k, and no other local one in 90 days.
 
 ```text
 Score 85
