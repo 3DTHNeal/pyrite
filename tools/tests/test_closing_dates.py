@@ -288,6 +288,88 @@ class NotItsOwn(ReadsDates):
         ], BETWEEN)
 
 
+class PutOff(ReadsDates):
+    """A closing date left up with a sentence that says applications are taken until a later day (#951). Both are given: the first
+    is still the day to go by, and neither passes on the job."""
+    FIRST = "Application deadline: December 20, 2026."
+    TAKEN = (
+        "Because of the holidays, we'll take applications until January 8, 2027.",
+        "We'll take applications until January 8, 2027.",
+        "We will still accept applications until Friday, January 8, 2027.",
+        "We'll keep taking applications for this position until 5pm on Friday, January 8, 2027.",
+        "You can still apply until January 8, 2027.",
+        "Applications will be taken until January 8, 2027.",
+        "We'll welcome resumes through January 8, 2027.",
+        "Applications are welcome until 1/8/2027.",
+        "Candidates can apply up to January 8, 2027.",
+    )
+    NOT = (
+        "Interviews run until January 8, 2027.", "Internal candidates can apply until January 8, 2027.",
+        "Late applications are accepted until January 8, 2027.", "We'll take applications until January 8, 2027 for priority review.",
+        "We may take applications until January 8, 2027.", "We won't take applications until January 8, 2027.",
+        "Applications won't be reviewed until January 8, 2027.", "We'll review applications until January 8, 2027.",
+        "If we need to, we'll take applications until January 8, 2027.", "We accept grant applications until January 8, 2027.",
+        "Our office is closed until January 8, 2027.", "The contract runs until January 8, 2027.", "Apply through our website. Updated January 8, 2027.",
+        "Referrals can apply until January 8, 2027.", "You'll build web applications until January 8, 2027.",
+        "Applications are taken until the position is filled. The role starts January 8, 2027.",
+    )
+
+    def later(self, text, today):
+        found = deadline.for_job(text, None, today, place="Madison, WI")
+        return found["deadline"], found["deadline_later"], deadline.expired(found)
+
+    def test_the_later_day_is_given_beside_the_first_and_neither_passes_on_the_job(self):
+        for taken in self.TAKEN:
+            for text in (f"About us. {self.FIRST} {taken} Benefits.", f"{self.FIRST}\n\n{taken}\n", f"{taken} We build pumps. {self.FIRST}"):
+                for today in (BEFORE, BETWEEN, AFTER):
+                    with self.subTest(text, today=today):
+                        self.assertEqual(self.later(text, today), ("2026-12-20", "2027-01-08", False))
+
+    def test_a_later_day_in_words_of_a_closing_date_is_the_one_to_go_by_once_the_first_has_gone(self):
+        text = f"{self.FIRST} We're keeping this role open until January 8, 2027."
+        self.assertEqual(self.later(text, BEFORE), ("2026-12-20", "2027-01-08", False))
+        self.assertEqual(self.later(text, BETWEEN), ("2027-01-08", None, False))
+
+    def test_the_first_day_is_the_one_to_go_by_and_its_the_only_one_kept(self):
+        text = f"{self.FIRST} {self.TAKEN[0]}"
+        for today, firm in ((BEFORE, True), (BETWEEN, False), (AFTER, False)):
+            with self.subTest(today=today):
+                self.assertEqual(deadline.in_posting(text, today), ("2026-12-20", firm))
+                self.assertEqual(deadline.to_keep(text, today), ("2026-12-20", firm))
+        found = deadline.for_job(text, None, date(2026, 12, 18))
+        self.assertEqual((found["days_to_deadline"], deadline.decide_soon(found)), (2, True))
+
+    def test_a_day_with_no_year_is_read_as_the_first_is(self):
+        self.assertEqual(self.later("Applications close December 20. We'll take applications until January 8.", BEFORE), ("2026-12-20", "2027-01-08", False))
+
+    def test_a_later_day_of_something_else_or_for_some_is_not_given(self):
+        for said in self.NOT:
+            with self.subTest(said):
+                self.assertEqual(self.later(f"{self.FIRST} {said}", BEFORE)[:2], ("2026-12-20", None))
+        self.assertEqual(self.later(f"{self.FIRST} We'll take applications until December 18, 2026.", BEFORE)[1], None)
+        self.assertEqual(self.later("We'll take applications until January 8, 2027.", BEFORE)[1], None)  # With no other day, as it was.
+
+    def test_a_date_you_set_or_your_notes_give_stands_alone(self):
+        text = f"{self.FIRST} {self.TAKEN[0]}"
+        job = {"description": text, "location": "Madison, WI"}
+        mine = deadline.for_stored({**job, "closes_on": "2026-12-15"}, None, BEFORE)
+        self.assertEqual((mine["deadline"], mine["deadline_later"]), ("2026-12-15", None))
+        gone = deadline.for_stored({**job, "board_closes_on": ""}, None, BEFORE)
+        self.assertEqual((gone["deadline"], gone["deadline_later"]), (None, None))
+
+    def test_a_board_that_moved_the_first_day_passes_on_nothing_for_it(self):
+        # Its new date is kept apart from the words, and the words have the later day.
+        for kept in ({"description": f"{self.FIRST} {self.TAKEN[0]}"}, {"description": "Apply by December 10, 2026.", "board_text": f"{self.FIRST} {self.TAKEN[0]}"}):
+            with self.subTest(kept):
+                found = deadline.for_stored({**kept, "board_closes_on": "2026-12-20", "location": "Madison, WI"}, None, BETWEEN)
+                self.assertEqual((found["deadline"], found["deadline_later"], deadline.expired(found)), ("2026-12-20", "2027-01-08", False))
+        found = deadline.for_stored({"description": self.FIRST, "board_closes_on": "2026-12-20"}, None, BETWEEN)
+        self.assertTrue(deadline.expired(found))
+
+    def test_many_days_are_read_in_time_that_grows_with_them(self):
+        assert_linear(self, lambda n: deadline.in_posting(f"{self.FIRST} " + "We'll take web applications until January 8, 2027. " * n, BEFORE), 200)
+
+
 class OnlyShown(ReadsDates):
     """The wordings of _SHOWN_CUE are as often about something else, or a day nobody holds to, and no list of words tells which.
     So they give a day to show and never leave out, pass on or expire a job, whatever stands around them."""
