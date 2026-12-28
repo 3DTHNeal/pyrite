@@ -174,6 +174,29 @@ class Readers(unittest.TestCase):
                 self.assertNotEqual(score.classify_location(job.location, job.workplace, CFG, job.description), "out")
         self.assertEqual(lever("Pune", kind="onsite").location, "Pune")
 
+    def test_a_country_leaves_out_no_job_whose_text_speaks_of_the_us(self):
+        def place(text, country="CA", title="Engineer"):
+            job = {"id": "a", "text": title, "categories": {"location": "Remote"}, "workplaceType": "remote", "country": country,
+                   "description": f"<p>{text}</p>"}
+            with mock.patch.object(sources, "_request", return_value=[job]):
+                found = sources.fetch_lever("acme", "Acme")[0]
+            return found.location, score.classify_location(found.location, found.workplace, CFG, found.description)
+        for text in ("Remote: US or Canada.", "This role can be done from Canada or the USA.", "We hire people in these countries: Canada, Germany, United States.",
+                     "US salary range: $180,000 - $220,000. Canada salary range: CAD 170,000 - 200,000.", "US residents are welcome to apply.",
+                     "OPEN TO US CITIZENS", "Remote anywhere", "Location: Anywhere", "Hiring in all 50 states.", "Remote, EST timezone", "Hours are 9am-5pm ET.",
+                     "Core hours are Pacific Time.", "Live in Ontario, Texas or Ohio.", "Pay in Colorado: $150,000 - $170,000.", "NY: $150,000 - $170,000",
+                     "Offices in Austin, TX and Toronto.", "Pay is USD 90,000.", "We match your 401(k).", "We hire in 30 countries.", "North American hours"):
+            for country in ("CA", "IN", "DE"):
+                with self.subTest(text, country=country):
+                    self.assertEqual(place(text, country), ("Remote", "remote"))
+        self.assertEqual(place("Motor control firmware.", title="Engineer (US)"), ("Remote", "remote"))
+        # Nothing of the US in it, so the country its board names is what there is to go by.
+        for text, country, named in (("ABOUT US: we build pumps. JOIN US.", "IN", "India"), ("Tell us about yourself, and join us.", "DE", "Germany"),
+                                     ("Our office is in Bengaluru, IN.", "IN", "India"), ("Our office is in Berlin, DE.", "DE", "Germany"),
+                                     ("Our customers are in Latin America.", "BR", "Brazil")):
+            with self.subTest(text):
+                self.assertEqual(place(text, country)[0], f"Remote ({named})")
+
     def test_a_remote_job_in_your_own_country_is_open_to_you(self):
         away = {**CFG, "location": {**CFG["location"], "places": ["Hamburg, Germany"], "home": "Hamburg, Germany", "local": [], "local_exact": []}}
         for place, kind in (("Remote (Germany)", "remote"), ("Remote - Germany", "remote"), ("Remote (India)", "out")):

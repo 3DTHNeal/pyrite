@@ -472,6 +472,20 @@ class Pay(unittest.TestCase):
             with self.subTest(words):
                 assert_linear(self, lambda times, words=words: sources.find_comp(words * times), 2000)
 
+    def test_a_stipend_written_as_a_range_isnt_the_pay(self):
+        text = "$1,000 per month to $2,000 per month housing stipend. Salary $90,000 - $100,000 per year"
+        self.assertEqual(sources.find_comp(text), "$90,000 - $100,000 per year")
+        for text in ("$50 per day - $75 per day per diem.", "$500 per month - $900 per month travel allowance", "$1,000 per month - $2,000 per month (stipend)",
+                     "Housing stipend of $1,000 per month to $2,000 per month", "Travel allowance: $500 per month - $900 per month.",
+                     "$5,000 USD - $10,000 USD sign-on bonus"):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), "")
+        # Pay with one of them beside it is still pay.
+        for text in ("$45 per hour - $60 per hour plus bonus", "$45 per hour - $60 per hour. Bonuses are paid in March.", "$45 per hour - $60 per hour\nBonus: yes",
+                     "Base pay plus bonus: $45 per hour - $60 per hour", "$45 per hour - $60 per hour base salary and a travel allowance"):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), "$45 - $60 per hour")
+
     def test_lever_pay_in_any_currency_is_read_in_it_or_not_at_all(self):
         for currency in ("SEK", "NOK", "DKK", "PLN", "CZK", "ZAR", "CHF", "JPY", "INR"):
             with self.subTest(currency):

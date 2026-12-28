@@ -214,6 +214,27 @@ class WhichPosting(unittest.TestCase):
         for entry in (POSTING, {**POSTING, "url": "https://contoso.example/careers"}):
             self.assertEqual(self.read("https://click.example.net/r/8Hq2", page(entry), "https://contoso.example/careers")["title"], "Firmware Engineer")
 
+    def test_a_posting_at_an_address_like_a_list_s_is_read(self):
+        """Only the address said these were lists, and each is the posting."""
+        posting = page(body="<h1>Test Technician</h1><h2>What you'll do</h2>" + self.LONG + "<h2>Requirements</h2>" + self.LONG)
+        plain = page(body="<h1>Test Technician</h1>" + self.LONG)
+        for asked, landed in (("https://contoso.example/careers/index.html", "https://contoso.example/careers/"),
+                              ("https://contoso.example/careers", "https://contoso.example/en/careers"),
+                              ("https://click.example.net/r/8Hq2", "https://contoso.example/job?p=test-technician"),
+                              ("https://click.example.net/r/8Hq2", "https://contoso.example/careers?job=42")):
+            for markup in (posting, plain):
+                with self.subTest(landed, plain=markup is plain):
+                    self.assertEqual(self.read(asked, markup, landed)["title"], "Test Technician")
+        self.assertEqual(self.read("https://click.example.net/r/8Hq2", posting, "https://test-technician.example/")["title"], "Test Technician")
+        # A list, and a front page, are still said to be one, whatever sections they have or page they're on.
+        sections = "<h2>What you'll do</h2>" + self.LONG + "<h2>Requirements</h2>" + self.LONG
+        for markup, landed in ((page(body="<h1>Open positions</h1>" + sections), "https://contoso.example/careers"),
+                               (page(body="<h1>Contoso builds pumps</h1>" + self.LONG), "https://contoso.example/"),
+                               (plain, "https://contoso.example/jobs?p=2"), (page(self.SALES, body="<h1>Test Technician</h1>" + sections), "https://contoso.example/")):
+            with self.subTest(landed), self.assertRaises(link.Unreadable) as caught:
+                self.read("https://contoso.example/job/test-technician", markup, landed)
+            self.assertIn("leads to the company's list of jobs", str(caught.exception))
+
     def test_a_board_that_sends_you_to_the_page_embedding_it_is_read_from_the_board(self):
         asked = []
 
