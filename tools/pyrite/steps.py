@@ -292,6 +292,35 @@ class Unreadable(ValueError):
         self.roles = roles
 
 
+def _whole_employers(employers: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """The employers and roles read from a resume that Work history can take, and a line naming each one it can't, such as
+    a career break with no title under it or a role with no dates, so one of those doesn't keep the others out (#567)."""
+    from .sections.history import _role  # Here, since the sections import this module.
+
+    kept: list[dict[str, Any]] = []
+    told: list[str] = []
+
+    def leave(what: str, why: str, then: str) -> None:
+        told.append(f"{what} was left out of the Timeline of {profile.FILES['facts']}: {why} {then} in Work history after saving.")
+
+    for employer in employers:
+        name = employer["name"].strip()
+        roles = []
+        for role in employer["roles"]:
+            try:
+                _role(role)
+                if not name:
+                    raise ValueError("no employer was read for it.")
+                roles.append(role)
+            except ValueError as err:
+                leave(f"“{role['title']}”" + (f" at {name}" if name else ""), str(err), "Add it")
+        if name and not employer["roles"]:
+            leave(f"“{name}”", "no title was read under it.", "If it was a job, add it with its title")
+        if roles:
+            kept.append({**employer, "roles": roles})
+    return kept, told
+
+
 def facts_from_resume(texts: dict[str, Any]) -> tuple[str, list[str], list[str]]:
     """facts.md with its Contact line and Timeline filled in from texts["resume"], where it has neither yet, worked out
     without writing anything. Each goes through its section's own drafter, so it's written and checked as a save from
@@ -340,13 +369,17 @@ def facts_from_resume(texts: dict[str, Any]) -> tuple[str, list[str], list[str]]
             span = {"start": dates["start"] if dates else "", "end": dates["end"] if dates else ""}
             if head["level"] == 3:
                 employers.append({"line": None, "name": parts[0], "roles": [], **span})
-            elif employers:
+            else:
+                if not employers:  # A role with no employer read above it, which is named rather than passed over.
+                    employers.append({"line": None, "name": "", "roles": [], "start": "", "end": ""})
                 place = parts[1] if len(parts) > (2 if dates else 1) else ""
                 employers[-1]["roles"].append({"line": None, "title": parts[0], "place": place, **span})
         for employer in employers:
             # One role with no dates of its own has its employer's, as in "### Employer | dates" over "#### Title | Place".
             if len(employer["roles"]) == 1 and not employer["roles"][0]["start"]:
                 employer["roles"][0].update(start=employer["start"], end=employer["end"])
+        employers, left_out = _whole_employers(employers)
+        failed += left_out
         if employers:
             edits: dict[str, Any] = {"employers": employers}
             # Education or certifications already in the Timeline are yours, so they're left as they are: the

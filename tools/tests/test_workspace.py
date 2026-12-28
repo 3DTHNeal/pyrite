@@ -486,6 +486,10 @@ class NewWorkspace(unittest.TestCase):
                           "## Education\n", encoding="utf-8")
         todos = self.todos()
         self.assertFalse([what for what in todos if what.startswith("profile/resume.md")])
+        # Work history writes the sections and the employer headings, so the finding opens it.
+        resume.write_text("# Alex Rivera\n@ Madison, WI · alex@example.com\n## Clinical Experience\n- Acme\n", encoding="utf-8")
+        found = next(todo for todo in WORKSPACE_TODOS(self.root, self.cfg()) if todo["what"].startswith("profile/resume.md"))
+        self.assertEqual(found["step"], "history")
         self.assertIn("profile/cover-letter.md has a contact line that differs from the resume's, so no letter drafted from it "
                       "can pass the assay.", todos)
 

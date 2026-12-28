@@ -3258,12 +3258,16 @@ def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
     theirs = doctor.other_name(found.text, ours)
     text = resumeimport.with_name(found.text, ours) if theirs else found.text
     problems = doctor.master_problems(text, "resume", ours)
+    # Where each is put right once it's saved. Master resume and letter takes no headings and no contact line.
+    lacks = "; ".join(problems)
+    todo = ["After saving, fill in Name and contact, which writes the line."] if "contact" in lacks else []
+    rows = ["your employers"] * ("Experience" in lacks or "Employer" in lacks) + ["an Education line"] * ("Education" in lacks)
+    todo += [f"After saving, add {' and '.join(rows)} under Work history, which writes the headings."] if rows else []
 
     def review(name: str = "") -> dict[str, Any]:
         made = steps.import_review(text, body.get("based_on"), name)
         if problems:
-            made["notes"].append(f"It still has {doctor._and(problems)}, which the assay needs. Add "
-                                 f"{'them' if len(problems) > 1 else 'it'} in Master resume and letter after saving.")
+            made["notes"].append(f"It still has {doctor._and(problems)}, which the assay needs. " + " ".join(todo))
         return made
 
     names = []
