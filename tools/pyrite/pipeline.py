@@ -439,8 +439,12 @@ def _joined(parts: list[str]) -> str:
 
 def _closes(job: dict[str, Any]) -> str:
     """When a draft inside decide_days closes, as the reason it goes ahead: "today", "tomorrow" or "in 3 days". A floor
-    date, such as a priority date, has its date rather than closing, and one gone by may close any day."""
+    date, such as a priority date, has its date rather than closing, and one gone by may close any day, unless the posting
+    says it takes applications until a later one."""
     days = job.get("days_to_deadline") or 0
+    if days < 0 and job.get("deadline_later"):
+        first = "deadline" if job.get("deadline_put_off") else "date"
+        return f"is past its {first}, though it says it takes applications until {deadline.label(job['deadline_later'])}"
     if days < 0:
         return "is past its date, so may close any day"
     when = "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"

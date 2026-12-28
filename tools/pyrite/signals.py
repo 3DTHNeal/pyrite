@@ -318,14 +318,20 @@ def markings(job: dict[str, Any], cfg: dict[str, Any] | None = None) -> list[str
     if job.get("deadline"):
         when = deadline.label(job["deadline"])
         days = job.get("days_to_deadline")
-        if job.get("deadline_unsure"):
+        later = deadline.label(job["deadline_later"]) if job.get("deadline_later") else ""
+        also = f", and the posting also says it takes applications until {later}" if later else ""
+        if deadline.both_gone(job):
+            lines.append(f"- Deadline: the posting took applications until {when}, then until {later}, and both have gone by")
+        elif job.get("deadline_put_off"):
+            lines.append(f"- Deadline: it was {when}{also}")
+        elif job.get("deadline_unsure"):
             lines.append(f"- Deadline: the posting takes applications until {when}, and that has gone by, so it may close any day")
         elif job.get("deadline_gone"):
             lines.append(f"- Deadline: the posting gives {when}, with no year, as its closing date, and that has gone by")
         elif not job.get("deadline_firm", True):
-            lines.append(f"- Deadline: applications accepted at least until {when}, a floor rather than a closing date")
+            lines.append(f"- Deadline: applications accepted at least until {when}, a floor rather than a closing date{also}")
         elif days is not None and days >= 0:
-            lines.append(f"- Deadline: {when}, " + ("today" if days == 0 else f"in {days} day{'' if days == 1 else 's'}"))
+            lines.append(f"- Deadline: {when}, " + ("today" if days == 0 else f"in {days} day{'' if days == 1 else 's'}") + also)
     for sign in job.get("pay_signs") or []:
         lines.append(f"- Pay: {sign['label']}. {sign['detail']}")
     if job.get("rare"):

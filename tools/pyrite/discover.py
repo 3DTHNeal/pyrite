@@ -1681,7 +1681,9 @@ def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None =
                           if moved and moved == _known_by(job, today, places)[0] else _moved_said(info["deadline"], moved))
                 continue
         set_status(conn, job["id"], "passed",
-                   f"{AUTO_PASSED}, {deadline.label(info['deadline'])}, has gone by. Undo the pass if it's still taking applications.")
+                   f"{AUTO_PASSED}, {deadline.label(info['deadline'])}, has gone by"
+                   + (f", and so has the later day it gave, {deadline.label(info['deadline_later'])}" if info["deadline_later"] else "")
+                   + ". Undo the pass if it's still taking applications.")
         passed.append(job["id"])
     conn.commit()
     return passed

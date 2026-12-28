@@ -472,6 +472,19 @@ class NoJob(support.ProfileSection):
         self.assertNotIn("Cared for a parent", result["changes"]["facts"])
         self.assertEqual(result["changes"]["facts"].replace("\r\n", "").count("\n"), 0)
 
+    def test_a_line_such_as_education_after_it_isnt_its_own(self):
+        facts = profile.read("facts").replace("\r\n", "\n")
+        education = next(line for line in facts.splitlines() if line.startswith("- **Education:**"))
+        for block in ("### Sabbatical year\nWalked the coast.\n\n", "### Sabbatical year\n- Walked the coast.\n"):
+            with self.subTest(block=block):
+                self.files_are(facts=facts.replace(education, block + education, 1))
+                self.assertEqual(self.listed(), [("facts", "Sabbatical year")])
+                after = lf(self.take(*self.view["jobless"]), "facts")
+                self.assertEqual(after.replace("\n\n", "\n"), facts.replace("\n\n", "\n"))
+        # With nothing between them, the line is the heading's.
+        self.files_are(facts=facts.replace(education, f"### Education\n\n{education}", 1))
+        self.assertEqual(self.listed(), [])
+
     def test_a_heading_that_moved_is_refused(self):
         self.resume_with(self.BREAK)
         row = self.view["jobless"][0]

@@ -466,8 +466,15 @@ def _deadline_text(job: dict[str, Any]) -> str:
     """When a job's posting stops taking applications, for To do, with the later day it gives beside that, where it does."""
     if job["days_to_deadline"] is None:
         return ""
-    later = job.get("deadline_later")
-    return _first_day_text(job) + (f" It also says it takes applications until {deadline.label(later)}." if later else "")
+    if not job.get("deadline_later"):
+        return _first_day_text(job)
+    first, later = deadline.label(job["deadline"]), deadline.label(job["deadline_later"])
+    if deadline.both_gone(job):
+        return f"It took applications until {first}, then until {later}, and both have passed: check the posting is still open."
+    if job["days_to_deadline"] < 0:
+        was = f"Its deadline was {first}" if job.get("deadline_put_off") else f"It took applications at least until {first}"
+        return f"{was}, and it also says it takes applications until {later}."
+    return f"{_first_day_text(job)} It also says it takes applications until {later}."
 
 
 def _first_day_text(job: dict[str, Any]) -> str:
@@ -1377,6 +1384,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # By reason as well, or None where none were counted: mail, and a board last read before they were.
         counted = source.get("left_out") and source["source_key"].split(":", 1)[0] in discover.BOARD_KINDS
         source.update(left_out=sum(out.values()), left_out_why=words.left_out(out), left_out_by=out if counted else None)
+        source["partly"] = source["source_key"] == mail.SOURCE_KEY and mail.partly(conn, source["last_error"])
         if source["source_key"] == mail.SOURCE_KEY and source["last_error"]:
             # A Gmail connector that needs you: what to do, and a link to where it's done.
             source["help"] = mail.connector_help(source["last_error"])

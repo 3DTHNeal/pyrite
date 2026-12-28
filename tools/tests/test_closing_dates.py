@@ -4,9 +4,9 @@ import itertools
 import unittest
 from datetime import date
 
-from support import Base, assert_linear  # Also sets up the throwaway workspace every path points into.
+from support import CFG, Base, assert_linear  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import deadline, discover, pipeline, server, signals
+from pyrite import deadline, discover, pipeline, server, signals, store
 
 BEFORE, BETWEEN, AFTER = date(2026, 12, 10), date(2026, 12, 27), date(2027, 2, 2)
 
@@ -290,7 +290,7 @@ class NotItsOwn(ReadsDates):
 
 class PutOff(ReadsDates):
     """A closing date left up with a sentence that says applications are taken until a later day (#951). Both are given: the first
-    is still the day to go by, and neither passes on the job."""
+    is still the day to go by, and the job is passed on once the later one has gone by too."""
     FIRST = "Application deadline: December 20, 2026."
     TAKEN = (
         "Because of the holidays, we'll take applications until January 8, 2027.",
@@ -318,12 +318,35 @@ class PutOff(ReadsDates):
         found = deadline.for_job(text, None, today, place="Madison, WI")
         return found["deadline"], found["deadline_later"], deadline.expired(found)
 
-    def test_the_later_day_is_given_beside_the_first_and_neither_passes_on_the_job(self):
+    def test_the_later_day_is_given_beside_the_first_and_holds_the_job_until_it_goes_by(self):
         for taken in self.TAKEN:
             for text in (f"About us. {self.FIRST} {taken} Benefits.", f"{self.FIRST}\n\n{taken}\n", f"{taken} We build pumps. {self.FIRST}"):
-                for today in (BEFORE, BETWEEN, AFTER):
+                for today in (BEFORE, BETWEEN, date(2027, 1, 8), date(2027, 1, 9), AFTER):
                     with self.subTest(text, today=today):
-                        self.assertEqual(self.later(text, today), ("2026-12-20", "2027-01-08", False))
+                        self.assertEqual(self.later(text, today), ("2026-12-20", "2027-01-08", today > date(2027, 1, 8)))
+
+    def test_with_two_later_days_the_one_still_to_come_holds_it(self):
+        text = f"{self.FIRST} We'll take applications until January 8, 2027. We'll still take applications until January 20, 2027."
+        for today, want in ((BETWEEN, ("2027-01-08", False)), (date(2027, 1, 12), ("2027-01-20", False)), (AFTER, ("2027-01-20", True))):
+            with self.subTest(today=today):
+                self.assertEqual(self.later(text, today)[1:], want)
+
+    def test_once_both_have_gone_by_it_ends_as_the_first_day_alone_would(self):
+        held = "We'll take applications until January 8, 2027."
+        for first, expired in ((self.FIRST, True), ("Applications close December 20.", False), ("Applications due December 20, 2026.", False),
+                               ("Applications are accepted at least until December 20, 2026.", False)):
+            with self.subTest(first):
+                alone, both = (deadline.for_job(text, None, AFTER, place="Madison, WI") for text in (first, f"{first} {held}"))
+                self.assertEqual((deadline.expired(alone), deadline.expired(both)), (expired, expired))
+                self.assertFalse(deadline.decide_soon(both))
+        # Its year is a guess, so it may be to come.
+        for first in (self.FIRST, "Applications close December 20."):
+            found = deadline.for_job(f"{first} We'll take applications until January 8.", None, AFTER)
+            self.assertEqual((found["deadline_later"], found["deadline_gone"], deadline.expired(found)), ("2027-01-08", True, False))
+
+    def test_a_posting_whose_days_have_both_gone_by_isnt_taken_in(self):
+        text = f"{self.FIRST} {self.TAKEN[0]}"
+        self.assertEqual([discover.gate(text, today, "Madison, WI") for today in (BEFORE, BETWEEN, AFTER)], ["", "", "expired"])
 
     def test_a_later_day_in_words_of_a_closing_date_is_the_one_to_go_by_once_the_first_has_gone(self):
         text = f"{self.FIRST} We're keeping this role open until January 8, 2027."
@@ -332,7 +355,7 @@ class PutOff(ReadsDates):
 
     def test_the_first_day_is_the_one_to_go_by_and_its_the_only_one_kept(self):
         text = f"{self.FIRST} {self.TAKEN[0]}"
-        for today, firm in ((BEFORE, True), (BETWEEN, False), (AFTER, False)):
+        for today, firm in ((BEFORE, True), (BETWEEN, False), (AFTER, True)):
             with self.subTest(today=today):
                 self.assertEqual(deadline.in_posting(text, today), ("2026-12-20", firm))
                 self.assertEqual(deadline.to_keep(text, today), ("2026-12-20", firm))
@@ -359,9 +382,13 @@ class PutOff(ReadsDates):
 
     def test_to_do_and_the_page_give_both_days(self):
         text = f"{self.FIRST} {self.TAKEN[0]}"
-        for today, said in ((BEFORE, "Apply by Dec 20, in 10 days."), (BETWEEN, "It took applications at least until Dec 20, so it may close any day.")):
-            job = deadline.for_job(text, None, today)
-            self.assertEqual(server._deadline_text(job), f"{said} It also says it takes applications until Jan 8.")
+        for today, said in ((BEFORE, "Apply by Dec 20, in 10 days. It also says it takes applications until Jan 8."),
+                            (BETWEEN, "Its deadline was Dec 20, and it also says it takes applications until Jan 8."),
+                            (AFTER, "It took applications until Dec 20, then until Jan 8, and both have passed: check the posting is still open.")):
+            with self.subTest(today=today):
+                self.assertEqual(server._deadline_text(deadline.for_job(text, None, today)), said)
+        floor = deadline.for_job(f"Applications are accepted at least until December 20, 2026. {self.TAKEN[0]}", None, BETWEEN)
+        self.assertEqual(server._deadline_text(floor), "It took applications at least until Dec 20, and it also says it takes applications until Jan 8.")
         self.assertEqual(server._deadline_text(deadline.for_job(self.FIRST, None, BEFORE)), "Apply by Dec 20, in 10 days.")
         self.assertEqual(server._deadline_text(deadline.for_job("We build pumps.", None, BEFORE)), "")
 
@@ -371,11 +398,36 @@ class PutOff(ReadsDates):
             with self.subTest(kept):
                 found = deadline.for_stored({**kept, "board_closes_on": "2026-12-20", "location": "Madison, WI"}, None, BETWEEN)
                 self.assertEqual((found["deadline"], found["deadline_later"], deadline.expired(found)), ("2026-12-20", "2027-01-08", False))
+                found = deadline.for_stored({**kept, "board_closes_on": "2026-12-20", "location": "Madison, WI"}, None, AFTER)
+                self.assertEqual((found["deadline"], found["deadline_later"], deadline.expired(found)), ("2026-12-20", "2027-01-08", True))
         found = deadline.for_stored({"description": self.FIRST, "board_closes_on": "2026-12-20"}, None, BETWEEN)
         self.assertTrue(deadline.expired(found))
 
+    def test_a_run_and_the_line_to_send_say_both_days(self):
+        text = f"{self.FIRST} {self.TAKEN[0]}"
+        for today, said in ((BEFORE, "- Deadline: Dec 20, in 10 days, and the posting also says it takes applications until Jan 8"),
+                            (BETWEEN, "- Deadline: it was Dec 20, and the posting also says it takes applications until Jan 8"),
+                            (AFTER, "- Deadline: the posting took applications until Dec 20, then until Jan 8, and both have gone by")):
+            with self.subTest(today=today):
+                self.assertEqual(signals.markings(deadline.for_job(text, None, today)), [said])
+        self.assertEqual(pipeline._closes(deadline.for_job(text, None, BETWEEN)), "is past its deadline, though it says it takes applications until Jan 8")
+
     def test_many_days_are_read_in_time_that_grows_with_them(self):
         assert_linear(self, lambda n: deadline.in_posting(f"{self.FIRST} " + "We'll take web applications until January 8, 2027. " * n, BEFORE), 200)
+
+
+class PutOffAndPassed(Base):
+    """A board check passes on a job once every day its posting gives has gone by, and says each."""
+    def test_a_check_passes_on_it_once_the_later_day_has_gone_by_and_undo_sticks(self):
+        job = self.add(description=f"{PutOff.FIRST} {PutOff.TAKEN[0]}", location="Madison, WI")
+        for today in (BETWEEN, date(2027, 1, 8)):
+            self.assertEqual(discover.settle_expired(self.conn, today, CFG), [])
+        self.assertEqual(discover.settle_expired(self.conn, date(2027, 1, 9), CFG), [job])
+        said, = self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'passed'", (job,)).fetchone()
+        self.assertEqual(said, "Passed automatically: its deadline, Dec 20, has gone by, and so has the later day it gave, Jan 8. "
+                               "Undo the pass if it's still taking applications.")
+        store.set_status(self.conn, job, "new")
+        self.assertEqual(discover.settle_expired(self.conn, AFTER, CFG), [])
 
 
 class OnlyShown(ReadsDates):

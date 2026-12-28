@@ -8,6 +8,7 @@ read as employers and roles, since Work history edits those, but a line that doe
 than guessed at.
 """
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from assay.binding import fact_ids
@@ -482,13 +483,14 @@ class Doc:
                     gone.append((index, index + 1))
         return lines, gone
 
-    def under(self, row: Row, level: int = 3) -> list[Row]:
-        """A heading's row and those under it, down to the next heading of `level` or above, less any blank ones at the end."""
+    def under(self, row: Row, level: int = 3, ends: Collection[int] = ()) -> list[Row]:
+        """A heading's row and those under it, down to the next heading of `level` or above, or to a line of `ends` with
+        words of the heading's before it, less any blank ones at the end."""
         rows = self.rows()
         found = [row]
         for below in rows[rows.index(row) + 1:]:
             heading = HEADING.match(below.text)
-            if heading and len(heading[1]) <= level:
+            if heading and len(heading[1]) <= level or below.start in ends and any(self.bare(each.start).strip() for each in found[1:]):
                 break
             found.append(below)
         while len(found) > 1 and not self.bare(found[-1].start).strip():

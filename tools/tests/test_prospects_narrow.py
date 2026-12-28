@@ -5,6 +5,7 @@ import json
 import support
 
 import test_announce
+from pyrite import score
 
 assert support  # imported first, for the throwaway workspace
 
@@ -247,6 +248,22 @@ class TitleRoom(Seeded):
         for title in ("Engineer", "Firmware Engineer"):  # Two words are two lines at most, whatever the fonts.
             self.assertEqual(self.columns(1366, title)["folds"], [], title)
         self.assertEqual(self.columns(1920)["folds"], [])
+
+
+class RoleTypeFilter(Seeded):
+    def test_added_by_you_isnt_a_role_type_to_pick(self):
+        def look(page):
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            return page.evaluate("""(added) => {
+              const job = state.jobs.find((one) => one.status === "new");
+              job.track = added;
+              state.jobs.push({ ...job, id: -1, track: "Firmware" });
+              $("radar-track").dataset.saved = added;
+              renderRadar();
+              return [[...$("radar-track").options].map((one) => one.textContent), $("radar-track").value];
+            }""", score.ADDED_TRACK)
+        options, picked = self.browse(look, "#radar")
+        self.assertEqual((options, picked), (["Any role type", "Firmware"], ""))
 
 
 class HeadedRoleType(Seeded):

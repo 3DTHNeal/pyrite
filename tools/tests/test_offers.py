@@ -334,6 +334,12 @@ class WrapUp(Offered):
         self.assertEqual(wrap(), [])
         self.assertIn("Wrap up", server.INBOX_CAUSES)
 
+    def test_wrapping_up_starts_with_mail_that_may_take_the_offer_back(self):
+        store.log_event(self.conn, self.taken, store.REPLY_DETECTED, "From HR <hr@wonka.com> | Subject: Your offer | Date: 2026-12-10 16:30:00 UTC")
+        said = [order["detail"] for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Wrap up"]
+        self.assertEqual(len(said), 1)
+        self.assertTrue(said[0].startswith("Read the mail from Wonka first. 4 applications are still in play"), said)
+
     def test_the_offer_stands_until_you_apply_somewhere_again(self):
         # The applications from before it was taken don't count, however close: they were part of the search it ended.
         self.assertEqual(server.build_state(self.conn, CFG)["taken"], self.taken)
@@ -456,6 +462,7 @@ class OfferPage(Base):
             page = browser.new_page()
             page.goto(f"{base}/#pipeline/offer")
             strip = page.wait_for_selector(".offer-taken .reply-strip")
+            wrap = page.inner_text(".offer-split-side")
             said = [strip.query_selector(".reply-actions").inner_text().split("\n")]
             page.click(".offer-taken .offer-name")
             page.wait_for_selector("#drawer .reply-actions")
@@ -463,9 +470,13 @@ class OfferPage(Base):
             page.click("#drawer .reply-actions button")
             page.wait_for_selector("#drawer .reply-actions", state="detached")
             page.wait_for_selector(".offer-taken .reply-strip", state="detached")
-            return said
+            return *said, wrap, page.inner_text(".offer-split-side")
 
-        strip, panel, words = self.browse(look)
+        strip, panel, words, wrap, after = self.browse(look)
+        first = "Read the mail from Contoso first"
+        self.assertTrue(wrap.startswith(first), wrap)
+        self.assertIn("Reopen as an offer", wrap)
+        self.assertNotIn(first, after)
         self.assertEqual((strip, panel), (["Dismiss"], ["Dismiss"]))
         self.assertIn("If the offer fell through, press Reopen.", words)
         self.assertEqual(store.get_job(self.conn, job)["status"], "accepted")

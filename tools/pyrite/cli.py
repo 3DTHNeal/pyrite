@@ -188,8 +188,8 @@ def cmd_queue(args, conn):
     found = pipeline.queue(conn, cfg, args.limit)
     keep = ("id", "company", "title", "location", "location_kind", "score", "rank", "promoted", "age_days", "reposts", "redates",
             "is_new", "ghost_risk", "ghost_reason", "unconfirmed", "scam_signs", "track", "flags", "fit", "priority", "added", "status", "comp", "url",
-            "deadline", "days_to_deadline", "decide_soon", "pay_low", "pay_high", "pay_too_low", "pay_signs", "rare", "rare_reason", "impossible_asks",
-            "turned_down", "turned_down_reason", "dealbreakers")
+            "deadline", "days_to_deadline", "deadline_later", "decide_soon", "pay_low", "pay_high", "pay_too_low", "pay_signs", "rare", "rare_reason",
+            "impossible_asks", "turned_down", "turned_down_reason", "dealbreakers")
     trim = lambda job: {k: job[k] for k in keep}
     last = found["last"]
     data = {
