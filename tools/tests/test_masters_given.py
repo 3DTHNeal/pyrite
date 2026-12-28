@@ -1,7 +1,9 @@
 """A workspace whose run notes name no model documents, as a new one's do: each run that writes for an application is given the master
 resume and letter, whose headings its draft is held to. One that names its own is given those alone."""
 import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
 from support import CFG, MODEL, ClaudeRun
 
@@ -68,6 +70,17 @@ class Given(ClaudeRun):
         self.assertEqual(self.carries(text), ["profile/resume.md"])
         self.assertIn("own masters: `profile/resume.md`. Where", text)
         shutil.copy(workspace.BLANK / "resume.md", self.root / "profile")
+        text = self.prompts()["tailor"]
+        self.assertEqual(self.carries(text), [])
+        self.assertNotIn("own masters", text)
+
+    def test_a_new_workspaces_own_forms_are_left_out(self):
+        # `pyrite init` writes your name in them, so they aren't the forms word for word, and still hold nothing.
+        new = Path(self.enterContext(tempfile.TemporaryDirectory())) / "new"
+        workspace.create(str(new), "Jordan Ellis", blank=True)
+        for name in ("resume.md", "cover-letter.md"):
+            shutil.copy(new / "profile" / name, self.root / "profile")
+            self.assertIn("# Jordan Ellis", (self.root / "profile" / name).read_text(encoding="utf-8"))
         text = self.prompts()["tailor"]
         self.assertEqual(self.carries(text), [])
         self.assertNotIn("own masters", text)
