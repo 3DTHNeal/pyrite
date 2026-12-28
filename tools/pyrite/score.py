@@ -39,11 +39,14 @@ MOVING_MARGIN = 10
 # read as skills on your record (#561). A reason stored in the old words is said in these, by said_now().
 KEYWORDS_SAID = "asks for what you listed"
 _KEYWORDS_WAS = re.compile(r"^skills (?=[+-]?\d+(?::|$))")
+# What a title none of your roles takes says. It was "no track", before a [[track]] was called a role type everywhere.
+NO_ROLE_SAID = "no role type for this title +0"
+_NO_ROLE_WAS = "no track for this title +0"
 
 
 def said_now(reason: str) -> str:
     """A score reason as this version words it, for one stored by an older one on a job no rescore reaches."""
-    return _KEYWORDS_WAS.sub(f"{KEYWORDS_SAID} ", reason)
+    return NO_ROLE_SAID if reason == _NO_ROLE_WAS else _KEYWORDS_WAS.sub(f"{KEYWORDS_SAID} ", reason)
 
 
 # Countries and regions abroad. Their cities are `deadline._TOWNS_ABROAD`, but for Vancouver, which Washington has too.
@@ -1577,7 +1580,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     if kind == "out" and cities and not anywhere and not moving:
         least = max(least, moving_score(cfg))
 
-    reasons = [f"{track} title +{TITLE_POINTS}"] if track else ["no role type for this title +0"]
+    reasons = [f"{track} title +{TITLE_POINTS}"] if track else [NO_ROLE_SAID]
     score = TITLE_POINTS if track else 0
     withheld = 0
     if level_points:
