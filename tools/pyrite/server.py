@@ -556,8 +556,8 @@ def _replies(conn) -> dict[int, dict[str, Any]]:
 
 def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     """Each email that may be a reply, once, with every job it still waits on: what reads as an answer or may be about a
-    job you've interviewed for, then the rest, each newest first. Pyrite never picks which of several it's about. Mail that
-    is only about a job you've started at isn't here."""
+    job you've interviewed for, then the rest, then what has no label and a mailing's subject, each newest first. Pyrite
+    never picks which of several it's about. Mail that is only about a job you've started at isn't here."""
     emails: dict[str, dict[str, Any]] = {}
     for reply in replies.values():
         if not reply["to_do"]:
@@ -566,8 +566,12 @@ def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
             if message["detail"] not in emails:
                 jobs = [job for job in (reply["job"], *message["also"])]
                 emails[message["detail"]] = {**message, "jobs": sorted(jobs, key=lambda job: (not job["interviewed"], job["id"]))}
+
+    def place(one):
+        first = 2 if one["kind"] else 0 if inbox.has_a_mailings_subject(inbox.subject_of(one["detail"]), one["jobs"]) else 1 + one["jobs"][0]["interviewed"]
+        return first, store.reply_date(one["detail"])
     orders = []
-    for mail_ in sorted(emails.values(), key=lambda one: (bool(one["kind"]) or one["jobs"][0]["interviewed"], store.reply_date(one["detail"])), reverse=True):
+    for mail_ in sorted(emails.values(), key=place, reverse=True):
         jobs, looks = mail_["jobs"], REPLY_LOOKS.get(mail_["kind"], "")
         one = jobs[0] if len(jobs) == 1 else None
         at = list({employer_key(job["company"]): job["company"] for job in jobs}.values())

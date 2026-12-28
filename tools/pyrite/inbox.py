@@ -23,7 +23,7 @@ import re
 import sqlite3
 import ssl
 import subprocess
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from email.headerregistry import Address
@@ -194,6 +194,7 @@ _GAP = "[ \\t\u00a0\u202f./\u2010-\u2015-]"
 _ALONE = r"(?<![\w$-])(?<!\d[.,])"  # Not the end of a pay figure or a requisition's number.
 _MONTH = (r"(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
           r"|JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|SEPT?(?:EMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)")
+_WEEKDAY = "(?-i:Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun)"
 WHEN_OR_NUMBER = re.compile(
     rf"\b(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)|\b\d{{1,2}}(?:[:.][0-5]\d)?\s?[ap]\.?m\b"
     rf"|\b{_MONTH}\b\.?\s?(?:[0-2]?\d|3[01])(?!\d)|\b(?:[0-2]?\d|3[01])(?:st|nd|rd|th)?\s(?:of\s)?{_MONTH}\b"
@@ -202,9 +203,30 @@ WHEN_OR_NUMBER = re.compile(
     # A number to ring: one with its area code, one without, and those of other countries.
     rf"|{_ALONE}(?:\+?1{_GAP}?)?(?:\(\d{{3}}\){_GAP}?|\d{{3}}{_GAP}{{1,3}})\d{{3}}{_GAP}{{0,3}}\d{{4}}(?!\w)"
     rf"|{_ALONE}\+?1?[2-9]\d{{2}}[2-9]\d{{6}}(?!\w)|{_ALONE}\d{{3}}[.\u2010\u2011-]\d{{4}}(?![\w-])"
-    rf"|\+\d(?:[()]|{_GAP}|\d){{6,20}}\d|{_ALONE}0[1-9](?:{_GAP}?\d){{7,10}}(?!\w)", re.I)
+    rf"|\+\d(?:[()]|{_GAP}|\d){{6,20}}\d|{_ALONE}0[1-9](?:{_GAP}?\d){{7,10}}(?!\w)"
+    # A time in fewer signs: "Noon", "Tue 10-11", "Time: 10", "10.30" on a line of its own, and what a video call is joined by.
+    rf"|\b(?:noon|midday)\b|\b{_WEEKDAY}\b[.,]?\s(?:[01]?\d|2[0-3])(?!\d|(?:st|nd|rd)\sshift)|(?<!full[ -])(?<!part[ -])\btime:\s?\d"
+    r"|(?m:^[ \t]*(?:[01]?\d|2[0-3])\.[0-5]\d[ \t]*$)|\b(?:zoom|webex|teams)\s(?:id|link|code|passcode)\b", re.I)
 # What a job is numbered by, which can have as many digits as a phone number written without gaps.
 JOB_NUMBER = re.compile(r"\b(?:job|req|requisition|reference|ref|posting|position)\b\.?(?: (?:id|number|no\.?))?[ \t]?[:#]?[ \t]?#?[a-z]{0,4}-?\d{5,}\b", re.I)
+
+
+def _day(mark: str) -> str:
+    """The pattern of a day, whose numbers' two marks are one, kept in a group of this name."""
+    return (rf"(?:{_MONTH}\b\.?\s?\d{{1,2}}(?:st|nd|rd|th)?|\d{{1,2}}(?:st|nd|rd|th)?\s(?:of\s)?{_MONTH}\b\.?|(?:19|20)\d\d[./-]\d{{1,2}}[./-]\d{{1,2}}"
+            rf"|\d{{1,2}}(?P<{mark}>[./-])\d{{1,2}}(?P={mark})(?:20)?\d\d|\d{{1,2}}/\d{{1,2}})(?![\w/])(?:,?\s(?:19|20)\d\d\b)?")
+
+
+_CLOCK = r"(?:[01]?\d|2[0-3])(?::[0-5]\d(?!\d)(?:[ \t]?[ap]\.?m\b\.?)?|[ \t]?[ap]\.?m\b\.?)"
+# The days and numbers a list of jobs has of its own: the day one was posted, with its time, the week the list is for, the day
+# at its top, over how many jobs there are, the number in its footer, and the days of a shift. What's left may still say when.
+A_LISTS_OWN = re.compile(
+    rf"\b(?:(?:re-?)?posted(?:\s(?:on|date))?|posting date)\s?[:|-]?\s?{_day('a')}(?:,?[ \t](?:at[ \t])?{_CLOCK})?"
+    rf"|\bweek of\s{_day('b')}(?:\s?(?:[\u2013-]|to|through)\s?(?:{_day('c')}|\d{{1,2}}(?![\d:.]|\s?[ap]\.?m\b)))?"
+    rf"|\A\s*{_day('d')}\s+(?=\d{{1,4}} (?:more|new|open|matching) (?:jobs?|roles?|positions?|openings?|opportunit(?:y|ies))\b)"
+    rf"|(?<=(?-i:[A-Z]{{2}}) \d{{5}})[ \t]?[|,\u00b7\u2022-]?[ \t]?\(?\d{{3}}\)?{_GAP}?\d{{3}}{_GAP}?\d{{4}}"
+    r"(?=\s{1,4}(?:unsubscribe|manage|privacy|view in)\b)"
+    rf"|\b{_WEEKDAY}\b\.?\s?[\u2013&-]\s?{_WEEKDAY}\b\.?", re.I)
 # The first part of an address that no one person writes from. Mail from any other, such as dana@, may be someone's own.
 SENDS_TO_ALL = re.compile(
     r"career|job|talent|recruit|hiring|reply|alert|notif|news|update|market|candidate|staffing|employment|(?<![a-z])(?:hr|info|team|mail|people|apply|hello)(?![a-z])")
@@ -875,7 +897,7 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
 RECEIPT_RULES = hashlib.sha256("\n".join([Path(mailtext.__file__).read_text(encoding="utf-8"), SHOP_SUBJECT.pattern, HIRING_SUBJECT.pattern,
                                           A_MAILING.pattern, WRITTEN_BACK.pattern, SAID_TO_ALL.pattern, STOCK_LINES.pattern, STOCK_WORDS.pattern,
                                           NOT_A_NAME.pattern, GREETING.pattern, MEANT_FOR_ONE.pattern, WHEN_OR_NUMBER.pattern, JOB_NUMBER.pattern,
-                                          SENDS_TO_ALL.pattern, str(WHOLE_PREVIEW), str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
+                                          A_LISTS_OWN.pattern, SENDS_TO_ALL.pattern, str(WHOLE_PREVIEW), str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
 
 
 def is_receipt(message: Message, applied: Iterable[datetime]) -> bool:
@@ -897,20 +919,32 @@ def is_mailing(message: Message, about: Sequence[sqlite3.Row]) -> bool:
     employer asks you to complete your profile when your application waits on it, too. So its subject has to be a mailing's
     (A_MAILING) without the titles of the jobs it may be `about`, its address one that writes to many, and its whole text at
     hand and all of it a mailing's (`_said_to_all`), with no job of yours by its title, and no time, day or phone number."""
-    subjects = [_rest_of(message.subject, job) for job in about]
-    if WRITTEN_BACK.match(message.subject) or not all(map(A_MAILING.search, subjects)) or not _writes_to_many(message, about):
+    if not has_a_mailings_subject(message.subject, about) or not _writes_to_many(message, about):
         return False
     if not message.body and len(message.snippet) >= WHOLE_PREVIEW:
         return False
-    if any(map(_says_when_or_number, [*subjects, message.whole])):
+    if any(map(_says_when_or_number, [*(_rest_of(message.subject, job) for job in about), message.whole])):
         return False
-    return (not any(MEANT_FOR_ONE.search(subject) or _unlike_a_mailing(A_MAILING.sub(" ", subject)) for subject in subjects)
-            and _said_to_all(message.whole) and not _named_in(message.whole, list(about)))
+    return _said_to_all(message.whole) and not _named_in(message.whole, list(about))
+
+
+def has_a_mailings_subject(subject: str, about: Iterable[Mapping[str, Any] | sqlite3.Row]) -> bool:
+    """Whether a subject is all a mailing's, without the names and titles of the jobs its mail may be `about`. That alone
+    doesn't leave mail out (`is_mailing`), but To do puts it after other mail with no label (`server._reply_orders`)."""
+    subjects = [_rest_of(subject, job) for job in about]
+    return (not WRITTEN_BACK.match(subject) and all(map(A_MAILING.search, subjects))
+            and not any(MEANT_FOR_ONE.search(rest) or _unlike_a_mailing(A_MAILING.sub(" ", rest)) for rest in subjects))
+
+
+def subject_of(detail: str) -> str:
+    """The subject in a possible reply's timeline line (`Message.detail`)."""
+    return detail.partition(" | Subject: ")[2].rpartition(" | Date: ")[0]
 
 
 def _says_when_or_number(text: str) -> bool:
-    """Whether a text gives a time, a day of a month or a phone number: an interview's details may be nothing else."""
-    return WHEN_OR_NUMBER.search(JOB_NUMBER.sub(" ", text)) is not None
+    """Whether a text gives a time, a day of a month or a phone number, but for those any list of jobs has: an interview's
+    details may be nothing else."""
+    return WHEN_OR_NUMBER.search(A_LISTS_OWN.sub(" ", JOB_NUMBER.sub(" ", text))) is not None
 
 
 def _said_to_all(text: str) -> bool:
