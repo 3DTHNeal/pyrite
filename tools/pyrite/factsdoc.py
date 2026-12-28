@@ -482,6 +482,39 @@ class Doc:
                     gone.append((index, index + 1))
         return lines, gone
 
+    def under(self, row: Row, level: int = 3) -> list[Row]:
+        """A heading's row and those under it, down to the next heading of `level` or above, less any blank ones at the end."""
+        rows = self.rows()
+        found = [row]
+        for below in rows[rows.index(row) + 1:]:
+            heading = HEADING.match(below.text)
+            if heading and len(heading[1]) <= level:
+                break
+            found.append(below)
+        while len(found) > 1 and not self.bare(found[-1].start).strip():
+            found.pop()
+        return found
+
+    def without(self, rows: list[Row]) -> tuple[dict[int, str], list[tuple[int, int]]]:
+        """The changes that take these rows out and leave each comment on them: lines to set, and lines to take out."""
+        lines: dict[int, str] = {}
+        gone: list[tuple[int, int]] = []
+        for row in rows:
+            for index in range(row.start, row.end):
+                parts = [(start, start + len(part)) for line, start, part in row.parts if line == index]
+                if not parts:
+                    continue  # Inside a comment.
+                bare, notes, done = self.bare(index), [], 0
+                for start, end in parts:
+                    notes.append(bare[done:start])
+                    done = end
+                kept = " ".join(note.strip() for note in (*notes, bare[done:]) if note.strip())
+                if kept:
+                    lines[index] = kept
+                else:
+                    gone.append((index, index + 1))
+        return lines, gone
+
     def set_item(self, item: Item, text: str) -> None:
         lines, gone = self.said(item, text)
         for line, said in lines.items():

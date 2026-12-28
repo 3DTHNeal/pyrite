@@ -12,6 +12,8 @@ import re
 import shutil
 import subprocess
 import zipfile
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -191,8 +193,7 @@ def read(path: Path) -> tuple[list[Line], list[str]]:
     if suffix == ".docx":
         return _docx_lines(path)
     if suffix == ".pdf":
-        text = _pdf_text(path)
-        return _wrapped(text, notes), notes
+        return _pdf_lines(path, notes), notes
     if suffix in (".txt", ".md", ".text"):
         text = _plain_text(path)
         return _wrapped(text, notes), notes
@@ -425,22 +426,28 @@ def _docx_lines(path: Path) -> tuple[list[Line], list[str]]:
     return [_marked(line) for line in found if line.text.strip()], notes
 
 
-def _pdf_text(path: Path) -> str:
-    """The PDF's text laid out as on the page, or in reading order when the page has two columns.
+def _pdf_lines(path: Path, notes: list[str]) -> list[Line]:
+    """The PDF's lines as they're laid out on the page, or a column at a time when the page has two.
 
     pdftotext's layout mode keeps each line whole, so a role's title and its right-aligned dates stay together and
-    every bullet keeps its own line. A two-column page would come out with both columns side by side on each line,
-    though, and that reads better in the default order, a column at a time.
+    every bullet keeps its own line. A page in two columns comes out with both side by side on each line, and is taken
+    apart where the space between them runs down it. One that can't be is refused, since its lines would be a guess.
+    Other text side by side, such as a list of skills in two, reads better in pdftotext's own order.
     """
     if not shutil.which("pdftotext"):
         raise Refused(f"Reading a PDF needs poppler's pdftotext. {doctor.PDFTOTEXT_HELP} "
                       "Or save the resume as .docx or .txt and import that.")
     text = _pdftotext(path, "-layout")
+    found = _columns(text, notes)
+    if found is not None:
+        return found
+    if _signs_of_columns(text) >= (1 if _two_columns(text) else 2):
+        raise Refused(IN_COLUMNS)
     if _two_columns(text):
         text = _pdftotext(path)
     if not text.strip():
         raise Refused(f"{path.name} has no text to read. It may be a scanned image, which needs OCR first.")
-    return text
+    return _wrapped(text, notes)
 
 
 def _pdftotext(path: Path, *options: str) -> str:
@@ -465,6 +472,256 @@ def _two_columns(text: str) -> bool:
             split += 1
     return split >= 5 and split >= len(lines) // 4
 
+
+# A resume in two columns ------------------------------------------------------------------------------------------
+
+# The heading over your contact details in a column of their own, and the words that name each one there.
+CONTACT = frozenset(["contact", "contact me", "contact info", "contact information", "contact details", "get in touch",
+                     "personal details", "personal information", "personal info"])
+CONTACT_LABEL = re.compile(r"(?:e-?mail|(?:tele|cell |mobile )?phone|mobile|cell|tel|address|location|linkedin|github|website|web|portfolio|[tmpea])"
+                           r"(?:\s*:\s*|\s*$|\s+(?=[\d(+]|\S+@|www\.|https?:))", re.I)
+# A piece of text on a line laid out as on the page, up to the next wide gap.
+PIECE = re.compile(r"\S+(?: \S+)*")
+WRAPPED_DATES = re.compile(rf"(?P<dates>{_end('from_sep')}\s*[–—-](?:\s*{_MONTH})?)[ ]*\n\s*(?=(?:{_MONTH}\s+)?\d{{4}}\b|present\b)", re.I)
+# How far in from the left a second column can start, in characters.
+NARROWEST = 12
+IN_COLUMNS = ("This PDF has text side by side in columns, and Pyrite can't tell which lines belong together. "
+              "Import the .docx it was made from, or its text saved as .txt.")
+
+
+def _known(text: str) -> bool:
+    """Whether a line heads a section by its words alone. One of the less common words, such as "Training", has to be in
+    capitals, since it's as often a skill in a list of them."""
+    key = " ".join(text.strip().rstrip(":").lower().replace("&", "and").split())
+    return key in KNOWN or key in CONTACT or (key in OTHER_SECTIONS and text.isupper())
+
+
+def _own_experience(text: str) -> bool:
+    """Whether a line could head your jobs in words of its own, such as "Clinical Experience"."""
+    words = text.strip().rstrip(":").lower().split()
+    return 1 < len(words) < 6 and words[-1] == "experience" and not (NOT_JOBS | NOT_HEADINGS) & set(words) and text.strip()[:1].isupper()
+
+
+def _signs_of_columns(text: str) -> int:
+    """How many signs of columns the text has: a heading to the right of other text, or far to the right of another
+    heading, two jobs' dates on one line, or an address with a sentence after it."""
+    found = 0
+    for page in text.expandtabs().split("\f"):
+        heads = [(piece.start(), n) for row in page.splitlines() for n, piece in enumerate(PIECE.finditer(row)) if _known(piece[0])]
+        left = any(start <= 3 for start, _ in heads)
+        found += sum(1 for start, n in heads if n or (left and start > NARROWEST))
+        for row in filter(str.strip, page.splitlines()):
+            first, last = row.split()[0], row.split()[-1]
+            found += last.isupper() and _known(last) and re.search(r"[a-z\d] \S+$", row.rstrip()) is not None
+            found += sum(1 for piece in PIECE.finditer(row) if DATES.search(piece[0])) > 1
+            found += any(kind.fullmatch(first) for kind in (EMAIL, LINK)) and len(re.findall(r" [a-z]+", row)) > 3
+    return found
+
+
+@dataclass
+class Page:
+    """A page's rows: those above its two columns, each column's, and those below them."""
+    top: list[str]
+    left: list[str]
+    right: list[str]
+    below: list[str]
+
+
+def _cut(row: str, at: int) -> tuple[str, str, bool] | None:
+    """What a row has on each side of `at`, and whether they nearly touch there, or None where its text runs across it."""
+    if len(row) <= at:
+        return row, "", False
+    if row[at - 1] == " ":
+        return row[:at].rstrip(), row[at:], row[at] != " " != row[at - 2]
+    if len(row) < at + 4 and row[:at // 2].strip():
+        return row, "", True  # A word a little too long for its column, such as an email address.
+    return None
+
+
+def _parted(rows: list[str], at: int) -> Page | None:
+    """The page's rows with a second column that starts at `at`, or None if text runs across the space before it."""
+    rows = [row.rstrip() for row in rows]
+    edge = [n for n, row in enumerate(rows) if row[at:at + 2].strip() and not row[at - 2:at].strip()]
+    if len(edge) < 2 or (len(edge) < 4 and not any(_known(rows[n][at:]) for n in edge)):
+        return None
+    start, last = edge[0], edge[-1]
+    cuts = [_cut(row, at) for row in rows[start:last + 1]]
+    whole = [cut for cut in cuts if cut]
+    # The words of a line across the page can part right there by chance, so few of them may.
+    if len(whole) < len(cuts) or sum(1 for cut in whole if cut[2]) > len(edge) // 4:
+        return None
+    first = start
+    while first and len(rows[first - 1]) < at:
+        first -= 1
+    if first:  # Under text across the page, the columns start at a heading.
+        first = next((n for n in range(start, first - 1, -1) if _known(rows[n][:at])), start)
+    # As does what's under them, from the first line with text on both sides or across.
+    end = next((n for n in range(last + 1, len(rows)) if len(rows[n]) >= at and rows[n][:at].strip()), len(rows))
+    if end < len(rows):
+        end = next((n for n in range(end, last, -1) if _known(rows[n]) and rows[n][:NARROWEST].strip()), 0)
+        if not end:
+            return None
+    whole = [*((row, "", False) for row in rows[first:start]), *whole, *((row[:at].rstrip(), row[at:], False) for row in rows[last + 1:end])]
+    return Page(rows[:first], [cut[0] for cut in whole], [cut[1] for cut in whole], rows[end:])
+
+
+def _is_column(rows: list[str]) -> bool:
+    """Whether these rows read as a column of a resume by themselves: with a heading over something, or your contact details."""
+    said = [row.strip() for row in rows if row.strip()]
+    return any(map(_known, said[:-1])) or sum(1 for row in said if EMAIL.fullmatch(row) or PHONE.fullmatch(row) or LINK.fullmatch(row)) > 1
+
+
+def _has_jobs(rows: list[str]) -> bool:
+    return any(DATES.search(row) for row in rows) and sum(1 for row in rows if BULLET_MARK.match(row.strip())) > 1
+
+
+def _splits(rows: list[str]) -> list[tuple[int, Page]]:
+    """Each way the page's rows part in two, with where the second column would start, the likeliest first."""
+    starts = Counter(piece.start() for row in rows for piece in PIECE.finditer(row) if piece.start() >= NARROWEST)
+    return [(at, page) for at, count in starts.most_common(100) if count > 1 for page in [_parted(rows, at)] if page]
+
+
+def _beside_headings(page: Page) -> list[str] | None:
+    """The rows of a page in one column that has its headings out to the left, each on a row of its own, or None for any
+    other page."""
+    heads = [n for n, row in enumerate(page.left) if _known(row)]
+    if len(heads) < 2 or len(heads) < sum(1 for row in page.left[heads[0]:] if row.strip()) or any(map(_known, page.right)):
+        return None
+    beside = [part for n, (left, right) in enumerate(zip(page.left, page.right, strict=True))
+              for part in ([left, right] if n in heads else [f"{left}    {right}".strip()])]
+    return [*page.top, *beside, *page.below]
+
+
+def _beside_dates(page: Page) -> bool:
+    """Whether the page is one column that has each job's dates out to the left."""
+    left = [row for row in page.left if row.strip() and not _known(row)]
+    dated = sum(1 for row in left if DATES.search(row))
+    return dated > 1 and dated * 2 >= len(left) and not any(map(_known, page.right))
+
+
+def _columns(text: str, notes: list[str]) -> list[Line] | None:
+    """The lines of a resume laid out in two columns, each column's together, or None for any other. Refused when they
+    can't be told apart.
+
+    Your name and contact details go first, then the column with your jobs, then the other. With jobs in both, or in
+    neither, the left one is read before the right."""
+    sheets = [sheet.splitlines() for sheet in text.replace("\xa0", " ").expandtabs().split("\f")]
+    pages: list[Page | list[str]] = []
+    at, one = 0, False
+    for rows in sheets:
+        splits = _splits(rows)
+        found = next(((start, page) for start, page in splits if (_is_column(page.left) and _is_column(page.right))
+                      or (_has_jobs(page.left) and _has_jobs(page.right)) or abs(start - at) < 3), None)
+        if found:
+            at = found[0]
+            pages.append(found[1])
+            continue
+        headed = next((beside for _, page in splits for beside in [_beside_headings(page)] if beside), None)
+        one = one or headed is not None or any(_beside_dates(page) for _, page in splits)
+        pages.append(headed or rows)
+    if not at:
+        return _wrapped("\n".join(row for page in pages if isinstance(page, list) for row in page), notes) if one else None
+
+    parted = [page for page in pages if isinstance(page, Page)]
+    sides = [[row for page in parted for row in page.left], [row for page in parted for row in page.right]]
+    left = right = False
+    has_them: tuple[Callable[[list[str]], bool], ...] = (
+        lambda rows: any(_section(row) == "Experience" for row in rows), lambda rows: any(map(_own_experience, rows)), _has_jobs)
+    for your_jobs in has_them:  # The surest sign of which has them is read first.
+        if not left and not right:
+            left, right = map(your_jobs, sides)
+    if left != right:
+        # Jobs in the other column before any heading of its own carry on from this one, or can't be placed.
+        loose = itertools.takewhile(lambda row: not _known(row) and not _section(row), sides[1] if left else sides[0])
+        if any(DATES.search(row) or BULLET_MARK.match(row.strip()) for row in loose):
+            if right:
+                raise Refused(IN_COLUMNS)
+            right = True
+    top: list[str] = []
+    main: list[str] = []
+    aside: list[str] = []
+    below: list[str] = []
+    for page in pages:
+        flow = below or main
+        if isinstance(page, list):
+            (flow if main else top).extend([*page, ""])
+            continue
+        (flow if main else top).extend(page.top)
+        flow = below or main
+        if left == right:
+            flow += [*page.left, "", *page.right, ""]
+        else:
+            flow += [*(page.left if left else page.right), ""]
+            aside += [*(page.right if left else page.left), ""]
+        below += page.below
+    if any(_signs_of_columns("\n".join(rows)) for rows in (top, main, aside, below)):
+        return None  # There are more than two, or they touch.
+    notes.append("Read this PDF as two columns, one after the other. Check that each line is under its own heading.")
+
+    sections: list[list[Line]] = []
+
+    # A narrow column can part a job's dates.
+    top, main, aside, below = (WRAPPED_DATES.sub(r"\g<dates> ", "\n".join(rows)).split("\n") for rows in (top, main, aside, below))
+
+    def flowed(rows: list[str], named: bool = False) -> tuple[list[Line], list[Line]]:
+        """The rows' lines: those before their first heading, and the rest without your contact details. A name or a
+        headline in capitals isn't a heading, so one of its own words is only after those, or where `named` has them."""
+        before: list[Line] = []
+        rest: list[Line] = []
+        now = before
+        for line in _wrapped("\n".join(rows), notes):
+            details = bool(_contact_pieces(line.text))
+            if _known(line.text) or _own_experience(line.text) or (not details and _section(line.text) and (now is not before or named)):
+                now = rest
+                if " ".join(line.text.rstrip(":").lower().split()) in CONTACT:
+                    now = []
+                    sections.append(now)
+                    continue
+            named = named or details
+            now.append(line)
+        return before, rest
+
+    over, above = flowed(top)
+    first, body = flowed(main)
+    beside, rest = flowed(aside, bool(over or first))
+    if above and any(not _contact_pieces(line.text) for line in beside):
+        raise Refused(IN_COLUMNS)  # It could be the end of what's above the columns.
+    under = [line for part in flowed(below) for line in part]
+    if above:
+        above, first = above + first, []
+    contact, header = _contact_details([*over, *first, *beside])
+    others: list[Line] = []
+    for section in sections:
+        found_there, unread = _contact_details(section)
+        contact += found_there
+        others += unread
+    header = [Line(_in_title_case(line.text)) if n and _section(line.text) else line for n, line in enumerate(header)]
+    return [*header[:1], *contact, *header[1:], *above, *body, *rest, *under, *([Line("Contact", heading=True), *others] if others else [])]
+
+
+def _in_title_case(text: str) -> str:
+    """A headline in capitals as it would be in a sentence, so it isn't read as a heading: "VP of Sales"."""
+    return " ".join(word.lower() if word.lower() in SMALL_WORDS else word if len(word) < 4 else word.capitalize() for word in text.split())
+
+
+def _contact_details(lines: list[Line]) -> tuple[list[Line], list[Line]]:
+    """Your contact details from under a heading of their own, without the words or signs that name each, and the lines
+    there that aren't any."""
+    said: list[str] = []
+    for line in lines:
+        text = re.sub(r"^[^\w(+]+", "", line.text)
+        text = CONTACT_LABEL.sub("", text, count=1) if CONTACT_LABEL.match(text) else text
+        whole = said[-1] + text if said else ""
+        if (re.fullmatch(r"[a-z0-9./@_-]+", text) and re.search(r"[@/]", whole) and any(kind.fullmatch(whole) for kind in (EMAIL, LINK))
+                and (said[-1][-1] in "-/._@" or text[0] in "-/._@" or not _contact_pieces(said[-1]))
+                and (said[-1][-1] == "@" or not _contact_pieces(text))):
+            said[-1] = whole  # An address too long for the column.
+        elif text:
+            said.append(text)
+    return [Line(text) for text in said if _contact_pieces(text)], [Line(text) for text in said if not _contact_pieces(text)]
+
+
+# Reading a line -----------------------------------------------------------------------------------------------------
 
 def _marked(line: Line) -> Line:
     """The line with any bullet mark taken off, and noted."""

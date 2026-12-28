@@ -1,0 +1,26 @@
+CONTACT                    Jordan Ellis
+1200 Elm Street            Operations Manager
+Fargo, ND 58102
+Phone: (701) 555-0142      PROFILE
+Email:                     Operations manager with ten years in warehouses, from the dock
+jordan.ellis@example.com   to the planning desk. Known for calm shifts and stock counts that
+United States citizen      match.
+
+SKILLS                     EXPERIENCE
+Inventory planning         Operations Manager, Contoso (Jan 2021 – Present)
+Shift scheduling           • Run two shifts of 24 people across a site of 90,000 square feet.
+                           • Cut late orders from 9% to 3% in a year by moving the cut-off
+Forklift certified
+                             and the pick routes.
+SQL and Excel
+                           • Trained 6 shift leads, and 2 now run sites of their own.
+Safety audits
+Vendor contracts           Shift Supervisor, Quillmesh (Jun 2018 – Dec 2020)
+Team training              • Led a night crew of 11 through a move to a new building with no
+                             missed deliveries.
+REFERENCES                 • Rewrote the count sheet, which took stock errors from 140 a
+On request                   month to 35.
+                           Warehouse Associate, Ternbase (Aug 2015 – May 2018)
+                           • Picked and packed up to 180 orders a shift.
+                           • Kept the forklift logs for a fleet of 8.
+
