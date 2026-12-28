@@ -48,7 +48,7 @@ Add `--save` to write it to `profile/resume.md` instead. The copy it replaces go
 
 Sometimes a recruiter asks for a resume with no opening behind it. **Profile › Generic resume** on the dashboard, or `pyrite generic`, has Claude write one from your facts and master resume, with no posting to tailor it to.
 
-It can **lean towards** a strength your record already holds, so that strength leads the headline, the summary, the skills and the order of bullets while the rest of your record stays, shorter. The choices are each section of facts in `profile/facts.md` that holds a fact, such as Leadership, and each track under **Emphasis by track** in `profile/run-notes.md`. Contact, Timeline, Confirmed lines, Do not use and Unsupported are never offered, and there's no box to type a lean of your own, so a lean can't ask for something the record doesn't say. With no lean, the resume is balanced.
+It can **lean towards** a strength your record already holds, so that strength leads the headline, the summary, the skills and the order of bullets while the rest of your record stays, shorter. The choices are each section of facts in `profile/facts.md` that holds a fact, such as Leadership, and each role type under **Emphasis by track** in `profile/run-notes.md`. Contact, Timeline, Confirmed lines, Do not use and Unsupported are never offered, and there's no box to type a lean of your own, so a lean can't ask for something the record doesn't say. With no lean, the resume is balanced.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py generic --list

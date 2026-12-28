@@ -1896,9 +1896,9 @@ function saveRadarFilters() {
 }
 
 // The filters that leave postings out, with the word the count line uses for each. Sorting hides nothing.
-const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "track"], ["radar-manages", "role"], ["radar-place", "location"], ["radar-show", "listing"]];
+const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "role type"], ["radar-manages", "IC or manager"], ["radar-place", "location"], ["radar-show", "listing"]];
 
-// On a phone the filters are one fold beside Sort, with the filters by track, IC or manager, location and listing and the line on
+// On a phone the filters are one fold beside Sort, with the filters by role type, IC or manager, location and listing and the line on
 // Priority in it too, so the first job isn't two-thirds of a screen down (#691). Moved rather than drawn twice, so each
 // box keeps its value and what listens to it.
 const RADAR_PICKS = ["radar-track", "radar-manages", "radar-place", "radar-show"];
@@ -1954,7 +1954,7 @@ function renderRadar() {
   const trackSel = $("radar-track");
   const picked = trackSel.value || trackSel.dataset.saved || "";
   delete trackSel.dataset.saved;
-  fill(trackSel, h("option", { value: "" }, "Any track"), tracks.map((t) => h("option", { value: t }, t)));
+  fill(trackSel, h("option", { value: "" }, "Any role type"), tracks.map((t) => h("option", { value: t }, t)));
   trackSel.value = tracks.includes(picked) ? picked : "";
 
   const query = searchText($("radar-search").value.trim());
@@ -2037,7 +2037,8 @@ function renderRadar() {
       h("th", { class: "num", title: "Score plus points for a recent posting, for one in your area, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost" }, "Priority"),
       h("th", { class: "num", title: SCORE_MEANS }, "Score"),
       ["Company", "Title", "Location"].map((c) => h("th", {}, c)),
-      h("th", { class: "col-track" }, "Track"),
+      // As wide as the names under it, on two lines over short ones, so the heading never folds the column sooner.
+      h("th", { class: "col-track" }, h("span", { style: "display: block; width: min-content; min-width: 100%; white-space: normal" }, "Role type")),
       h("th", {}, "Pay"),
       h("th", { class: "col-posted" }, "Posted"),
       h("th", { class: "col-signals" }, "Signals"),
@@ -2052,7 +2053,7 @@ function renderRadar() {
         h("td", { class: "num" }, j.rank),
         h("td", { class: "num muted" }, j.score),
         h("td", {}, clamped(j.company)),
-        // In a narrow frame the track, the signals and the age fold in under the title, so the pinned buttons never
+        // In a narrow frame the role type, the signals and the age fold in under the title, so the pinned buttons never
         // cover them. Only one copy of each shows at a time.
         h("td", {}, h("button", { class: "linkish clamp", type: "button", title: j.title }, j.title),
           j.seen ? null : h("span", { class: "visually-hidden" }, "Not opened yet"),
@@ -2130,11 +2131,11 @@ function passEmployerButton(job) {
 }
 
 // Tailor and Pass are pinned to the frame's right edge, so a table too wide for its frame would run its last columns
-// under them. Instead it folds columns in under each title, Track first, then Signals, then Posted, until it fits. Track
+// under them. Instead it folds columns in under each title, Role type first, then Signals, then Posted, until it fits. Role type
 // folds as well when a title is squeezed to three lines. It measures rather than going by the window's width, since the fonts on hand and the postings decide what fits. Past
 // the last fold, and always on a phone, each row is a block instead, with nothing beside it to scroll to (#633, #889).
 const RADAR_FOLDS = ["track-folded", "signals-folded", "posted-folded"];
-const RADAR_TITLE = 220;  // Pixels. Any narrower and a title of three lines, where it may be cut off, is worth folding Track for.
+const RADAR_TITLE = 220;  // Pixels. Any narrower and a title of three lines, where it may be cut off, is worth folding Role type for.
 const RADAR_BLOCKS = "blocks";
 const radarPhone = matchMedia("(max-width: 640px)");
 function fitRadar() {
@@ -2144,7 +2145,7 @@ function fitRadar() {
   if (radarPhone.matches) return void table.classList.remove(...RADAR_FOLDS);
   if (!frame.clientWidth) return;  // Hidden, so fitted once it's shown.
   table.classList.remove(...RADAR_FOLDS);
-  // The table fits by squeezing the title first, the one column a posting is picked by. Only Track gives way to that:
+  // The table fits by squeezing the title first, the one column a posting is picked by. Only Role type gives way to that:
   // the marks and the date under a title would make its row taller than the wrapping did.
   const titles = [...table.querySelectorAll("td:nth-child(5) .linkish")];
   const room = titles.length ? titles[0].parentElement.clientWidth : 0;
@@ -6916,7 +6917,7 @@ async function openJob(id, list, advance = false, still = () => true) {
   } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL
     : job.unread_source ? "Check again before you send it" : jobStatus(job);
   const facts = [["Status", status], ["Location", [job.location || "Not stated", " ", NOT_SENT.includes(job.status) ? outsidePills(job) : null]], ["Also listed in", (job.also_listed || []).join("; ")], ["Pay", job.comp],
-    ["Track", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
+    ["Role type", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
     ["Listed for", !job.first_posted_at || job.first_posted_at === job.posted_at ? (job.age_days === null ? "" : job.age_days === 0 ? "Posted today" : plural(job.age_days, "day")) : ""],

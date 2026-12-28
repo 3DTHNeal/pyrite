@@ -126,9 +126,9 @@ These checks can miss things, so read each fact before you accept it. Each messa
 
 ### Coverage by role
 
-For each kind of role under Roles you want, what its postings of the last 90 days ask for and how much of your fact bank speaks to it. What a posting asks for is read with the skill terms under `[scoring]` `keywords`, the patterns that score it, and a fact speaks to a term when its line matches the pattern. Each kind of role reads its 300 most recent postings, and shows the share of what they ask for that two or more fact lines back, weighted by how many postings ask, and its **thin** terms: those asked for that one fact line or none backs, the most asked first. **Everything asked** lists every term with how many postings ask and which sections back it. No AI is involved and nothing is written. A thin term that's true of you is worth a fact under Achievements; one that isn't is better left, since the fact check stops drafts claiming it either way.
+For each role type under Roles you want, what its postings of the last 90 days ask for and how much of your fact bank speaks to it. What a posting asks for is read with the skill terms under `[scoring]` `keywords`, the patterns that score it, and a fact speaks to a term when its line matches the pattern. Each role type reads its 300 most recent postings, and shows the share of what they ask for that two or more fact lines back, weighted by how many postings ask, and its **thin** terms: those asked for that one fact line or none backs, the most asked first. **Everything asked** lists every term with how many postings ask and which sections back it. No AI is involved and nothing is written. A thin term that's true of you is worth a fact under Achievements; one that isn't is better left, since the fact check stops drafts claiming it either way.
 
-![Coverage by role, with the share backed and the thin terms for two kinds of role](screenshots/profile-coverage.png)
+![Coverage by role, with the share backed and the thin terms for two role types](screenshots/profile-coverage.png)
 
 ### My roles
 
@@ -150,7 +150,7 @@ This section edits `profile/resume.md` and `profile/cover-letter.md`: the headli
 
 ### Generic resume
 
-A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts, a track from your run notes or, while it's sealed, your [AI usage review](ai-usage.md), or no lean for a balanced one, and **Write one**. It runs in the background, won't start while another run that has Claude write is going, and is built only if it passes the assay. Each one made is listed with its lean and the assay's verdict, with links to its documents while that verdict is a pass that still holds. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
+A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts, a role type from your run notes or, while it's sealed, your [AI usage review](ai-usage.md), or no lean for a balanced one, and **Write one**. It runs in the background, won't start while another run that has Claude write is going, and is built only if it passes the assay. Each one made is listed with its lean and the assay's verdict, with links to its documents while that verdict is a pass that still holds. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
 
 ![Generic resume, with a choice of what it leans towards and none made yet](screenshots/profile-generic.png)
 
@@ -166,7 +166,7 @@ The sections under **Your search** decide which postings Pyrite keeps. Lists in 
 
 ### Roles you want
 
-This section edits the kinds of role Pyrite keeps: each `[[track]]` in `search.toml`, and the `[scoring]` lists that go with them.
+This section edits the role types Pyrite keeps: each `[[track]]` in `search.toml`, and the `[scoring]` lists that go with them.
 
 ![Roles you want, with the first role type's job titles and patterns](screenshots/profile-roles.png)
 

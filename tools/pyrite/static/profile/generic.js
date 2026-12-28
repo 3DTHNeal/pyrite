@@ -54,7 +54,7 @@ profileStep("generic", {
         h("h3", { class: "profile-sub" }, "Write one"),
         h("p", {}, "For a recruiter or anyone who asks for a resume without a posting. Claude writes it from your facts "
           + "and master resume, and the assay checks it as it checks every draft. It's built only if it passes."),
-        profileField("Lean towards", choose, "A section of your facts or a track from your run notes leads the top third. "
+        profileField("Lean towards", choose, "A section of your facts or a role type from your run notes leads the top third. "
           + "The rest of your record stays, shorter."),
         shown,
         h("div", { class: "part-actions" }, go, h("span", { class: "muted" }, why || [`Uses your Claude plan. ${spendShort("generic")}`, " ", sendsLine("generic")])),

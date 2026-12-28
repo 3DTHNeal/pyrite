@@ -56,6 +56,41 @@ class OneNameTests(unittest.TestCase):
         self.assertEqual("\n".join(found), "", "Say board check, as the button does.")
 
 
+class RoleTypeTests(unittest.TestCase):
+    """What you name under Roles you want is a role type everywhere it's shown (#774). `track` is its id: in search.toml, in
+    addresses and saved filters, and in the run notes' own heading."""
+    maxDiff = None
+    # The files' own names for it, and what git and a posting do.
+    FILES = re.compile(r"\[\[track\]\]|Emphasis by track|git tracks|a track change|Pyrite tracks")
+    TRACK = re.compile(r"\b(?:tracks?|kinds? of role)\b", re.I)
+
+    def test_the_page_says_it(self):
+        found = []
+        for path in sorted([*PACKAGE.glob("static/**/*.js"), *PACKAGE.glob("static/*.html")]):
+            for line in said_on_the_page(path):
+                for quoted in re.findall(r'"([^"]*)"|`([^`]*)`', line):
+                    # Not the code in a template's ${}, nor an id: one with a dash, or a word by itself in lower case.
+                    said = re.sub(r"\$\{[^}]*\}?|\b\w+-[\w-]+", "", self.FILES.sub("", "".join(quoted)))
+                    # Roles so far is a note in your own words on the kinds of role you've gone for.
+                    if self.TRACK.search(said) and said != "track" and "Roles so far" not in line:
+                        found.append(f"{path.name}: {line.strip()[:160]}")
+        self.assertEqual("\n".join(found), "", "Say role type, as Roles you want does.")
+
+    def test_the_guide_says_it(self):
+        found = []
+        for path in sorted(store.CODE_ROOT.glob("docs/*.md")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                told = re.sub(r"`[^`]*`", "", self.FILES.sub("", line))
+                if re.search(r"\btracks?\b", told, re.I) and "**no track for this title +0**" not in line:
+                    found.append(f"{path.name}: {line[:160]}")
+        self.assertEqual("\n".join(found), "", "Say role type, as Roles you want does.")
+
+    def test_a_job_at_a_terminal_says_it(self):
+        said = words.job({"id": 1, "title": "Data Engineer", "company": "Contoso", "status": "new", "score": 70, "track": "Data platform"})
+        self.assertIn("role type Data platform", said)
+        self.assertIn("role types under Emphasis by track", words.generic({"leanings": [], "made": []}))
+
+
 def shown() -> str:
     """Everything the package says, in one lower-case text."""
     said = [text for path in PACKAGE.glob("**/*.py") for text in said_in_python(path)]

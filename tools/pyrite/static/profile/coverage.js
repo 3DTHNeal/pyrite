@@ -1,5 +1,5 @@
 "use strict";
-// Coverage by role: for each track, the skill terms its recent postings ask for, how many fact lines back each, and the
+// Coverage by role: for each role type, the skill terms its recent postings ask for, how many fact lines back each, and the
 // thin ones. The server counts; nothing here writes. A thin term that's true of you is a fact for Achievements.
 
 profileStep("coverage", {
@@ -11,7 +11,7 @@ profileStep("coverage", {
       if (!row.postings) {
         return h("section", { class: "panel stack", "aria-label": row.track },
           h("h3", { class: "profile-sub" }, row.track),
-          h("p", { class: "muted" }, `No postings for this kind of role in the last ${found.recent_days} days.`));
+          h("p", { class: "muted" }, `No postings for this role type in the last ${found.recent_days} days.`));
       }
       const tone = row.pct === null ? "" : row.pct >= 75 ? "good" : row.pct >= 50 ? "" : "warn";
       return h("section", { class: "panel stack", "aria-label": row.track },
@@ -26,7 +26,7 @@ profileStep("coverage", {
     return {
       main: h("div", { class: "stack profile-form" },
         h("p", { class: "muted" }, "The share is weighted by how many postings ask."),
-        found.tracks.length ? found.tracks.map(track) : h("p", { class: "muted" }, "No kinds of role yet. Add them under Roles you want.")),
+        found.tracks.length ? found.tracks.map(track) : h("p", { class: "muted" }, "No role types yet. Add them under Roles you want.")),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "Filling a thin spot"),
         h("p", {}, `A term backed by ${profileCount(found.thin, "fact")} or none is thin. If you've done it, add a fact under Achievements, in your own words with a number if there is one.`),
         h("p", { class: "muted" }, "If you haven't, leave it: the fact check stops drafts claiming it either way.")),
