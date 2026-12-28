@@ -57,6 +57,16 @@ LISTED = f"That link leads to the company's list of jobs, so the posting may be 
 # The last part of the address of a page that lists jobs, rather than describing one.
 LISTS = {"career", "careers", "job", "jobs", "opening", "openings", "position", "positions", "vacancy", "vacancies", "opportunities", "roles",
          "search", "join", "join-us", "work-with-us", "current-openings", "open-positions", "open-roles", "all-jobs", "job-search", "jobsearch"}
+# The names an address gives its job's own number or words by, as in "?job=42".
+SAYS_WHICH = {"job", "jobid", "job_id", "id", "jid", "jk", "position", "posting", "opening", "vacancy", "req", "reqid", "requisition", "role", "slug"}
+# Words in the heading of a page that lists jobs or tells of the company, and not in a job's title.
+NOT_A_TITLE = {"career", "careers", "jobs", "openings", "positions", "vacancies", "opportunities", "roles", "join", "us", "we", "our", "welcome", "team"}
+# The headings of the sections a posting has, one of each kind.
+SECTIONS = (r"^\W*(?:(?:key |your )?responsibilities|what you['’]ll (?:do|be doing)|the role"
+            r"|about (?:the|this) (?:role|job|position)|(?:key )?duties|job description)\b.{0,30}$",
+            r"^\W*(?:(?:minimum |basic |preferred |your )?(?:requirements|qualifications|skills)"
+            r"|what (?:you['’]ll|you) (?:need|bring)|what we['’]re looking for|who you are|about you)\b.{0,30}$",
+            r"\b(?:apply (?:now|for this (?:job|role|position)|by|before)|submit (?:your )?(?:application|r[eé]sum[eé]))\b")
 # Words a page's title has around a job's own title, besides the employer's, the place's and the site's.
 AROUND = {"a", "an", "and", "apply", "at", "career", "careers", "for", "hiring", "hybrid", "in", "is", "job", "jobs", "now", "of", "on", "onsite",
           "opening", "position", "remote", "role", "site", "the", "to", "us", "usa"}
@@ -178,7 +188,8 @@ def _location(job: dict[str, Any]) -> str:
         asked = asked if isinstance(asked, list) else [asked]
         countries = [each for each in asked if not isinstance(each, dict) or each.get("@type") in (None, "Country")]
         if len(asked) == len(countries) == 1:
-            unique = [remote_in("Remote", "remote", countries[0], job["description"] if isinstance(job.get("description"), str) else "-")]
+            unique = [remote_in("Remote", "remote", countries[0], job["description"] if isinstance(job.get("description"), str) else "-",
+                                _line(job.get("title")))]
     return " | ".join(unique)[:MAX_FIELD]
 
 
@@ -306,15 +317,35 @@ def _own_posting(postings: list[dict[str, Any]], markup: str, addresses: list[st
     return {**own[0], "jobLocation": places}
 
 
+def _last(address: str) -> str:
+    """The last part of an address that says anything, as "careers" for "/careers/index.html"."""
+    parts = [re.sub(r"\.\w{2,5}$", "", part) for part in urlparse(address).path.lower().split("/") if part]
+    return next((part for part in reversed(parts) if part not in ("index", "default", "home")), "")
+
+
+def _shows_posting(markup: str) -> bool:
+    """Whether a page with no posting data reads as one job's posting: a heading that isn't a list's, over the sections a
+    posting has, as "What you'll do" and "Requirements"."""
+    head = _head(markup)
+    heading = set(_words("".join(head.h1 or [])))
+    page = _PageText()
+    page.feed(markup)
+    page.close()
+    text = strip_invisible("".join(page.parts))
+    return bool(heading) and not heading & NOT_A_TITLE and sum(re.search(section, text, re.I | re.M) is not None for section in SECTIONS) >= 2
+
+
 def _is_list(asked: str, landed: str) -> bool:
     """Whether a link led on to a page whose address reads as a list of jobs: a site's front page, its careers page, or the
-    part of the posting's own address that names the company. A link that only counts who clicked leads on to the posting."""
-    if not landed or _place_of(asked) == _place_of(landed):
+    part of the posting's own address that names the company. A link that only counts who clicked leads on to the posting, and
+    a link to a careers page that only moved, as "/careers" to "/en/careers", was never to a posting that could have closed."""
+    if not landed or _place_of(asked) == _place_of(landed) or _last(asked) in LISTS:
         return False
     to = urlparse(landed)
-    carried = [value for name, value in parse_qsl(to.query) if not name.startswith("utm_")]
-    if any(re.search(r"\d{3}", value) for value in (*carried, to.fragment)):
-        return False  # It says which job, as "?job=4412" does.
+    carried = [(name.lower(), value) for name, value in parse_qsl(to.query) if not name.startswith("utm_")]
+    if any(re.search(r"\d{3}", value) for value in (*(value for _name, value in carried), to.fragment)) or any(
+            name in SAYS_WHICH and re.search(r"\d|-", value) or name == "p" and re.search(r"[a-z]-[a-z]", value.lower()) for name, value in carried):
+        return False  # It says which job, as "?job=42" or "?p=firmware-engineer" does. "?p=2" is a list's second page.
     path = [part for part in re.sub(r"\.\w{2,5}$", "", to.path.rstrip("/")).lower().split("/") if part]
     if not path or path[-1] in LISTS:
         return True
@@ -347,7 +378,7 @@ def parse(markup: str, asked: str = "") -> dict[str, Any]:
     postings, landed = _job_postings(markup), markup.url if isinstance(markup, Page) else ""
     if _is_list(asked, landed):
         own = [job for job in postings if _is_at(job, asked) or _is_at(job, landed) or len(postings) == 1 and not job.get("url")]
-        if len(own) != 1:
+        if len(own) != 1 and (postings or not _shows_posting(markup)):
             raise Unreadable(LISTED)
         postings = own
     found = _from_data(_own_posting(postings, markup, [address for address in (landed, asked) if address])) if postings else {}
