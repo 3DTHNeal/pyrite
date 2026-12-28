@@ -179,6 +179,14 @@ class Loosening(Workspace):
         self.assertEqual(confirm.summary({"facts": gone}, {"facts": facts}),
                          ["take “Internal names: Bluebird, Falconer, the Hive” off “Do not use” in facts.md"])
 
+    def test_a_term_is_blocked_by_a_rule_as_a_draft_is(self):
+        # A percentage is the same however the rule writes it, and an exception it makes holds in every spelling.
+        for pattern, term, blocks in ((r"margin of 35 percent", "margin of 35%", True), (r"margin of 35%", "margin of 35-percent", True),
+                                      (r"margin of 35%", "margin of 34%", False), (r"by (?!12\b)\d+\s?(?:%|percent)", "by 12%", False),
+                                      (r"by (?!12\b)\d+\s?(?:%|percent)", "by 15%", True), (r"margin (", "margin (", False), ("Bluebird", "bluebird", True)):
+            with self.subTest(pattern, term=term):
+                self.assertEqual(confirm._blocks([pattern], term), blocks)
+
     def test_a_search_toml_with_a_byte_order_mark_is_read_as_pyrite_reads_it(self):
         # Notepad and Windows PowerShell 5.1 write one. Read as plain UTF-8 the file wouldn't parse, and nothing would ask.
         self.without_pattern("Bluebird", mark="\ufeff")
