@@ -272,7 +272,8 @@ class OnProfileTyped(OnProfile):
             steps.draft("offlimits", {"never": {"add": ["Osprey"]}}, was)
         with self.subTest("the master resume, as Master resume and letter saves it in another tab"):
             resume = profile.read("resume")
-            settings._write(self.root / "profile" / "resume.md", resume.replace("## Summary\n", "## Summary\nBuilds robots.\n"))
+            settings._write(self.root / "profile" / "resume.md", resume.replace("## Summary", "## Profile", 1))
+            self.assertNotEqual(profile.read("resume"), resume)
             with self.assertRaises(profile.Conflict):
                 steps.draft("history", edits, was)
             settings._write(self.root / "profile" / "resume.md", resume)

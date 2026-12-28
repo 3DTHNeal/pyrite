@@ -675,7 +675,8 @@ def _to_write(job, given: dict[str, str]) -> tuple[dict[Path, bytes], list[str]]
     for kind, text in given.items():
         path = folder / FILES[kind]
         before = path.read_bytes()
-        if before != text.encode("utf-8"):
+        # A file written on Windows can end its lines with CRLF, which the box never gives back: on its own that's no edit.
+        if before.replace(b"\r\n", b"\n") != text.encode("utf-8"):
             files[folder / PREVIOUS[kind]], files[path] = before, text.encode("utf-8")
         elif checked.get(FILES[kind], seal.digest(before)) == seal.digest(before):
             continue

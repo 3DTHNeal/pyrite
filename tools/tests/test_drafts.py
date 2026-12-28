@@ -43,6 +43,19 @@ class EditDraft(ClaudeRun):
         self.assertEqual(job["draft_text"]["resume"], self.draft)
         self.assertEqual(job["draft_hash"]["resume"], drafts.hashes({"resume": self.draft})["resume"])
 
+    def test_one_with_windows_line_endings_saved_as_it_was_is_no_edit(self):
+        # The box gives back newlines, so the file's bytes aren't what was sent though nothing in it changed.
+        there = self.draft.replace("\n", "\r\n").encode("utf-8")
+        (self.folder / "resume.md").write_bytes(there)
+        self.conn.execute("UPDATE jobs SET status = 'needs_fix' WHERE id = ?", (self.job,))
+        pipeline.finish_job(self.conn, CFG, self.job)
+        drafts.save(self.conn, CFG, self.job, {"resume": self.draft})
+        self.assertFalse(drafts.hand_edited(self.conn, self.job))
+        self.assertEqual((self.folder / "resume.md").read_bytes(), there)
+        self.assertFalse((self.folder / "resume.previous.md").exists())
+        drafts.save(self.conn, CFG, self.job, {"resume": self.draft + "\n"})
+        self.assertTrue(drafts.hand_edited(self.conn, self.job))
+
     def test_a_sent_job_shows_its_text_but_cant_be_edited(self):
         self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), self.job))
         job = self.detail()

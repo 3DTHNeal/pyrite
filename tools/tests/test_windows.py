@@ -58,7 +58,8 @@ class WithNoWindow(unittest.TestCase):
         """Start a run with the very command line its task holds, and wait for it to end."""
         exe, arguments = schedule._command(schedule.BY_ID[run_id])
         self.assertEqual(Path(exe).name, "pythonw.exe")
-        child = subprocess.Popen(f'"{exe}" {arguments}', cwd=self.home, stdin=subprocess.DEVNULL)
+        # Given nowhere to print, as the scheduler gives none. With any of the three set here, it gets this test's own for the rest.
+        child = subprocess.Popen(f'"{exe}" {arguments}', cwd=self.home, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
         self.addCleanup(self.end, child)
         return child.wait(PATIENCE)
 

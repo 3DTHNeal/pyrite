@@ -1,6 +1,7 @@
 """An update git couldn't finish: the code is put right by the Pyrite that began it, by the next look for an update, or by the
 next start, and nothing of the person's own in the folder is lost."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -222,8 +223,11 @@ class Halfway(Clones):
                 with halfway.held(self.copy):
                     halfway.begin(self.copy, self.old, self.new)
                 if not env:
+                    main = self.copy / "tools" / "pyrite" / "__main__.py"
+                    old = main.read_bytes()  # As git wrote it, whatever its lines end in.
                     self.cut()
-                    self.put({"tools/pyrite/__main__.py": self.OLD["tools/pyrite/__main__.py"], "swap/mine.md": "Mine.\n"})
+                    main.write_bytes(old)
+                    self.put({"swap/mine.md": "Mine.\n"})
                 done = self.start(**env)
                 self.assertEqual((done.returncode, done.stdout.strip()), (0, "ran old"), done.stderr)
                 self.assertEqual(done.stderr.count("The last update was cut off partway"), 1, done.stderr)
@@ -282,7 +286,7 @@ class Halfway(Clones):
         for name in ("deep", "deep/er"):
             with self.subTest(name):
                 self.put({name: "Mine.\n"})
-                with self.assertRaisesRegex(ValueError, f"The newer Pyrite has a folder at .*{name}, where you have a file of your own"):
+                with self.assertRaisesRegex(ValueError, f"The newer Pyrite has a folder at .*{re.escape(str(Path(name)))}, where you have a file of your own"):
                     update.apply(self.copy)
                 self.assertEqual((self.copy / name).read_text(encoding="utf-8"), "Mine.\n")
                 self.assertFalse(halfway.pending(self.copy))

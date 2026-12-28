@@ -63,7 +63,7 @@ class NoPosting(ClaudeRun):
         return store.get_job(self.conn, self.job)
 
     def notes(self, text):
-        (self.folder / "notes.md").write_text(text, encoding="utf-8")
+        (self.folder / "notes.md").write_text(text, encoding="utf-8", newline="")
 
     def finish(self):
         return pipeline.finish_job(self.conn, CFG, self.job)
