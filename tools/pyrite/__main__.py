@@ -41,6 +41,11 @@ def run() -> None:
 
 
 def _run() -> None:
+    # The installed `pyrite` command and `python -m pyrite` come here without tools/pyrite.py, which does this first.
+    from pyrite import halfway
+
+    if halfway.pending(CODE_ROOT):
+        halfway.at_start(CODE_ROOT)
     # Pyrite reads its example workspace, prompts and build script from the clone, so a copy in site-packages can't work.
     if not (CODE_ROOT / "example").is_dir():
         sys.exit("Pyrite runs from a clone of its repository. Install it with `pip install -e .` from the clone, not `pip install .`.")

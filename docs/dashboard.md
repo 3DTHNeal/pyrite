@@ -672,6 +672,8 @@ The copy stays in your workspace's `data/` while it's used, and is deleted eithe
 
 It only ever moves forward, so it never merges or throws work away. A code folder on another branch, with every commit of that branch already in GitHub's `main`, such as the branch of a pull request that has since been merged, gets **Switch to main and update** instead: it switches the folder to `main` first and keeps the branch.
 
+If git can't write one of the files, as when an editor, a sync folder or a virus scanner has it open, the code is put back as it was, and the dialog says which file. If the update is cut off partway, as by the power going, Pyrite puts the code right when it next starts or next looks for an update, and says so. Any file of yours in the folder is left as it is, and an update that brings a file where you have one of your own doesn't begin.
+
 It does nothing when the code folder has edits of your own to files git tracks, or commits GitHub's `main` doesn't. It says which, and the git commands to run in the folder, and **Check again** reads the folder again once you have.
 
 It also waits while a board check, Claude run or tailoring batch is going, since those run the code being replaced. A board check the schedule started counts too. In the demo it says how to update instead.

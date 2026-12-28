@@ -276,7 +276,7 @@ class Trials(Base):
     def test_an_update_git_refuses_puts_the_packages_back(self):
         self.pip()
         real = update._git
-        with mock.patch.object(update, "_git", lambda repo, *args: (_ for _ in ()).throw(update.GitError("no")) if args[0] == "merge"
+        with mock.patch.object(update, "_git", lambda repo, *args, **kw: (_ for _ in ()).throw(update.GitError("no")) if args[0] == "merge"
                                else real(repo, *args)):
             with self.assertRaisesRegex(ValueError, "the code is as it was: no"):
                 self.apply()

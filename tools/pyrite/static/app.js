@@ -8123,9 +8123,9 @@ function showUpdate(info) {
   $("update-note").textContent = note;
   // What stops the update is the one thing to read, so it isn't greyed like the description of a working one.
   $("update-note").classList.toggle("muted", !info.why_not);
-  const failed = Boolean(info.tried) && !info.why_not;
-  updateButtons(failed ? "Try again" : updateSwitches ? "Switch to main and update" : "Update and restart", Boolean(info.why_not));
-  if (failed) $("update-error").textContent = info.tried;
+  const said = info.why_not ? "" : info.tried || info.cut_off || "";
+  updateButtons(said ? "Try again" : updateSwitches ? "Switch to main and update" : "Update and restart", Boolean(info.why_not));
+  if (said) $("update-error").textContent = said;
 }
 
 // Opening the dialog, and Check again in it, read the code folder again, so neither shows a branch or an edit that has
