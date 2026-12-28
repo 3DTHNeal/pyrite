@@ -1,8 +1,8 @@
 ### Fixed
 
-- Importing a PDF or a .txt resume keeps an employer apart from the bullet above it when the bullet has no full stop. It was folded into the bullet, and its job went in under the employer before. A line that could be either is named under "Check these lines".
+- Importing a PDF or a .txt resume keeps an employer apart from the bullet above it when the bullet has no full stop. It was folded into the bullet, and its job went in under the employer before. A line that could be either, or a name Pyrite had to guess was the employer, is named under "Check these lines".
 - Importing a resume keeps a second job such as "Staff Nurse, Med-Surg" whole under its employer. The department was taken for an employer of its own.
-- An imported title that ends in a word like a month's, such as "Director of Marketing", "Janitor" or "Mayfield Decorators", keeps it, and its dates get no month nobody wrote. Dates such as 09/01/2012 read as September 2012, not January.
+- An imported title or employer with a word that starts like a month, such as "Director of Marketing", "Janitor" or "Mayfield Decorators", is kept whole, and its dates get no month nobody wrote. Dates such as 09/01/2012 read as September 2012, not January.
 - A resume headed "Clinical Experience", "Teaching Experience" or the like imports with its jobs. They went in as plain lines, and setup couldn't be finished on the page.
 - More everyday titles, such as cook, clerk, driver, guard and cashier, are read as titles when a resume is imported.
 - "Volunteer Work" and "Community Service" on an imported resume are sections of their own, not lines under the one before.
