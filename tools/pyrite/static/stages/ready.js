@@ -46,6 +46,7 @@ function readyLineNote() {
 function readyDue(job) {
   const days = job.days_to_deadline;
   const on = dayName(job.deadline);
+  if (days < 0 && job.deadline_later) return firstDayGone(job);
   if (days < 0) return `it took applications at least until ${on}, so it may close any day`;
   if (job.deadline_firm === false) return `it takes applications at least until ${on}, ${dueText(job.deadline)}, and may close after that`;
   if (days === 0) return `it closes today, ${on}`;
@@ -64,7 +65,8 @@ function readyHolds(job) {
   if (job.kept_copy) add("warn", "Sent already?", job.kept_copy);
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined && days < 0 && job.deadline_firm !== false) {
-    add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed${job.deadline_kept ? "" : ", so the next board check passes on it"}. Check it's still up before you send.`, "deadline");
+    const passed = bothDaysGone(job) ? bothDays(job).replace(/\.$/, "") : `The posting's stated deadline, ${dayName(job.deadline)}, has passed`;
+    add("bad", "Deadline passed", `${passed}${job.deadline_kept ? "" : ", so the next board check passes on it"}. Check it's still up before you send.`, "deadline");
   }
   if ((job.scam_signs || []).length) {
     add("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't. Check it on the company's own site before you apply, or pass on it.`);

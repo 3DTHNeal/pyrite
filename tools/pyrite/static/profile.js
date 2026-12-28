@@ -646,6 +646,7 @@ function profileRescore() {
         const result = await api("/api/profile/rescore", {});
         toast(`Rescored your prospects. The database as it was before is in ${result.backup.folder}.`);
         draw(result, result);
+        refresh();  // Prospects has the old scores until the page reads its state again.
       } catch (err) {
         error.textContent = err.message;
         go.disabled = false;

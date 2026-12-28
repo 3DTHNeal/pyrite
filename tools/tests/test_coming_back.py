@@ -917,6 +917,28 @@ class ThePageSays(OnThePage, ClaudeRun):
         self.assertIn("Out of date: see Settings › Daily run.", line)
         self.assertNotIn("Pyrite Sweep", line)  # What an old setup by hand named its task: nothing is called that now.
 
+    def test_prospects_has_the_new_scores_once_rescore_now_is_done(self):
+        job = self.add(source_id="prospect", title=TITLE, location=REMOTE, description=TEXT)
+        due = {"error": "", "changed": 1, "dropped": 0, "held": 0, "total": 1}
+
+        def answer(route):
+            done = route.request.method == "POST"
+            if done:
+                with closing(store.connect()) as conn:
+                    conn.execute("UPDATE jobs SET score = 87 WHERE id = ?", (job,))
+                    conn.commit()
+            route.fulfill(json={"due": {**due, "changed": 0} if done else due, "why_not": "", "said": "1 scored differently.",
+                                "backup": {"folder": "backups", "name": "a.zip"}})
+
+        def look(page, _):
+            page.route("**/api/profile/rescore", answer)
+            page.evaluate("() => { const box = document.createElement('div'); box.id = 'asked'; box.append(profileRescore()); document.body.append(box); }")
+            before = page.evaluate("(id) => state.jobs.find((one) => one.id === id).score", job)
+            page.locator("#asked button").evaluate("(button) => button.click()")
+            page.wait_for_function("(id) => state.jobs.find((one) => one.id === id).score === 87", arg=job)
+            return before
+        self.assertNotEqual(self.on_page(look), 87)
+
     def test_rescore_now_says_a_prospect_is_left_out_not_dropped(self):
         self.add(source_id="prospect", title=TITLE, location=REMOTE, description=TEXT)
 

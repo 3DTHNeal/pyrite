@@ -3980,6 +3980,18 @@ class LongThreads(GmailRun):
                 row, = server.build_state(self.conn, {**CFG, "inbox": GMAIL_CFG["inbox"]})["sources"]
                 self.assertEqual((row["last_error"], row["note"] or None), shown)
 
+    def test_a_check_that_read_the_rest_says_some_mail_couldnt_be_read(self):
+        self.applied()
+        partly = lambda: [row["partly"] for row in server.build_state(self.conn, {**CFG, "inbox": GMAIL_CFG["inbox"]})["sources"]]
+        with mock.patch.object(server, "load_config", return_value=GMAIL_CFG):
+            result = self.check(self.long("t1"))
+            self.assertEqual((mailcheck.summary(result), partly()), ("Some mail couldn't be read: see the Sources tab.", [True]))
+            # A check after it that read none says that, and one that read it all says neither.
+            self.assertEqual(mailcheck.summary(mailcheck.failed(self.conn, GMAIL_CFG, "No network.")), "Mail couldn't be checked: see the Sources tab.")
+            self.assertEqual(partly(), [False])
+            self.check(self.long("t1"))
+            self.assertEqual(partly(), [False])
+
     def test_a_connector_without_the_tool_reads_as_before_and_says_so(self):
         job = self.applied()
         result = self.check(self.long("t1", listed=self.found("t1-old")), tools=mailcheck.GMAIL_TOOLS)

@@ -639,6 +639,9 @@ function offerWrapUp(ctx, taken) {
   const names = unsent.length <= 4 ? offerList(unsent.map((j) => j.company))
     : `${unsent.slice(0, 3).map((j) => j.company).join(", ")} and ${unsent.length - 3} more`;
   return [
+    // It may take the offer back, or move the start.
+    taken.possible_reply ? h("div", { class: "callout" }, h("strong", {}, `Read the mail from ${taken.company} first`),
+      h("p", {}, "If the offer fell through, use Reopen as an offer instead, and withdraw from nothing.")) : null,
     stageSection("Still in play",
       play.length ? `${capitalized(offerCounts(play))}. Withdrawing is something you tell each employer. Once you have, record it here, one at a time or all at once. Pyrite sends nothing.` : null,
       play.length ? h("div", { class: "panel offer-play-box" }, offerPlayList(ctx, play, (job) => offerWrapRow(job, note)), all ? h("div", { class: "row offer-wrap-all" }, all) : null)

@@ -97,6 +97,8 @@ GAP_META = "gmail_unread"
 # Long threads one run reads, as mail_check.md tells it, and what's known of them: `Threads`.
 MAX_THREADS = 20
 THREADS_META = "gmail_threads"
+# What the last check that read mail couldn't read of it, as Sources says it, or "".
+PARTLY_META = "gmail_partly"
 
 JOB_WORDS = ("apply", "career", "careers", "hiring", "hr", "job", "jobs", "recruit", "recruiter", "recruiting", "recruitment", "talent", "team")
 # What a young company puts around its name when the plain one was taken: getacme.com, joinacme.com, acmehq.com.
@@ -529,6 +531,11 @@ class Threads:
     read: dict[str, int]  # How many messages each had when it was read, so it's read again only once it has more.
     unread: list[str]  # The ones the last check couldn't read, or didn't get to.
     said: bool = False  # Whether the check said so by failing, in place of the note on Sources.
+
+
+def partly(conn, error: str | None) -> bool:
+    """Whether what the last check failed for, `error`, is only what it couldn't read of the mail it read."""
+    return bool(error) and get_meta(conn, PARTLY_META) == error
 
 
 def known_threads(conn) -> Threads:
@@ -1376,6 +1383,7 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
             f"Gmail didn't give the text of {unread} messages that may be replies. They're on Waiting to hear without it.")) if part)
     alerts = record_alerts(conn, items, jobs, companies)
     inbox._record_status(conn, error=trouble, count=len(items), source_key=SOURCE_KEY, company="Email replies (Gmail)")
+    set_meta(conn, PARTLY_META, trouble[:300])
     if not trouble:
         mail_was_read_back(conn, back)
     conn.commit()
@@ -1531,5 +1539,5 @@ def summary(result: dict[str, Any]) -> str:
         replies = inbox.emails(result.get("found", []))
         if replies:
             return f"Mail was checked only in part: {replies} possible repl{'y' if replies == 1 else 'ies'}. See the Sources tab."
-        return "Mail couldn't be checked: see the Sources tab."
+        return "Some mail couldn't be read: see the Sources tab." if "found" in result else "Mail couldn't be checked: see the Sources tab."
     return "Reply detection isn't set up, so no mail was checked."

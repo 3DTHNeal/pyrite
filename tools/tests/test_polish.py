@@ -1077,6 +1077,62 @@ class Floor426(Dashboard):
             self.assertIn("may close any day", said)
 
 
+class PutOff(Dashboard):
+    """#951: a posting that leaves its closing date up and says it takes applications until a later day."""
+    def said(self, first, later, **more):
+        """What each place says of a job whose days are `first` and `later` days from today."""
+        return self.js("""([first, later, more]) => {
+          const iso = (days) => { const day = new Date(); day.setDate(day.getDate() + days); return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`; };
+          const job = { status: 'ready', deadline: iso(first), days_to_deadline: first, deadline_firm: true, deadline_gone: false, deadline_unsure: false,
+                        deadline_later: iso(later), deadline_later_days: later, deadline_put_off: false, decide_soon: false, queue_skip: "expired", ...more };
+          const pill = deadlinePill(job), at = { run: 2 };
+          const swap = (said, day, name) => [dayName(day), shortDate(day)].reduce((now, one) => now.replace(new RegExp(`${one}(?![0-9])`, "g"), name), said);
+          const place = (said) => swap(swap(said, job.deadline, "FIRST"), job.deadline_later, "LATER");
+          return Object.fromEntries(Object.entries({ pill: pill.textContent, tip: pill.title, panel: beforeApplyBlock(job).querySelector("li").textContent,
+            due: readyDue(job), holds: (readyHolds(job).find((hold) => hold.kind === "deadline") || { text: "" }).text, left: tailoringLeftWhy(job),
+            closes: tailoringCloses(job), risk: tailoringRiskWhy(job, at, null).split(", and its turn")[0] }).map(([where, said]) => [where, place(said)]));
+        }""", [first, later, more])
+
+    ALSO = "it also says it takes applications until LATER"
+    BOTH = "The posting took applications until FIRST, then until LATER, and both have passed."
+
+    def test_once_the_first_day_has_gone_by_both_are_said_in_one_sentence(self):
+        said = self.said(-8, 11, deadline_firm=False, deadline_put_off=True, decide_soon=True)
+        self.assertEqual(said["pill"], "May close any day")
+        self.assertEqual(said["panel"], f"Its deadline was FIRST, and {self.ALSO}.")
+        self.assertEqual(said["tip"], f"Its deadline was FIRST, and {self.ALSO}.")
+        self.assertEqual(said["due"], f"its deadline was FIRST, and {self.ALSO}")
+        self.assertEqual(said["risk"], f"Its deadline was FIRST, and {self.ALSO}")
+        for where in said.values():
+            self.assertNotIn("floor", where)
+
+    def test_a_floor_gone_by_is_still_no_deadline(self):
+        said = self.said(-8, 11, deadline_firm=False, decide_soon=True)
+        self.assertEqual(said["panel"], f"It took applications at least until FIRST, and {self.ALSO}.")
+
+    def test_once_both_have_gone_by_no_place_speaks_of_a_day_to_come(self):
+        for more, tip in (({}, f"{self.BOTH} The next board check passes on it for that. Undo the pass if it's still up."),
+                          ({"deadline_kept": True}, f"{self.BOTH} You kept it anyway, so no board check passes on it."),
+                          ({"deadline_firm": False, "deadline_gone": True}, f"{self.BOTH} No board check passes on it for that. Check it's still up."),
+                          ({"deadline_firm": False, "deadline_gone": True, "deadline_unsure": True}, f"{self.BOTH} No board check passes on it for that. Check it's still up.")):
+            with self.subTest(more):
+                said = self.said(-27, -13, **more)
+                self.assertEqual((said["pill"], said["tip"]), ("Deadline LATER passed", tip))
+                self.assertEqual(said["panel"], f"{self.BOTH} Check it's still up before you spend time on it.")
+                if not more.get("deadline_gone"):
+                    self.assertIn("FIRST, then until LATER", said["holds"])
+                self.assertIn("FIRST, then until LATER", said["left"])
+                for where, words in said.items():
+                    if where != "closes" and where != "risk" and where != "due":
+                        self.assertNotIn("takes applications until", words)
+                        self.assertNotIn("any day", words)
+
+    def test_before_the_first_day_each_says_the_later_one_too(self):
+        said = self.said(8, 19)
+        self.assertEqual((said["pill"], said["panel"]), ("Apply by FIRST", "Apply by FIRST, in 8 days. It also says it takes applications until LATER."))
+        self.assertIn("until LATER", said["tip"])
+
+
 def workspace_told():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
             mock.patch.object(store, "HOME_POINTER", Path(tmp) / ".pyrite-home"), mock.patch.dict("os.environ", {"PYRITE_HOME": ""}):

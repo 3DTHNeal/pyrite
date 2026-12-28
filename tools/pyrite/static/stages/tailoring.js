@@ -87,7 +87,7 @@ const tailoringBefore = (a, b) => (b.priority || 0) - (a.priority || 0) || b.ran
 function tailoringLeftWhy(job) {
   if (job.applied_at) return "You've sent this one, so no run rewrites it.";
   if (job.queue_skip === "expired") {
-    return `Its deadline, ${dayName(job.deadline)}, has passed, so the next board check passes on it. Tailor it anyway if the posting is still open.`;
+    return `${bothDaysGone(job) ? bothDays(job).replace(/\.$/, "") : `Its deadline, ${dayName(job.deadline)}, has passed`}, so the next board check passes on it. Tailor it anyway if the posting is still open.`;
   }
   if (job.queue_skip === "dealbreaker") {
     const said = (job.dealbreakers || []).map((hit) => hit.label).join("; ");
@@ -167,7 +167,7 @@ const tailoringCloses = (job) => (tailoringFloorPassed(job) ? "may close any day
   : `${job.deadline_firm === false ? "open until at least " : ""}${dayName(job.deadline)} (${dueText(job.deadline)})`);
 
 function tailoringRiskWhy(job, at, next) {
-  const closes = tailoringFloorPassed(job)
+  const closes = tailoringFloorPassed(job) && job.deadline_later ? capitalized(firstDayGone(job)) : tailoringFloorPassed(job)
     ? `The posting took applications at least until ${dayName(job.deadline)}, so it may close any day`
     : job.deadline_firm === false
       ? `The posting takes applications at least until ${dayName(job.deadline)}, ${dueText(job.deadline)}, and may close after that`

@@ -372,8 +372,9 @@ def _gaps(employers: list[factsdoc.Employer]) -> list[str]:
 def _jobless(texts: dict[str, Any], cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """The ### headings with no job under them, such as a career break's, each by its file, its line and its words, with
     the `rows` it goes with. In the master resume, one among the jobs that has no #### heading under it and names no
-    employer or title of the Timeline's. In the Timeline, one with no employer and no labeled line under it. `job` says
-    whether it reads as a job all the same, with a title and dates, which only the Timeline lacks."""
+    employer or title of the Timeline's. In the Timeline, one with no employer under it, and no labeled line unless
+    after words of its own. `job` says whether it reads as a job all the same, with a title and dates, which only the
+    Timeline lacks."""
     from ..resumeimport import KNOWN, reads_as_a_job  # Here, since resumeimport reads this module's patterns.
 
     facts, resume = factsdoc.Doc(texts["facts"]), factsdoc.Doc(texts["resume"])
@@ -405,7 +406,8 @@ def _jobless(texts: dict[str, Any], cfg: dict[str, Any]) -> list[dict[str, Any]]
     for row in facts.rows() if section else []:
         heading = factsdoc.HEADING.match(row.text)
         if section and heading and len(heading[1]) == 3 and section.start < row.start < section.end:
-            rows = [below for below in facts.under(row) if below.end <= section.end]
+            # A labeled line after a heading's own words, such as Education's at the Timeline's end, isn't under it.
+            rows = [below for below in facts.under(row, ends={entry.line for entry in labeled}) if below.end <= section.end]
             if not any(below.start <= line < below.end for below in rows for line in read):
                 add("facts", facts, row, rows)
     return found
