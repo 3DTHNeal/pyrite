@@ -1,4 +1,5 @@
 """Small helpers that many modules need and none owns."""
+import errno
 import hashlib
 import json
 import os
@@ -8,6 +9,8 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -214,12 +217,8 @@ def write_atomic(path: Path, text: str) -> None:
     write_bytes_atomic(path, text.encode("utf-8"))
 
 
-def write_bytes_atomic(path: Path, data: bytes) -> None:
-    """Write a whole file or nothing: to a temporary file of its own beside it, flushed to the disk, then moved over it in
-    one step, so a power cut leaves the one or the other too (#824). A reader never sees half a file, and two writers at
-    once never share a temporary name, so one never moves the other's. The move is replace()'s, which raises Busy when
-    something keeps the file open. The file keeps its permissions; a new one gets what an ordinary write would give it."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _beside(path: Path, data: bytes) -> Path:
+    """A temporary file of its own beside `path`, on the disk whole, with the permissions the file there has."""
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as file:
@@ -227,11 +226,69 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
             file.flush()
             os.fsync(file.fileno())
         os.chmod(temporary, _mode_for(path))
-        replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+    return Path(temporary)
+
+
+def write_bytes_atomic(path: Path, data: bytes) -> None:
+    """Write a whole file or nothing: to a temporary file of its own beside it, flushed to the disk, then moved over it in
+    one step, so a power cut leaves the one or the other too (#824). A reader never sees half a file, and two writers at
+    once never share a temporary name, so one never moves the other's. The move is replace()'s, which raises Busy when
+    something keeps the file open. The file keeps its permissions; a new one gets what an ordinary write would give it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = _beside(path, data)
+    try:
+        replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     flush_folder(path.parent)
+
+
+# What a write says on a full disk, or once this account has used up its share of one.
+DISK_FULL = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+
+
+@contextmanager
+def written_together(files: dict[Path, bytes]) -> Iterator[None]:
+    """Write these files in this order, all of them or none, around what records it: when one can't be written, or what's inside
+    this fails, those already changed go back to what they held. Each is on the disk beside its place before the first one
+    changes, with a copy of what's there now, so a full disk stops this early and putting back needs no room. Raises OSError,
+    which names the file."""
+    new, old, moved = {}, {}, []
+    try:
+        for path, data in files.items():
+            try:
+                new[path] = _beside(path, data)
+                if path.exists():
+                    old[path] = _beside(path, path.read_bytes())
+            except OSError as err:
+                err.filename, err.filename2 = str(path), None
+                raise
+        for path in files:
+            try:
+                replace(new[path], path)
+            except OSError as err:
+                err.filename, err.filename2 = str(path), None
+                raise
+            moved.append(path)
+        for folder in {path.parent for path in files}:
+            flush_folder(folder)
+        yield
+    except BaseException:
+        for path in reversed(moved):
+            with suppress(OSError):
+                if path in old:
+                    replace(old[path], path)
+                else:
+                    path.unlink()
+        raise
+    finally:
+        for temporary in (*new.values(), *old.values()):
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
 
 
 _METRO_SUFFIX = re.compile(r"\s+(msa|micro\s?sa|metropolitan statistical area|\(metropolitan statistical area\))$")

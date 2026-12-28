@@ -478,7 +478,7 @@ The rest, in order:
 
 **Edit**, or the main button's **Edit the draft**, opens both documents in text boxes, in view with the cursor in the first, where the fact check runs as you type and each line it blocks is listed with a **Line** button that selects it in the box. A screen reader hears the verdict on the whole draft, each document by name, once each time it changes.
 
-**Save and check** keeps your edit whatever the verdict, keeps the file from before as `resume.previous.md` or `cover-letter.previous.md`, then rebuilds the documents and checks them again, as **Check again** does, then puts focus on the verdict and says it in a line. Neither what you sent nor a draft Claude is rewriting can be edited.
+**Save and check** keeps your edit whatever the verdict, keeps the file from before as `resume.previous.md` or `cover-letter.previous.md`, then rebuilds the documents and checks them again, as **Check again** does, then puts focus on the verdict and says it in a line. If a file can't be written, as when Word has it open or the disk is full, nothing is saved and it says which. Neither what you sent nor a draft Claude is rewriting can be edited.
 
 #### A blocked number or term
 
