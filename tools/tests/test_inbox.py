@@ -3429,7 +3429,7 @@ if __name__ == "__main__":
 
 class BackgroundChecks(MailBase):
     """#951: a screening company's own mail once there's an offer, which someone who's told not to answer could lose the job by."""
-    CHECK = "Check with Contoso that they use Checkr before you share anything."
+    CHECK = "Ask Contoso if they use Checkr before you reply, click or share anything. You never pay for your own background check."
     ASKS = "Contoso has asked us to run your background check. Have your Social Security number at hand."
 
     def order(self, status="offer", sender="no-reply@checkr.com", subject="Your background check for Contoso", body=ASKS, **kw):
@@ -3468,7 +3468,7 @@ class BackgroundChecks(MailBase):
             with self.subTest(name):
                 order, alerts = self.order(**kw)
                 self.assertIn("Don't reply, click or pay.", order["detail"])
-                self.assertNotIn("before you share anything", order["detail"])
+                self.assertNotIn("your own background check", order["detail"])
                 self.assertFalse(any(alert and alert["check"] for alert in alerts.values()))
 
     # What a real one says of money, cards and codes, beside asking who you are.
@@ -3490,6 +3490,13 @@ class BackgroundChecks(MailBase):
             with self.subTest(said):
                 self.assertIn(self.CHECK, self.order(body=f"{self.ASKS} {said}")[0]["detail"])
 
+    def test_what_no_list_knows_is_still_not_to_be_answered_clicked_or_paid(self):
+        """The words hold for any message, so they don't rest on every scam's words being listed."""
+        for said in ("Set up your account with your email password.", "Settle the \u20ac39 charge first.", "Choose a PIN and send it to us."):
+            with self.subTest(said):
+                detail = self.order(body=f"{self.ASKS} {said}")[0]["detail"]
+                self.assertRegex(detail, r"^Ask Contoso .+ before you reply, click or share anything\. You never pay for")
+
     def test_one_that_asks_for_money_or_a_code_says_not_to_answer_or_pay(self):
         """Wherever it stands: To do keeps only the start of the text, and none of it after a month."""
         for said in self.ASKS_FOR_MORE:
@@ -3501,7 +3508,7 @@ class BackgroundChecks(MailBase):
                             self.conn.execute("UPDATE mail_alerts SET excerpt = ''")
                             order = next(order for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Possible scam")
                         self.assertIn("Don't reply, click or pay.", order["detail"])
-                        self.assertNotIn("before you share anything", order["detail"])
+                        self.assertNotIn("your own background check", order["detail"])
 
     def test_one_kept_before_its_words_were_is_judged_by_its_text(self):
         self.order(body=f"{self.ASKS} Wire the fee.")
@@ -3513,7 +3520,7 @@ class BackgroundChecks(MailBase):
         self.scan(exported("no-reply@checkr.com", "Your background check for Fargo Bank", from_name="Checkr", id="b1",
                            body="Fargo Bank has asked us to run your background check for Wire Technician. Have your Social Security number at hand."))
         self.assertEqual([(alert["job_id"], alert["check"]) for alert in self.alerts()],
-                         [(job, "Check with Fargo Bank that they use Checkr before you share anything.")])
+                         [(job, self.CHECK.replace("Contoso", "Fargo Bank"))])
 
     def test_a_scam_beside_it_is_what_the_job_shows(self):
         self.order()

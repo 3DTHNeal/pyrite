@@ -1120,7 +1120,9 @@ def background_check(alert: dict[str, Any], offered: list[sqlite3.Row]) -> tuple
         core = inbox._core_name(job["company"])
         if core and inbox._names_company(f"{name}\n{said}", core) and all(_fits(reason, job) for reason in alert["reasons"]) \
                 and not _not_in_a_check(said, [job]):
-            return job["id"], f"Check with {job['company']} that they use {screener} before you share anything."
+            # True of any message, since no list of a scam's words is ever whole.
+            return job["id"], (f"Ask {job['company']} if they use {screener} before you reply, click or share anything."
+                               " You never pay for your own background check.")
     return None
 
 

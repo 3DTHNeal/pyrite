@@ -190,7 +190,7 @@ class OnThePages(Mailed, test_announce.InTheBrowser):
                           (store.now(), job, "Checkr <no-reply@checkr.com>", "Background check for Brightwater Motion", store.now(),
                            json.dumps(["Names Brightwater Motion but was sent from checkr.com", "Pushes for speed: \"within 24 hours\""])))
         self.conn.commit()
-        ask = "Check with Brightwater Motion that they use Checkr before you share anything."
+        ask = "Ask Brightwater Motion if they use Checkr before you reply, click or share anything. You never pay for your own background check."
 
         def look(page):
             page.wait_for_selector("#drawer .scam-warning")

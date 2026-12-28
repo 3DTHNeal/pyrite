@@ -57,8 +57,8 @@ BULLET_MARK = re.compile(r"^(?:[•●▪■◦○◆◇➢➤►▸✓✔‣⁃
 LONE_MARK = re.compile(r"^(?:[•●▪■◦○◆◇➢➤►▸✓✔‣⁃∙·*\-–]|o)$")
 # What splits a line into fields: a bar, a bullet or dot between spaces, a tab, a wide gap, or a spaced dash.
 FIELD_SEP = re.compile(r"\s*(?:\||\t+| {3,})\s*|\s+[•·●◦]\s+|\s+[–—-]\s+")
-PLACE = re.compile(r"^(?:[A-Z][A-Za-z.' -]+,\s*(?:[A-Z]{2}|[A-Z][a-z]+(?: [A-Z][a-z]+)?)(?:\s+\d{5})?|Remote|Hybrid)$")
-TRAILING_PLACE = re.compile(r",\s*(?P<place>[A-Z][A-Za-z.' -]+,\s*[A-Z]{2})$")
+PLACE = re.compile(r"^(?:[A-Z][A-Za-z.' -]+,\s*(?:[A-Z]{2}|[A-Z][a-z]+(?: [A-Z][a-z]+)?)(?:\s+\d{5})?(?:\s+area)?|Remote|Hybrid)$")
+TRAILING_PLACE = re.compile(r",\s*(?P<place>[A-Z][A-Za-z.' -]+,\s*[A-Z]{2}(?:\s+area)?)$")
 # Two places a job was at, or one by the other: "Akron, OH, then Duluth, MN", "Mill Bay, WI, near Duluth, MN".
 _TOWN = r"[A-Z][A-Za-z.' -]+,\s*[A-Z]{2}"
 TWO_PLACES = re.compile(rf"(?:^|,\s*)(?P<place>{_TOWN},?\s+(?:and|later|near|now|then)\s+{_TOWN})$")
@@ -439,34 +439,38 @@ def _pdf_lines(path: Path, notes: list[str]) -> list[Line]:
     if not shutil.which("pdftotext"):
         raise Refused(f"Reading a PDF needs poppler's pdftotext. {doctor.PDFTOTEXT_HELP} "
                       "Or save the resume as .docx or .txt and import that.")
-    text = _without_page_numbers(_pdftotext(path, "-layout").replace("\xa0", " "))
+    whole = _pdftotext(path, "-layout").replace("\xa0", " ")
+    text = _without_page_numbers(whole)
     found = _columns(text, notes)
     if found is not None:
         return found
-    beside = any(map(_two_columns, text.split("\f")))
+    beside = _two_columns(whole)
     if _signs_of_columns(text) >= (1 if beside else 2):
         raise Refused(IN_COLUMNS)
-    text = _pdftotext(path) if beside else "\n".join(_with_drawn_bullets(text.replace("\f", "\n\f\n").splitlines(), notes))
+    text = _without_page_numbers(_pdftotext(path)) if beside else "\n".join(_with_drawn_bullets(text.replace("\f", "\n\f\n").splitlines(), notes))
     if not text.strip():
         raise Refused(f"{path.name} has no text to read. It may be a scanned image, which needs OCR first.")
     return _wrapped(text, notes)
 
 
-# A page's number where it can't be a year: "Page 2", "2 of 3".
-PAGE_OF = re.compile(r"page\s*\d+(?:\s*(?:of|/)\s*\d+)?|\d+\s*(?:of|/)\s*\d+", re.I)
+# A page's number where it can't be a date: "Page 2", "2 of 3".
+PAGE_OF = re.compile(r"page\s*\d{1,2}(?:\s*(?:of|/)\s*\d{1,2})?|\d{1,2}\s*of\s*\d{1,2}", re.I)
 
 
 def _without_page_numbers(text: str) -> str:
-    """The text without the line at the head or foot of a page that numbers it, alone or beside what the first page
-    says too, such as your name."""
+    """The text without the line at the head or foot of a page that numbers it, alone or beside what another line of
+    the first page says too, such as your name. "5/09" could be a date, so a bare figure counts only on the page it numbers,
+    as "2" or "2/3" does on the second of three."""
     sheets = [sheet.splitlines() for sheet in text.split("\f")]
-    first = {piece.strip().casefold() for row in sheets[0] for piece in PIECE.findall(row)}
-    for rows in sheets:
+    first = [{piece.casefold() for piece in PIECE.findall(row)} for row in sheets[0]]
+    last = len(text.rstrip().split("\f"))
+    for page, rows in enumerate(sheets):
+        own = (str(page + 1), f"{page + 1}/{last}")
         said = [n for n, row in enumerate(rows) if row.strip()]
         for n in {*said[:1], *said[-1:]}:
             pieces = [piece for part in PIECE.findall(rows[n]) for piece in re.split(r"\s+[|•·–—-]\s+", part)]
-            numbers = [piece for piece in pieces if PAGE_OF.fullmatch(piece)]
-            if numbers and all(piece in numbers or piece.casefold() in first for piece in pieces):
+            others = [piece.casefold() for piece in pieces if not PAGE_OF.fullmatch(piece) and piece.strip(" –—-") not in own]
+            if len(others) < len(pieces) and all(any(piece in row for at, row in enumerate(first) if page or at != n) for piece in others):
                 rows[n] = ""
     return "\f".join("\n".join(rows) for rows in sheets)
 
@@ -529,28 +533,40 @@ def _own_experience(text: str) -> bool:
     return 1 < len(words) < 6 and words[-1] == "experience" and not (NOT_JOBS | NOT_HEADINGS) & set(words) and text.strip()[:1].isupper()
 
 
+def _besides_lists(rows: list[str]) -> list[str]:
+    """The rows without those under a heading of their own that isn't your jobs', with no job's dates among them: a list
+    of skills or wins set in two is still one column."""
+    parts: list[list[str]] = [[]]
+    for row in rows:
+        if _section(row) or any(map(_known, PIECE.findall(row))):
+            parts.append([])
+        parts[-1].append(row)
+    first, *headed = parts
+    return first + [row for part in headed if any(_section(piece) == "Experience" for piece in PIECE.findall(part[0]))
+                    or any(map(DATES.search, part)) for row in part]
+
+
 def _signs_of_columns(text: str) -> int:
     """How many signs of columns the text has: a heading to the right of other text, or far to the right of another
     heading, two jobs' dates on one line, an address with a sentence after it, or, counted twice, a heading over your
-    contact details with something else beside it, or line after line with a phrase or a bullet beside other text."""
+    contact details with something else beside it, or three lines with a bullet beside what isn't one."""
     found = 0
     for page in text.expandtabs().split("\f"):
         heads = [(piece.start(), n) for row in page.splitlines() for n, piece in enumerate(PIECE.finditer(row)) if _known(piece[0])]
         left = any(start <= 3 for start, _ in heads)
         found += sum(1 for start, n in heads if n or (left and start > NARROWEST))
         beside = 0
-        for row in filter(_side_by_side, page.splitlines()):
+        for row in filter(_side_by_side, _besides_lists(page.splitlines())):
             first, *_, last = re.split(r" {3,}", row.strip())
-            lists = any(kind.match(first) for kind in (BULLET_MARK, DATE_FIRST, PLACE)) or _known(first)
-            marked = BULLET_MARK.match(last) is not None
-            beside += len(first.split()) > 4 < len(last.split()) or (marked and not lists)
-            beside += bool(marked and not lists and _contact_pieces(first) and not _contact_pieces(last))  # A phone number is no list.
+            if BULLET_MARK.match(last) and not _known(first) and not any(kind.match(first) for kind in (BULLET_MARK, DATE_FIRST, PLACE)):
+                # A phone number is surely no list, and what starts in small letters can be a bullet's second line.
+                beside += 2 if _contact_pieces(first) and not _contact_pieces(last) else not first[0].islower()
         found += 2 if beside > 2 else 0
-        for row in filter(str.strip, page.splitlines()):
+        for n, row in enumerate(filter(str.strip, page.splitlines())):
             first, last = row.split()[0], row.split()[-1]
             said = PIECE.findall(row)
             if len(said) > 1 and said[0].rstrip(":").lower() in CONTACT and not _contact_pieces(said[1]):
-                found += 2  # Your name, or anything else, to the right of the heading over your contact details.
+                found += 1 if n else 2  # Your name is to the right of it, where nothing's above. Under your name, it can be a table's.
             found += last.isupper() and _known(last) and re.search(r"[a-z\d] \S+$", row.rstrip()) is not None
             found += sum(1 for piece in PIECE.finditer(row) if DATES.search(piece[0])) > 1
             found += any(kind.fullmatch(first) for kind in (EMAIL, LINK)) and len(re.findall(r" [a-z]+", row)) > 3
@@ -636,7 +652,10 @@ def _is_column(rows: list[str]) -> bool:
 
 
 def _has_jobs(rows: list[str]) -> bool:
-    return any(DATES.search(row) for row in rows) and sum(1 for row in rows if BULLET_MARK.match(row.strip())) > 1
+    """Whether these rows have a job's dates and bullets. Dates alone and far in are set out to the right of a line that's in
+    the other column, so the page is in one."""
+    dated = any(DATES.search(row) and (len(row) - len(row.lstrip()) <= INDENT or not DATES.fullmatch(row.strip())) for row in rows)
+    return dated and sum(1 for row in rows if BULLET_MARK.match(row.strip())) > 1
 
 
 def _splits(rows: list[str]) -> list[tuple[int, Page]]:
@@ -688,6 +707,33 @@ def _side_by_side(row: str) -> bool:
     return len(said) > 1
 
 
+def _a_name(text: str) -> bool:
+    """Whether a line reads as an employer's name, a title or a place, and not as what was done there: each word has a
+    capital, or it's a title such as "Office manager"."""
+    words = re.findall(r"[^\W\d_][\w'’.-]*", text)
+    return (0 < len(words) < 9 and not _ends_a_sentence(text) and text[:1].isalnum()
+            and (all(word[:1].isupper() or word in SMALL_WORDS for word in words) or (len(words) < 4 and _sure_title(text))))
+
+
+def _named_under(rows: list[str], page: list[int], dated: set[int], among: set[int], outer: set[int]) -> set[int]:
+    """The lines set in under a job's dates that name its employer or its title, where the lines with its dates and
+    right above them, which aren't set in (`outer`), don't."""
+    found: set[int] = set()
+    for at, n in enumerate(page):
+        if n not in dated:
+            continue
+        above = list(itertools.takewhile(lambda m: m not in dated and m in outer, reversed(page[:at])))
+        said = [part for m in (n, *above) for part in _split_title(_fields(_dates(rows[m])[1]))]
+        lacks = {"title", "org"} - {_kind(part) for part in said}
+        for m in page[at + 1:]:
+            kinds = {_kind(part) for part in _split_title(_fields(rows[m].strip()))}
+            if m not in among or not (kinds == {"place"} or (lacks and _a_name(rows[m].strip()))):
+                break
+            found.add(m)
+            lacks -= kinds if kinds & lacks else set() if kinds == {"place"} else lacks
+    return found
+
+
 def _with_drawn_bullets(rows: list[str], notes: list[str]) -> list[str]:
     """The rows of your jobs with a mark put on each bullet that has none, as when the PDF draws its bullets as shapes,
     which aren't text. They're known by being set in, all by much the same on a page, from the lines with your jobs' dates.
@@ -710,7 +756,8 @@ def _with_drawn_bullets(rows: list[str], notes: list[str]) -> list[str]:
         dated = {n for n in page if DATES.search(rows[n])}
         level = min((far[n] for n in dated), default=0)
         inner = [n for n in page if dated and far[n] > level + 1]
-        among = set(inner)
+        among = set(inner) - _named_under(said, page, dated, set(inner), {n for n in page if far[n] <= level})
+        inner = [n for n in inner if n in among]
         under: list[list[int]] = [[]]  # How far each line is set in, a job at a time.
         for n in page:
             if n in dated:
@@ -721,10 +768,11 @@ def _with_drawn_bullets(rows: list[str], notes: list[str]) -> list[str]:
         if (not inner or uneven or max(far[n] for n in inner) - min(far[n] for n in inner) > 3 or any(n in dated or _placed(said[n]) for n in inner)
                 or any(DATES.match(said[n]) and "   " in said[n] for n in dated)):
             continue
-        widest = max(len(rows[n].rstrip()) for n in inner)
+        widest = max(len(rows[n].rstrip()) for n in page if n not in dated)
         for n in inner:
             above = said[n - 1] if n - 1 in among else ""
-            full = len(rows[n - 1].rstrip()) + 1 + len(said[n].split()[0]) > FULL_LINE * widest
+            # A capital starts a bullet far more often than it starts a full line's second half. A figure can do either.
+            full = not said[n][0].isupper() and len(rows[n - 1].rstrip()) + 1 + len(said[n].split()[0]) > FULL_LINE * widest
             if not above or above.endswith(SENTENCE_END) or not (said[n][0].islower() or GOES_ON.search(above) or full):
                 out[n] = rows[n].replace(said[n], f"• {said[n]}", 1)
     if out != rows:
@@ -950,6 +998,11 @@ def _sentence(text: str) -> bool:
     """Whether a line is a sentence, and so not an employer or a title: three words or more, not all with a capital."""
     words = text.split()
     return len(words) > 2 and _ends_a_sentence(text) and any(word[0].islower() and word not in SMALL_WORDS for word in words)
+
+
+def _says_what(text: str) -> bool:
+    """Whether a line ends as what was done does, and not as "Corvid Freight, Inc." does."""
+    return text.endswith(".") and (_ends_a_sentence(text) or any(word[0].islower() and word not in SMALL_WORDS for word in text.split()))
 
 
 def _over_a_job(text: str, after: list[str]) -> bool:
@@ -1184,7 +1237,7 @@ def _real_place(part: str) -> bool:
     has a place's shape, a capitalized name, a comma and a capitalized word, but no region at its end."""
     if part in ("Remote", "Hybrid"):
         return True
-    return _region(re.sub(r"\s+\d{5}$", "", part).rsplit(",", 1)[-1].strip())
+    return _region(re.sub(r"\s+(?:\d{5}|area)$", "", part).rsplit(",", 1)[-1].strip())
 
 
 def _comma_fields(text: str) -> list[str]:
@@ -1364,8 +1417,21 @@ class _Experience:
             self.notes.append(f"No employer was found for '{title}', so its ### line has none. Fill it in. ({source})")
         self.employers[-1].roles.append(Role(title, place, dates))
 
+    def _title_under(self, pending: list[str]) -> bool:
+        """Take the first of `pending` as the title of the employer above it, which has its dates on its own line and no title
+        yet, and the rest as what was done there."""
+        above = self.employers[-1] if self.employers else None
+        kinds = {_kind(part) for part in _fields(pending[0])} if pending else set()
+        if not above or not above.dates or above.roles or "title" not in kinds or "org" in kinds:
+            return False
+        self._undated(pending[:1])
+        above.roles[-1].body += pending[1:]
+        return True
+
     def _flush_pending(self) -> None:
         """Lines that came between a role's bullets and the next role: the role's own paragraphs."""
+        if self._title_under(self.pending):
+            self.pending = []
         if self.pending and self.role:
             self.role.body += self.pending
         elif self.pending:
@@ -1391,7 +1457,7 @@ class _Experience:
         if self.at + 1 >= len(self.lines):
             return None
         nxt = self.lines[self.at + 1]
-        if nxt.bullet or DATES.search(nxt.text) or len(" ".join(nxt.text.split())) > 70 or nxt.text.rstrip().endswith("."):
+        if nxt.bullet or DATES.search(nxt.text) or len(" ".join(nxt.text.split())) > 70 or _says_what(nxt.text):
             return None
         parts = _fields(nxt.text)
         if not any(_kind(p) == "org" for p in parts):
@@ -1402,6 +1468,10 @@ class _Experience:
         self.at += 1
         return parts
 
+    def _placed_next(self) -> bool:
+        """Whether the next line is a name and its place, as an employer's is, and not a heading over part of a job."""
+        return self.at + 1 < len(self.lines) and _placed(self.lines[self.at + 1].text)
+
     def _employer_under(self) -> bool:
         """Whether the next line is an employer and its place, with what was done there right under it: the job of the
         title above, whose dates came between them."""
@@ -1411,7 +1481,7 @@ class _Experience:
     def _roles_next(self) -> bool:
         """Whether the next line is a title with no employer on it, as one under an employer's own line is."""
         nxt = self.lines[self.at + 1] if self.at + 1 < len(self.lines) else None
-        if not nxt or nxt.bullet or len(" ".join(nxt.text.split())) > 70 or nxt.text.rstrip().endswith("."):
+        if not nxt or nxt.bullet or len(" ".join(nxt.text.split())) > 70 or _says_what(nxt.text):
             return False
         kinds = [_kind(p) for p in _split_title(_fields(_dates(nxt.text)[1]))]
         return "title" in kinds and "org" not in kinds
@@ -1435,6 +1505,9 @@ class _Experience:
         if not dates:
             if OPEN_DATES.search(line.text):
                 self.notes.append(f"{line.text!r} has dates that stop short, so if it's a job, it wasn't read as one.")
+            if self.role and not (self.role.place or self.role.body or self.pending) and PLACE.match(line.text) and _real_place(line.text):
+                self.role.place = line.text  # The town, on a line of its own under the job.
+                return
             self.pending.append(line.text)  # The next line settles what it is: an employer, a title or a paragraph.
             return
         if not self._whole_title(dates, rest):
@@ -1478,11 +1551,15 @@ class _Experience:
     def _dated(self, dates: str, parts: list[str], source: str) -> None:
         pending, self.pending = self.pending, []
         told = max((n for n, text in enumerate(pending, 1) if _sentence(text)), default=0)
-        if told:  # What was done in the job above: a paragraph, or bullets whose marks aren't in the file's text.
+        named = {_kind(part) for part in [*parts, *(p for text in pending[told:] for p in _fields(text))]} & {"title", "org"}
+        if told and (self.role or named):  # Or the first job's dates came after what was done there, and its name is above that.
+            # What was done in the job above: a paragraph, or bullets whose marks aren't in the file's text.
             self.pending, pending = pending[:told], pending[told:]
             if self.role:
-                self.notes.append(f"Kept as written under {self.role.title!r}, since it reads as a sentence: {self.pending[0]!r}")
+                self.notes.append(f"Kept as written under {self.role.title!r}, since it reads as a sentence: {next(filter(_sentence, self.pending))!r}")
             self._flush_pending()
+        if "title" not in map(_kind, parts) and "org" in map(_kind, parts) and self._title_under(pending):
+            pending = []
         before = _split_title([p for text in pending for p in _fields(text)])
         if any(_kind(p) == "title" for p in parts) and not any(_kind(p) == "org" for p in before):
             at = next((at for at, p in enumerate(before) if _kind(p) == "title" and not _sure_title(p)), None)
@@ -1498,7 +1575,9 @@ class _Experience:
                 self.notes.append(f"Guessed {parts[at]!r} is an employer, and the title is on the line below. ({source})")
         if ((not pending or self._employer_under()) and not any(_kind(p) == "org" for p in parts + before)
                 and any(_kind(p) == "title" for p in parts + before)):
-            parts += self._employer_next() or []
+            # An employer with dates of its own is over its titles, so a line under one of those is a part of that job.
+            over = self.employers and self.employers[-1].headed and self.employers[-1].dates
+            parts += [] if over and not self._placed_next() else self._employer_next() or []
         place = next((p for p in parts + before if _kind(p) == "place"), "")
         here = [p for p in parts if p != place]
         earlier = [p for p in before if p != place]
@@ -1562,7 +1641,9 @@ class _Experience:
         employer = self.employers[-1] if self.employers else None
         named = titles or [p for p in parts if p != place]
         if employer and not employer.roles and named:
-            employer.roles.append(Role(named[0], place))
+            at = next(at for at, text in enumerate(pending) if named[0] in _fields(text))
+            kept = [text for n, text in enumerate(pending) if n != at and _fields(text) != [place]]  # What was done there.
+            employer.roles.append(Role(named[0], place, body=kept))
             return
         if self.role:
             self.role.body += pending
