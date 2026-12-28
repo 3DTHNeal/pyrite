@@ -4,7 +4,8 @@ posting's own (#866). Every count has it twice: the reply rate, the company's, t
 Whether you applied once or twice is yours to say, so To do and Work search ask, once for each two jobs. One application:
 the job still open is kept over a closed one, or else the one that got further, or else the one sent first, and the other's
 `joined_to` names it. A job with that set is in no list and no count (store.SENT), and keeps its folder, its sent copy and its
-timeline. Its reply and its interview count for the one kept. Undo puts back all it changed.
+timeline. Its reply and its interview count for the one kept, and its rounds and its next step go there, since the job put aside is on
+no to-do list. Undo puts back all it changed.
 """
 import json
 from datetime import date
@@ -97,13 +98,14 @@ def answer(conn, cfg: dict[str, Any], jobs: Any, one: bool, today: date | None =
         raise ValueError(pair["why"])
     today = today or date.today()
     before = worksearch.on_record(conn, today)
-    _join(conn, pair["aside"], pair["kept"], {name for name, _ in before})
+    step = _join(conn, pair["aside"], pair["kept"], {name for name, _ in before})
     weeks = worksearch.weeks_changed(conn, cfg, before, today)
-    return {"said": f"Recorded as one application, job {pair['kept']}.{f' {weeks}' if weeks else ''}"}
+    said = [f"Recorded as one application, job {pair['kept']}.", weeks, step]
+    return {"said": " ".join(line for line in said if line)}
 
 
-def _join(conn, aside: int, kept: int, on_record: set[str]) -> None:
-    """Make one job a second record of another, and keep what that changed for undo()."""
+def _join(conn, aside: int, kept: int, on_record: set[str]) -> str:
+    """Make one job a second record of another, and keep what that changed for undo(). Answers what's to say of its next step."""
     last = conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
     changed: dict[str, Any] = {"undo": {}, "off": []}
     # An Undo of I applied would take back the one application left, and one on the job put aside would move it.
@@ -122,11 +124,81 @@ def _join(conn, aside: int, kept: int, on_record: set[str]) -> None:
             conn.execute("INSERT INTO events (job_id, ts, kind, detail) SELECT ?, ts, kind, detail FROM events "
                          "WHERE job_id = ? AND kind = ? AND detail = ? ORDER BY id DESC LIMIT 1", (kept, aside, store.REPLY_DETECTED, message["detail"]))
     changed["taken"] = _take(conn, aside, kept)
+    changed["ahead"], said = _bring_ahead(conn, aside, kept)
     conn.execute("UPDATE jobs SET joined_to = ? WHERE id = ?", (kept, aside))
     store.log_event(conn, aside, store.RECORDED_TWICE, f"The application is job {kept}.")
     store.log_event(conn, kept, store.RECORDED_TWICE, f"Job {aside} is a second record of this application.")
     changed["events"] = [row[0] for row in conn.execute("SELECT id FROM events WHERE id > ?", (last,))]
     store.set_meta(conn, f"{store.JOINED}{aside}", json.dumps(changed))
+    return said
+
+
+def _step(conn, job_id: int) -> dict[str, Any]:
+    """A job's next step as it is, with what interviews.sync_next_step keeps of it."""
+    job = store.get_job(conn, job_id)
+    return {"step": [job["next_action"], job["next_action_date"]],
+            "meta": {key: store.get_meta(conn, key) for key in (f"round_step:{job_id}", f"{interviews.REMINDER}{job_id}")}}
+
+
+def _bring_ahead(conn, aside: int, kept: int) -> tuple[dict[str, Any], str]:
+    """Give the job kept the other's rounds, with their notes, and the next step you wrote on it where the one kept has none
+    of its own. Answers what _take_ahead_back() needs, and what to say of a step that stays behind."""
+    ours, theirs = store.get_job(conn, kept), store.get_job(conn, aside)
+    before = _step(conn, kept)
+    moved = [row["id"] for row in interviews.rounds(conn, aside)]
+    of_rounds = {interviews.label(row) for row in interviews.rounds(conn, aside)} | {store.get_meta(conn, f"round_step:{aside}")}
+    conn.execute("UPDATE rounds SET job_id = ? WHERE job_id = ?", (kept, aside))
+    step, day = theirs["next_action"] or "", theirs["next_action_date"]
+    said = ""
+    if step and day and step != "Follow up" and step not in of_rounds and theirs["status"] in store.ACTIVE:
+        if ours["status"] in store.ACTIVE and (ours["next_action"] or "") in ("", "Follow up"):
+            conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (step, day, kept))
+        elif [step, day] != before["step"]:
+            said = f"Job {aside}'s next step stays on it, since job {kept} has its own: {step.rstrip('.')}, {interviews._day_words(day)}."
+    if moved:
+        interviews.sync_next_step(conn, kept)
+    return {"rounds": moved, "before": before, "after": _step(conn, kept)}, said
+
+
+def _take_ahead_back(conn, aside: int, kept: int, ahead: dict[str, Any]) -> None:
+    """Give the job put aside its rounds back, as they are now, and the one kept the next step it had, unless that has changed
+    since. A round added to the one kept, or taken off it, stays so."""
+    if not ahead:
+        return
+    holds = store.application_of(conn, kept)
+    labels = []
+    for number in ahead["rounds"]:
+        row = conn.execute("SELECT * FROM rounds WHERE id = ? AND job_id IN (?, ?)", (number, kept, holds)).fetchone()
+        if row:
+            labels.append(interviews.label(row))
+            conn.execute("UPDATE rounds SET job_id = ? WHERE id = ?", (aside, number))
+    if _step(conn, kept) == ahead["after"]:
+        conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (*ahead["before"]["step"], kept))
+        for key, value in ahead["before"]["meta"].items():
+            if value is None:
+                conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+            else:
+                store.set_meta(conn, key, value)
+    for job_id in {kept, holds} if labels else ():
+        interviews.sync_next_step(conn, job_id, gone=labels)
+    if labels:
+        interviews.sync_next_step(conn, aside)
+
+
+def removing(conn, kept: int) -> None:
+    """Give each second record of a job that's about to be removed its rounds back, so they don't go with it."""
+    for (aside,) in conn.execute("SELECT id FROM jobs WHERE joined_to = ?", (kept,)).fetchall():
+        changed = json.loads(store.get_meta(conn, f"{store.JOINED}{aside}") or "{}")
+        _take_ahead_back(conn, aside, kept, changed.get("ahead", {}))
+
+
+def asides(conn, kept: int) -> dict[int, int]:
+    """The second record that each line of the kept job's timeline is about, by the line's number, so the page can open it."""
+    found = {}
+    for (aside,) in conn.execute("SELECT id FROM jobs WHERE joined_to = ?", (kept,)):
+        changed = json.loads(store.get_meta(conn, f"{store.JOINED}{aside}") or "{}")
+        found.update(dict.fromkeys(changed.get("events", []), aside))
+    return found
 
 
 def _take(conn, aside: int, kept: int) -> dict[str, list[str | None]]:
@@ -167,6 +239,7 @@ def undo(conn, jobs: Any) -> None:
     kept = store.get_job(conn, aside)["joined_to"]
     conn.execute("UPDATE jobs SET joined_to = NULL WHERE id = ?", (aside,))
     _give_back(conn, kept, changed.get("taken", {}), max(changed.get("events", []), default=0))
+    _take_ahead_back(conn, aside, kept, changed.get("ahead", {}))
     conn.executemany("DELETE FROM events WHERE id = ?", [(number,) for number in changed.get("events", [])])
     conn.executemany(f"INSERT OR IGNORE INTO {worksearch.TAKEN_OFF_TABLE} (activity, day, removed_at) VALUES (?, ?, ?)", changed.get("off", []))
     # Only where nothing has given the job another change to undo since.

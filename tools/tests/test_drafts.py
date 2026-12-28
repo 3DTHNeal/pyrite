@@ -1,8 +1,10 @@
 """Editing a draft on the dashboard (#159): its documents in text boxes, checked as you type, and saved only through the
 assay. A sent job's documents are a record, so they can't be edited."""
 import contextlib
+import errno
 import io
 import json
+import sqlite3
 import subprocess
 import threading
 import time
@@ -11,11 +13,12 @@ import unittest.mock as mock
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import support
 from support import CFG, CONFIDENTIAL, LETTER, ClaudeRun, OnThePage
 
-from pyrite import checks, claude_code, cli, daily, drafthold, drafts, pipeline, prompts, refresh, server, store, tasks
+from pyrite import checks, claude_code, cli, daily, drafthold, drafts, handedit, pipeline, prompts, refresh, server, store, tasks, util
 
 
 class EditDraft(ClaudeRun):
@@ -132,6 +135,91 @@ class EditDraft(ClaudeRun):
         with self.assertRaisesRegex(ValueError, "changed since"):
             drafts.save(self.conn, CFG, self.job, {"resume": self.draft, "base": {"resume": base}})
         self.assertIn("Claude rewrote this", (self.folder / "resume.md").read_text(encoding="utf-8"))
+
+    def held(self, *names):
+        """These files of the draft open in another program, so nothing can take their place."""
+        real = util.os.replace
+
+        def replace(new, path):
+            if Path(path).name in names:
+                raise PermissionError(13, "Permission denied", str(new), None, str(path))
+            real(new, path)
+        self.enterContext(mock.patch.object(util.time, "sleep"))
+        return mock.patch.object(util.os, "replace", replace)
+
+    def files(self):
+        return {path.name: path.read_bytes() for path in self.folder.iterdir() if path.is_file()}
+
+    def test_a_save_that_cant_write_one_file_writes_neither_and_names_it(self):
+        before, both = self.files(), {"resume": self.draft + "\n", "letter": LETTER + "\n"}
+        for name in ("cover-letter.md", "resume.md", "resume.previous.md"):
+            with self.subTest(name=name), self.held(name), \
+                    self.assertRaisesRegex(ValueError, rf"^{name} couldn't be written, so nothing was saved\. Close it if it's open in another"):
+                drafts.save(self.conn, CFG, self.job, both)
+            self.assertEqual(self.files(), before)
+            self.assertFalse(drafts.hand_edited(self.conn, self.job))
+        drafts.save(self.conn, CFG, self.job, both)
+        self.assertEqual(self.files()["cover-letter.md"], both["letter"].encode())
+        self.assertEqual(handedit.edited(self.conn, store.get_job(self.conn, self.job)), ["cover-letter.md", "resume.md"])
+
+    def test_a_full_disk_leaves_the_draft_and_the_copy_from_before_whole(self):
+        drafts.save(self.conn, CFG, self.job, {"resume": self.draft + "\n"})
+        before = self.files()
+        with mock.patch.object(util.os, "fsync", side_effect=OSError(errno.ENOSPC, "No space left on device")), \
+                self.assertRaisesRegex(ValueError, r"^The disk is full, so nothing was saved\. Free some space"):
+            drafts.save(self.conn, CFG, self.job, {"resume": self.draft + "\n\n"})
+        self.assertEqual(self.files(), before)
+
+    def test_a_save_the_database_couldnt_keep_puts_the_files_back(self):
+        before = self.files()
+        with mock.patch.object(handedit, "remember", side_effect=sqlite3.OperationalError("database or disk is full")), \
+                self.assertRaises(sqlite3.OperationalError):
+            drafts.save(self.conn, CFG, self.job, {"resume": self.draft + "\n"})
+        self.assertEqual(self.files(), before)
+
+    def cut_off(self, at, **body):
+        """A save killed as it reaches `at`: nothing after that runs, and what wasn't committed is lost."""
+        class Killed(BaseException):
+            pass
+        with mock.patch.object(drafts.util, "written_together", self.kept_when_killed), mock.patch.object(*at, side_effect=Killed), \
+                self.assertRaises(Killed):
+            drafts.save(self.conn, CFG, self.job, body)
+        self.conn.rollback()
+        self.conn.execute("DELETE FROM meta WHERE key LIKE 'draft_hold%'")  # As when the process that had the draft is gone.
+        self.conn.commit()
+
+    @contextlib.contextmanager
+    def kept_when_killed(self, files):
+        for path, data in files.items():  # Nobody is there to put them back.
+            path.write_bytes(data)
+        yield
+
+    def test_a_save_that_was_cut_off_is_still_yours(self):
+        self.conn.execute("UPDATE jobs SET status = 'needs_fix' WHERE id = ?", (self.job,))
+        pipeline.finish_job(self.conn, CFG, self.job)
+        base, bad = self.detail()["draft_hash"], self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
+        self.cut_off((drafts, "log_event"), resume=bad)
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), bad)
+        self.assertTrue(drafts.hand_edited(self.conn, self.job))  # Before it's ever saved again, so no run writes over it.
+        drafts.save(self.conn, CFG, self.job, {"resume": bad, "base": base})  # The same page, pressed again.
+        self.assertEqual(handedit.edited(self.conn, store.get_job(self.conn, self.job)), ["resume.md"])
+        self.assertEqual([row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = ?",
+                                                                     (self.job, drafts.EDITED))], ["You edited resume.md on the dashboard."])
+
+    def test_a_save_that_was_cut_off_early_leaves_the_edit_before_it_yours(self):
+        drafts.save(self.conn, CFG, self.job, {"resume": self.draft + "\n"})
+        with self.held("resume.previous.md"), self.assertRaises(ValueError):
+            drafts.save(self.conn, CFG, self.job, {"resume": self.draft + "\n\n"})
+        self.assertEqual(handedit.edited(self.conn, store.get_job(self.conn, self.job)), ["resume.md"])
+
+    def test_text_you_changed_in_another_program_is_yours_once_you_save_it_here(self):
+        self.conn.execute("UPDATE jobs SET status = 'needs_fix' WHERE id = ?", (self.job,))
+        pipeline.finish_job(self.conn, CFG, self.job)
+        drafts.save(self.conn, CFG, self.job, {"resume": self.draft})
+        self.assertFalse(drafts.hand_edited(self.conn, self.job))  # What Pyrite checked last, saved as it was.
+        (self.folder / "resume.md").write_text(self.draft + "\n", encoding="utf-8", newline="\n")
+        drafts.save(self.conn, CFG, self.job, {"resume": self.draft + "\n", "letter": LETTER})
+        self.assertEqual(handedit.edited(self.conn, store.get_job(self.conn, self.job)), ["resume.md"])
 
     def test_refused_while_a_refresh_runs(self):
         refresh.begin(self.conn, self.job)

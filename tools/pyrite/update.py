@@ -7,7 +7,8 @@ commits GitHub's main doesn't have, and says why and what to run, rather than me
 
 Nothing moves until the new code has been tried: it's unpacked elsewhere, and there it brings a copy of the workspace's own
 database up to date and starts a dashboard on it (trial.py). When that fails, the code, the packages, the database and the
-dashboard that's running are as they were, and the page says why. The dashboard restarts itself afterwards, since a running
+dashboard that's running are as they were, and the page says why. When git can't finish the move itself, or the computer goes
+off partway, halfway.py puts the code right. The dashboard restarts itself afterwards, since a running
 server keeps the Python it started with, and the new one brings the workspace's own database up to date. For the same reason,
 it notes the commit it started on, so it can tell when something else, such as `git pull`, has moved the code under it, and
 offer the restart that picks that up.
@@ -28,7 +29,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-from . import backup, store
+from . import backup, halfway, store
 from .store import CODE_ROOT, ROOT
 
 REMOTE, BRANCH = "origin", "main"
@@ -36,6 +37,10 @@ LATEST = f"{REMOTE}/{BRANCH}"
 # Seconds between fetches. The page asks more often than this, and gets the last answer.
 CHECK_EVERY = 3600
 GIT_SECONDS = 60
+# For git to move the code. A virus scanner can look at every file it writes, and one that's stopped has to be undone.
+MOVE_SECONDS = 600
+# How long a look for an update waits for a git still running from one that was cut off. The next look tries again.
+RECOVER_SECONDS = 5
 PIP_SECONDS = 600
 # For the new code to bring a copy of the database up to date and start a dashboard on it, as an update is tried.
 TRIAL_SECONDS = 180
@@ -93,11 +98,11 @@ def _last_line(done: subprocess.CompletedProcess[str]) -> str:
     return said[-1].strip() if said else ""
 
 
-def _git(repo: Path, *args: str) -> str:
+def _git(repo: Path, *args: str, seconds: int = GIT_SECONDS) -> str:
     try:
-        done = _run(["git", *args], repo, GIT_SECONDS)
+        done = _run(["git", *args], repo, seconds)
     except subprocess.TimeoutExpired:
-        raise GitError(f"git {args[0]} took more than {GIT_SECONDS} seconds.") from None
+        raise GitError(f"git {args[0]} took more than {seconds} seconds.") from None
     except OSError as err:
         raise GitError(f"git couldn't be run: {err}") from None
     if done.returncode != 0:
@@ -243,6 +248,11 @@ def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:
     cant = why_cant(repo)
     if cant:
         return {"available": False, "error": cant}
+    half = ""
+    try:
+        halfway.recover(repo, wait=RECOVER_SECONDS)  # An update that was cut off, before its files are taken for edits of yours.
+    except (halfway.Stuck, OSError) as err:
+        half = f"{err} Then check again."
     try:
         when, failed = _fetched.get(str(repo), (None, None))
         if fresh or when is None or time.monotonic() - when >= CHECK_EVERY:
@@ -273,7 +283,7 @@ def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:
                 ours = ahead
             else:
                 ours = int(_git(repo, "rev-list", "--count", f"{LATEST}..refs/heads/{BRANCH}")) if _own_main(repo) else 0
-            found["why_not"] = why_not(repo, branch, edited, ahead, ours, demo)
+            found["why_not"] = half or why_not(repo, branch, edited, ahead, ours, demo)
             # Off main with nothing in the way, everything checked out is already in GitHub's main, so switching to
             # main and moving that forward leaves nothing behind.
             found["switch"] = branch != BRANCH and found["why_not"] is None
@@ -281,6 +291,8 @@ def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:
             commit, why, at = _failed.get(str(repo), ("", "", 0.0))
             if why and commit == _git(repo, "rev-parse", LATEST) and time.monotonic() - at < TRIED_SECONDS:
                 found["tried"] = why
+            elif said := halfway.cut_off(repo):
+                found["cut_off"] = said
         return found
     except GitError as err:
         return {"available": False, "error": f"Couldn't check GitHub for a newer Pyrite: {err}"}
@@ -294,7 +306,8 @@ def check(repo: Path = CODE_ROOT, demo: bool = False, fresh: bool = False) -> di
     MAX_CHANGES + 1 of them that aren't merges (the page counts past MAX_CHANGES), `branch` the one checked out, or None
     for none, `notes` what the changelog says is new, by heading, `why_not` why the dashboard can't do the update, and
     `switch` that the update would switch this copy to main first. `workspace` lists what it changes there, as VERSIONS
-    names it, and `tried` is why this same update didn't work when it was last tried, if it was. `error` is why nothing
+    names it, `tried` is why this same update didn't work when it was last tried, if it was, and `cut_off` what's to say of
+    one that was cut off, which can just be done again. `error` is why nothing
     could be told."""
     with _lock:
         found = _look(repo, demo, fresh)
@@ -424,18 +437,34 @@ def apply(repo: Path = CODE_ROOT, home: Path = ROOT, demo: bool = False, python:
 
 
 def _move(repo: Path, found: dict[str, Any], target: str) -> dict[str, Any]:
-    """Move this copy to the commit that was tried. Raises ValueError, with the code as it was, when git refuses."""
+    """Move this copy to the commit that was tried. Raises ValueError when git can't, with the code put back as it was, or with
+    why it couldn't be: the next look or start tries that again (halfway.py)."""
+    # A file of yours where the new code has one stops the move, even one git is told to ignore. How far it has got would hide
+    # why it failed, and git ends partway when nobody is there to hear it.
+    how = ("--quiet", "--no-progress", "--no-overwrite-ignore")
     try:
-        if not found["switch"]:
-            _git(repo, "merge", "--ff-only", "--quiet", target)
-        elif _own_main(repo):
-            # Main moves forward before it's checked out, so a step git refuses leaves the code as it was.
-            _git(repo, "fetch", "--quiet", "--no-tags", ".", f"refs/remotes/{LATEST}:refs/heads/{BRANCH}")
-            _git(repo, "checkout", "--quiet", BRANCH)
-        else:
-            _git(repo, "checkout", "--quiet", "-b", BRANCH, "--track", LATEST)
-        moved_to = _git(repo, "rev-parse", "--short", "HEAD")
-    except GitError as err:
+        with halfway.held(repo):
+            halfway.begin(repo, _git(repo, "rev-parse", "HEAD"), target)
+            try:
+                if not found["switch"]:
+                    _git(repo, "merge", "--ff-only", *how, target, seconds=MOVE_SECONDS)
+                elif _own_main(repo):
+                    # Main moves forward before it's checked out, so a step git refuses leaves the code as it was.
+                    _git(repo, "fetch", "--quiet", "--no-tags", ".", f"refs/remotes/{LATEST}:refs/heads/{BRANCH}")
+                    _git(repo, "checkout", *how, BRANCH, seconds=MOVE_SECONDS)
+                else:
+                    _git(repo, "checkout", *how, "-b", BRANCH, "--track", LATEST, seconds=MOVE_SECONDS)
+            except GitError as err:
+                try:
+                    moved = halfway.finish(repo)["moved"]
+                except (halfway.Stuck, OSError) as stuck:
+                    raise ValueError(f"The update didn't go through: {err} {halfway.HALF} {stuck} Then try again.") from None
+                if not moved:  # git can finish and still end badly, as when a hook of your own fails.
+                    raise
+            else:
+                halfway.done(repo)
+            moved_to = _git(repo, "rev-parse", "--short", "HEAD")
+    except (GitError, halfway.Stuck) as err:
         raise ValueError(f"The update didn't go through, and the code is as it was: {err}") from None
     return {"from": found["current"], "to": moved_to, "behind": found["behind"], "switched": found["switch"], "branch": found["branch"],
             "packages": None}

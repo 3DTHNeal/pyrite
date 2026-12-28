@@ -684,6 +684,9 @@ class AutoUpdate(unittest.TestCase):
         self.applied.assert_called_once_with(switch=False, around=server._code_moves)
         self.httpd.restart_soon.assert_called_once_with()
 
+    def test_one_that_was_cut_off_is_done_again(self):
+        self.assertEqual(self.look(self.cfg(auto_update=True), {**self.BEHIND, "cut_off": "The last update was cut off partway."}), self.DONE)
+
     def test_it_holds_back_wherever_the_dialog_would_say_why_or_ask_first(self):
         held = {
             "nothing to update to": {"found": {"available": False, "behind": 0, "current": "aaa"}},
@@ -831,6 +834,16 @@ class OnTheDashboard(OnThePage, ClaudeRun):
             self.opened(page, notes=[])
             return page.locator("#update-changes li").all_inner_texts(), page.locator("#update-changes button").count()
         self.assertEqual(self.on_page(look), (["Add b", "Add a"], 0))
+
+    def test_one_that_was_cut_off_is_said_beside_the_button_that_does_it_again(self):
+        said = "The last update was cut off partway, so Pyrite's code was put back as it was before it."
+
+        def look(page, _dialogs):
+            self.opened(page, notes=[], cut_off=said)
+            first = page.inner_text("#update-error"), page.inner_text("#update-go")
+            page.evaluate("(why) => showUpdate({ ...updateInfo, why_not: why })", "A Claude run is going.")
+            return first, page.inner_text("#update-note")
+        self.assertEqual(self.on_page(look), ((said, "Try again"), "A Claude run is going."))
 
     def test_a_package_it_couldnt_install_is_under_the_status_line_and_counted(self):
         def look(page, _dialogs):

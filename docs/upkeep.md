@@ -153,6 +153,8 @@ The computer must be on at the time. A run missed while it was asleep starts whe
 
 **It says its database is missing, empty or damaged.** The dashboard still opens, on the Profile tab's **Workspace and backup** section: press **Put back** beside the newest copy. Nothing is changed until you do. With no copy listed, look in the second folder if you named one, then for the file itself, in the recycle bin or in what an antivirus set aside. Pyrite never starts an empty database where there was one, since each day's copy of it would push out a good one. To start over on purpose, make a new workspace, or move `data/backups/` and the `applications/` folders with a `sent/` in them somewhere else first.
 
+**It says the last update was cut off, and doesn't start.** Another program has one of Pyrite's code files open, so the code can't be made whole. The message names the file. Close what has it open, or restart the computer, then start Pyrite again.
+
 **It says a newer Pyrite has used this database.** Two copies of Pyrite share the workspace, or this one went back to older code. Update this copy, or put back a backup from before the update. Nothing in the database was changed.
 
 **No draft gets a PDF.** On Windows, Word may be waiting on a dialog nobody can see, such as a sign-in or a licence prompt: open Word once, deal with it, and close it. Pyrite stops a conversion that hangs. On a Mac or Linux, install LibreOffice, as [Setting up](setup.md) says. The Profile tab's **Tools** check says which one it found.

@@ -592,6 +592,23 @@ class ReaddedAsApplied315(Dated):
             store._remove_folder(folder / store.SENT_FOLDER)
             shutil.rmtree(folder)
 
+    def test_a_page_from_before_a_job_was_sent_cant_pass_on_it_or_tailor_it(self):
+        # A tab up to a minute old still has the buttons of the draft it was. A sent one passed on is brought up by nothing.
+        job = self.add(status="ready")
+        self.enterContext(mock.patch.object(store, "IS_EXAMPLE", False))
+        server.apply_action(self.conn, job, {"action": "status", "status": "applied"}, CFG)
+        before = dict(store.get_job(self.conn, job))
+        self.assertTrue(before["next_action_date"])
+        day = store.day_applied(before)
+        for body, said in (({"action": "status", "status": "passed"}, f"This one was sent on {day}, so it can't be passed. Withdraw takes it"),
+                           ({"action": "tailor_next"}, f"This one was sent on {day}, so it can't be tailored again.")):
+            with self.subTest(body), self.assertRaisesRegex(ValueError, said):
+                server.apply_action(self.conn, job, body, CFG)
+            self.assertEqual(dict(store.get_job(self.conn, job)), before)
+        server.apply_action(self.conn, job, {"action": "undo"}, CFG)  # What I applied left to undo is still there.
+        server.apply_action(self.conn, job, {"action": "status", "status": "passed"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "passed")
+
     def test_undo_pass_can_itself_be_undone(self):
         job = self.add()
         server.apply_action(self.conn, job, {"action": "status", "status": "passed"}, CFG)

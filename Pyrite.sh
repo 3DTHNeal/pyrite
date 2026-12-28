@@ -21,6 +21,12 @@ open_pyrite() {
     exit 0
 }
 
+# An update that was cut off, as by the power going, is put right first, in case tools/pyrite.py is a file it was cut off
+# writing. tools/pyrite.py does it too, however else Pyrite is started.
+if [ -f .git/pyrite-update/marker.json ] && [ -x .venv/bin/python ]; then
+    .venv/bin/python .git/pyrite-update/finish.py . || stop "Pyrite couldn't open, as it says above."
+fi
+
 [ -f tools/pyrite.py ] || stop "Pyrite.sh has to stay in Pyrite's own folder, beside tools/. Start it from there."
 
 # A venv with what Pyrite needs is ready. One without, such as one whose install was cut short, is made again.

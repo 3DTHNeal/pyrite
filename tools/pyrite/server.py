@@ -306,7 +306,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     """One job as the page shows it. `context` is what judging pay and rarity needs to know about the other jobs:
     without it, those two are left out."""
     job = job_dict(row, include_description)
-    job["days_since_applied"] = quiet_days_since(job["applied_at"])
+    job["days_since_applied"] = quiet_days_since(job["applied_at"] and (job["applied_day"] or job["applied_at"]))
     job["days_in_status"] = quiet_days_since(job["status_changed_at"])
     job["follow_up_due"] = bool(job["next_action_date"] and job["next_action_date"] <= today)
     job["url"] = safe_url(job["url"])
@@ -1278,7 +1278,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         max((datetime.fromisoformat(j["response_at"]) - datetime.fromisoformat(j["applied_at"])).days, 0)
         for j in replied if interviews.reply_known(j)
     ]
-    this_week = [j for j in applied if (quiet_days_since(j["applied_at"]) or 0) < 7]
+    this_week = [j for j in applied if (j["days_since_applied"] or 0) < 7]
     radar = [j for j in jobs if j["status"] == "new"]
 
     sendable = [j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"]]
@@ -1703,7 +1703,10 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # What became of each email is store's to say, not the page's to work out: a reply logged from one is dated when it
     # was sent (#909), so by their times it comes before the line of the email it answered.
     became = store.mail_by_job(conn).get(job_id, {})
+    twice = recorded_twice.asides(conn, job_id)
     for event in job["events"]:
+        if event["kind"] == store.RECORDED_TWICE:
+            event["opens"] = twice.get(event["id"])
         if event["kind"] == store.REPLY_DETECTED:
             event["mail_text"] = texts.get(event["detail"]) or ""
             event["settled"] = became.get(event["detail"], store.WAITING) > store.WAITING
@@ -1868,6 +1871,9 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     if action == "status":
         if body.get("status") not in USER_STATUSES:
             raise ValueError("That status can't be set from the dashboard. A draft becomes ready only by passing the assay.")
+        sent = tracking.sent_not_passed(job) if body["status"] == "passed" else None
+        if sent:
+            raise ValueError(f"This one {sent} Withdraw takes it out of the running.")
         # One already there is left alone, as `pyrite status` leaves it, so a stale second tab doesn't log it again.
         if job["status"] != body["status"]:
             on = tracking.day_sent(job, _text(body, "date", "The day you applied", 40), body.get("anyway")) if body["status"] == "applied" else None
@@ -1982,6 +1988,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     elif action == "tailor_next":
         if no_posting(job) == "text":
             raise ValueError(NO_TEXT_SAID)  # Nothing to tailor to, so a run would write a draft you can't send.
+        if job["applied_at"]:
+            raise ValueError(f"This one was sent on {store.day_applied(job)}, so it can't be tailored again. A second application is a new job.")
         conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick or _next_pick(conn, job_id), job_id))
         # Also the marker that gives a draft the daily run gave up on a fresh set of tries.
         log_event(conn, job_id, TAILOR_REQUESTED, "You asked for this one next")

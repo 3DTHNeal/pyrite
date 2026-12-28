@@ -344,6 +344,8 @@ def remove(conn, job_id: int) -> None:
         raise ValueError("Only a posting you added can be removed. A board's posting would only come back on the next check: pass on it instead.")
     if job["app_folder"]:
         raise ValueError("This one has an application folder, so it can't be removed from here. Pass on it instead.")
+    from . import recorded_twice  # Here, since it's built on modules that read this one.
+    recorded_twice.removing(conn, job_id)
     # Its activities come off the work search record with it, so nothing there is left taken off for a job that's gone.
     outreach = [f"outreach-{row[0]}" for row in conn.execute("SELECT id FROM events WHERE job_id = ? AND kind = ?", (job_id, store.REACHED_OUT))]
     # A day another job's round shares at the same employer stays off, though.
@@ -544,7 +546,11 @@ def undo(conn, job_id: int) -> str:
     if _too_long_ago(kept):
         conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
         raise ValueError(f"That was too long ago to undo.{_instead(job)}")
-    fields = {key: kept["fields"].get(key) for key in UNDO_FIELDS}
+    # One kept by the version before an update may lack a field that this one has, which then stays as it is.
+    fields = {key: kept["fields"].get(key, job[key]) for key in UNDO_FIELDS}
+    for stamp, day in store.DAY_OF.items():
+        if day not in kept["fields"] and fields[stamp] != job[stamp]:
+            fields[day] = store.local_day(fields[stamp]).isoformat() if fields[stamp] else None
     if job["applied_at"] and not fields["applied_at"] and _met(conn, job_id):
         raise ValueError("This application has interview rounds or people on it now, so it can't be unsent. Take those off first.")
     if added:
@@ -632,6 +638,12 @@ def employer_jobs(conn, company: str) -> list[int]:
     return [row["id"] for row in conn.execute(
         f"SELECT id, company FROM jobs WHERE status IN ({marks}) AND applied_at IS NULL ORDER BY id", BY_EMPLOYER)
         if interviews.employer_key(row["company"]) == employer]
+
+
+def sent_not_passed(job) -> str | None:
+    """Why a job can't be passed on once it's sent, or None. Passing is for one you never sent: a sent one is withdrawn, which
+    leaves it an application on record, where a page from before it went would take it out of what you're waiting to hear on."""
+    return f"was sent on {store.day_applied(job)}, so it can't be passed." if job["applied_at"] and job["status"] != "passed" else None
 
 
 def why_not(job, action: str) -> str | None:

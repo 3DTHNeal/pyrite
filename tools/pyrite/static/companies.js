@@ -140,8 +140,10 @@ function companyInView() {
 // so Back goes to the one before it (#742).
 function companyAddressed(c, picked = false) {
   const word = c ? encodeURIComponent(companyWord(c)) : "";
-  if (picked && !openJobId && location.hash.startsWith("#companies") && location.hash !== `#companies/${word}`) history.pushState(null, "", `#companies/${word}`);
-  else if (openJobId) hashBeforeJob = `#companies${word ? `/${word}` : ""}`;
+  if (picked && !openJobId && location.hash.startsWith("#companies") && location.hash !== `#companies/${word}`) {
+    history.pushState(null, "", `#companies/${word}`);
+    addressAt = location.hash;
+  } else if (openJobId) hashBeforeJob = `#companies${word ? `/${word}` : ""}`;
   else addressSettle("companies", word);
 }
 

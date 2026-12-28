@@ -8,6 +8,8 @@ let keptAt = null;
 let openJobId = null;
 // The address before a job's panel took it over, as #job-56, which closing the panel puts back.
 let hashBeforeJob = "";
+// The address the page is at, as it last followed or wrote it. One that says something else is a move still to be followed.
+let addressAt = "";
 let refreshWatch = null;
 // The longest text each box takes, as server.py refuses longer: a note with an update, your notes and the next step.
 const LIMITS = { note: 2000, notes: 5000, nextStep: 300, bonus: 120, equity: 160 };
@@ -4316,6 +4318,12 @@ function joinedBlock(job) {
     } }, "Undo")));
 }
 
+// The timeline line of a job's second record. That one is in no list, so its number here is the way to it, and to its Undo.
+function namingJob({ opens, detail }) {
+  const [before, ...after] = detail.split(`Job ${opens}`);
+  return [before, h("button", { class: "linkish", type: "button", onclick: () => { drawerTab = "overview"; openJob(opens); } }, `Job ${opens}`), after.join(`Job ${opens}`)];
+}
+
 async function dismissAlert(id) {
   try {
     await api(`/api/alert/${id}/dismiss`, {});
@@ -5140,11 +5148,13 @@ function postingGoneButton(job, run, cls = "btn") {
 // `left` is called as soon as the job has moved, for a page whose place it was in.
 async function triage(job, action, fromPanel, note = "", left = null) {
   // One pass or tailor to a job, whichever was pressed.
-  await thenRefresh(() => pressOnce(job.id, "triage", () => (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note))
+  const done = await thenRefresh(() => pressOnce(job.id, "triage", () => (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note))
     : triageNow(job, action, false, note, left))));
+  if (done === null) await showWhatChanged(job.id);  // Its buttons may be of what it was before another tab moved it.
 }
 
-// Answers whether it was done. The next posting shows as soon as it is, and the counts follow.
+// Answers whether it was done, or null for one the server refused from the panel. The next posting shows as soon as it's
+// done, and the counts follow.
 
 async function triageNow(job, action, fromPanel, note, left = null) {
   const body = action === "pass" ? { action: "status", status: "passed", note } : { action: action === "gone" ? "posting_gone" : "tailor_next", note };
@@ -5155,7 +5165,7 @@ async function triageNow(job, action, fromPanel, note, left = null) {
     await saveDrafts(job.id, ["update"], () => jobAction(job.id, body));
   } catch (err) {
     toast(`${job.company}: ${err.message}`);
-    return false;
+    return fromPanel && err.status ? null : false;
   }
   if (action === "pass") {
     toast(`Passed on ${job.company}: ${job.title}`, async () => {
@@ -6850,7 +6860,7 @@ async function openJob(id, list, advance = false, still = () => true) {
   if (job.status === "new" && !job.seen && !state.demo) markSeen(id);
   openJobId = id;
   // The address names the job while its panel is open, so it can be bookmarked or linked from a note.
-  if (location.hash !== `#job-${id}`) history.replaceState(null, "", `#job-${id}`);
+  addressPut(`#job-${id}`);
   clearTimeout(refreshWatch);
   if (working(job)) refreshWatch = setTimeout(() => watchRefresh(id), 5000);
   const noteEl = h("input", { placeholder: "Add a note to this update (optional)", "aria-label": "Note for this update", style: "width:100%",
@@ -6881,7 +6891,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ["Listed for", !job.first_posted_at || job.first_posted_at === job.posted_at ? (job.age_days === null ? "" : job.age_days === 0 ? "Posted today" : plural(job.age_days, "day")) : ""],
     ["Reposted", job.reposts ? `${job.reposts} time${job.reposts > 1 ? "s" : ""}${job.last_reposted_at ? `, last ${shortDate(job.last_reposted_at)}` : ""}` : ""],
     ["Re-dated", job.redates ? `${job.redates} time${job.redates > 1 ? "s" : ""}` : ""],
-    ["Applied", job.applied_at ? `${shortDate(job.applied_at)} (${daysAgo(job.days_since_applied)})` : ""],
+    ["Applied", job.applied_at ? `${shortDate(job.applied_day || job.applied_at)} (${daysAgo(job.days_since_applied)})` : ""],
     ["Heard back", job.response_at ? shortDate(job.response_at) : ""],
     ["Offer", job.offer_at ? shortDate(job.offer_at) : ""]].filter(([, value]) => value);
 
@@ -6953,7 +6963,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.detail) : null,
+        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
         e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };
@@ -7505,7 +7515,7 @@ function closeDrawer() {
   placeDrawer();
   markOpenJob();
   // Back to the tab's own address, as it was before the panel opened.
-  if (/^#job-\d+$/.test(location.hash)) history.replaceState(null, "", hashBeforeJob || location.pathname + location.search);
+  if (/^#job-\d+$/.test(location.hash)) addressPut(hashBeforeJob);
   hashBeforeJob = "";
   // Back to what opened it, or to the job where it is now (focus.js).
   focusKeep();
@@ -7659,10 +7669,15 @@ function addressMatch(word, places) {
 // called, so a reload or a bookmark comes back to it.
 function addressSettle(tab, section) {
   if (openJobId || !tabs.some((t) => t.dataset.tab === tab && t.getAttribute("aria-current") === "page")) return;
-  // An address already on another view is a move the page hasn't followed yet, which this would undo.
-  if (location.hash.slice(1).split("/")[0] !== tab) return;
-  const hash = `#${tab}${section ? `/${section}` : ""}`;
-  if (location.hash !== hash) history.replaceState(null, "", hash);
+  // An address already on another view or section is a move the page hasn't followed yet, which this would undo.
+  if (location.hash.slice(1).split("/")[0] !== tab || location.hash !== addressAt) return;
+  addressPut(`#${tab}${section ? `/${section}` : ""}`);
+}
+
+// Puts `hash` in the address, or none, in place of what's there.
+function addressPut(hash) {
+  if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
+  addressAt = location.hash;
 }
 
 // An address that named something the page doesn't have says so, rather than showing something else without a word.
@@ -7710,7 +7725,7 @@ function showTab(name, focus = false) {
   const hash = tab === tabs[0] ? "" : `#${tab.dataset.tab}${section ? `/${section}` : ""}`;
   // While a job's panel is open the address is the job's, and the tab's waits for the panel to close.
   if (openJobId) hashBeforeJob = hash;
-  else if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
+  else addressPut(hash);
   // Settings loads when you come to it, not on each move between its sections, and never over edits you haven't saved.
   if (tab.dataset.tab === "settings" && !dirtyParts.size && (arriving || !settings)) loadSettings();
   renderTitle();
@@ -8123,9 +8138,9 @@ function showUpdate(info) {
   $("update-note").textContent = note;
   // What stops the update is the one thing to read, so it isn't greyed like the description of a working one.
   $("update-note").classList.toggle("muted", !info.why_not);
-  const failed = Boolean(info.tried) && !info.why_not;
-  updateButtons(failed ? "Try again" : updateSwitches ? "Switch to main and update" : "Update and restart", Boolean(info.why_not));
-  if (failed) $("update-error").textContent = info.tried;
+  const said = info.why_not ? "" : info.tried || info.cut_off || "";
+  updateButtons(said ? "Try again" : updateSwitches ? "Switch to main and update" : "Update and restart", Boolean(info.why_not));
+  if (said) $("update-error").textContent = said;
 }
 
 // Opening the dialog, and Check again in it, read the code folder again, so neither shows a branch or an edit that has

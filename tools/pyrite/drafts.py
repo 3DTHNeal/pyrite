@@ -7,15 +7,16 @@ can't be edited at all.
 """
 import ast
 import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Any
 
 from assay import seal
 
-from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, keepdraft, nearfact, refresh, tasks
+from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, keepdraft, nearfact, refresh, tasks, util
 from .daily import TAILORING
-from .pipeline import DRAFT_LINE, finish_job, forget_no_job, no_posting, no_posting_said
+from .pipeline import DRAFT_LINE, JUDGED_ON, finish_job, forget_no_job, no_posting, no_posting_said
 from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, UnreadableFile, get_job, log_event, places_listed, sent_copies, shorten
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
@@ -624,37 +625,59 @@ def _save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[
         base = body.get("base")
         if isinstance(base, dict):
             now = hashes(texts(job))
-            moved = [FILES[kind] for kind in given if isinstance(base.get(kind), str) and base[kind] != now.get(kind)]
+            wanted = hashes(dict(given))  # What's there may be this very save, cut off before it could answer.
+            moved = [FILES[kind] for kind in given if isinstance(base.get(kind), str) and now.get(kind) not in (base[kind], wanted[kind])]
             if moved:
                 raise ValueError(f"{' and '.join(moved)} changed since you opened the editor, for instance by a refresh, so "
                                  "your edit wasn't saved over it. Copy what you need from the box, then Cancel and edit again.")
-        changed = _write(job, given)
-        if changed:
-            log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
-            handedit.remember(conn, job, changed)
-        if no_posting(job) == "changed" and (changed or hand_edited(conn, job_id)) and forget_no_job(ROOT / job["app_folder"]):
-            # The draft was written for a page with no job. This one is yours, for the text you pasted in since (#944).
-            log_event(conn, job_id, EDITED, "Your edit is for the posting's text as it is now, so the line that said it holds no job is out of "
-                      "the notes.")
+        files, changed = _to_write(job, given)
+        if files:
+            # Known for yours before it's on the disk, so a save the power cuts off halfway leaves nothing a run would write over.
+            handedit.expect(conn, job, {path.name: data for path, data in files.items() if path.name in changed})
+            conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            if get_job(conn, job_id)["applied_at"]:
+                raise ValueError(SENT)
+        with util.written_together(files):
+            if changed:
+                log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
+                handedit.remember(conn, job, changed)
+            if no_posting(job) == "changed" and (changed or hand_edited(conn, job_id)) and forget_no_job(ROOT / job["app_folder"]):
+                # The draft was written for a page with no job. This one is yours, for the text you pasted in since (#944).
+                log_event(conn, job_id, EDITED, "Your edit is for the posting's text as it is now, so the line that said it holds no job is "
+                          "out of the notes.")
+            conn.commit()
+    except OSError as err:
+        conn.rollback()
+        if err.errno in util.DISK_FULL:
+            raise ValueError("The disk is full, so nothing was saved. Free some space on it, then press Save and check again.") from err
+        name = Path(err.filename).name if isinstance(err.filename, str) else "The draft"
+        raise ValueError(f"{name} couldn't be written, so nothing was saved. Close it if it's open in another program, then press Save and "
+                         f"check again. ({err.strerror or err})") from err
     except Exception:
         conn.rollback()
         raise
-    conn.commit()
     # Your edit is no try at the draft, so a block uses none of the daily run's tries, which leaves an edited draft to you.
     report = finish_job(conn, cfg, job_id, count_try=False)
     conn.commit()
     return {**report, "draft_hash": hashes(texts(get_job(conn, job_id)))}
 
 
-def _write(job, given: dict[str, str]) -> list[str]:
+def _to_write(job, given: dict[str, str]) -> tuple[dict[Path, bytes], list[str]]:
+    """The files a save writes, each with what it will hold, the copy kept from before it first, and the names of the
+    documents that are yours after it. One that reads the same already is yours too when it isn't what Pyrite last checked: a
+    save that was cut off had written it, or you did, in another program."""
     folder = ROOT / job["app_folder"]
+    verdict = json.loads(job["check_result"] or "null") or {}
+    checked = verdict.get("checked") or (verdict.get(JUDGED_ON) or {}).get("files") or {}
+    files: dict[Path, bytes] = {}
     changed = []
     for kind, text in given.items():
         path = folder / FILES[kind]
         before = path.read_bytes()
-        if before == text.encode("utf-8"):
+        if before != text.encode("utf-8"):
+            files[folder / PREVIOUS[kind]], files[path] = before, text.encode("utf-8")
+        elif checked.get(FILES[kind], seal.digest(before)) == seal.digest(before):
             continue
-        (folder / PREVIOUS[kind]).write_bytes(before)
-        path.write_text(text, encoding="utf-8", newline="\n")
         changed.append(FILES[kind])
-    return changed
+    return files, changed

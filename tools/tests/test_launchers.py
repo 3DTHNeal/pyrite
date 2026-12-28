@@ -111,6 +111,27 @@ class Launcher(unittest.TestCase):
         self.assertEqual((code, calls), (0, ["run tools/pyrite.py open"]))
         self.assertNotIn("first time", said)
 
+    def test_an_update_that_was_cut_off_is_put_right_before_anything_of_pyrites_runs(self):
+        self.python()
+        self.launch()
+        left = self.code / ".git" / "pyrite-update"
+        left.mkdir(parents=True)
+        (self.code / "tools" / "pyrite.py").unlink()  # The file git was cut off writing.
+        for marker, first in ((False, None), (True, "run .git/pyrite-update/finish.py .")):
+            with self.subTest(marker=marker):
+                if marker:
+                    (left / "marker.json").write_text("{}", encoding="utf-8")
+                self.calls.write_text("", encoding="utf-8")
+                _code, _said, calls = self.launch()
+                self.assertEqual(calls[0] if calls else None, first)
+        (self.code / "tools" / "pyrite.py").write_text("", encoding="utf-8")
+        self.calls.write_text("", encoding="utf-8")
+        self.assertEqual(self.launch(), (0, "", ["run .git/pyrite-update/finish.py .", "run tools/pyrite.py open"]))
+        self.calls.write_text("", encoding="utf-8")
+        code, said, calls = self.launch(FAKE_EXIT="1")
+        self.assertEqual((code, calls), (1, ["run .git/pyrite-update/finish.py ."]))
+        self.assertIn("Pyrite couldn't open, as it says above.", said)
+
     def test_the_mac_launcher_does_the_same(self):
         self.python()
         code, said, calls = self.launch("Pyrite.command")

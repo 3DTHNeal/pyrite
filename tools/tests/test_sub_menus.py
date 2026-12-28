@@ -41,6 +41,23 @@ class SideList(SubMenus):
                 self.assertTrue(at["whole"], at)
                 self.assertEqual(at["page"], 0)
 
+    def test_a_section_gone_to_as_the_last_one_is_drawn_isnt_lost(self):
+        # The address is followed a moment after it changes. One drawn in between put its own name back, and there it stayed.
+        def look(page):
+            page.wait_for_selector(".profile-aside")
+            seen = []
+            for view, there, then, drawn in (("profile", "where", "gaps", "renderProfile()"), ("settings", "mail", "dealbreakers", "settingsShow('mail')")):
+                page.evaluate("(at) => { location.hash = at; }", f"#{view}/{there}")
+                page.wait_for_function("(at) => { const s = document.querySelector('.settings-section:not([hidden])'); return addressAt === at "
+                                       "&& (!at.startsWith('#settings') || (settings && s && at.endsWith(s.dataset.section))); }", arg=f"#{view}/{there}")
+                support.settled(page)
+                page.evaluate(f"(at) => {{ location.hash = at; {drawn}; }}", f"#{view}/{then}")
+                page.evaluate("() => new Promise((done) => { setTimeout(done); })")  # The address is followed by then.
+                support.settled(page)
+                seen.append(page.evaluate("() => location.hash"))
+            return seen
+        self.assertEqual(self.browse(look, "#profile/where"), ["#profile/gaps", "#settings/dealbreakers"])
+
     def test_the_list_stays_where_it_was_when_you_pick_from_it(self):
         def look(page):
             page.wait_for_selector(".profile-rail-step.current")
@@ -173,8 +190,9 @@ class SideList(SubMenus):
             seen = {}
             for section in ("history", "gaps", "where", "offlimits", "roles"):
                 page.evaluate("(at) => { location.hash = `#profile/${at}`; }", section)
-                page.wait_for_selector(f".profile-rail-step.current[data-section='{section}']", state="attached")
-                page.wait_for_timeout(100)
+                # The list marks a section from the press, and what's in it is drawn once the profile is read.
+                page.wait_for_selector(f".profile-step:has(.profile-rail-step.current[data-section='{section}']) .profile-aside", state="attached")
+                support.settled(page)
                 seen[section] = page.evaluate(WIDE)
             return seen
         for width in (1920, 1366, 1000, 390):

@@ -179,7 +179,9 @@ One posting can end up on record as two jobs you've sent, such as one a board li
 - **It was one application** keeps the one still open. Of two still open, or two closed, it keeps the one that got further, or else the one you sent first. The day of the other's first reply or interview goes to the one kept, so your reply rate still has it. The other leaves the lists and every count: the numbers, the company's page, the spreadsheet and [Work search](work-search.md). It keeps its folder, its sent copy and its timeline, which says which job is the application. If a past week of your work search record changes, the message names it.
 - **I applied twice** leaves both as they are, and you aren't asked again.
 
-When both have reached an interview or an offer, only **I applied twice** is offered. **Undo** in the message puts everything back, and so does **Undo** on the panel of the job that was put aside, whenever you like.
+The rounds of the job put aside go to the one kept, with their notes, and so does its next step where the one kept has none of its own. When it has, the message says what stayed behind.
+
+When both have reached an interview or an offer, only **I applied twice** is offered. **Undo** in the message puts everything back, and so does **Undo** on the panel of the job that was put aside, whenever you like. That job is in no list: its number in the kept job's timeline, under **Activity**, opens it.
 
 ### The order to send them
 
@@ -478,7 +480,7 @@ The rest, in order:
 
 **Edit**, or the main button's **Edit the draft**, opens both documents in text boxes, in view with the cursor in the first, where the fact check runs as you type and each line it blocks is listed with a **Line** button that selects it in the box. A screen reader hears the verdict on the whole draft, each document by name, once each time it changes.
 
-**Save and check** keeps your edit whatever the verdict, keeps the file from before as `resume.previous.md` or `cover-letter.previous.md`, then rebuilds the documents and checks them again, as **Check again** does, then puts focus on the verdict and says it in a line. Neither what you sent nor a draft Claude is rewriting can be edited.
+**Save and check** keeps your edit whatever the verdict, keeps the file from before as `resume.previous.md` or `cover-letter.previous.md`, then rebuilds the documents and checks them again, as **Check again** does, then puts focus on the verdict and says it in a line. If a file can't be written, as when Word has it open or the disk is full, nothing is saved and it says which. Neither what you sent nor a draft Claude is rewriting can be edited.
 
 #### A blocked number or term
 
@@ -671,6 +673,8 @@ The try is what keeps a bad update from taking Pyrite down. The new code is unpa
 The copy stays in your workspace's `data/` while it's used, and is deleted either way. A database that's damaged or missing doesn't hold an update up, since the update may be the way out. Nor do packages that can't be installed, as where Python has no pip, when the new code works without them: the page then says what to run, and the status line counts it as a problem until a dashboard starts with the package.
 
 It only ever moves forward, so it never merges or throws work away. A code folder on another branch, with every commit of that branch already in GitHub's `main`, such as the branch of a pull request that has since been merged, gets **Switch to main and update** instead: it switches the folder to `main` first and keeps the branch.
+
+If git can't write one of the files, as when an editor, a sync folder or a virus scanner has it open, the code is put back as it was, and the dialog says which file. If the update is cut off partway, as by the power going, Pyrite puts the code right when it next starts or next looks for an update, and says so. Any file of yours in the folder is left as it is, and an update that brings a file where you have one of your own doesn't begin.
 
 It does nothing when the code folder has edits of your own to files git tracks, or commits GitHub's `main` doesn't. It says which, and the git commands to run in the folder, and **Check again** reads the folder again once you have.
 

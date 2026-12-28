@@ -12,6 +12,15 @@ rem One without what Pyrite needs, such as one whose install was cut short when 
 if errorlevel 1 goto remakevenv
 
 :open
+rem An update that was cut off, as by the power going, is put right first, in case tools\pyrite.py is a file it was cut off
+rem writing. tools\pyrite.py does it too, however else Pyrite is started.
+if not exist ".git\pyrite-update\marker.json" goto whole
+".venv\Scripts\python.exe" .git\pyrite-update\finish.py .
+if errorlevel 1 (
+    pause
+    exit /b 1
+)
+:whole
 ".venv\Scripts\python.exe" tools\pyrite.py open
 rem Anything it had to say, such as that the workspace named can't be found or another program holds the port, stays on screen.
 if errorlevel 1 (
