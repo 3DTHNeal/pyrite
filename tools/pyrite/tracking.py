@@ -634,6 +634,12 @@ def employer_jobs(conn, company: str) -> list[int]:
         if interviews.employer_key(row["company"]) == employer]
 
 
+def sent_not_passed(job) -> str | None:
+    """Why a job can't be passed on once it's sent, or None. Passing is for one you never sent: a sent one is withdrawn, which
+    leaves it an application on record, where a page from before it went would take it out of what you're waiting to hear on."""
+    return f"was sent on {store.day_applied(job)}, so it can't be passed." if job["applied_at"] and job["status"] != "passed" else None
+
+
 def why_not(job, action: str) -> str | None:
     """Why `action` can't be done to this job, or None when it can."""
     if action == "pass" and (job["status"] not in PASSABLE or job["applied_at"]):

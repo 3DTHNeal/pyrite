@@ -1153,10 +1153,9 @@ def cmd_status(args, conn):
     uncovered = {}  # What a ready draft's pass doesn't cover, said with what was kept.
     for job_id in args.id:
         job = before[job_id] = get_job(conn, job_id)
-        if args.status == "passed" and job["applied_at"] and job["status"] != "passed":
-            # Passing is for one you never sent, as the dashboard has it: a sent one is withdrawn.
-            sys.exit(f"Job {job_id} was sent on {store.day_applied(job)}, so it can't be passed. "
-                     f"`pyrite status {job_id} withdrawn` takes it out of the running.")
+        sent = tracking.sent_not_passed(job) if args.status == "passed" else None
+        if sent:
+            sys.exit(f"Job {job_id} {sent} `pyrite status {job_id} withdrawn` takes it out of the running.")
         if args.on is not None and (job["status"] != args.status or job["left_out"]):
             try:
                 tracking.day_moved(job, args.status, args.on)

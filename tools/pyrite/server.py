@@ -1868,6 +1868,9 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     if action == "status":
         if body.get("status") not in USER_STATUSES:
             raise ValueError("That status can't be set from the dashboard. A draft becomes ready only by passing the assay.")
+        sent = tracking.sent_not_passed(job) if body["status"] == "passed" else None
+        if sent:
+            raise ValueError(f"This one {sent} Withdraw takes it out of the running.")
         # One already there is left alone, as `pyrite status` leaves it, so a stale second tab doesn't log it again.
         if job["status"] != body["status"]:
             on = tracking.day_sent(job, _text(body, "date", "The day you applied", 40), body.get("anyway")) if body["status"] == "applied" else None
@@ -1982,6 +1985,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     elif action == "tailor_next":
         if no_posting(job) == "text":
             raise ValueError(NO_TEXT_SAID)  # Nothing to tailor to, so a run would write a draft you can't send.
+        if job["applied_at"]:
+            raise ValueError(f"This one was sent on {store.day_applied(job)}, so it can't be tailored again. A second application is a new job.")
         conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick or _next_pick(conn, job_id), job_id))
         # Also the marker that gives a draft the daily run gave up on a fresh set of tries.
         log_event(conn, job_id, TAILOR_REQUESTED, "You asked for this one next")

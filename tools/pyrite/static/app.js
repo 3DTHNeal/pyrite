@@ -5140,11 +5140,13 @@ function postingGoneButton(job, run, cls = "btn") {
 // `left` is called as soon as the job has moved, for a page whose place it was in.
 async function triage(job, action, fromPanel, note = "", left = null) {
   // One pass or tailor to a job, whichever was pressed.
-  await thenRefresh(() => pressOnce(job.id, "triage", () => (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note))
+  const done = await thenRefresh(() => pressOnce(job.id, "triage", () => (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note))
     : triageNow(job, action, false, note, left))));
+  if (done === null) await showWhatChanged(job.id);  // Its buttons may be of what it was before another tab moved it.
 }
 
-// Answers whether it was done. The next posting shows as soon as it is, and the counts follow.
+// Answers whether it was done, or null for one the server refused from the panel. The next posting shows as soon as it's
+// done, and the counts follow.
 
 async function triageNow(job, action, fromPanel, note, left = null) {
   const body = action === "pass" ? { action: "status", status: "passed", note } : { action: action === "gone" ? "posting_gone" : "tailor_next", note };
@@ -5155,7 +5157,7 @@ async function triageNow(job, action, fromPanel, note, left = null) {
     await saveDrafts(job.id, ["update"], () => jobAction(job.id, body));
   } catch (err) {
     toast(`${job.company}: ${err.message}`);
-    return false;
+    return fromPanel && err.status ? null : false;
   }
   if (action === "pass") {
     toast(`Passed on ${job.company}: ${job.title}`, async () => {

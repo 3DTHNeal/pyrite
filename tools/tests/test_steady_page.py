@@ -371,6 +371,21 @@ class AsSoonAsItsSaved(Steady):
             return back, page.locator("#radar tbody tr").count()
         self.assertEqual(self.browse(look, "#radar"), (0, 2))
 
+    def test_a_panel_from_before_another_tab_sent_the_job_shows_that_it_was(self):
+        ids = self.jobs()
+
+        def look(page):
+            self.up(page)
+            page.click(f"#radar tr[data-id='{ids[0]}'] .linkish")
+            page.wait_for_selector("#drawer h2")
+            store.set_status(self.conn, ids[0], "applied")
+            self.conn.commit()
+            page.click("#drawer .job-actions button:text-is('Pass')")
+            page.wait_for_selector("#toast:has-text(\"so it can't be passed\")")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Pass')", state="detached")
+            return page.inner_text("#drawer .job-number"), page.locator("#drawer .job-actions button:enabled").count() > 0
+        self.assertEqual(self.browse(look, "#radar"), (f"Job {ids[0]}", True))
+
     def test_nothing_shows_as_saved_until_the_server_says_so(self):
         ids = self.jobs()
 
