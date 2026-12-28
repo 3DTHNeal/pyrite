@@ -8,6 +8,9 @@ and a page that builds itself in the browser or sits behind a sign-in is reporte
 
 The address comes from whoever is using the dashboard, so only public web addresses are fetched: a link to this
 computer or the network it's on is refused, on the first request and on every redirect.
+
+A page can hold other jobs than the link's: similar ones in its data, or every opening, where a closed posting's link leads
+on to the company's list. Neither is taken for the posting. The form would save another job's text under this link.
 """
 import html
 import http.client
@@ -16,11 +19,11 @@ import re
 import urllib.error
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, parse_qsl, unquote, urljoin, urlparse
 
-from . import net
+from . import net, score
 from .postings import workday_posting
-from .sources import Posting, _Text, fetch_ashby, find_comp, greenhouse_detail, html_to_text, is_workday_closed, strip_invisible, workday_detail
+from .sources import Posting, _Text, fetch_ashby, find_comp, greenhouse_detail, html_to_text, is_workday_closed, remote_in, strip_invisible, workday_detail
 
 TIMEOUT = 20  # Seconds per connection and per read. Someone is waiting on the dialog.
 MAX_BYTES = 3_000_000  # A posting page is tens of kilobytes. Past this it's something else.
@@ -49,6 +52,24 @@ BOARD_NAME = re.compile(r"[^\W_][\w .-]{0,99}")
 MOST_BOARDS = 3  # A page names its own board, and perhaps a parent company's.
 NOT_HERE = ("That page shows its jobs from a board on another site and doesn't hold the posting itself, and Pyrite couldn't read it from "
             f"that board. It may be closed. {PASTE}")
+SEVERAL = f"That page describes several jobs, and Pyrite can't tell which one the link is for. {PASTE}"
+LISTED = f"That link leads to the company's list of jobs, so the posting may be closed. {PASTE}"
+# The last part of the address of a page that lists jobs, rather than describing one.
+LISTS = {"career", "careers", "job", "jobs", "opening", "openings", "position", "positions", "vacancy", "vacancies", "opportunities", "roles",
+         "search", "join", "join-us", "work-with-us", "current-openings", "open-positions", "open-roles", "all-jobs", "job-search", "jobsearch"}
+# The names an address gives its job's own number or words by, as in "?job=42".
+SAYS_WHICH = {"job", "jobid", "job_id", "id", "jid", "jk", "position", "posting", "opening", "vacancy", "req", "reqid", "requisition", "role", "slug"}
+# Words in the heading of a page that lists jobs or tells of the company, and not in a job's title.
+NOT_A_TITLE = {"career", "careers", "jobs", "openings", "positions", "vacancies", "opportunities", "roles", "join", "us", "we", "our", "welcome", "team"}
+# The headings of the sections a posting has, one of each kind.
+SECTIONS = (r"^\W*(?:(?:key |your )?responsibilities|what you['’]ll (?:do|be doing)|the role"
+            r"|about (?:the|this) (?:role|job|position)|(?:key )?duties|job description)\b.{0,30}$",
+            r"^\W*(?:(?:minimum |basic |preferred |your )?(?:requirements|qualifications|skills)"
+            r"|what (?:you['’]ll|you) (?:need|bring)|what we['’]re looking for|who you are|about you)\b.{0,30}$",
+            r"\b(?:apply (?:now|for this (?:job|role|position)|by|before)|submit (?:your )?(?:application|r[eé]sum[eé]))\b")
+# Words a page's title has around a job's own title, besides the employer's, the place's and the site's.
+AROUND = {"a", "an", "and", "apply", "at", "career", "careers", "for", "hiring", "hybrid", "in", "is", "job", "jobs", "now", "of", "on", "onsite",
+          "opening", "position", "remote", "role", "site", "the", "to", "us", "usa"}
 PER = {"YEAR": "per year", "HOUR": "per hour", "MONTH": "per month", "WEEK": "per week", "DAY": "per day"}
 
 
@@ -58,6 +79,16 @@ GONE, UP, MOVED = "gone", "up", "moved"
 
 class Unreadable(ValueError):
     """Why a link gave no posting, in words the dashboard can show."""
+
+
+class Page(str):
+    """A page's HTML, with the address it was read at, which a redirect can make another than the one asked for."""
+    url = ""
+
+    def __new__(cls, markup: str, url: str) -> "Page":
+        made = super().__new__(cls, markup)
+        made.url = url
+        return made
 
 
 def _check_public(url: str) -> None:
@@ -72,8 +103,8 @@ def _check_public(url: str) -> None:
         raise Unreadable(f"Couldn't find the site {urlparse(url).hostname}. Check the link, or your connection.") from None
 
 
-def fetch_page(url: str) -> str:
-    """The HTML at a public web address. net.fetch holds the connection, and every redirect, to public addresses."""
+def fetch_page(url: str) -> Page:
+    """The HTML at a public web address, and the address it ended at. net.fetch holds the connection, and every redirect, to public addresses."""
     _check_public(url)
     try:
         page = net.fetch(url, max_bytes=MAX_BYTES, timeout=TIMEOUT, public_only=True, types=PAGE_TYPES,
@@ -96,9 +127,9 @@ def fetch_page(url: str) -> str:
     except (OSError, http.client.HTTPException, EOFError):
         raise Unreadable(f"Couldn't reach {urlparse(url).hostname}. Check your connection, or paste the description in.") from None
     try:
-        return page.body.decode(page.charset or "utf-8", "replace")
+        return Page(page.body.decode(page.charset or "utf-8", "replace"), page.url)
     except LookupError:  # A character set Python hasn't heard of.
-        return page.body.decode("utf-8", "replace")
+        return Page(page.body.decode("utf-8", "replace"), page.url)
 
 
 def _line(value: object) -> str:
@@ -145,12 +176,25 @@ def _place(place: object) -> str:
     return town or _name(address.get("addressCountry"))
 
 
+def _where(location: str) -> str:
+    """A board's place as one line, with the country beside a remote one kept apart from it (`score.with_country`)."""
+    place, country = score.split_country(location)
+    return score.with_country(_line(place), country) if country else _line(place)
+
+
 def _location(job: dict[str, Any]) -> str:
     places = job.get("jobLocation")
     named = [_place(place) for place in (places if isinstance(places, list) else [places])]
     unique = list(dict.fromkeys(filter(None, named)))
     if _line(job.get("jobLocationType")).upper() == "TELECOMMUTE" and not any("remote" in place.lower() for place in unique):
         unique.append("Remote")
+    if unique == ["Remote"]:
+        # Who may apply, where the page's data says it's one country, not a state or several.
+        asked = job.get("applicantLocationRequirements")
+        asked = asked if isinstance(asked, list) else [asked]
+        countries = [each for each in asked if not isinstance(each, dict) or each.get("@type") in (None, "Country")]
+        if len(asked) == len(countries) == 1:
+            unique = [remote_in("Remote", "remote", countries[0])]
     return " | ".join(unique)[:MAX_FIELD]
 
 
@@ -220,12 +264,106 @@ class _Head(_Text):
             self._into.append(data)
 
 
-def _from_page(markup: str) -> dict[str, Any]:
-    """The heading and visible text of a page with no posting data. The company and place aren't marked on such a
-    page, so they're left for whoever is adding it."""
+def _head(markup: str) -> _Head:
     head = _Head()
     head.feed(markup)
     head.close()
+    return head
+
+
+def _is_at(job: dict[str, Any], address: str) -> bool:
+    """Whether a posting's data gives this address as its own. Whatever else the address carries, such as `utm_source`, is
+    only where it was shared."""
+    own = job.get("url")
+    if not address or not isinstance(own, str) or not own.strip():
+        return False
+    try:
+        own = urljoin(address, own.strip())
+        return _place_of(own) == _place_of(address) and set(parse_qsl(urlparse(own).query)) <= set(parse_qsl(urlparse(address).query))
+    except ValueError:
+        return False
+
+
+def _words(*said: str) -> list[str]:
+    return re.findall(r"[^\W_]+(?:[+#]+)?", " ".join(said).casefold())
+
+
+def _is_titled(job: dict[str, Any], heading: str, site: str) -> bool:
+    """Whether a page's heading is this job's title, with at most the employer, the place and the site named around it. A
+    heading that says more is another job's: "Firmware Engineer" isn't "Senior Firmware Engineer"."""
+    title, said = " ".join(_words(_line(job.get("title")))), " ".join(_words(heading))
+    before, found, after = f" {said} ".partition(f" {title} ")
+    around = {*AROUND, *_words(_name(job.get("hiringOrganization")), _location(job), site)}
+    return bool(title and found) and {*before.split(), *after.split()} <= around
+
+
+def _own_posting(postings: list[dict[str, Any]], markup: str, addresses: list[str]) -> dict[str, Any]:
+    """The one of a page's postings that the page is about: the one that gives the page's address, or whose title is the
+    page's. A job listed once for each of its towns is one job, with every town."""
+    if len(postings) == 1:
+        return postings[0]
+
+    def is_one(jobs: list[dict[str, Any]], *fields: str) -> bool:
+        return len({json.dumps([job.get(field) for field in fields], sort_keys=True) for job in jobs}) == 1
+
+    here = [job for job in postings if any(_is_at(job, address) for address in addresses)]
+    own = here or postings
+    if not is_one(own, "title", *(() if here else ("description",))):
+        head, site = _head(markup), " ".join(urlparse(address).hostname or "" for address in addresses)
+        for heading in ("".join(head.h1 or []), head.og_title, "".join(head.title or [])):
+            if titled := [job for job in own if _is_titled(job, heading, site)]:
+                own = titled
+                break
+        else:
+            raise Unreadable(SEVERAL)
+        if not is_one(own, "title", *(() if here else ("description",))):
+            raise Unreadable(SEVERAL)
+    places = [place for job in own for place in (job["jobLocation"] if isinstance(job.get("jobLocation"), list) else [job.get("jobLocation")])]
+    return {**own[0], "jobLocation": places}
+
+
+def _last(address: str) -> str:
+    """The last part of an address that says anything, as "careers" for "/careers/index.html"."""
+    parts = [re.sub(r"\.\w{2,5}$", "", part) for part in urlparse(address).path.lower().split("/") if part]
+    return next((part for part in reversed(parts) if part not in ("index", "default", "home")), "")
+
+
+def _shows_posting(markup: str) -> bool:
+    """Whether a page with no posting data reads as one job's posting: a heading that isn't a list's, over the sections a
+    posting has, as "What you'll do" and "Requirements"."""
+    head = _head(markup)
+    heading = set(_words("".join(head.h1 or [])))
+    page = _PageText()
+    page.feed(markup)
+    page.close()
+    text = strip_invisible("".join(page.parts))
+    return bool(heading) and not heading & NOT_A_TITLE and sum(re.search(section, text, re.I | re.M) is not None for section in SECTIONS) >= 2
+
+
+def _is_list(asked: str, landed: str) -> bool:
+    """Whether a link led on to a page whose address reads as a list of jobs: a site's front page, its careers page, or the
+    part of the posting's own address that names the company. A link that only counts who clicked leads on to the posting, and
+    a link to a careers page that only moved, as "/careers" to "/en/careers", was never to a posting that could have closed."""
+    if not landed or _place_of(asked) == _place_of(landed) or _last(asked) in LISTS:
+        return False
+    to = urlparse(landed)
+    carried = [(name.lower(), value) for name, value in parse_qsl(to.query) if not name.startswith("utm_")]
+    if any(re.search(r"\d{3}", value) for value in (*(value for _name, value in carried), to.fragment)) or any(
+            name in SAYS_WHICH and re.search(r"\d|-", value) or name == "p" and re.search(r"[a-z]-[a-z]", value.lower()) for name, value in carried):
+        return False  # It says which job, as "?job=42" or "?p=firmware-engineer" does. "?p=2" is a list's second page.
+    path = [part for part in re.sub(r"\.\w{2,5}$", "", to.path.rstrip("/")).lower().split("/") if part]
+    if not path or path[-1] in LISTS:
+        return True
+    was = [part for part in urlparse(asked).path.lower().split("/") if part]
+    left_off = was[len(path):]
+    # "/contoso" for "/contoso/jobs/4412", and not "/contoso/jobs/4412" for "/contoso/jobs/4412/apply".
+    return was[:len(path)] == path and not re.search(r"\d", path[-1]) and any(part in LISTS or re.search(r"\d", part) for part in left_off)
+
+
+def _from_page(markup: str) -> dict[str, Any]:
+    """The heading and visible text of a page with no posting data. The company and place aren't marked on such a
+    page, so they're left for whoever is adding it."""
+    head = _head(markup)
     title = _line("".join(head.h1 or [])) or _line(head.og_title) or _line("".join(head.title or []))
     page = _PageText()
     page.feed(markup)
@@ -239,10 +377,16 @@ def _from_page(markup: str) -> dict[str, Any]:
     return {"company": "", "title": title, "location": "", "description": text if len(text) >= MIN_PAGE_TEXT else ""}
 
 
-def parse(markup: str) -> dict[str, Any]:
-    """The company, title, location and description a page gives, each empty if it doesn't say."""
-    postings = _job_postings(markup)
-    found = _from_data(postings[0]) if postings else {}
+def parse(markup: str, asked: str = "") -> dict[str, Any]:
+    """The company, title, location and description a page gives, each empty if it doesn't say. `asked` is the link that
+    led to it."""
+    postings, landed = _job_postings(markup), markup.url if isinstance(markup, Page) else ""
+    if _is_list(asked, landed):
+        own = [job for job in postings if _is_at(job, asked) or _is_at(job, landed) or len(postings) == 1 and not job.get("url")]
+        if len(own) != 1 and (postings or not _shows_posting(markup)):
+            raise Unreadable(LISTED)
+        postings = own
+    found = _from_data(_own_posting(postings, markup, [address for address in (landed, asked) if address])) if postings else {}
     if not found.get("description"):
         page = _from_page(markup)
         found = {key: found.get(key) or page[key] for key in page}
@@ -264,7 +408,7 @@ def _from_workday(url: str, detail: Callable[..., Posting]) -> dict[str, Any] | 
         return None
     if not posting.description:
         return None
-    return {"company": "", "title": _line(posting.title), "location": _line(posting.location),
+    return {"company": "", "title": _line(posting.title), "location": _where(posting.location),
             "description": posting.description[:MAX_DESCRIPTION]}
 
 
@@ -308,7 +452,7 @@ def _from_embedded(kind: str, number: str, markup: str) -> dict[str, Any]:
     for board in _boards_named(kind, markup) if number else ():
         posting = _on_board(kind, board, number)
         if posting and posting.title and posting.description:
-            places, text = _line(posting.location), posting.description
+            places, text = _where(posting.location), posting.description
             if posting.workplace == "remote" and "remote" not in places.lower():
                 places = " | ".join(filter(None, (places, "Remote")))
             if posting.comp and not find_comp(text):
@@ -326,8 +470,12 @@ def read(url: str, fetch: Callable[[str], str] = fetch_page, workday: Callable[.
     url = url.strip()
     if found := _from_workday(url, workday):
         return found
-    markup, embedded = fetch(url), _embedded(url)
-    return _from_embedded(*embedded, markup) if embedded else parse(markup)
+    markup = fetch(url)
+    if embedded := _embedded(url):
+        return _from_embedded(*embedded, markup)
+    if isinstance(markup, Page) and (embedded := _embedded(markup.url)):
+        return _from_embedded(*embedded, f"{url}\n{markup}")  # A board sends its links on to the page that embeds it.
+    return parse(markup, url)
 
 
 def answer(url: str) -> str:

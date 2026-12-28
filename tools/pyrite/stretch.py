@@ -95,6 +95,19 @@ def _facts() -> str | None:
         return None
 
 
+def reason_held(job: Any, reason: str, cfg: dict[str, Any]) -> str:
+    """Why the reason Claude gave with a verdict isn't shown, or "" when it is (checks.check_reason). Asked once, as the
+    verdict is saved, so no page waits on it (#873)."""
+    facts = _facts()
+    try:
+        sources = checks._read_sources(cfg)
+    except UnreadableFile as err:
+        return str(err)
+    if facts is None:
+        return "facts.md can't be read."
+    return " ".join(checks.check_reason(reason, cfg, sources, job["company"] or "", facts))
+
+
 def advice(job: dict[str, Any], raw: str | None, cfg: dict[str, Any]) -> dict[str, Any] | None:
     """What's shown of a stretch's advice, held to the fact bank as it is now; None when there's none to show.
 

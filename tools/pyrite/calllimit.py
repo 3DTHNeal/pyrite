@@ -12,7 +12,7 @@ first every time and isn't held by these.
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import claude_code, whyfailed
+from . import claude_code, runstop, whyfailed
 from .util import clock, day
 
 PER_RUN, PER_WEEK = "max_calls", "max_calls_week"
@@ -140,10 +140,11 @@ class Budget:
     another run's going at the same time. Its calls are those recorded after it started, by the row they were given,
     since a run that starts in the same second another ended would otherwise count that one's too.
 
-    Once a limit stops it, it stays stopped, and `why` says which: "Stopped at 20 Claude calls, your limit for a run"."""
+    Once a limit stops it, it stays stopped, and `why` says which: "Stopped at 20 Claude calls, your limit for a run". So it
+    does once you stop it (#790), which `stop` says, and `by_you` is then True."""
 
-    def __init__(self, conn, cfg: dict[str, Any], kinds: tuple[str, ...]):
-        self.conn, self.kinds = conn, kinds
+    def __init__(self, conn, cfg: dict[str, Any], kinds: tuple[str, ...], stop: runstop.Asked = runstop.never):
+        self.conn, self.kinds, self.stop, self.by_you = conn, kinds, stop, False
         self.after = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM claude_runs").fetchone()[0])
         self.per_run, self.per_week = limits(cfg)
         self.why = ""
@@ -165,11 +166,20 @@ class Budget:
         """Whether the run may make another call."""
         if self.why:
             return False
-        if self.per_run and (made := self.used()) >= self.per_run:
+        if self.stop():
+            self.why, self.by_you = runstop.SAID, True
+        elif self.per_run and (made := self.used()) >= self.per_run:
             self.why = f"Stopped at {calls(made)}, {_limit(made, self.per_run, 'run')}"
         elif self.per_week and (week := week_used(self.conn)) >= self.per_week:
             self.why = f"Stopped at {calls(week)} in the last {claude_code.WEEK_DAYS} days, {_limit(week, self.per_week, 'week')}"
         return not self.why
+
+    def said(self, cfg: dict[str, Any], postings: int, drafts: int) -> str:
+        """The field report's first sentences for a run that this stopped, with what waits for the next one."""
+        if self.by_you:
+            left = waiting(postings, drafts)
+            return f"{self.why}. {left} {_waits(postings, drafts)} for the next one." if left else f"{self.why}."
+        return stopped(self.why, postings, drafts, until(self.conn, cfg))
 
 
 def waiting(postings: int, drafts: int) -> str:

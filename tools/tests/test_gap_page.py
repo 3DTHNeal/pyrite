@@ -595,6 +595,25 @@ class WithTheAgent(Page):
         self.assertEqual(self.look(act), ((2, "Raised by only one application (1)", 2), "Raised by only one application (1), 1 chosen", True))
         self.assertIn("id: travel", self.prompts[0])
 
+    def test_an_answer_you_take_back_takes_its_card_and_the_reason_for_a_gap_shows(self):
+        self.answers = [reply(), reply(FACT), reply(message="Thanks for putting that right.")]
+
+        def act(page, dialogs):
+            why = self.row(page, self.label("rust")).locator(".gap-why").inner_text()
+            self.start(page)
+            self.tell(page, SAID)
+            card = page.locator(".gap-proposal")
+            before = card.locator("button:has-text('Accept')").count()
+            self.tell(page, "No, that was my brother.")
+            card.locator("text=taken back").wait_for()
+            after = card.locator("button:has-text('Accept')").count()
+            card.locator("button:text-is('Undo')").click()
+            return why, before, after, card.locator("button:has-text('Accept')").count()
+
+        why, *counts = self.look(act)
+        self.assertTrue(why)
+        self.assertEqual(counts, [1, 0, 1])
+
     def test_a_wish_is_left_out_with_why_in_view_and_saying_it_plainly_works(self):
         ran = {**FACT, "text": "Ran a Rust test bench at home"}
         self.answers = [reply(), reply({**ran, "quotes": ["I wish I had run a Rust test bench"]}), reply({**ran, "quotes": ["I ran a Rust test bench at home"]})]

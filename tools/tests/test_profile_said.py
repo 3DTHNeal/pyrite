@@ -138,7 +138,7 @@ class ProfileSaid(OnProfile):
             with self.subTest(press):
                 self.assertEqual(len(found[press]), 1, found[press])
                 self.assertRegex(found[press][0], r"^\d unsaved changes?$")
-        self.assertIn("dropped", " ".join(found["test"]))
+        self.assertIn("Left out", " ".join(found["test"]))
         self.assertLess(len(" ".join(found["test"]).split()), 40, found["test"])
 
 

@@ -305,7 +305,7 @@ class Boards:
 @contextlib.contextmanager
 def read_by(boards: Boards) -> Iterator[None]:
     """Have a board check read these boards, in the order search.toml lists them, whichever answers first."""
-    with (mock.patch.object(sources, "_request", boards.request), mock.patch.object(discover, "_as_read", lambda items, read, until: map(read, items)),
+    with (mock.patch.object(sources, "_request", boards.request), mock.patch.object(discover, "_as_read", lambda items, read, until, stop: map(read, items)),
           mock.patch.object(sources, "html_to_text", cache(sources.html_to_text))):
         yield
 
@@ -727,7 +727,7 @@ def _by_hand(search: Search) -> None:
     twice = [row["id"] for row in conn.execute("SELECT id FROM jobs WHERE applied_at IS NOT NULL AND status = 'ghosted' AND first_seen < ? ORDER BY id LIMIT 2", (clock_change(day).isoformat(),))]
     for job, hours in zip(twice, (0, 1), strict=False):
         stamp = (clock_change(day) + timedelta(hours=hours)).isoformat(timespec="seconds")
-        conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (stamp, job))
+        conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ? WHERE id = ?", (stamp, store.local_day(stamp).isoformat(), job))
         conn.execute("UPDATE events SET ts = ? WHERE job_id = ? AND kind = 'applied'", (stamp, job))
     companies.set_you(conn, KEEN_ON, True)
     said_no = conn.execute("SELECT id, company FROM jobs WHERE status = 'rejected' AND source_key != 'manual' ORDER BY id LIMIT 1").fetchone()

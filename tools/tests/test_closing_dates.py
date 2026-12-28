@@ -1,0 +1,442 @@
+"""A posting's closing date where it gives two, where a date near its closing words is another one, and once a date with no
+year has gone by. A date read wrongly leaves an open job out for good, so each table has its look-alikes beside it."""
+import itertools
+import unittest
+from datetime import date
+
+from support import Base, assert_linear  # Also sets up the throwaway workspace every path points into.
+
+from pyrite import deadline, discover, pipeline, server, signals
+
+BEFORE, BETWEEN, AFTER = date(2026, 12, 10), date(2026, 12, 27), date(2027, 2, 2)
+
+
+class ReadsDates(unittest.TestCase):
+    def reads(self, table, today, around="About us. {} Benefits."):
+        for text, want in table:
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(around.format(text), today, "Madison, WI"), want)
+
+    def keeps(self, texts, today, around="About us. {} Benefits."):
+        for text in texts:
+            with self.subTest(text):
+                self.assertEqual(discover.gate(around.format(text), today, "Madison, WI"), "")
+
+
+class TwoDates(ReadsDates):
+    MOVED = (
+        "The application deadline has been extended from December 20, 2026 to January 31, 2027.",
+        "Application deadline: December 20, 2026 (extended to January 31, 2027).",
+        "Application deadline extended from December 20, 2026 to January 31, 2027.",
+        "Application deadline extended from December 20 to January 31, 2027.",
+        "Application deadline extended from December 20 to January 31.",
+        "Application deadline: 12/20/2026, now extended until 1/31/2027.",
+        "Applications close December 20, 2026. Update: extended to January 31, 2027.",
+        "Applications close December 20, 2026. The deadline has been extended to January 31, 2027.",
+        "Applications close December 20, 2026.\n\nNow extended by six weeks to Sunday, January 31, 2027.",
+        "The closing date has been moved from December 20, 2026 to January 31, 2027.",
+        "The closing date was December 20, 2026 and is now January 31, 2027.",
+        "The application deadline, originally December 20, 2026, is now January 31, 2027.",
+        "Original application deadline: December 20, 2026. Revised application deadline: January 31, 2027.",
+        "Application deadline: December 20, 2026. New application deadline: January 31, 2027.",
+        # The later one written first, as it was read before.
+        "Application deadline extended to January 31, 2027.",
+        "Application deadline extended to January 31, 2027 from December 20, 2026.",
+        "Deadline extended: apply by January 31, 2027 (was December 20, 2026).",
+        "Application deadline: January 31, 2027 (previously December 20, 2026).",
+    )
+
+    def test_a_closing_date_that_moved_is_the_new_one(self):
+        self.reads([(text, ("2027-01-31", True)) for text in self.MOVED], BETWEEN)
+        self.reads([(text, ("2027-01-31", True)) for text in self.MOVED], BEFORE)  # Not only once the old one has gone by.
+        for text in self.MOVED:
+            with self.subTest(text):
+                self.assertEqual(discover.gate(f"About us. {text} Benefits.", BETWEEN, "Madison, WI"), "")
+
+    def test_one_moved_up_is_the_new_one_too(self):
+        self.reads([("The closing date has been moved from January 31, 2027 to January 15, 2027.", ("2027-01-15", True))], BETWEEN)
+
+    def test_the_words_of_a_move_about_something_else_move_nothing(self):
+        close = ("2027-01-05", True)
+        self.reads([(text, close) for text in (
+            "Applications close January 5, 2027. The contract may be extended to June 30, 2027.",
+            "Applications close January 5, 2027. The position is funded to June 30, 2027 and may be extended to June 30, 2028.",
+            "Applications close January 5, 2027. This is a one-year contract, extended to June 30, 2028 by agreement.",
+            "Applications close January 5, 2027 for a contract extended to June 30, 2028.",
+            "Applications close January 5, 2027. The deadline may be extended to January 31, 2027 if needed.",
+            "Applications close January 5, 2027. We have moved to a new office, open from March 1, 2027.",
+            "Applications close January 5, 2027. Our benefits, updated January 20, 2027, are below.",
+            "Apply by January 5, 2027 and tell us what you do now. On March 1, 2027 we open a second lab.",
+            "Applications close January 5, 2027. Interviews will be held on January 20, 2027.",
+        )], BETWEEN)
+
+    def test_of_two_closing_dates_the_first_counts_until_it_has_gone_by(self):
+        text = "Applications close December 20, 2026. Benefits. This vacancy closes January 31, 2027."
+        self.reads([(text, ("2026-12-20", True))], BEFORE)
+        self.reads([(text, ("2027-01-31", True))], BETWEEN)
+        self.reads([(text, ("2027-01-31", True))], AFTER)  # Both gone by, so it's expired as ever.
+        self.assertEqual(discover.gate(text, AFTER, "Madison, WI"), "expired")
+        # A later one that's a floor keeps the job, as a floor does.
+        self.reads([("Applications close December 20, 2026. Benefits. Applications will be accepted at least until January 31, 2027.",
+                     ("2027-01-31", False))], BETWEEN)
+        # A later date of something else isn't one.
+        for text in ("Applications close December 20, 2026. Our offices will close on January 31, 2027.",
+                     "Applications close December 20, 2026. The project deadline is January 31, 2027 for phase one.",
+                     "Applications close December 20, 2026. Interviews are on January 31, 2027. The role starts March 1, 2027.",
+                     "Applications close December 20, 2026, and the deal closes on January 31, 2027.",
+                     "Applications close December 20, 2026."):
+            with self.subTest(text):
+                self.reads([(text, ("2026-12-20", True))], BETWEEN)
+                self.assertEqual(discover.gate(text, BETWEEN, "Madison, WI"), "expired")
+
+    def test_a_banner_at_the_top_that_the_deadline_was_extended_keeps_the_job(self):
+        text = "UPDATE: Deadline extended to January 31, 2027!\nWe build pumps.\nApplications close December 20, 2026."
+        self.assertEqual(deadline.in_posting(text, BETWEEN)[0], "2027-01-31")
+        self.assertEqual(discover.gate(text, BETWEEN, "Madison, WI"), "")
+
+
+class NotTheClosingDate(ReadsDates):
+    def test_a_date_that_other_words_count_from_isnt_the_closing_date(self):
+        nothing = (None, True)
+        self.reads([(text, nothing) for text in (
+            "This posting expires 30 days after December 20, 2026.",
+            "This posting will close 30 days after the posting date of December 1, 2026.",
+            "The application deadline is 30 days from the date of posting, December 1, 2026.",
+            "Applications close 14 days after December 20, 2026.",
+            "Applications close two weeks after December 20, 2026.",
+            "The posting closes within thirty (30) calendar days of December 1, 2026.",
+            "Closing date: 30 days from December 1.",
+            "Closing date: ongoing (updated 12/01/2026)",
+            "Closing date: none. Last updated December 1, 2026",
+            "Application deadline: open (last updated December 1, 2026)",
+            "Closing date: N/A, listed 12/01/2026",
+        )], BETWEEN)
+        # A date of its own beside it still counts.
+        self.reads([
+            ("This posting will close 30 days after the posting date of December 1, 2026, on December 31, 2026.", ("2026-12-31", True)),
+            ("Applications close January 5, 2027, 30 days after December 6, 2026.", ("2027-01-05", True)),
+            ("Closing date: January 5, 2027 (updated December 1, 2026)", ("2027-01-05", True)),
+            ("Closing date (updated December 1, 2026): January 5, 2027", ("2027-01-05", True)),
+            ("Closing date: open until January 5, 2027", ("2027-01-05", True)),
+            ("Applications close 5 days after the holidays, on January 5, 2027.", ("2027-01-05", True)),
+        ], BETWEEN)
+
+    def test_an_office_that_closes_isnt_the_posting(self):
+        self.reads([(text, (None, True)) for text in (
+            "Note: our offices will close on December 24, 2026 and applications will be reviewed in January.",
+            "Please note that our office will close on December 24, 2026, and applicants will hear from us in January.",
+            "Applications are reviewed weekly, but our offices will close on December 24, 2026.",
+            "Offices will close on December 24, 2026; the hiring team is back on January 4, 2027.",
+            "The plant will close on December 24, 2026 and the position starts after it.",
+        )], BETWEEN)
+        self.reads([(text, ("2027-01-05", True)) for text in (
+            "Applications for our Madison office will close on January 5, 2027.",
+            "The position in our Austin, TX office will close on January 5, 2027.",
+            "The posting for our plant in Shelbyville will close on January 5, 2027.",
+            "This job, in our lab, will close on January 5, 2027.",
+            "Our office manager role will close on January 5, 2027.",
+            "This opportunity closes on January 5, 2027.",
+            "Our offices will close on December 24, 2026, and applications close January 5, 2027.",
+            "The office will close on January 5, 2027 for applications.",
+            "Our office will close on January 5, 2027 to new applicants.",
+        )], BETWEEN)
+
+
+class MoreWordings(ReadsDates):
+    # Each gives a day to show, and leaves no job out once it's gone by (OnlyShown).
+    def test_due_and_accepted_through_are_closing_dates(self):
+        due = ("2027-01-08", True)
+        self.reads([(text, due) for text in (
+            "Applications due January 8, 2027.",
+            "Applications are due by January 8.",
+            "Applications due: January 8.",
+            "All applications are due on Friday, January 8, 2027 at 5pm.",
+            "Completed applications are due no later than January 8, 2027.",
+            "Application due date: January 8, 2027.",
+            "Your application is due January 8, 2027.",
+            "Applications accepted through January 8.",
+            "Applications will be accepted through January 8, 2027.",
+            "Applications are accepted through 5pm on Friday, January 8.",
+            "We are accepting applications through January 8, 2027.",
+            "Applications are open through January 8, 2027.",
+            "Resumes will be accepted through 1/8/2027.",
+        )], BETWEEN)
+        self.reads([
+            ("Applications will be accepted through at least January 8, 2027.", ("2027-01-08", False)),
+            ("Applications due January 8, 2027 will receive priority consideration.", ("2027-01-08", False)),
+            ("Applications due January 8, 2027 or until the position is filled.", ("2027-01-08", False)),
+            ("Applications are due by December 1.", ("2026-12-01", False)),  # Its year is a guess, so it drops nothing.
+        ], BETWEEN)
+
+    def test_wordings_read_only_with_a_year(self):
+        due = ("2027-01-08", True)
+        self.reads([(text, due) for text in (
+            "Application deadline: 1/8/27",
+            "Closing date: 1/8/27",
+            "Apply by 01/08/27.",
+            "Application window closes January 8, 2027.",
+            "The application period closes January 8, 2027.",
+            "Posted December 1, 2026 | Closes January 8, 2027.",
+            "Closes 8 January 2027", "Closes January 8, 2027.", "Closes Friday, January 8, 2027.", "Open until January 8, 2027.",
+        )], BETWEEN)
+        self.reads([(text, (None, True)) for text in (
+            "Closes 1/8", "Closing date: 1/8", "Apply by 1/8", "Closes 8 January", "Application window closes January 8.", "Open until January 8.",
+        )], BETWEEN)
+
+    def test_the_same_words_about_something_else(self):
+        self.reads([(text, (None, True)) for text in (
+            "You'll track when grant applications are due January 8, 2026.",
+            "Our NIH applications due January 8, 2026 are your first job.",
+            "Applications are accepted through our website. Contoso was founded January 8, 2020.",
+            "Applications accepted through LinkedIn. Updated January 8, 2026",
+            "Insurance is accepted through January 8, 2026.",
+            "Payment is due January 8, 2026.",
+            "The kitchen closes 8 January 2026 for repairs.",
+            "The museum is open until January 8, 2026.",
+            "We ship 24/7/36 hours a week.",
+            "Rev 1/8/27 of the drawing.",
+            "Apply by email. Version 1.8.27 is out.",
+            "Apply before 9/80 schedules are set.",
+            "You'll support our applications through December 31, 2026.",
+        )], BETWEEN)
+
+
+class NotItsOwn(ReadsDates):
+    """A date gone by leaves a job out for good, so its words have to say it's the job's own, and with no later day beside it."""
+
+    def test_something_else_applied_for_leaves_no_job_out(self):
+        self.keeps((
+            "Grant applications are accepted through December 1, 2026.",
+            "Tuition assistance applications are accepted through December 15, 2026 for the spring term.",
+            "You'll run our grants program, whose applications are accepted through December 1, 2026.",
+            "Scholarships: applications are due December 1, 2026.",
+            "For our scholarship fund, applications are accepted through December 1, 2026.",
+            "We run a summer camp. Applications are accepted through December 1, 2026.",
+            "Do you run a food truck? Applications are open through December 15, 2026.",
+            "Tool library\nApplications are open through December 15, 2026.",
+            "We are accepting applications through December 1, 2026 for our youth program.",
+            "The grant application window closes December 20, 2026.",
+            "Paper submissions accepted through December 15, 2026.",
+            "You'll process the applications due December 15, 2026 for our benefits team.",
+            "Visit our pop-up lab in Madison! Open until December 24, 2026.",
+            "Our Madison showroom\nCloses December 24, 2026",
+        ), BETWEEN)
+
+    def test_a_date_said_to_be_open_ended_is_a_floor(self):
+        self.reads([(text, ("2026-12-20", False)) for text in (
+            "Application window closes December 20, 2026 at the earliest.",
+            "Applications close December 20, 2026, at the earliest.",
+            "Applications close no earlier than December 20, 2026.",
+            "This posting will close on or after December 20, 2026.",
+            "Applications are accepted through December 20, 2026, and after that on our careers page.",
+            "Applications are due December 20, 2026. Late applications are welcome.",
+            "Applications close December 20, 2026.\nApplications will be accepted until the position is filled.",
+        )], BETWEEN)
+
+    def test_a_sentence_that_says_we_moved_it_gives_the_new_date(self):
+        moved = tuple(f"Application deadline: December 20, 2026. {then}" for then in (
+            "We have extended the deadline to January 31, 2027.", "We've extended it to January 31, 2027.",
+            "We are extending the deadline to January 31, 2027.", "New date: January 31, 2027.",
+            "Good news: we have extended the deadline for this position to January 31, 2027!", "We've pushed the closing date back to January 31, 2027.",
+            "Deadline extension: January 31, 2027.", "The new date is January 31, 2027."))
+        self.reads([(text, ("2027-01-31", True)) for text in moved], BETWEEN)
+        self.reads([(text, ("2027-01-31", True)) for text in moved], BEFORE)
+        # Two sentences on, or with only the banner to say so, it isn't as sure, and the job stays.
+        self.keeps(("Application deadline: December 20, 2026\nWe've extended this!\nNew date: January 31, 2027",
+                    "We have extended the deadline to January 31, 2027.\nWe build pumps.\nApplications close December 20, 2026."), BETWEEN)
+
+    def test_a_date_for_some_gives_way_to_the_later_one_for_others(self):
+        self.reads([(text, ("2027-01-31", True)) for text in (
+            "Application deadline: December 20, 2026 for internal candidates and January 31, 2027 for all others.",
+            "Application deadline: December 20, 2026 (early) and January 31, 2027 (regular).",
+            "Application deadline: December 20, 2026 (internal), January 31, 2027 (external).",
+            "Application deadline: December 20, 2026 or January 31, 2027.",
+            "Apply by December 20, 2026 for a January start or by January 31, 2027 for a March start.",
+            "Closing date: 12/20/26 for staff and 1/31/27 for everyone else.",
+            "Round 1 closes on December 20, 2026. Round 2 closes on January 31, 2027.",
+        )], BETWEEN)
+        self.reads([(text, ("2027-01-20", True)) for text in (
+            "Apply by December 20, 2026 to start January 4, 2027, or by January 20, 2027 to start in February.",
+        )], BETWEEN)
+        self.keeps((
+            "Application deadline: December 20, 2026. Because of the holidays, we'll take applications until January 8, 2027.",
+            "Applications accepted through December 1, 2026 for the winter cohort and through March 1, 2027 for the spring cohort.",
+            "Application deadline: December 20, 2026 for employees; everyone else has until January 31, 2027.",
+            "Application deadline: December 20, 2026 for US applicants; January 31, 2027 for Canada.",
+            "Applications close December 20, 2026, though we may take them until January 31, 2027.",
+            "Application deadline: December 20, 2026. You can still apply until January 31, 2027.",
+        ), BETWEEN)
+        # The first counts until it has gone by, and both gone by is closed.
+        text = "Application deadline: December 20, 2026 for internal candidates and January 31, 2027 for all others."
+        self.reads([(text, ("2026-12-20", True))], BEFORE)
+        self.assertEqual(discover.gate(text, AFTER, "Madison, WI"), "expired")
+
+    def test_a_later_day_of_something_else_is_no_closing_date(self):
+        gone = ("2026-12-20", True)
+        self.reads([(text, gone) for text in (
+            "Closing date 20 December 2026; interviews moved to 12 January 2027.",
+            "Closing date 20 December 2026; interviews now 12 January 2027.",
+            "Closing date 20 December 2026; interviews changed to 12 January 2027.",
+            "Applications close December 20, 2026, with interviews on January 12, 2027.",
+            "Applications close December 20, 2026, and the role starts February 1, 2027.",
+            "Applications close December 20, 2026. Candidates must submit references by January 15, 2027.",
+        )], BETWEEN)
+        self.reads([
+            ("Candidates must submit references by January 15, 2027.", (None, True)),
+            ("Applicants must submit a CV and references by January 15, 2027.", ("2027-01-15", True)),
+            ("Candidates must submit all documents by January 15, 2027.", ("2027-01-15", True)),
+        ], BETWEEN)
+
+
+class OnlyShown(ReadsDates):
+    """The wordings of _SHOWN_CUE are as often about something else, or a day nobody holds to, and no list of words tells which.
+    So they give a day to show and never leave out, pass on or expire a job, whatever stands around them."""
+    TODAY = date(2026, 12, 28)
+    # Where a sentence may stand in a posting.
+    AROUND = tuple("Contoso builds pumps for farms.\n\nYou'll write firmware with a team of six." + rest for rest in (
+        "\n\n{}\n\nBenefits: health and dental.", " {} We offer health and dental.", "\n\nWe're hiring for this position in Madison. {} We offer health.",
+        "\n\nHow to apply\n{}\n\nBenefits\nHealth and dental.", "\n\n{}"))
+    # What 0e005d4, the code before these wordings were read, made of each as of TODAY, wherever it stood. A job in the first
+    # list was kept, so it has to be now.
+    KEPT = (
+        "Applications for this position are accepted through December 20, 2026.",
+        "Applications for this position are accepted through December 20, 2026. We may keep it open longer.",
+        "Applications are accepted through December 20, 2026. This date is flexible.",
+        "Applications are accepted through December 20, 2026. We'll repost in January if we need to.",
+        "Applications are accepted through December 20, 2026. Until filled.",
+        "Applications are accepted through December 20, 2026. Internal applicants only.",
+        "Applications are accepted through December 20, 2026. Contoso is an equal opportunity employer.",
+        "Applications are accepted through December 20, 2026. Spring: March 1, 2027.",
+        "Our counselors help seniors apply. Applications are due December 1, 2026.",
+        "This position runs our summer lunch sites. Applications are accepted through December 20, 2026.",
+        "We're hiring for this role now. Applications are due December 18, 2026.",
+        "Please note that applications for this role are due December 18, 2026 at 11:59 PM ET.",
+        "All applications are due December 20, 2026.", "Application due date: December 18, 2026.",
+        "We are accepting applications through December 18, 2026.", "Resumes will be accepted through 12/18/2026.",
+        "Applications due December 10, 2026. Applications accepted through December 20, 2026.",
+        "Applications due December 18, 2026 for the January class; the next class takes applications in the spring.",
+        "Grant applications are accepted through December 1, 2026.", "Paper submissions accepted through December 15, 2026.",
+        "Do you run a food truck? Applications are open through December 15, 2026.",
+        "Application window closes December 20, 2026.", "The application period closes December 20, 2026.",
+        "Visit our pop-up lab in Madison! Open until December 24, 2026.", "Closes December 20, 2026.", "Open until December 20, 2026.",
+        "Posted December 1, 2026 | Closes December 20, 2026", "New deadline: December 20, 2026.", "Extended deadline: December 20, 2026",
+        "We have extended the deadline to December 20, 2026.", "Deadline extended to December 20, 2026.",
+        "Application deadline: 12/20/26", "Closing date: 12/20/26 - may be extended", "Apply by 12/20/26.",
+        "Priority deadline: December 15, 2026. Applications are due December 20, 2026.",
+        "Closing date: January 31, 2027. Applications are due December 20, 2026.",
+        # Here it read the day still to come.
+        "The closing date has been moved from January 31, 2027 to December 20, 2026.",
+        "Closing date brought forward from January 31, 2027 to December 20, 2026.",
+        "Applications close 30 days after January 4, 2027. Closing date: December 20, 2026.",
+    )
+    LEFT_OUT = (
+        "Applications close December 20, 2026.", "Application deadline: December 20, 2026.", "Closing date: 20 December 2026",
+        "Apply by December 20, 2026.", "Deadline: 12/20/2026", "Last day to apply: December 20, 2026.",
+        "Applications must be received by December 20, 2026.", "This posting will close on December 20, 2026.",
+        "The office will close on January 31, 2027 and applications close December 20, 2026.",
+        "Applications are open until December 20, 2026.", "Priority deadline: December 1, 2026. Applications close December 20, 2026.",
+        "Applications close December 20, 2026. Interviews will be held on January 11, 2027.",
+        "Application deadline: December 20, 2026, and the role starts February 1, 2027.",
+        "Applications close December 10, 2026. Applications are accepted through December 20, 2026.",
+        "Application deadline: December 10, 2026 (extended to December 20, 2026).",
+        "Application deadline: December 10, 2026 for internal candidates; December 20, 2026 for Canada.",
+    )
+    # Left out then, though each names a later day.
+    LATER = (
+        "Application deadline: December 20, 2026 (extended to January 31, 2027).",
+        "Application deadline: December 20, 2026. We have extended the deadline to January 31, 2027.",
+        "Application deadline: December 20, 2026. Applications are accepted through January 31, 2027.",
+        "Application deadline: December 20, 2026 for internal candidates and January 31, 2027 for all others.",
+        "Application deadline: December 20, 2026. Because of the holidays, we'll take applications until January 8, 2027.",
+    )
+
+    def test_no_job_kept_before_these_words_were_read_is_left_out(self):
+        for around in self.AROUND:
+            self.keeps(self.KEPT + self.LATER, self.TODAY, around)
+            for text in self.LEFT_OUT:
+                with self.subTest(text, around=around):
+                    self.assertEqual(discover.gate(around.format(text), self.TODAY, "Madison, WI"), "expired")
+
+    def test_nothing_around_them_makes_one_leave_a_job_out(self):
+        leads = ("", "We hire for this role now. ", "How to apply\n", "Please note: ", "Reminder | ", "- ")
+        cues = ("applications are accepted through {}", "Applications due by {}", "Your application is due {}", "Submissions are open through {}",
+                "Application process closes {}", "Closes {}", "Open until {}", "Deadline extended to {}", "Revised deadline: {}")
+        ends = (".", " for this position.", " at 5pm.", ". No phone calls, please.", " or sooner.", ". Interviews: December 27, 2026.", "; no exceptions.")
+        for lead, cue, end in itertools.product(leads, cues, ends):
+            text = lead + cue.format("December 20, 2026") + end
+            with self.subTest(text):
+                when, firm = deadline.in_posting(self.AROUND[0].format(text), self.TODAY, "Madison, WI")
+                self.assertIn((when, firm), (("2026-12-20", False), (None, True)))
+                self.assertEqual(discover.gate(self.AROUND[0].format(text), self.TODAY, "Madison, WI"), "")
+
+
+class GoneBy(Base):
+    TEXT = "We build pumps. Applications close Dec 31."
+
+    def info(self, text, today, **more):
+        return deadline.for_job(text, None, today, place="Madison, WI", **more)
+
+    def test_a_closing_date_with_no_year_that_went_by_isnt_a_floor(self):
+        due = self.info(self.TEXT, date(2026, 12, 31))
+        self.assertEqual((due["deadline"], due["deadline_firm"], due["deadline_gone"], deadline.decide_soon(due)), ("2026-12-31", True, False, True))
+        gone = self.info(self.TEXT, date(2027, 1, 1))
+        self.assertEqual((gone["deadline"], gone["deadline_gone"]), ("2026-12-31", True))
+        self.assertFalse(deadline.expired(gone), "its year is a guess, so it's kept")
+        self.assertFalse(deadline.decide_soon(gone), "and it's no reason to come first")
+
+    def test_it_isnt_the_first_to_send_or_said_to_be_open(self):
+        today = date(2027, 1, 4)
+        job = lambda number, text: {**self.info(text, today), "id": number, "rank": 100 - number, "score": 70, "fit": "good", "first_seen": "a"}
+        jobs = [job(1, "Applications close February 26, 2027."), job(2, self.TEXT)]
+        for each in jobs:
+            each["decide_soon"] = deadline.decide_soon(each)
+        self.assertEqual([each["id"] for each in pipeline.send_order(jobs)], [1, 2])
+        self.assertEqual(server._deadline_text(jobs[1]), "Its stated deadline, Dec 31, has passed: check the posting is still open.")
+        said = "\n".join(signals.markings(jobs[1]))
+        self.assertIn("closing date, and that has gone by", said)
+        self.assertNotIn("floor", said)
+
+    def test_one_in_words_that_may_be_about_something_else_may_close_any_day(self):
+        text = "We build pumps. Applications are accepted through December 31, 2026."
+        due, gone = self.info(text, date(2026, 12, 30)), self.info(text, date(2027, 1, 1))
+        self.assertEqual((due["deadline_firm"], due["deadline_unsure"], deadline.decide_soon(due)), (True, False, True))
+        self.assertEqual((gone["deadline"], gone["deadline_firm"], gone["deadline_unsure"]), ("2026-12-31", False, True))
+        self.assertFalse(deadline.expired(gone))
+        self.assertFalse(deadline.decide_soon(gone), "it doesn't come first")
+        self.assertIn("may close any day", "\n".join(signals.markings(gone)))
+        self.assertFalse(self.info(self.TEXT, date(2027, 1, 1))["deadline_unsure"], "a date with no year is the job's own")
+
+    def test_one_a_board_moved_to_is_kept_only_in_words_that_can_pass_on_a_job(self):
+        # `board_closes_on` is firm from then on, with no words beside it to say it isn't.
+        for text, want in (("Applications are accepted through January 8, 2027.", (None, True)), ("Applications close January 8, 2027.", ("2027-01-08", True)),
+                           ("The closing date has been moved from January 31, 2027 to January 8, 2027.", ("2027-01-31", True)),
+                           ("Closing date: December 20, 2026 (extended to January 8, 2027).", ("2027-01-08", True))):
+            with self.subTest(text):
+                self.assertEqual(deadline.to_keep(text, BETWEEN), want)
+
+    def test_a_floor_that_went_by_is_still_one(self):
+        for text in ("Applications will be accepted at least until December 31.", "Applications will be accepted at least until December 31, 2026.",
+                     "Applications close December 31, or once filled.", "Priority deadline: December 31."):
+            with self.subTest(text):
+                info = self.info(text, date(2027, 1, 1))
+                self.assertEqual((info["deadline"], info["deadline_firm"], info["deadline_gone"]), ("2026-12-31", False, False))
+                self.assertTrue(deadline.decide_soon(info))
+        firm = self.info("Applications close December 31, 2026.", date(2027, 1, 1))
+        self.assertTrue(deadline.expired(firm))
+        self.assertFalse(firm["deadline_gone"])
+
+    def test_a_date_you_set_says_it_all(self):
+        info = self.info(self.TEXT, date(2027, 1, 1), closes_on="2027-01-15")
+        self.assertEqual((info["deadline"], info["deadline_firm"], info["deadline_gone"]), ("2027-01-15", True, False))
+
+
+class LongText(unittest.TestCase):
+    def test_a_long_run_of_closing_words_is_read_in_time(self):
+        for words in ("Applications close December 20, 2026. ", "extended from ", "Applications due ", "closes 30 days after ", "our offices ", "Applications due December 1, 2026 ",
+                      "we have extended the deadline ", "submit references ", "December 20, 2026 and "):
+            with self.subTest(words):
+                assert_linear(self, lambda times, words=words: deadline.in_posting(words * times, BETWEEN), 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

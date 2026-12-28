@@ -471,7 +471,7 @@ class SentJob(ClaudeRun):
     def test_the_day_it_was_sent_is_the_local_one(self):
         self.send()
         late = "2026-11-09T02:08:21+00:00"  # The evening of the 8th, in the Americas.
-        self.conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (late, self.job))
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = NULL WHERE id = ?", (late, self.job))
         local = datetime.fromisoformat(late).astimezone().date().isoformat()
         self.assertIn(f"Applied on {local},", pipeline.finish_job(self.conn, CFG, self.job)["errors"][0])
 

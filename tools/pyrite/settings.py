@@ -136,9 +136,16 @@ def _unique(names: list[str], what: str) -> None:
 
 
 def _unique_cities(names: list[str]) -> None:
-    """The same for cities, which are one by town and state: "Chicago, IL" and "Chicago, Illinois" are, and "Portland, OR"
-    and "Portland, ME" aren't."""
+    """The same for cities, which are one by town and state (same_cities)."""
     _unique(names, "Cities")
+    for said in same_cities(names):
+        raise ValueError(said)
+
+
+def same_cities(names: list[str]) -> list[str]:
+    """Each two that name one city, as a sentence: "Chicago, IL" and "Chicago, Illinois" do, and "Portland, OR" and
+    "Portland, ME" don't."""
+    said = []
     first: dict[tuple[str, str], str] = {}
     for name in names:
         found = nearby.city(re.sub(r",\s*[a-z]{2}$", lambda state: state[0].upper(), name, flags=re.I))
@@ -147,7 +154,8 @@ def _unique_cities(names: list[str]) -> None:
             continue
         other = first.setdefault((nearby.normalize(found[0]), found[1]), name)
         if other != name:
-            raise ValueError(f"Cities: '{other}' and '{name}' are the same city. Keep one.")
+            said.append(f"“{other}” and “{name}” are the same city. Take one out.")
+    return said
 
 
 def _named_item(raw, what: str, with_points: bool = False) -> dict[str, Any]:

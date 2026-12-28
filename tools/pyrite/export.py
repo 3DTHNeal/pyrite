@@ -59,9 +59,9 @@ def rows(conn, start: date | None = None, end: date | None = None) -> list[dict[
     """Each application sent from `start` to `end`, both included, by the day it was here, oldest first."""
     found = []
     talked, first_round = interviews.interviewed(conn), interviews.interview_days(conn, booked=True)
-    for job in conn.execute("SELECT * FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at, id"):
-        applied = score.parse_date(job["applied_at"])
-        if applied is None or (start and applied < start) or (end and applied > end):
+    for job in conn.execute(f"SELECT * FROM jobs WHERE {store.SENT} ORDER BY applied_at, id"):
+        applied = store.day_applied(job)
+        if (start and applied < start) or (end and applied > end):
             continue
         reply, offer, closed = (str(score.parse_date(job[key]) or "") for key in DATES)
         if not interviews.closing_known(job):

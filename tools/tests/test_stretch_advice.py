@@ -4,6 +4,7 @@ fact-bank lines closest to it and whether it's worth the try. Nothing of it is s
 facts.md word for word, an Unsupported line must be one, and Claude's own sentences pass what a draft is held to
 or aren't shown. Why it ranks here marks a keyword you listed that the fact bank doesn't hold, and the Score's
 arithmetic stays as it was."""
+import itertools
 import json
 import time
 import unittest
@@ -12,7 +13,7 @@ import unittest.mock as mock
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
 
-from pyrite import daily, demo, pipeline, server, store, stretch
+from pyrite import checks, daily, demo, pipeline, server, store, stretch
 from pyrite import score as scoring
 
 POSTING = ("Staff Safety Firmware Engineer. Lead functional safety work under ISO 26262 on our motor drives. "
@@ -88,6 +89,78 @@ class Judging(Stretch):
         answer = prompt[prompt.index("## Answer"):]
         for said in ('"gap"', '"unsupported"', '"lead_with"', '"worth"', "word for word", "Unsupported", "denies"):
             self.assertIn(said, answer)
+
+
+class ReasonHeld(Stretch):
+    """#873: the one line shown on every card is held, once, to the employers on record and what's listed as unsupported."""
+
+    SERIAL = itertools.count()
+
+    def judged(self, fit, reason, **more):
+        job = self.add(source_id=f"held {next(self.SERIAL)}", title="Staff Safety Firmware Engineer", description=POSTING)
+        self.conn.commit()
+        with mock.patch.object(daily, "_ask", return_value=json.dumps({"fit": fit, "reason": reason, **more})) as asked:
+            daily.judge(self.conn, job, "claude", time.monotonic() + 60, cfg=CFG)
+        self.assertEqual(asked.call_count, 1)  # The check asks Claude nothing.
+        return store.get_job(self.conn, job)
+
+    def test_an_employer_or_an_unsupported_line_said_as_yours_is_held_back(self):
+        for reason in ("Your eight years running Kubernetes on AWS and your ISO 26262 certification are what they ask for.",
+                       "You led safety certification for robots, which is the core of this.",
+                       "Your safety certification work fits.",
+                       "Strong match: your time with Quillmesh Robotics is the same work.",
+                       "Your eight years at Contoso match the level they want.",
+                       "You've worked for Ternbase, so the domain is known.",
+                       "The pay is good, and your work at Contoso fits."):
+            with self.subTest(reason):
+                row = self.judged("strong", reason)
+                self.assertEqual((row["fit"], row["fit_reason"], row["status"]), ("strong", "", "shortlisted"))
+                self.assertTrue(row["reason_held"])
+                self.assertEqual(store.job_dict(row)["fit_reason"], "Claude's reason was held back: it says something your facts don't.")
+                told = " ".join(event["detail"] for event in self.conn.execute("SELECT detail FROM events WHERE job_id = ?", (row["id"],)))
+                self.assertIn(store.REASON_HELD, told)
+                self.assertNotIn(reason, told)
+
+    def test_an_honest_reason_shows_as_it_was_given(self):
+        for reason in ("Your firmware and motor control work at Northbridge Robotics is what they ask for.",
+                       "The role needs ISO 26262 certification, which your record doesn't have.",
+                       "No safety certification on record, and it's the core of the job.",
+                       "Strong firmware match, but ISO 26262 is listed as unsupported.",
+                       "Your record is firmware and simulation; safety certification is the gap.",
+                       "Fits your firmware work at Staff level.", "Your firmware work suits a role like those at Series B startups.",
+                       "Your firmware work at Lakeshore is close.", "Your CI work at Series B startups fits.", "You have the C++ they want, but not the ISO 26262 certification.",
+                       "It asks for five years at Contoso or the like.", "Safety certification and functional safety lead roles.",
+                       "Your motor control firmware fits, though the posting wants safety certification."):
+            with self.subTest(reason):
+                row = self.judged("good", reason)
+                self.assertEqual((row["fit_reason"], row["reason_held"]), (reason, None))
+
+    def test_a_name_on_record_that_starts_with_an_unsupported_word_is_honest(self):
+        facts = "## Work\n- Shipped Control Studio 3.\n\n## Unsupported\n- Controls\n"
+        for reason, held in (("You led the Control Studio release for two years.", False), ("You led controls for two years.", True),
+                             ("You led Control Tower for two years.", True)):
+            with self.subTest(reason):
+                self.assertEqual(bool(checks.check_reason(reason, CFG, "Shipped Control Studio 3.", "Acme", facts)), held)
+
+    def test_a_later_verdict_clears_it_and_a_reason_kept_from_before_is_left(self):
+        lie = "Your eight years at Contoso match."
+        held = self.judged("strong", lie)
+        pipeline.apply_triage(self.conn, held["id"], "good", "Firmware match.")
+        row = store.get_job(self.conn, held["id"])
+        self.assertEqual((row["fit_reason"], row["reason_held"]), ("Firmware match.", None))
+        self.conn.execute("UPDATE jobs SET fit_reason = ? WHERE id = ?", (lie, held["id"]))
+        self.assertEqual(store.job_dict(store.get_job(self.conn, held["id"]))["fit_reason"], lie)
+
+    def test_a_skip_and_the_pages_and_the_queue_say_it_was_held_back(self):
+        lie = "Your eight years at Contoso are in another field."
+        skipped, strong = self.judged("skip", lie), self.judged("strong", "Your eight years at Contoso match.")
+        self.conn.commit()
+        state = json.dumps(server.build_state(self.conn, CFG), default=str)
+        self.assertEqual(skipped["status"], "passed")
+        self.assertIn(store.REASON_HELD, state)
+        self.assertNotIn("eight years at Contoso", state)
+        self.assertEqual(server.job_detail(self.conn, strong["id"], CFG)["fit_reason"], store.REASON_HELD)
+        self.assertNotIn("held back", pipeline.fit_disagreement({**store.job_dict(strong), "score": 5}, CFG["run"] | {"tailor_min_score": 25}))
 
 
 class Checked(Stretch):

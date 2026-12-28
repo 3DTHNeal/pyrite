@@ -1,6 +1,8 @@
 """What a stage page does once you've said what happened to a job: a slip can be undone there as it can in the panel, and
 the message says which application it was (#877). On Ready to send, the next draft is shown from its name, never at the
 last one's I applied (#876), and a draft stays on the desk until you or its own status takes it off."""
+import shutil
+
 import support
 
 import test_announce
@@ -408,6 +410,33 @@ class NotSeenByTheLastCheck(ReadyDrafts):
         desk, marks = self.browse(look, "#pipeline/ready")
         self.assertIn("Listing not rechecked", desk)
         self.assertEqual(marks, ["Listing not rechecked"])
+
+
+class BeforeYouOpenIt(ReadyDrafts):
+    """A draft nothing judged, and one whose notes say you're under a stated minimum, say so in the list (#944)."""
+
+    def test_the_line_says_it_wasnt_judged_or_is_below_a_stated_minimum(self):
+        self.drafts(("Halcyon", "Kestrel", "Quill"))
+        folder = store.ROOT / "applications/2026-12-kestrel"
+        folder.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, folder)
+        (folder / "notes.md").write_text("## Gaps to prepare for\n\n1. **Ten years of robotics.** *Stated minimum.* The record has six.\n", encoding="utf-8")
+        self.conn.execute("UPDATE jobs SET app_folder = 'applications/2026-12-kestrel' WHERE company = 'Kestrel'")
+        self.conn.execute("UPDATE jobs SET fit = NULL, fit_reason = '' WHERE company = 'Quill'")
+        self.conn.commit()
+
+        def look(page):
+            page.wait_for_selector(".ready-pick.on")
+            lines = {name: page.inner_text(f".ready-pick:has-text('{name}')") for name in ("Halcyon", "Kestrel", "Quill")}
+            return lines, page.get_attribute(".ready-pick .pill:has-text('Below a stated minimum')", "title"), page.evaluate(
+                "document.documentElement.scrollWidth <= innerWidth")
+        for width, height in ((1366, 768), (390, 844)):
+            with self.subTest(width=width):
+                lines, title, fits = self.browse(look, "#pipeline/ready", width=width, height=height)
+                self.assertEqual({name: ("Not judged" in said, "Below a stated minimum" in said) for name, said in lines.items()},
+                                 {"Halcyon": (False, False), "Kestrel": (False, True), "Quill": (True, False)})
+                self.assertIn("Ten years of robotics", title)
+                self.assertTrue(fits)
 
 
 class ClosedToYou(ReadyDrafts):

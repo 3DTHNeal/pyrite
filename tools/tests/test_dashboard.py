@@ -95,7 +95,8 @@ class Lifecycle(Base):
         # Late yesterday evening here: under a day ago for most of today, and still yesterday on the page.
         midnight = datetime.combine(date.today(), datetime.min.time()).astimezone()
         late = (midnight - timedelta(hours=2)).astimezone(UTC).isoformat(timespec="seconds")
-        self.conn.execute("UPDATE jobs SET applied_at = ?, status_changed_at = ? WHERE id = ?", (late, late, job))
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ?, status_changed_at = ? WHERE id = ?",
+                          (late, (date.today() - timedelta(days=1)).isoformat(), late, job))
         found = next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == job)
         self.assertEqual((found["days_since_applied"], found["days_in_status"]), (1, 1))
 
@@ -383,8 +384,8 @@ class Outreach(Base):
         # The follow-up is a week after the day the application went in, as the code works it out. Counted from today
         # instead, the hour taken off moved it a day in the first hour after midnight, and the outreach tests failed.
         follow_up = applied.astimezone().date() + timedelta(days=7)
-        self.conn.execute("UPDATE jobs SET applied_at = ?, next_action_date = ? WHERE id = ?",
-                          (applied.isoformat(timespec="seconds"), follow_up.isoformat(), job))
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ?, next_action_date = ? WHERE id = ?",
+                          (applied.isoformat(timespec="seconds"), applied.astimezone().date().isoformat(), follow_up.isoformat(), job))
         return job
 
     def reach_out_orders(self):
@@ -429,7 +430,7 @@ class Outreach(Base):
         detail = server.job_detail(self.conn, job, CFG)
         self.assertTrue(detail["reached_out"] and detail["can_reach_out"])
         self.assertEqual(detail["events"][0], {**detail["events"][0], "kind": "reached_out",
-                                               "detail": f"On {yesterday:%b} {yesterday.day}, to the hiring manager."})
+                                               "detail": f"On {yesterday:%b} {yesterday.day}, {yesterday.year}, to the hiring manager."})
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
     def test_outreach_before_applying_leaves_the_follow_up_on_the_application(self):
@@ -457,7 +458,7 @@ class Outreach(Base):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'reached_out'").fetchone()[0], 0)
 
     def test_a_day_long_before_any_job_search_is_refused(self):
-        # A mistyped year, such as 1900, is refused as the day applied is (#343), so no timeline line reads "On Jan 1".
+        # A mistyped year, such as 1900, is refused as the day applied is (#343), so no contact is on record in a year no one searched in.
         from pyrite import tracking
         job = self.applied(2)
         oldest = tracking.oldest_day(date.today())
@@ -1020,6 +1021,11 @@ class AddedByYou(Base):
         # Tailor this one first picks it, and it goes first.
         server.apply_action(self.conn, stretch, {"action": "tailor_next"}, CFG)
         self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], [stretch, good])
+
+    def test_one_never_judged_is_written_with_the_good_fits_as_its_sent(self):
+        jobs = [self.add(source_id=fit or "none", status="shortlisted", score=score, fit=fit or None)
+                for fit, score in (("strong", 70), ("", 90), ("good", 80), ("stretch", 99))]
+        self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], jobs)
 
     def test_the_board_filters_still_dont_hold_it_back(self):
         low = self.added(status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 30)

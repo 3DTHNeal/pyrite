@@ -1351,7 +1351,7 @@ class Source495(Sealed495):
         from pyrite import drafts
         for posting, ok in ((AI_POSTING, True), (PLAIN_POSTING, False)):
             job = {"id": 1, "app_folder": self.folder.relative_to(self.root).as_posix(), "description": posting,
-                   "company": support.LETTER_ROLE[0], "title": support.LETTER_ROLE[1], "source_key": "", "source_id": "", "location": ""}
+                   "company": support.LETTER_ROLE[0], "title": support.LETTER_ROLE[1], "source_key": "", "source_id": "", "location": "", "applied_at": None, "first_seen": "2026-12-01T12:00:00+00:00"}
             with mock.patch.object(drafts, "ROOT", self.root), mock.patch.object(drafts, "get_job", return_value=job):
                 found = drafts.preview(self.conn, self.settings, 1, {"resume": self.stating})
             self.assertEqual(not found["resume"]["errors"], ok, found["resume"]["errors"])

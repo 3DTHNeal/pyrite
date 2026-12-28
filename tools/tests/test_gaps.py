@@ -134,6 +134,53 @@ class Reading(unittest.TestCase):
         self.assertIn("*Record silent*", text)
 
 
+class AStatedMinimum(unittest.TestCase):
+    """Which drafts' notes say your record is under a minimum the posting states (#944), in the words older notes used too."""
+    UNMET = (
+        "1. **Eight years of robotics.** *Stated minimum.* The record has six.",
+        "1. **Eight years of robotics.** *Stated minimum:* the record has six.",
+        "1. **Rust in production.** This is a stated minimum. Your record has none.",
+        "1. **Fab experience.** A minimum qualification, and you have not worked in one.",
+        "1. **PLC programming.** You have none, and it's the first minimum.",
+        "1. **Team leadership.** This is the stated minimum you don't meet as written.",
+        "1. **Fleet operations.** You do not meet the minimum here.",
+        "1. **Linux administration.** Three years of it are stated minimums. The record shows one.",
+        "- **Check before applying:** **Five years managing.** The minimum is 5+ years of managing teams, and the record shows a little over four.",
+        "- **Check before applying:** **Cloud platforms.** Running services on one is a minimum qualification, and your record shows none.",
+        "- **Check before applying:** **Robotics years.** The record has six years, so decide whether to apply short of a stated minimum.",
+    )
+    MET = (
+        "- **Stated minimum:** a bachelor's degree and 8+ years in robotics.",
+        "- **Stated minimum:** a bachelor's degree and 8+ years in robotics. You clear this easily.",
+        "1. **Simulink.** A plus, not a minimum.",
+        "1. **C#.** C++ is accepted for it, so this costs ranking and doesn't fail a minimum.",
+        "1. **Chemistry degree.** Yours meets the stated minimum, but the team is chemists.",
+        "1. **ROS 2.** *Record silent.* This is half of the minimum.",
+        "1. **ROS 2.** *Stated minimum.* *Record silent:* nothing says whether you've used it.",
+        "1. **Layout tools.** It's in the minimum list, though only one of the six is required.",
+        "1. **Start date.** If the project began in May you meet this minimum, so confirm it.",
+        "1. **Layout rules.** Be ready to explain minimum width and spacing.",
+        "1. **Hands-on Rust.** The record has one small project.",
+        "- **Check before applying:** **No chip design.** You meet the written minimum through Python, but the daily work is layout.",
+        "- **Check before applying:** **Oregon residency.** The remote option is open only to Washington residents.",
+        "The team is small, and its minimum is on call one week in six.",
+    )
+
+    def test_only_what_the_notes_say_you_lack(self):
+        for unmet, lines in ((True, self.UNMET), (False, self.MET)):
+            for line in lines:
+                with self.subTest(line):
+                    text = f"# Contoso: Controls Engineer\n\n{line if line[0] != '1' else ''}\n\n## Gaps to prepare for\n\n{line if line[0] == '1' else ''}\n"
+                    self.assertEqual(bool(gaps.unmet_minimum(text)), unmet)
+
+    def test_notes_saved_again_are_read_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(gaps.unmet_in(Path(tmp)), "")
+            for line, found in ((self.UNMET[0], "Eight years of robotics"), (self.MET[2], "")):
+                (Path(tmp) / "notes.md").write_text(f"## Gaps to prepare for\n\n{line}\n", encoding="utf-8")
+                self.assertEqual(gaps.unmet_in(Path(tmp)), found)
+
+
 class Workspace(support.Base):
     """A real workspace: the example's profile and applications, a database with the two jobs, Acme sent and Globex not.
     Holds no tests of its own."""

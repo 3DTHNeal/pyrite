@@ -234,6 +234,8 @@ class OnProfileTyped(OnProfile):
 
     # ---- A file that changed meanwhile ----
 
+    # The master resume here has no employer's heading, which no draft passes without, so Work history writes that as well as the
+    # Timeline (test_section_history).
     def history(self):
         before, rest = profile.read("facts").replace("\r\n", "\n").split("## Timeline\n", 1)
         settings._write(self.root / "profile" / "facts.md", f"{before}## Timeline\n{EMPLOYER}{rest}")
@@ -265,9 +267,16 @@ class OnProfileTyped(OnProfile):
         employers[0]["roles"][0]["title"] = "Staff Firmware Engineer"
         with self.subTest("the settings, which Work history only reads"):
             settings._write(self.root / "profile" / "search.toml", profile.read("config") + "\n# One\n")
-            self.assertEqual(set(steps.draft("history", edits, was)["changes"]), {"facts"})
+            self.assertEqual(set(steps.draft("history", edits, was)["changes"]), {"facts", "resume"})
         with self.subTest("the settings, which Off limits writes"), self.assertRaises(profile.Conflict):
             steps.draft("offlimits", {"never": {"add": ["Osprey"]}}, was)
+        with self.subTest("the master resume, as Master resume and letter saves it in another tab"):
+            resume = profile.read("resume")
+            settings._write(self.root / "profile" / "resume.md", resume.replace("## Summary", "## Profile", 1))
+            self.assertNotEqual(profile.read("resume"), resume)
+            with self.assertRaises(profile.Conflict):
+                steps.draft("history", edits, was)
+            settings._write(self.root / "profile" / "resume.md", resume)
         with self.subTest("the facts"):
             settings._write(self.root / "profile" / "facts.md", profile.read("facts") + "\n<!-- Two -->\n")
             with self.assertRaises(profile.Conflict):
@@ -280,7 +289,8 @@ class OnProfileTyped(OnProfile):
         employers = [{"line": e["line"], "name": e["name"], "roles": [dict(r) for r in e["roles"]]} for e in view["timeline"]["employers"]]
         edits = {"employers": employers, "other": view["timeline"]["other"], "expected": view["expected"]}
         role = employers[0]["roles"][0]
-        began = profile.read("facts")
+        began, headed = profile.read("facts"), steps.draft("history", edits, was)["changes"]["resume"]
+        self.assertIn("#### Firmware Engineer | Madison, WI", headed)
         role["title"] = "Senior Firmware Engineer"
         first = steps.draft("history", edits, was)
         saved = {"versions": profile.write(first["changes"], was, "A test", "history"), "count": first["count"]}
@@ -290,7 +300,7 @@ class OnProfileTyped(OnProfile):
         self.assertEqual((rest["count"], rest["changes"]["facts"]), (1, began.replace("Firmware Engineer, Madison, WI", "Staff Firmware Engineer, Boston, MA")))
         self.assertIn("-" + EMPLOYER.strip().replace("Firmware", "Senior Firmware"), rest["diffs"][0]["lines"])  # From what's on file now.
         role["title"], role["place"] = "Firmware Engineer", "Madison, WI"
-        self.assertEqual(steps.draft("history", edits, was, saved)["changes"], {"facts": began})
+        self.assertEqual(steps.draft("history", edits, was, saved)["changes"], {"facts": began, "resume": headed})
         for wrong in (None, {}, {"versions": "x"}, {"versions": {"facts": "x"}}, {"versions": was}):
             with self.subTest(saved=wrong), self.assertRaises(profile.Conflict):
                 steps.draft("history", edits, was, wrong)
@@ -315,7 +325,7 @@ class OnProfileTyped(OnProfile):
             page.click(SAVE)
             page.wait_for_function("() => !unsavedWork()")
             return changes
-        self.assertEqual(self.browse(look), ["facts"])
+        self.assertEqual(self.browse(look), ["facts", "resume"])
         self.assertIn("Senior Firmware Engineer, Boston, MA", profile.read("facts"))
         self.assertIn("# Changed on Settings", profile.read("config"))
 

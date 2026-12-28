@@ -748,11 +748,65 @@ class BriefChecker(unittest.TestCase):
         self.assertTrue(any("5" in error for error in errors(f"{gaps}- {denied[0]}\n", posting="We manage people.")))
         self.assertTrue(errors(f"{gaps}- {denied[0]}\n", check=checks.check_advice))
 
+    # What heads a list of what not to say, and what only looks like one (#944).
+    NOT_SAID = ("## Don't say", "## Don’t claim", "## Avoid saying", "## Do not say", "## What not to claim", "## Never say", "### Things to avoid saying",
+                "**Don't say**", "Don't say:", "**Avoid claiming:**", "## 5. Don't say or imply", "## Don't say.")
+    SAID = ("## What to say", "## Don't just say", "## Don't forget to say", "## Avoid saying no to", "## What they don't say", "## If they don't say why",
+            "## Strengths")
+    LISTED = ("- ISO 26262.", "- ISO 26262 experience", "- **ISO 26262.**", "- That you've worked under ISO 26262.", "- You led ISO 26262 audits.",
+              "- \"I ran the ISO 26262 work.\"", "- ISO 26262: the record has none.", "- ISO 26262, or any safety certification.", "ISO 26262.",
+              "- ISO 26262, IEC 61508 or any other certification.", "- ISO 26262 (or IEC 61508).", "- ISO 26262 (the record has none).",
+              "- ISO 26262 - you haven't worked under it.", "- ISO 26262. The record has none, and they may ask. It isn't yours to claim.",
+              "- ISO 26262: unsupported.", "- ISO 26262: never claim it.", "- ISO 26262.\n  The record is silent.")
+    TURNED = ("- Too little about ISO 26262, since you led it.", "- Don't forget your ISO 26262 work.", "- Anything less than ISO 26262 lead.",
+              "- OpenCL. You led ISO 26262 audits.", "- ISO 26262 is a gap, but you led the audits at Lakeshore, so say so.",
+              "- ISO 26262. You did it at Lakeshore, so you know it well.", "- OpenCL; lead with ISO 26262 instead.",
+              # Anything after its first words that isn't a denial or more of the list (#944).
+              "- ISO 26262: strongest card, lead with it.", "- ISO 26262: your audits at Lakeshore are your best story.",
+              "- ISO 26262 (you ran the audits at Lakeshore, tell them that)", "- ISO 26262, strongest card.", "- ISO 26262, Lead with it.",
+              "- ISO 26262 - strongest card.", "- ISO 26262! Best story.", "- ISO 26262: the record has none, but your audits are the best story.",
+              "- ISO 26262: don't be shy, the audits are the best story.", "- ISO 26262: the record has none. Your audits at Lakeshore are a story.",
+              "- ISO 26262.\n  Strongest card, lead with it.", "- ISO 26262: nobody else has it.")
+
+    def test_a_list_of_what_not_to_say_claims_none_of_it(self):
+        """The prompt asks for one, "Don't say", and it was blocked for claiming what it lists (#944)."""
+        def blocked(text: str) -> bool:
+            return any("unsupported claim" in error for error in self.check(text)[0])
+        for heading in self.NOT_SAID:
+            for line in self.LISTED:
+                with self.subTest(heading, line=line):
+                    self.assertFalse(blocked(f"\n{heading}\n\n{line}\n"))
+            with self.subTest(heading):
+                self.assertTrue(blocked(f"\n{heading}\n\n- OpenCL.\n\n## Stories to tell\n\n- ISO 26262.\n"))
+                self.assertTrue(blocked(f"\n{heading}\n\n- OpenCL.\n\n**What to lead with**\n\n- ISO 26262.\n"))
+        for heading in self.SAID:
+            with self.subTest(heading):
+                self.assertTrue(blocked(f"\n{heading}\n\n- ISO 26262.\n"))
+        for line in self.TURNED:
+            with self.subTest(line):
+                self.assertTrue(blocked(f"\n## Don't say\n\n{line}\n"))
+        # What only a draft or advice says is read as it was, and so are the rest of a brief's rules.
+        self.assertTrue(checks.check_advice("## Don't say\n\n- ISO 26262.", CFG, SOURCES))
+        self.assertTrue(any("731" in error for error in self.check("\n## Don't say\n\n- That you ran 731 tests.\n")[0]))
+        self.assertTrue(any("confidential" in error for error in self.check(f"\n## Don't say\n\n- {CONFIDENTIAL}.\n")[0]))
+
+    def test_a_term_listed_as_one_not_to_say_isnt_warned_about(self):
+        for heading in self.NOT_SAID:
+            for line in ("- CUDA.", "- That you've shipped CUDA kernels.", "- You know CUDA."):
+                with self.subTest(heading, line=line):
+                    self.assertEqual(self.check(f"\n{heading}\n\n{line}\n", "We use CUDA.")[1], [])
+        for line in ("- OpenCL. Lead with your CUDA kernels.", "- Don't forget CUDA.", "- Less than you know of CUDA."):
+            with self.subTest(line):
+                self.assertTrue(any("CUDA" in warning for warning in self.check(f"\n## Don't say\n\n{line}\n", "We use CUDA.")[1]))
+
     def test_a_long_gap_takes_linear_time(self):
         guard = CFG["guard"]["unsupported"]
         for piece in ("**ISO 26262 ", "I don't have 5 years of a ", "I don't have that "):
             with self.subTest(piece):
                 assert_linear(self, lambda n, piece=piece: checks._denied_gaps(*[f"## Gaps\n\n- **ISO 26262.** {piece * n}\n- {piece * n}"] * 2, guard), 300)
+        for piece in ("ISO 26262 ", "ISO 26262, or ", "- ", "you've ", "ISO 26262.\n- "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: checks._denied_gaps(*[f"## Don't say\n\n- {piece * n}"] * 2, guard), 300)
 
     # What a brief says under its heading for gaps that has the candidate hold CUDA, and what only names it as a gap
     # (#615). CUDA is read as a name at a sentence's start too, where a word such as Kubernetes isn't. Under any other heading, or none, a line in neither table is warned about if it isn't a denial.

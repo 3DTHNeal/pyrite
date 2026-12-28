@@ -8,6 +8,7 @@ which are never proposed at all.
 """
 import re
 from collections.abc import Iterator
+from functools import lru_cache
 
 from .factsuggest import AND_ME, FIGURE, FRAMED, IT, OF_ITS_OWN, SAID_OF_YOU, SAME_IN_PAST, SENTENCE_END, WORD, _best, _root, is_past
 
@@ -134,12 +135,39 @@ SAID_WITHIN = re.compile(r"\b(?:that|where|how|day|time|bit|part)\s+(?:I|we)(?:[
 SAID_OF_IT = re.compile(r"[^.;:!?,]*?(?:\b(?:is|was)\s+(?:on|what|just|only|the|my|part)\b|,?\s?\b(?:that|this|which)(?:['’]s|\s+(?:is|was))\b)", re.I)
 
 
+# How far before a verb its sentence is read for what leads to it, since a message may have no full stop in it. Where that
+# doesn't reach the start of what's said of the verb, it isn't said plainly.
+NEAR = 800
+HOPED = re.compile(r"\b(?:wish\w*|(?:love|like)\s+to\s+say|missing)\b|['’]d\s+(?:start|begin)\b", re.I)
+EVEN_SO = re.compile(r"\b(?:but|because|although|though)\b", re.I)
+
+
+@lru_cache(maxsize=256)
+def _turns_at(sentence: str) -> tuple[int, int, int]:
+    """Where a sentence first has a word that makes what follows it untrue, where it first has one that says it's so all the
+    same, and the last place from which the rest takes back what came before it. Each verb in it is read against these."""
+    hoped, even_so = HOPED.search(sentence), EVEN_SO.search(sentence)
+    last = start = -1
+    while back := TAKES_BACK.search(sentence, start + 1):
+        last = start = back.start()
+    return hoped.start() if hoped else len(sentence), even_so.start() if even_so else len(sentence), last
+
+
 def _claims(sentence: str, at: re.Match[str], may_say: frozenset[str]) -> bool:
     """Whether the verb found at `at` is one the sentence says you did, with no word by it to turn it round but those in `may_say`."""
     past = is_past(at.group(0)) or at.group(0).lower() in SAME_IN_PAST
-    before, after = AND_ME.sub("we", FRAMED.sub(". ", sentence[:at.start()])), sentence[at.end():]
-    lead = OF_ITS_OWN.split(before)[-1]
-    if UNTRUE.search(before) and not re.search(r"\b(?:but|because|although|though)\b", before, re.I):
+    hoped, even_so, taken_back = _turns_at(sentence)
+    if taken_back >= at.end():
+        return False
+    word = re.compile(r"\s").search(sentence, at.start() - NEAR, at.start()) if at.start() > NEAR else None
+    # Cut off, it opens with a word that stands for the rest, so nothing in it is taken for how the sentence opens.
+    near = f"x {sentence[word.end():at.start()]}" if word else sentence[:at.start()]
+    before, after = AND_ME.sub("we", FRAMED.sub(". ", near)), sentence[at.end():]
+    parts = OF_ITS_OWN.split(before)
+    lead = parts[-1]
+    if even_so >= at.start() and (UNTRUE.search(before) or (word and hoped < word.start())):
+        return False
+    if word and len(parts) == 1:
         return False
     listed = YOURS_IN_A_LIST.search(before)
     own = re.split(r"[.!?;]\s+", before)[-1]
@@ -151,8 +179,8 @@ def _claims(sentence: str, at: re.Match[str], may_say: frozenset[str]) -> bool:
         return False
     if (yours and SAID_WITHIN.search(before)) or (OPENS.match(own) and SAID_OF_IT.match(after)):
         return False
-    turned = {m.group(0).lower() for part in (lead, CLAUSE_END.split(after)[0]) for m in TURNS.finditer(part)}
-    return not turned - may_say and not TAKES_BACK.search(after)
+    turned = {m.group(0).lower() for part in (lead, CLAUSE_END.split(after, maxsplit=1)[0]) for m in TURNS.finditer(part)}
+    return not turned - may_say
 
 
 # Where a sentence turns to what someone or something else did: "and my wife managed it", "We had 40", "but the server never came".

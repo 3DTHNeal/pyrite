@@ -24,15 +24,23 @@ const OFFER_TERM_DRAFTS = { base: "termBase", per: "termPer", bonus: "termBonus"
 // punctuation before digits, which would bring the jobs with no date to the top.
 const offerByDate = (a, b) => (a === b ? 0 : !a ? 1 : !b ? -1 : a < b ? -1 : 1);
 
+// The day of a job's next step. A round that's over left its own behind, which is no step to come.
+const offerStepDay = (job) => (job.step_over ? null : job.next_action_date) || null;
+
 // The day an offer needs you next: its answer-by day or its next step, such as an interview, whichever comes first.
-const offerDay = (job) => [job.next_action_date, (job.offer_terms || {}).answer_by].filter(Boolean).sort()[0] || null;
+const offerDay = (job) => [offerStepDay(job), job.answer_day].filter(Boolean).sort()[0] || null;
 
 // Offers in the order they need you: the soonest date first, then the oldest offer.
 const offerSorted = (jobs) => [...jobs].sort((a, b) => offerByDate(offerDay(a), offerDay(b))
   || offerByDate(a.offer_at, b.offer_at));
 
-// The first date set on any offer, which the jobs still in play are measured against.
+// The first date set on any offer.
 const offerFirstDate = (jobs) => jobs.map(offerDay).filter(Boolean).sort()[0] || null;
+
+// The first day an offer needs you by, which the jobs still in play are measured against: its answer-by day, or with none
+// written down, the step you set yourself. A round with that employer isn't one.
+const offerFirstAnswer = (jobs) => jobs.map((job) => job.answer_day || (job.round_step ? null : job.next_action_date))
+  .filter(Boolean).sort()[0] || null;
 
 // "a", "a and b", "a, b and c".
 const offerList = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
@@ -253,8 +261,9 @@ function offerNext(job, ctx) {
   const saved = `${job.next_action || ""}|${job.next_action_date || ""}`;
   // An editor closes itself once what it opened on has been saved over: that's how its Save says it's done.
   if (open[job.id] !== undefined && open[job.id] !== saved) delete open[job.id];
-  const editing = !job.next_action_date || open[job.id] !== undefined || offerDrafted(job, "nextText", "nextDate");
-  const shown = job.next_action_date
+  const day = offerStepDay(job);
+  const editing = !day || open[job.id] !== undefined || offerDrafted(job, "nextText", "nextDate");
+  const shown = day
     ? [h("p", { class: "offer-date" }, dayName(job.next_action_date), offerDuePill(job.next_action_date)),
       h("p", {}, job.next_action || "No step written down")]
     : h("p", { class: "callout" }, "No date yet. Write the day they need your answer by under Terms, or set a step of your own here, and To do lists it from a week before.");
@@ -264,7 +273,7 @@ function offerNext(job, ctx) {
   }
   const detail = stageDetail(job);
   return [shown, detail ? mailRead(job.id, detail.mail_read) : null, stageNextStep(job, { placeholder: "e.g. Answer the offer" }),
-    job.next_action_date ? h("button", { class: "linkish offer-change", type: "button",
+    day ? h("button", { class: "linkish offer-change", type: "button",
       onclick: () => offerCloseEditor(ctx, job, "next", ["nextText", "nextDate"]) }, "Cancel") : null];
 }
 
@@ -519,23 +528,23 @@ function offerDecline(job, ctx) {
 // One job that could still turn into an offer: where it stands, its next step, and whether you've told it about yours.
 // `look` fetches its record to see whether you've told it since the offer came, which only matters once it's shown.
 function offerPlayRow(job, first, since, look) {
-  const late = first && job.next_action_date && job.next_action_date > first;
-  // The timeline is newest first, so the first reach-out in it is the latest.
+  const late = first && offerStepDay(job) > first;
+  // The timeline is newest first, so the first in it is the latest. Another note to them, such as a thank-you, isn't this news.
   const detail = look && job.reached_out && since ? stageDetail(job) : null;
-  const last = detail ? detail.events.find((e) => e.kind === "reached_out") : null;
+  const last = detail ? detail.events.find((e) => e.kind === "reached_out" && (e.detail || "").endsWith(OFFER_TOLD)) : null;
   const told = last && last.ts >= since ? last : null;
   const act = told ? pill("info", `Told them ${shortDate(told.ts)}`, told.detail || null)
-    : job.applied_at ? stageAct(job, "I told them", { action: "reached_out", date: localToday(), to: "", note: OFFER_TOLD }, {
+    : job.applied_at ? stageAct(job, "I told them", { action: "reached_out", date: "", to: "", note: OFFER_TOLD }, {
       cls: "btn small", done: `Logged in the timeline of ${job.company}.`,
       title: "Logs in its timeline that you told them about your offer today. Pyrite sends nothing." }) : null;
-  return h("li", { class: "offer-play-row" },
+  return h("li", { class: "offer-play-row", "data-job": String(job.id) },
     stageIcon(STAGE_ICONS[job.status], 24),
     h("div", { class: "offer-play-main" },
       stageOpen(job, { class: "offer-play-name" }, h("span", { class: "offer-co" }, job.company), h("span", { class: "offer-ti" }, job.title)),
       h("p", { class: "offer-play-meta" }, h("span", {}, offerWhen(job)),
-        job.next_action_date ? h("span", {}, `Next: ${job.next_action || "next step"}, ${shortDate(job.next_action_date)}`) : null,
+        offerStepDay(job) ? h("span", {}, `Next: ${job.next_action || "next step"}, ${shortDate(job.next_action_date)}`) : null,
         stepDuePill(job),
-        late ? pill("warn", `After ${shortDate(first)}`, `This comes after ${dayName(first)}, the first date on your offers. Ask whether they can move sooner.`) : null)),
+        late ? pill("warn", `After ${shortDate(first)}`, `This comes after ${dayName(first)}, the first day an offer needs you by. Ask whether they can move sooner.`) : null)),
     act ? h("div", { class: "offer-play-act" }, act) : null);
 }
 
@@ -543,7 +552,7 @@ function offerPlayRow(job, first, since, look) {
 // be dozens. A folded group's rows are only drawn while it's open: a closed fold's buttons can still take focus in
 // Chromium, and J and K would walk into them unseen. `row` draws each job.
 function offerPlayList(ctx, jobs, row) {
-  const soonest = (a, b) => offerByDate(a.next_action_date, b.next_action_date);
+  const soonest = (a, b) => offerByDate(offerStepDay(a), offerStepDay(b));
   const near = ["offer", "interviewing", "responded"].flatMap((status) => jobs.filter((j) => j.status === status).sort(soonest));
   // Waiting oldest first, as the board has them, since those have waited longest for news.
   const waiting = jobs.filter((j) => j.status === "applied").sort((a, b) => offerByDate(a.applied_at, b.applied_at));
@@ -572,8 +581,9 @@ function offerInPlay(ctx, offers) {
   if (!jobs.length) {
     return stageSection("Still in play", null, h("p", { class: "muted" }, "Nothing else is in play: no application is waiting to hear, replied or interviewing."));
   }
-  const first = offerFirstDate(offers);
-  const since = offers.map((j) => j.offer_at || j.status_changed_at).filter(Boolean).sort()[0] || null;
+  const first = offerFirstAnswer(offers);
+  // The latest one's day: each offer is news of its own to tell.
+  const since = offers.map((j) => j.offer_at || j.status_changed_at).filter(Boolean).sort().pop() || null;
   return stageSection("Still in play",
     `${capitalized(offerCounts(jobs))}. An offer is news to tell them: ask where they stand and whether they can decide sooner. Pyrite sends nothing: once you've told one, I told them logs it in its timeline.`,
     h("div", { class: "panel offer-play-box" }, offerPlayList(ctx, jobs, (job) => offerPlayRow(job, first, since, true))));
@@ -608,12 +618,12 @@ function offerWrapRow(job, note) {
   const close = stageAct(job, offer ? "Decline" : "Withdraw", { action: "status", status: "withdrawn", note }, { cls: "btn small",
     ask: `Record that you ${offer ? "declined the offer from" : "withdrew from"} ${job.company}?\n\nPyrite tells them nothing, so tell them yourself first. Reopen it from Closed if you change your mind.`,
     done: `${stageNamed(job)} is under Closed now, as withdrawn.` });
-  return h("li", { class: "offer-play-row" },
+  return h("li", { class: "offer-play-row", "data-job": String(job.id) },
     stageIcon(STAGE_ICONS[job.status], 24),
     h("div", { class: "offer-play-main" },
       stageOpen(job, { class: "offer-play-name" }, h("span", { class: "offer-co" }, job.company), h("span", { class: "offer-ti" }, job.title)),
       h("p", { class: "offer-play-meta" }, h("span", {}, offerWhen(job)),
-        job.next_action_date ? h("span", {}, `Next: ${job.next_action || "next step"}, ${shortDate(job.next_action_date)}`) : null)),
+        offerStepDay(job) ? h("span", {}, `Next: ${job.next_action || "next step"}, ${shortDate(job.next_action_date)}`) : null)),
     h("div", { class: "offer-play-act" }, close));
 }
 
@@ -661,7 +671,7 @@ stagePage("offer", {
     if (offers.length === 1) {
       const todo = [first ? "" : "set the day they need an answer by", offers[0].offer_terms ? "" : "write down its terms", "weigh it",
         others ? "tell the others still in play" : ""];
-      return `An offer from ${offers[0].company}${first ? `, with ${offers[0].next_action_date === first ? "its next step" : "your answer due"} ${dueText(first)}` : ""}. ${capitalized(offerList(todo.filter(Boolean)))}.`;
+      return `An offer from ${offers[0].company}${first ? `, with ${offerStepDay(offers[0]) === first ? "its next step" : "your answer due"} ${dueText(first)}` : ""}. ${capitalized(offerList(todo.filter(Boolean)))}.`;
     }
     return first ? `${offers.length} offers to weigh side by side. The first date is ${dayName(first)}, ${dueText(first)}.`
       : `${offers.length} offers to weigh side by side. Set the day each needs an answer by.`;

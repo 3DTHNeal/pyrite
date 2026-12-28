@@ -167,6 +167,10 @@ NO_VERDICT, NO_TEXT = "no_verdict", "no_text"
 DEFAULT_FIX_ATTEMPTS = 6
 # Event kinds for mail that might be a reply. Neither one changes a job's status.
 REPLY_DETECTED = "reply_detected"
+# An application on record, which every count and list asks for this way: one sent, and not a second record of another
+# (jobs.joined_to, #942). EVER_SENT is any job sent, for what's kept whichever it is, such as its folder and its backups.
+SENT = "applied_at IS NOT NULL AND joined_to IS NULL"
+EVER_SENT = "applied_at IS NOT NULL"
 REPLY_DISMISSED = "reply_dismissed"
 # How the two statuses the board check sets on a sent application are noted, by which they're told from yours: the
 # start of the line that marks one ghosted, and the whole of the one that puts it back once its posting is up again.
@@ -646,7 +650,55 @@ def promote_read(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, s
     return promote, found
 
 
-PROMOTE_PATTERNS = "promote.patterns"  # What promote_compiles() found, which Settings › Cities and industries can mend.
+def searched_read(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+    """[watch], [pay] and [[manual_check]] as Pyrite reads them, those of them that search.toml has, without what it can't
+    use, and what it left out, as config_warnings() says it. Any of it stopped every page without naming the setting (#938)."""
+    read: dict[str, Any] = {}
+    found = []
+    if "watch" in cfg:
+        read["watch"] = {}
+        # A company written wrong under its board's heading is discover.watch_problem()'s to say.
+        needs = "needs a heading for each kind of board, such as [watch.greenhouse], with a company on each line under it, such as acme = \"Acme\""
+        if not isinstance(cfg["watch"], dict):
+            found.append(("watch", f"watch is {_as_text(cfg['watch'])}, and it {needs}. Until then no board is checked."))
+        for kind, boards in _table(cfg, "watch").items():
+            if isinstance(boards, dict):
+                read["watch"][kind] = boards
+            else:
+                found.append((f"watch.{kind}", f"{kind} under [watch] is {_as_text(boards)}, and [watch] {needs}. Until then it isn't checked."))
+    if "pay" in cfg:
+        read["pay"] = {**_table(cfg, "pay")}
+        if not isinstance(cfg["pay"], dict):
+            found.append(("pay", f"pay is {_as_text(cfg['pay'])}, which needs to be a table: a [pay] heading, with its settings under it. "
+                          "Until then Pyrite reads it as empty."))
+        currency, points = read["pay"].get("currency"), read["pay"].get("points")
+        if currency is not None and not isinstance(currency, str):
+            found.append(("pay.currency", f"currency under [pay] is {_as_text(currency)}, which needs to be a currency's three letters in quotes, such as "
+                          "\"USD\". Until then Pyrite uses USD."))
+            del read["pay"]["currency"]
+        if points is not None and not _countable(points):
+            found.append(("pay.points", f"points under [pay] is {_as_text(points)}, which needs to be a whole number, written without quotes. "
+                          "Until then Pyrite uses its own."))
+            del read["pay"]["points"]
+    if "manual_check" in cfg:
+        read["manual_check"] = []
+        needs = "a [[manual_check]] heading each, with two pairs of brackets, and a name under it"
+        if not isinstance(cfg["manual_check"], list):
+            found.append(("manual_check", f"manual_check is {_as_text(cfg['manual_check'])}, and what you check by hand needs {needs}. "
+                          "Until then none is listed."))
+        for entry in cfg["manual_check"] if isinstance(cfg["manual_check"], list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"].strip():
+                said = {key: entry[key] if isinstance(entry.get(key), str) else "" for key in ("url", "why")}
+                read["manual_check"].append({**entry, **said})
+                found += [("manual_check", f"{key} for {_as_text(entry['name'])} under [[manual_check]] is {_as_text(entry[key])}, which needs to be text in "
+                           "quotes. Until then it's left out.") for key in said if key in entry and not isinstance(entry[key], str)]
+            else:
+                found.append(("manual_check", f"manual_check has {_as_text(entry)}, and what you check by hand needs {needs}. Until then it isn't listed."))
+    return read, found
+
+
+# What Settings › Cities and industries can mend: a pattern promote_compiles() found, and a city listed two ways.
+PROMOTE_PATTERNS, PROMOTE_CITIES = "promote.patterns", "promote.same_city"
 
 
 def promote_compiles(promote: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
@@ -692,7 +744,7 @@ def config_warnings(cfg: dict[str, Any]) -> list[tuple[str, str]]:
     """Settings that aren't what they need to be and that Pyrite goes on with, each as (its id, as "run.fix_attempts", a
     sentence naming it that says what Pyrite does meanwhile). For search.toml as it's written: load_config() has already
     settled what it gives (settled). `pyrite doctor`, Profile and To do say them, and nothing stops for one."""
-    from . import options  # Here, since it's built on nearly everything that reads this module.
+    from . import options, settings  # Here, since they're built on nearly everything that reads this module.
 
     found = []
     for table, defaults in STAND_INS.items():
@@ -721,13 +773,16 @@ def config_warnings(cfg: dict[str, Any]) -> list[tuple[str, str]]:
             found.append((f"freshness.{key}", f"{said}{_as_text(value)}, which needs to be a whole number, written without quotes. "
                           "Until then Pyrite uses its own."))
     promote, unread = promote_read(cfg)
-    return found + unread + promote_compiles(promote)[1]
+    cities = [city["name"] for city in promote.get("cities", []) if isinstance(city.get("name"), str)]
+    # Settings refuses its next save for one of these, so it's said before then (#938).
+    found += [(PROMOTE_CITIES, said) for said in settings.same_cities(cities)]
+    return found + unread + promote_compiles(promote)[1] + searched_read(cfg)[1]
 
 
 def settled(cfg: dict[str, Any]) -> dict[str, Any]:
     """The settings as everything reads them: search.toml's, with a value for each line missing under [run] and [freshness],
     a table for each one that's written as a value, off for a switch that reaches the internet and isn't true or false, and
-    nothing that would break what reads it (_unusable, promote_read)."""
+    nothing that would break what reads it (_unusable, promote_read, searched_read)."""
     cfg = {name: {} if name in (*TABLES, *LESSER_TABLES) and not isinstance(value, dict) else value for name, value in cfg.items()}
     for table in ("run", "freshness", "inbox"):
         if table in cfg:
@@ -736,11 +791,14 @@ def settled(cfg: dict[str, Any]) -> dict[str, Any]:
         cfg[table] = {**defaults, **_table(cfg, table)}
     if "promote" in cfg:
         cfg["promote"] = promote_compiles(promote_read(cfg)[0])[0]
+    cfg.update(searched_read(cfg)[0])
     for name, keys in REACHES_OUT.items():
         if name in cfg:
             cfg[name] = {**cfg[name], **{key: False for key in keys if not isinstance(cfg[name].get(key, False), bool)}}
     if problems := guard_problems(cfg):
         cfg[GUARD_UNREAD], cfg["guard"] = problems, guard_read(_table(cfg, "guard"))
+    if not isinstance(_table(cfg, "candidate").get("name"), str):
+        cfg["candidate"] = {**_table(cfg, "candidate"), "name": ""}
     return cfg
 
 
@@ -823,6 +881,7 @@ def source_text(path: Path) -> str:
 
 
 FACTS = "profile/facts.md"
+BLANK_PROFILE = Path(__file__).parent / "blank"  # The profile files `pyrite init --blank` writes.
 CONFIG = "profile/search.toml"
 # What every draft is judged by under [guard], and how a new workspace writes each. The patterns are any or none of them.
 GUARD_RULES = {"approved_sources": "['profile/facts.md', 'profile/approved-terms.txt', 'profile/resume.md', 'profile/cover-letter.md']",
@@ -834,7 +893,7 @@ GUARD_UNREAD = "guard_unread"  # Where settled() keeps what guard_problems() fou
 class GuardProblem(NamedTuple):
     wrong: str
     fix: str
-    pattern: bool = False  # Whether it's a pattern that can't be read, and not a rule that's gone.
+    pattern: bool = False  # Whether it's a pattern, or a heading, that can't be read, and not a rule that's gone.
 
 
 def _reads(pattern: str) -> bool:
@@ -846,15 +905,17 @@ def _reads(pattern: str) -> bool:
 
 
 def guard_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
-    """Each rule under [guard] that's gone or can't be read, with how to put it right. While there's one no
-    draft is ready and nothing is checked: a check without its rules would let through what they block."""
+    """Each rule under [guard] that's gone or can't be read, with how to put it right, and your name under [candidate],
+    which a draft's top line and a letter's sign-off are held to. While there's one no draft is ready and nothing is
+    checked: a check without its rules would let through what they block."""
     if GUARD_UNREAD in cfg:
         return cfg[GUARD_UNREAD]
     guard = _table(cfg, "guard")
+    named = _name_problems(cfg)
     if not guard:
-        return [GuardProblem(f"There's no [guard] heading with settings under it in {CONFIG}, which is what every draft is checked by.",
+        return [*named, GuardProblem(f"There's no [guard] heading with settings under it in {CONFIG}, which is what every draft is checked by.",
                              "Put back an earlier copy of the file, or copy that part from example/profile/search.toml and make it yours.")]
-    found = []
+    found = named
     for key in dict.fromkeys((*GUARD_RULES, *GUARD_PATTERNS)):
         where, value = f"{key} under [guard] in {CONFIG}", guard.get(key)
         if value is None:
@@ -870,6 +931,25 @@ def guard_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
             found.append(GuardProblem(f"{where} has '{bad[0]}', which isn't a valid pattern.",
                                       "A literal character such as ( or + needs a backslash before it.", True))
     return found
+
+
+def _name_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
+    """Your name under [candidate], where it's there and isn't text (#938). One that's blank is setup's to ask for."""
+    held = cfg.get("candidate", {})
+    write = 'Write it as a [candidate] heading with name = "Your Name" under it.'
+    if not isinstance(held, dict):
+        return [GuardProblem(f"candidate in {CONFIG} is {_as_text(held)}, which needs to be a [candidate] heading with your name under it.", write, True)]
+    if "name" in held and not isinstance(held["name"], str):
+        return [GuardProblem(f"name under [candidate] in {CONFIG} is {_as_text(held['name'])}, which needs to be your name in quotes.",
+                             'Write it as name = "Your Name".')]
+    return []
+
+
+def masters(cfg: dict[str, Any]) -> dict[str, str]:
+    """Your master resume and letter, by the name a draft made from each has: the resume every draft's headings are held to,
+    which [guard] names, and the letter Master resume and letter keeps."""
+    held = _table(cfg, "guard").get("heading_source")
+    return {"resume.md": held if isinstance(held, str) and held else "profile/resume.md", "cover-letter.md": "profile/cover-letter.md"}
 
 
 def guard_read(guard: dict[str, Any]) -> dict[str, Any]:
@@ -1362,14 +1442,69 @@ def _add_board_record(conn) -> None:
     _rekey_companies(conn)
 
 
+# What step 6 adds, each NULL until something sets it.
+CHOICES_AND_LISTINGS = {
+    # `kept_anyway`: the reason a posting's wording would have it left out, "not_open", "scam" or "expired", which you
+    # overruled with Keep it, so nothing drops the job for its wording again (#775).
+    # `joined_to`: the number of the job this one is a second record of, once you've said the two were one application. It
+    # then counts nowhere, and keeps its folder, sent copy and timeline (#942).
+    # `reason_held`: why Claude's reason for its verdict isn't shown, as the check found it. `fit_reason` is then empty, and
+    # `fit` stands (#873).
+    "jobs": (("kept_anyway", "TEXT"), ("joined_to", "INTEGER"), ("reason_held", "TEXT")),
+    # What the board's own list said of the listing at the last check, in its words, for one that says more only when each
+    # posting is asked for: compared with what it says now, never with the job, which has the posting's own words (#764).
+    # NULL means no list's word was kept yet, which isn't a change. "" means the list gave none. `listed_text` is a print of
+    # the posting's text as it was last read, with the list or apart (discover._print). A change to how a board's text is
+    # read has to empty it, or every posting would seem edited. `said` is a print of each version of the posting the timeline
+    # has a line for, so one a board shows by turns is said once.
+    "listings": (("listed_title", "TEXT"), ("listed_location", "TEXT"), ("listed_workplace", "TEXT"), ("listed_date", "TEXT"),
+                 ("listed_comp", "TEXT"), ("listed_text", "TEXT"), ("said", "TEXT")),
+    # A posting left out for its wording, as jobs has one, so it can be shown, judged again and kept (#775): its text,
+    # link, pay and posted date, when a check first met it, and `sentence`, the words of the text that left it out. `ts` is
+    # when it was last judged, and `listed` when a board last had it.
+    "rejected": (("description", "TEXT"), ("url", "TEXT"), ("comp", "TEXT"), ("posted_at", "TEXT"), ("first_seen", "TEXT"),
+                 ("sentence", "TEXT")),
+}
+# The day of each of these stamps as it was where you were when it was made, which step 6 also adds. A stamp is in UTC, so
+# its day read again in another time zone can be the next or the one before, and a week you certified would change on a trip.
+DAY_OF = {"applied_at": "applied_day", "closed_out_at": "closed_out_day"}
+
+
+def _add_choices_and_listings(conn) -> None:
+    """The columns of CHOICES_AND_LISTINGS, and each posting's fingerprint as it's worked out now, without its employer's
+    name (util.dedupe_key, #769), from the text that tells its listings (discover._text). A job with none still has none.
+    And the days of DAY_OF, for what was stamped before they were kept: as they read here and now, which is how the work
+    search record has shown them."""
+    for table, columns in CHOICES_AND_LISTINGS.items():
+        have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for column, kind in columns:
+            if column not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+    for row in conn.execute("SELECT id, title, COALESCE(NULLIF(board_text, ''), description, '') AS text, dedupe_key FROM jobs "
+                            "WHERE dedupe_key IS NOT NULL").fetchall():
+        fingerprint = util.dedupe_key(row["title"], row["text"])
+        if fingerprint != row["dedupe_key"]:
+            conn.execute("UPDATE jobs SET dedupe_key = ? WHERE id = ?", (fingerprint, row["id"]))
+    have = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+    for stamp, column in DAY_OF.items():
+        if column not in have:
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
+        for row in conn.execute(f"SELECT id, {stamp} AS stamp FROM jobs WHERE {stamp} IS NOT NULL AND {column} IS NULL").fetchall():
+            try:
+                conn.execute(f"UPDATE jobs SET {column} = ? WHERE id = ?", (local_day(row["stamp"]).isoformat(), row["id"]))
+            except ValueError:
+                pass  # Not a time, as a hand edit can leave, so it's read as it was.
+
+
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
 # file, as its `PRAGMA user_version`: 0 for a new one, and for any made before versions were kept. To change the
 # database, add a step at the end and raise DB_VERSION to its number. A step that people have run never changes, and
 # none commits: they all go in one transaction.
 MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
-    (1, _up_to_versions), (2, _add_companies), (3, _add_left_out), (4, _add_gone_by), (5, _add_board_record))
+    (1, _up_to_versions), (2, _add_companies), (3, _add_left_out), (4, _add_gone_by), (5, _add_board_record),
+    (6, _add_choices_and_listings))
 # On a line of its own, since a dashboard whose code was updated under it reads it from the file (_code_on_disk).
-DB_VERSION = 5
+DB_VERSION = 6
 
 
 def version(conn) -> int:
@@ -1651,7 +1786,7 @@ def sent_folders() -> dict[str, bool]:
     try:
         with closing(sqlite3.connect(f"{DB_PATH.resolve().as_uri()}?mode=ro", uri=True)) as conn:
             return {str(folder): bool(sent) for folder, sent in conn.execute(
-                "SELECT app_folder, MAX(applied_at IS NOT NULL) FROM jobs WHERE app_folder != '' GROUP BY app_folder")}
+                f"SELECT app_folder, MAX({EVER_SENT}) FROM jobs WHERE app_folder != '' GROUP BY app_folder")}
     except (sqlite3.Error, OSError):
         return {}
 
@@ -1944,6 +2079,10 @@ def record_listing(conn, job_id: int, source_key: str, source_id: str, location:
     )
 
 
+# The event of Keep it, on a posting left out for what it says (discover.keep_anyway, #775).
+KEPT_ANYWAY = "kept_anyway"
+
+
 # What a listing's `gone_by` says of its page: you found it gone, its own link answered that it is, or you put the job
 # back after either, which stands until the link is found up and can be taken at its word again. A listing marked with
 # one of the first two is down whatever its board lists, until the board has dropped it and lists it anew.
@@ -1983,9 +2122,40 @@ def forget_job(conn, job_id: int) -> None:
     """Delete a job's row, and keep its number from going to the next one added. A sign of an employer's interest that was
     logged on it stays, since that's about the employer."""
     conn.execute("UPDATE company_signs SET job_id = NULL WHERE job_id = ?", (job_id,))
+    for (other,) in conn.execute("SELECT id FROM jobs WHERE joined_to = ?", (job_id,)).fetchall():
+        conn.execute("UPDATE jobs SET joined_to = NULL WHERE id = ?", (other,))
+        conn.execute("DELETE FROM meta WHERE key = ?", (f"{JOINED}{other}",))
+        log_event(conn, other, RECORDED_TWICE, f"Job {job_id} was removed, so this is the application again.")
     conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
     if job_id > int(get_meta(conn, REMOVED_HIGH) or 0):
         set_meta(conn, REMOVED_HIGH, str(job_id))
+
+
+# The timeline line of a job you said is a second record of another, or of the one it's a record of, and the meta key, with
+# the job's number, of what that changed (recorded_twice.py).
+RECORDED_TWICE, JOINED = "recorded_twice", "joined:"
+
+
+def application_of(conn, job_id: int) -> int:
+    """The job that's the application, for one that's a second record of it, or its own number."""
+    seen = {job_id}
+    while (row := conn.execute("SELECT joined_to FROM jobs WHERE id = ?", (job_id,)).fetchone()) and row[0] and row[0] not in seen:
+        job_id = row[0]
+        seen.add(job_id)
+    return job_id
+
+
+def replied(conn) -> set[int]:
+    """The jobs with an answer that's more than a no: a reply, an interview or an offer, on the job's own timeline or on
+    that of a second record of it."""
+    return {application_of(conn, row[0]) for row in conn.execute(
+        "SELECT DISTINCT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')")}
+
+
+def not_joined(conn, job) -> None:
+    """ValueError for a job that's a second record of another, whose own status and notes count nowhere."""
+    if job["joined_to"]:
+        raise ValueError(f"This was recorded twice. The application is job {application_of(conn, job['id'])}.")
 
 
 def log_event(conn, job_id: int, kind: str, detail: str = "") -> None:
@@ -2065,11 +2235,12 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
                on: date | None = None, at: str | None = None) -> None:
     """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. It's
     dated `on`, the day you say it happened (#770), or `at`, when the mail that says so was sent (#909), or else today; for
-    applied, or else the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721). With `at`, the job's
-    last update is still now: mail is read from there on, and you'd seen what came before."""
+    applied, or else the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721). For an answer or a
+    close, the job's last update is still now: mail is read from there on, and you'd seen what came before."""
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
+    not_joined(conn, job)
     # A copy that isn't the draft is asked about below, before anything is saved, so without `keep` it's the draft.
     kept = _kept_at(job) if status == "applied" and keep != KEEP_DRAFT else None
     ts, today = now(), local_day(now())
@@ -2083,41 +2254,53 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
         # A draft was ready before it was sent, so on that same day the timeline has them in that order.
         if status == "applied" and job["ready_at"] and local_day(job["ready_at"]) == day:
             ts = max(ts, job["ready_at"])
+        # Nor was it answered before it was sent, and an answer with its very stamp is one whose day isn't known.
+        if status != "applied" and job["applied_at"] and day_applied(job) == day:
+            ts = max(ts, (datetime.fromisoformat(job["applied_at"]).astimezone(UTC) + timedelta(seconds=1)).isoformat(timespec="seconds"))
     # Whatever sets a status, it's no longer one only your filters left out (#815).
-    fields: dict[str, Any] = {"status": status, "status_changed_at": now() if at else ts, "left_out": None}
+    fields: dict[str, Any] = {"status": status, "status_changed_at": now() if at or on and status != "applied" else ts, "left_out": None}
+
+    def reached(stamp: str) -> str:
+        """The first day it came that far, which is the day you give where what's on record came later, as a rejection's does for a
+        reply you add once the job is open again."""
+        return min(job[stamp], ts) if on and job[stamp] else job[stamp] or ts
 
     if status == "ready" and not job["ready_at"]:
         fields["ready_at"] = ts
     if status == "applied":
-        fields["applied_at"] = job["applied_at"] or ts
+        if not job["applied_at"]:
+            fields.update(applied_at=ts, applied_day=day.isoformat())
         fields["next_action"] = "Follow up"
         fields["next_action_date"] = (day + timedelta(days=follow_up_days)).isoformat()
     if status in ("responded", "interviewing", "offer", "accepted"):
-        fields["response_at"] = job["response_at"] or ts
+        fields["response_at"] = reached("response_at")
         if job["next_action"] == "Follow up":
             fields["next_action"] = ""
             fields["next_action_date"] = None
     if status == "interviewing":
-        fields["interview_at"] = job["interview_at"] or ts
+        fields["interview_at"] = reached("interview_at")
     if status in ("offer", "accepted"):
-        fields["offer_at"] = job["offer_at"] or ts
+        fields["offer_at"] = reached("offer_at")
     if status == "rejected" and job["applied_at"]:
         # A rejection is still hearing back, so it counts toward the response rate.
         fields["response_at"] = job["response_at"] or ts
     for stamp in undone_milestones(job["status"], status):
         fields[stamp] = None
     if status not in ACTIVE:
-        fields["closed_out_at"] = ts
+        fields.update(closed_out_at=ts, closed_out_day=day.isoformat())
         fields["next_action"] = ""
         fields["next_action_date"] = None
     else:
-        fields["closed_out_at"] = None
+        fields.update(closed_out_at=None, closed_out_day=None)
 
     assignments = ", ".join(f"{key} = ?" for key in fields)
     conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields.values(), job_id))
     log_event(conn, job_id, status, note)
     if job["status"] not in ACTIVE and status in ACTIVE:
         _keep_gone(conn, job_id)
+        from . import offers  # which imports this module
+        # Closing it cleared its next step. A round still booked, or the day an offer needs your answer by, is it again.
+        offers.step_again(conn, job_id)
     if at or day != today:
         conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
         if status == "applied":
@@ -2159,10 +2342,11 @@ def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", 
         raise ValueError(f"That day, {day.isoformat()}, is more than five years ago. Check the year: the earliest it "
                          f"takes is {oldest.isoformat()}.")
     to, note = " ".join(to.split())[:120], note.strip()[:2000]
-    detail = f"On {day:%b} {day.day}" + (f", to {to}" if to else "") + "." + (f" {note}" if note else "")
+    # With its year, or one dated last January would be read as this one's (worksearch._outreach).
+    detail = f"On {day:%b} {day.day}, {day.year}" + (f", to {to}" if to else "") + "." + (f" {note}" if note else "")
     passed = job_id in interviews.round_steps(conn) and interviews.standing(conn)[job_id][0] != "ahead"
     if job["status"] == "applied" and (job["next_action"] == "Follow up" or passed):
-        applied = datetime.fromisoformat(job["applied_at"]).astimezone().date()
+        applied = day_applied(job)
         remind = (max(applied, day) + timedelta(days=follow_up_days)).isoformat()
         conn.execute("UPDATE jobs SET next_action = 'Follow up', next_action_date = ? WHERE id = ?", (remind, job_id))
     log_event(conn, job_id, REACHED_OUT, detail)
@@ -2186,7 +2370,7 @@ def mail_by_job(conn) -> dict[int, dict[str, int]]:
     rows = conn.execute(
         f"""SELECT id, job_id, kind, detail FROM events
             WHERE kind IN ({", ".join("?" * (len(STATUSES) + 2))}) AND job_id IN (SELECT job_id FROM events WHERE kind = ?)
-              AND NOT {SETTLES_NOTHING}
+              AND job_id NOT IN (SELECT id FROM jobs WHERE joined_to IS NOT NULL) AND NOT {SETTLES_NOTHING}
             ORDER BY id""",
         (REPLY_DETECTED, REPLY_DISMISSED, *STATUSES, REPLY_DETECTED),
     ).fetchall()
@@ -2401,11 +2585,17 @@ def passed_after(conn, job_id: int) -> dict[str, Any] | None:
     return {"blocked": len(blocked), "first": findings[0] if findings else "", "findings": findings}
 
 
+# Said wherever Claude's reason would be, while the one it gave can't be shown (jobs.reason_held).
+REASON_HELD = "Claude's reason was held back: it says something your facts don't."
+
+
 def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, Any]:
     data = dict(row)
     data.pop("undo", None)  # Only Undo reads it.
     data.pop("board_text", None)  # Only matching a board's listings reads it, and it's the board's text, unfenced.
     data.pop("fit_advice", None)  # Only the job's own panel shows it, once it's checked against the fact bank (stretch.py).
+    if data.pop("reason_held", None):  # What it was held back for repeats what it said.
+        data["fit_reason"] = REASON_HELD
     if not include_description:
         data.pop("description", None)
     for key in ("score_reasons", "flags", "files"):
@@ -2422,7 +2612,7 @@ def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, A
         from . import allowed  # Here, since it reads this module.
 
         # What you allowed is listed apart from what's worth a look, wherever the draft is shown or counted.
-        data["check_result"] = allowed.sort_out(data["check_result"], data.get("id"), data.get("applied_at"))
+        data["check_result"] = allowed.sort_out(data["check_result"], data.get("id"), data.get("applied_at"), data.get("first_seen"))
     if "offer_terms" in data:
         try:
             terms = json.loads(data["offer_terms"]) if data["offer_terms"] else None
@@ -2436,6 +2626,17 @@ def local_day(iso: str) -> date:
     """The day a stored timestamp falls on in this computer's time zone, the day the page shows for it. Its first ten
     characters are the day in UTC, which is tomorrow's date for an evening anywhere in the Americas."""
     return datetime.fromisoformat(iso).astimezone().date()
+
+
+def day_of(job, stamp: str) -> date:
+    """The day of one of a job's stamps in DAY_OF: the one kept with it, wherever it's read, or for one with none kept, as
+    it falls here."""
+    return date.fromisoformat(job[DAY_OF[stamp]]) if job[DAY_OF[stamp]] else local_day(job[stamp])
+
+
+def day_applied(job) -> date:
+    """The day an application was sent, as it was where you sent it."""
+    return day_of(job, "applied_at")
 
 
 def quiet_days_since(iso: str | None, today: date | None = None) -> int | None:

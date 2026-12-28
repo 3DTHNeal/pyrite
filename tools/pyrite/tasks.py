@@ -18,9 +18,9 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import backup, claude_code, confirm, confirmed, discover, doctor, drafthold, launch, mail, notices, secondcopy, store, util, words
+from . import backup, claude_code, confirm, confirmed, discover, doctor, drafthold, launch, mail, notices, runstop, secondcopy, store, util, words
 from .claude_code import find_claude, sign_in_help
-from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config, source_text
+from .store import IS_EXAMPLE, ROOT, ConfigError, get_meta, log_event, now, read_config, set_meta, source_text
 
 SWEEP, CLAUDE, TAILOR, GENERIC, AI_USAGE, CHECK = "sweep", "claude", "tailor", "generic", "ai_usage", "check"
 # The check of ready drafts that Pyrite starts by itself (recheck.by_itself), which builds nothing. It waits for no run and
@@ -50,6 +50,9 @@ WAIT_SECONDS = 30
 # How long it waits for today's board check to start when one looks due, as when the two timers catch up together after the
 # computer was asleep and the pan's random delay puts it after the run's. Then it goes ahead without it.
 PAN_GRACE_MINUTES = 15
+# The runs with a Stop on the dashboard (#790), and what it says once pressed. The longest step is one call to Claude.
+STOPPABLE = (SWEEP, CLAUDE, TAILOR)
+STOPPING = f"Stopping once this step is done. A step with Claude can take up to {claude_code.ASK_MINUTES} minutes."
 DIED = "The run stopped without finishing."
 STOPPED = "The run was stopped before it finished, and so was the Claude run it had going."
 REFUSED = "run_refused"
@@ -119,7 +122,8 @@ def latest(conn) -> dict[str, dict[str, Any]]:
     """The latest run of each kind, by kind: its state, when it started and what it last said.
 
     A failed run you've cleared, by saying the profile change that stopped it was yours, is "cleared" rather than
-    "failed", so it no longer counts as a problem."""
+    "failed", so it no longer counts as a problem. One you stopped is "done", with `by_you`: it did what you asked of it.
+    `stoppable` is whether Stop would reach a run, and `stopping` what to say of one that you've asked."""
     rows = conn.execute("SELECT * FROM tasks WHERE id IN (SELECT MAX(id) FROM tasks GROUP BY kind)").fetchall()
     found = {}
     for row in rows:
@@ -128,10 +132,27 @@ def latest(conn) -> dict[str, dict[str, Any]]:
             state = "done" if row["ok"] else "cleared" if row["cleared_at"] else "failed"
         elif _died(row):
             state, detail = "failed", DIED
+        can_stop = state == "running" and row["kind"] in STOPPABLE
+        stopping = can_stop and runstop.path(row["id"], row["started_at"]).exists()
         found[row["kind"]] = {"id": row["id"], "state": state, "started_at": row["started_at"],
                               "finished_at": row["finished_at"], "detail": detail, "problem": _problem(row),
-                              "cleared_at": row["cleared_at"], "stopped": state == "failed" and detail in (STOPPED, CHECK_STOPPED)}
+                              "cleared_at": row["cleared_at"], "stopped": state == "failed" and detail in (STOPPED, CHECK_STOPPED),
+                              "by_you": state == "done" and (_problem(row) or {}).get("kind") == runstop.KIND,
+                              "stoppable": can_stop and not stopping, "stopping": STOPPING if stopping else ""}
     return found
+
+
+def stop(conn, task_id: Any) -> None:
+    """Ask a run to stop once the step it's on is done (#790). It writes nothing to the database, which the run may be
+    holding. Raises ValueError, to say to the person."""
+    runs = {kind: run for kind, run in latest(conn).items() if run["state"] == "running" and kind in STOPPABLE}
+    run = next((run for run in runs.values() if run["id"] == task_id and not isinstance(task_id, bool)), None)
+    if run is None:
+        raise ValueError("That run has ended already.")
+    try:
+        runstop.ask(run["id"], run["started_at"], [runstop.path(other["id"], other["started_at"]) for other in runs.values()])
+    except OSError as err:
+        raise ValueError(f"The run couldn't be asked to stop: {err.strerror or type(err).__name__}. It goes on.") from err
 
 
 def accept_profile_change(conn, task_id: int, request_id=None, code=None) -> str:
@@ -162,6 +183,16 @@ def accept_profile_change(conn, task_id: int, request_id=None, code=None) -> str
     return row["kind"]
 
 
+# The latest lines confirmed in a generic resume, each with when, since no job's timeline says so.
+GENERIC_CONFIRMED = "generic_confirmed"
+GENERIC_KEPT = 20
+
+
+def note_generic_confirmed(conn, line: str) -> None:
+    kept = json.loads(get_meta(conn, GENERIC_CONFIRMED) or "[]")
+    set_meta(conn, GENERIC_CONFIRMED, json.dumps([*kept, [now(), line]][-GENERIC_KEPT:], ensure_ascii=False))
+
+
 def _unconfirmed_lines(conn, row, problem: dict[str, Any]) -> tuple[list[str], str]:
     """The lines that appeared under "Confirmed lines" while this run wrote, that facts.md still confirms and that the
     dashboard didn't write since the run began, after its code; and facts.md's text, as read for that."""
@@ -176,6 +207,8 @@ def _unconfirmed_lines(conn, row, problem: dict[str, Any]) -> tuple[list[str], s
     marker = f"“{confirmed.TITLE}”: "
     written = {confirmed.key(detail.partition(marker)[2]) for (detail,) in conn.execute(
         "SELECT detail FROM events WHERE kind = ? AND ts >= ?", (CONFIRMED, row["started_at"])) if marker in detail}
+    # One confirmed in a generic resume has no job's timeline to be on (#839).
+    written |= {confirmed.key(line) for ts, line in json.loads(get_meta(conn, GENERIC_CONFIRMED) or "[]") if ts >= row["started_at"]}
     return [line for line in said if confirmed.key(line) in held and confirmed.key(line) not in written], text
 
 
@@ -489,6 +522,15 @@ def progress(conn, task_id: int, detail: str) -> None:
     conn.commit()
 
 
+def _stop_of(conn, task_id: int) -> runstop.Stop:
+    return runstop.Stop(task_id, conn.execute("SELECT started_at FROM tasks WHERE id = ?", (task_id,)).fetchone()["started_at"])
+
+
+def _by_you(asked: runstop.Stop) -> dict[str, Any] | None:
+    """What a run's record keeps when it left something undone since you stopped it."""
+    return {"kind": runstop.KIND} if asked.taken else None
+
+
 def _finish(conn, task_id: int, ok: bool, detail: str, problem: dict[str, Any] | None = None) -> None:
     ts = now()
     conn.execute("UPDATE tasks SET finished_at = ?, updated_at = ?, ok = ?, detail = ?, problem = ? WHERE id = ?",
@@ -609,28 +651,33 @@ def start(conn, kind: str, args: str | None = None) -> int:
 
 
 @contextmanager
-def _here(conn, kind: str) -> Iterator[list[str]]:
+def _here(conn, kind: str) -> Iterator[tuple[list[str], runstop.Stop]]:
     """Claim a run and do it in the block, in this process, so it's going for as long as it takes and none starts beside
-    it that shouldn't. The block adds what the run did, in a line. One that fails or is stopped says so."""
+    it that shouldn't. The block adds what the run did, in a line, and asks whether you've stopped it. One that fails or is
+    stopped says so."""
     task_id = begin(conn, kind, here=True)
     said: list[str] = []
+    asked = _stop_of(conn, task_id)
     try:
-        yield said
+        yield said, asked
     except BaseException as err:
         with suppress(sqlite3.Error):
             conn.rollback()
             _finish(conn, task_id, False, _why(err) if isinstance(err, Exception) else CHECK_STOPPED)
         raise
-    _finish(conn, task_id, True, " ".join(said))
+    finally:
+        asked.over()
+    _finish(conn, task_id, True, " ".join(said), _by_you(asked))
 
 
-def discover_now(conn, cfg: dict[str, Any], read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """`pyrite discover`: the board check without the mail, as a run. Raises Refused, naming it, while any run is going."""
+def discover_now(conn, cfg: dict[str, Any], read: Callable[[runstop.Stop], dict[str, Any]]) -> dict[str, Any]:
+    """`pyrite discover`: the board check without the mail, as a run. Raises Refused, naming it, while any run is going.
+    `read` is given what says whether you've stopped it."""
     busy = going(conn)
     if busy:
         raise Refused(f"A {busy} is going, so the boards weren't read. Try again once it's done.")
-    with _here(conn, SWEEP) as said:
-        stats = read()
+    with _here(conn, SWEEP) as (said, asked):
+        stats = read(asked)
         said.append(words.discover(stats, []).replace("\n", " "))
     return stats
 
@@ -639,7 +686,7 @@ def rescore(conn, cfg: dict[str, Any]) -> dict[str, Any]:
     """Apply your filters again to the prospects, for `pyrite rescore` and Rescore now alike (#815): refused, naming it,
     while any run is going, and only once the database has a copy in data/backups. Returns what discover.rescore did,
     with the copy as `backup`."""
-    with _here(conn, RESCORE) as said:
+    with _here(conn, RESCORE) as (said, _):
         try:
             copy = discover.copy_first(conn)
         except (OSError, ValueError, sqlite3.Error) as err:
@@ -650,10 +697,16 @@ def rescore(conn, cfg: dict[str, Any]) -> dict[str, Any]:
     return {**done, "backup": copy}
 
 
-def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
+# After what a board check you stopped before its last step says of the boards.
+MAIL_UNREAD = "Your mail wasn't checked."
+
+
+def _sweep(conn, cfg: dict[str, Any], task_id: int, stop: runstop.Asked = runstop.never) -> str:
     progress(conn, task_id, "Reading the job boards")
     started = now()
-    stats = discover.run(conn=conn, cfg=cfg)
+    stats = discover.run(conn=conn, cfg=cfg, stop=stop)
+    if stats.get("stopped"):
+        return f"{words.check_stopped(stats)} {MAIL_UNREAD}"
     said = (f"{stats['postings']:,} postings read across {words.plural(stats['sources'], 'source')}, {stats['new']} new"
             + (f", {stats['failed']} failing" if stats["failed"] else "") + ".")
     out = stats.get("left_out") or {}
@@ -676,6 +729,8 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         said += " " + rescored
     if stats.get("rescore_put_off"):
         said += f" {stats['rescore_put_off']}"
+    if stop():  # So no application is marked ghosted either: a reply may be in the mail that wasn't read.
+        return f"{runstop.SAID} once the boards were read. {MAIL_UNREAD} {said}"
     gmail = cfg.get("inbox", {}).get("source", "imap") == mail.SOURCE
     progress(conn, task_id, "Checking mail for replies" + (", through Claude Code and your Gmail connector" if gmail else ""))
     try:
@@ -725,7 +780,7 @@ def run(conn, cfg: dict[str, Any], task_id: int, by_itself: bool = False) -> boo
     from . import signin  # Here, since it asks what's going, and through that this module.
 
     row = conn.execute("SELECT kind, args, started_at FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    kind = row["kind"]
+    kind, asked = row["kind"], runstop.Stop(task_id, row["started_at"])
     try:
         # So it's told from one that died, and from a process that took its id after.
         conn.execute("UPDATE tasks SET pid = ?, pid_started = ? WHERE id = ?",
@@ -735,7 +790,7 @@ def run(conn, cfg: dict[str, Any], task_id: int, by_itself: bool = False) -> boo
 
         tidy.heal_quietly(conn)  # So the run finds every folder, whatever was stopped or put back before it.
         if kind == SWEEP:
-            said = _sweep(conn, cfg, task_id)
+            said = _sweep(conn, cfg, task_id, asked)
         elif kind == GENERIC:
             from . import generic
 
@@ -756,7 +811,7 @@ def run(conn, cfg: dict[str, Any], task_id: int, by_itself: bool = False) -> boo
             from . import daily  # Here, because daily needs pipeline, and through it much of the package.
 
             work = daily.tailor_batch if kind == TAILOR else daily.run
-            said = work(conn, cfg, lambda text: progress(conn, task_id, text))
+            said = work(conn, cfg, lambda text: progress(conn, task_id, text), stop=asked)
     except Exception as err:  # Anything uncaught would leave the dashboard saying "running" until it went stale.
         conn.rollback()
         problem = getattr(err, "problem", None)  # one the dashboard offers a way past, such as daily.ProfileChanged
@@ -778,13 +833,16 @@ def run(conn, cfg: dict[str, Any], task_id: int, by_itself: bool = False) -> boo
         conn.rollback()
         _finish(conn, task_id, False, CHECK_STOPPED if kind in (CHECK, RECHECK) else STOPPED)
         raise
-    _finish(conn, task_id, True, said)
+    finally:
+        asked.over()
+    _finish(conn, task_id, True, said, _by_you(asked))
     if kind in (SWEEP, *DRAFTERS):
         tidied = tidy.after_check(conn)  # Before the day's backup, so the copy has each folder where it is.
         if tidied:
             with suppress(sqlite3.OperationalError):  # Busy, it goes unsaid. The run itself is on record as done.
-                _finish(conn, task_id, True, f"{said.rstrip()} {tidied}".strip())
-    notices.after_task(conn, cfg, kind, ok=True)
+                _finish(conn, task_id, True, f"{said.rstrip()} {tidied}".strip(), _by_you(asked))
+    if not asked.taken:  # You know how one you stopped ended.
+        notices.after_task(conn, cfg, kind, ok=True)
     if by_itself:
         signin.by_itself(conn, cfg, row["started_at"], False)  # A board check that couldn't read mail for it is done all the same.
     if kind == SWEEP:

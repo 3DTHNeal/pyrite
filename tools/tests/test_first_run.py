@@ -975,6 +975,37 @@ class FirstRun(unittest.TestCase):
                 # A quote that's the line itself isn't read twice.
                 self.assertEqual(shown.count("From: “"), 1)
 
+    def test_lines_that_share_few_words_are_folded_with_a_way_to_add_each(self):
+        loose = [{"text": f"Kept {what} running", "quote": f"I was who they called about {what}.", "section": "Achievements", "warning": ""}
+                 for what in ("the rover", "the bench", "the lab")]
+
+        def look(page):
+            fold = page.locator(".profile-loose")
+            fold.wait_for()
+            seen = [fold.locator("summary").inner_text(), fold.locator("button").first.is_visible()]
+            fold.locator("summary").focus()
+            page.keyboard.press("Enter")
+            seen.append(fold.locator("section").nth(1).locator("p, small").all_inner_texts())
+            fold.locator("button[aria-label='Add: Kept the bench running']").focus()
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".profile-suggestions > .going")
+            seen += [page.evaluate("() => document.activeElement.value"), fold.locator("summary").inner_text(), fold.locator("button").first.is_visible()]
+            page.wait_for_selector(".profile-review:has-text('Kept the bench running')")
+            page.locator(".profile-loose button").first.click()
+            seen.append(fold.locator("summary").inner_text())
+            self.assertEqual(seen, ["3 left out: they share few words with what you said", False,
+                                    ["Kept the bench running", "From: “I was who they called about the bench.”"], "Kept the bench running",
+                                    "2 left out: they share few words with what you said", True, "1 left out: it shares few words with what you said"])
+
+        with mock.patch.dict(server.PROFILE_WRITES, {"/api/profile/suggest-facts": lambda body: {**self.LINES, "loose": loose}}):
+            def run(page, base):
+                page.goto(f"{base}/#profile/import_facts")
+                page.wait_for_selector(".profile-main textarea")
+                page.fill(".profile-main textarea", "I was who they called about the bench.")
+                page.click("button:has-text('Draft facts from this')")
+                look(page)
+            self.browse(run)
+
     def test_a_draft_that_fails_says_what_to_do(self):
         why = ValueError(factsuggest.REFUSED)
         during, after, _in_view, _heard, shown = self.drafted("import_facts", "Draft facts from this", why)

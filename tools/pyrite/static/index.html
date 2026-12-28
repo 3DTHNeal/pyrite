@@ -52,6 +52,8 @@
     <div id="status-pop" class="status-pop" hidden>
       <p id="sweep" class="sweep"></p>
       <p id="runs" class="sweep runs"></p>
+      <!-- An update that went on without a package it couldn't install (#938). -->
+      <p id="update-lacks" class="sweep runs"></p>
       <!-- Pyrite's own health (health.py): a scheduled run overdue, Claude calls failing, backups behind, disk low. -->
       <div id="health" class="sweep runs health"></div>
       <!-- The last 7 days of Claude calls, with the way to the whole table on Sources (#540). -->
@@ -118,6 +120,7 @@
         <option value="no-ghost">Only listings that look real</option>
         <option value="no-dealbreaker">Without a dealbreaker</option>
         <option value="dealbreaker">Held back by a dealbreaker</option>
+        <option value="no-text">No text to judge</option>
       </select>
       <select id="radar-sort" aria-label="Sort postings">
         <option value="priority">Sort by priority</option>
@@ -153,7 +156,7 @@
       </div>
       <p id="radar-pay-error" class="error" role="alert"></p>
     </details>
-    <p class="muted radar-note">Priority is the score, plus points for a recent posting, for one in your area, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost.</p>
+    <p class="muted radar-note"><strong>Tailor</strong> puts a job in line for Claude to write its resume and letter. <strong>Pass</strong> takes it off this list. Priority is the score, plus points for a recent posting, for one in your area, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost.</p>
     <div id="radar-bulk" class="bulk-bar row" role="region" aria-label="Ticked postings" hidden></div>
     <div class="table-wrap"><table id="radar" class="grid"></table></div>
   </section>
@@ -225,8 +228,12 @@
       <p class="muted">These have no public feed, so the board check can't see them.</p>
       <ul id="manual-list" class="manual-list"></ul>
     </div>
-    <p id="source-summary" class="muted"></p>
+    <p id="source-summary" class="muted" tabindex="-1"></p>
     <div class="table-wrap"><table id="sources" class="grid"></table></div>
+    <details id="left-out-wording" class="company-gone" hidden>
+      <summary></summary>
+      <ul class="worded"></ul>
+    </details>
     <div id="claude-usage" class="panel usage">
       <h2 tabindex="-1">Claude usage</h2>
       <p id="usage-summary" class="muted"></p>
@@ -320,7 +327,7 @@
 <dialog id="update-dialog" class="dialog" aria-labelledby="update-title">
   <h2 id="update-title">Update Pyrite</h2>
   <p id="update-summary"></p>
-  <ul id="update-changes" class="update-changes"></ul>
+  <div id="update-changes" class="update-changes"></div>
   <p id="update-note" class="muted"></p>
   <p id="update-error" class="error" role="alert"></p>
   <div class="row end">
@@ -334,7 +341,8 @@
 <dialog id="setup-dialog" class="dialog" aria-labelledby="setup-title">
   <form id="setup-form">
   <h2 id="setup-title">Make your workspace</h2>
-  <p>Your resumes, fact bank and the jobs Pyrite tracks live in a private folder of their own on this computer. Pyrite's code folder never holds them, so nothing personal can be published from it.</p>
+  <p>Pyrite reads job boards, has Claude write a resume and letter for the jobs that fit you, and checks every line against your own facts. You read each one and send it yourself.</p>
+  <p>First, a private folder on this computer for your resumes, facts and jobs. Pyrite's code folder never holds them.</p>
   <label>Your name <input id="setup-name" required maxlength="200" autocomplete="name"></label>
   <small class="muted">As it goes at the top of your resume. Every draft is checked for it.</small>
   <label>Folder <input id="setup-folder" required maxlength="1000" spellcheck="false"></label>

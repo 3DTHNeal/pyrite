@@ -24,7 +24,7 @@ For your search, they're **Roles you want**, **Where you'll work** and **Compani
 
 With a master resume in and no achievements yet, as after **Start with your resume**, setup opens the optional **Import facts** before **Achievements**, since it drafts fact lines from that resume for you to keep, edit or drop; **Achievements by hand** beside it skips straight there.
 
-Once every required section is set, the Profile tab says **Setup done**, with **Check the boards now** for the first board check, and lists the three things that make Pyrite run by itself, each with a button to where it's set: the morning runs, reply detection and a backup. That's so whether you finished on the page or in the files: it shows the next time you open Profile, for two weeks, until you hide it or press one of its buttons.
+Once every required section is set, the Profile tab says **Setup done**, with **Check the boards now** for the first board check. Finding and ranking jobs works from there. Judging postings and writing drafts need Claude, so if it isn't signed in yet, it says so there with **Sign in to Claude**. It also lists the three things that make Pyrite run by itself, each with a button to where it's set: the morning runs, reply detection and a backup. That's so whether you finished on the page or in the files: it shows the next time you open Profile, for two weeks, until you hide it or press one of its buttons.
 
 [Your first week](first-week.md) goes on from there. From then on, a change that lets drafts say more, such as approving a term, asks for a code sent to this computer's notifications ([Confirming with a code](profile.md#confirming-with-a-code)).
 

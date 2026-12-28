@@ -205,7 +205,7 @@ div.order:hover { background: transparent; }
 .order-list li { display: flex; align-items: flex-start; gap: 8px; }
 .order-list .order { flex: 1; }
 .order-list .dismiss { flex: none; font-size: 12px; padding: 4px 8px; margin-top: 6px; }
-.kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework, .kind-work-search, .kind-upcoming, .kind-set-a-day { --tone: var(--warn); }
+.kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework, .kind-work-search, .kind-upcoming, .kind-set-a-day, .kind-recorded-twice { --tone: var(--warn); }
 .kind-send, .kind-wrap-up { --tone: var(--good); }
 .kind-check-again, .kind-closing-soon { --tone: var(--bad); }
 .order-list .order-batch { justify-content: flex-end; }
@@ -535,9 +535,12 @@ textarea { width: 100%; resize: vertical; }
 .dialog label + small { display: block; margin-top: 3px; }
 .which-sent li { overflow-wrap: anywhere; }
 .applied-question p + p { margin-top: 8px; }
+.applied-question h3 { margin-top: 12px; font-size: 14px; }
+.applied-question [role=group] .row { margin-top: 6px; }
 /* A radio or checkbox with its words beside it, not stretched across the line as a text box is. */
 .dialog label.choice { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; }
 .dialog label.choice input { width: auto; margin-top: 3px; }
+#setup-form > p + p { margin-top: 8px; }
 
 /* Go to: one box over the page, near the top so its list has room to grow downward. */
 .palette-open { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; color: var(--ink-2); }
@@ -573,8 +576,12 @@ textarea { width: 100%; resize: vertical; }
 .setup-start label.choice { margin-top: 6px; }
 /* Stands out from the run buttons beside it without outshining Add a posting. */
 .btn.update { border-color: var(--accent); color: var(--accent-ink); }
-.update-changes { margin: 8px 0 10px; padding-left: 20px; max-height: 40vh; overflow-y: auto; font-size: 13px; }
+.update-changes { margin: 8px 0 10px; max-height: 40vh; overflow-y: auto; font-size: 13px; }
+.update-changes h3 { margin: 10px 0 4px; font-size: 13px; }
+.update-changes h3:first-child { margin-top: 0; }
+.update-changes ul { margin: 0; padding: 0 4px 2px 20px; }
 .update-changes li + li { margin-top: 3px; }
+.update-changes > button { margin: 8px 0 2px; }
 /* With nothing listed, the note would sit hard under the summary. */
 .update-changes[hidden] + p { margin-top: 8px; }
 .error { color: var(--bad); font-size: 13px; }
@@ -684,6 +691,18 @@ textarea { width: 100%; resize: vertical; }
 .code-input { width: 9em; font: 600 16px/1.2 var(--mono); letter-spacing: .15em; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
 .part-status { font-size: 13px; }
 .city-seen { font-size: 12px; min-width: 160px; }
+/* On a phone each city is a block of its own, with what it matches and Remove in reach (#841). */
+@media (max-width: 640px) {
+  .cities thead { display: none; }
+  .cities tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 108px); gap: 8px 10px; padding: 10px; border-bottom: 1px solid var(--line); }
+  .cities tr:last-child { border-bottom: 0; }
+  .cities td { display: block; padding: 0; border: 0; }
+  .cities td input { width: 100%; }
+  .cities td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--ink-3); }
+  .cities td:last-child { align-self: end; }
+  .cities .city-seen { grid-column: 1 / -1; order: 1; min-width: 0; }
+  .cities .city-seen:empty { display: none; }
+}
 .industry > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; }
 .industry > summary .industry-name { font-weight: 700; font-size: 14px; }
 .industry[open] > summary { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
@@ -774,6 +793,8 @@ textarea { width: 100%; resize: vertical; }
 .callout.info { border-left-color: var(--info); }
 .callout.good { border-left-color: var(--good); }
 .callout p { margin: 4px 0 0; }
+.work-pair .row { margin-top: 6px; }
+.work-pair + .work-pair { margin-top: 12px; }
 .profile-needs ul, .profile-history ol { list-style: none; margin: 0; padding: 0; }
 .profile-need { display: grid; grid-template-columns: 4px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 .profile-need:first-child { border-top: 0; }
@@ -839,6 +860,8 @@ textarea { width: 100%; resize: vertical; }
 .profile-setup-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
 .profile-setup-head h2 { font-size: 17px; }
 .profile-setup p { max-width: 80ch; }
+.profile-can-do { display: grid; gap: 6px; }
+.profile-loose > .stack { margin-top: 8px; }
 .profile-stage-head .eyebrow { font: 600 11px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
 .profile-writes p { margin: 6px 0 2px; font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .profile-progress i { transition: none; } }
@@ -898,7 +921,7 @@ html:has(.profile-foot) { scroll-padding-bottom: 120px; }
 .gap-list { display: grid; gap: 8px; }
 .gap-row, .gap-proposal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; overflow-wrap: anywhere; }
 .gap-head h3 { margin: 0; min-width: 0; }
-.gap-kept, .gap-meaning { margin: 0; font-size: 13px; }
+.gap-kept, .gap-meaning, .gap-why { margin: 0; font-size: 13px; }
 .gap-editor { border-top: 1px solid var(--line); padding-top: 10px; }
 .gap-editor select { width: 100%; min-width: 0; }
 .gap-bulk { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; }
@@ -1173,6 +1196,10 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 .company-part .btn { margin-top: 6px; }
 .company-gone summary { cursor: pointer; color: var(--accent-ink); font-weight: 600; }
 .company-gone ul { margin-top: 6px; }
+#left-out-wording { margin: 12px 0; }
+.worded { list-style: none; padding: 0; }
+.worded li { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
+.worded li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @container (max-width: 720px) {
   .company-split { grid-template-columns: minmax(0, 1fr); }
   .company-rows { max-height: 44vh; }

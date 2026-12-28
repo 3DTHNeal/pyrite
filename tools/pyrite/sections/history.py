@@ -275,10 +275,32 @@ def _history(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) 
     # Roles that are new or changed, by the employer's name as it will be.
     touched = [(m["name"], r["new"]) for m in moves for r in m["roles"]
                if m["old"] is None or m["name"] != m["old"].name or r["old"] is None or _role_changed(r["old"], r["new"])]
-    if texts["resume"] and (touched or removed or any(m["removed"] for m in moves)):
-        resume, resume_notes = _sync_headings(texts["resume"], moves, removed)
+    if texts["resume"]:
+        resume = texts["resume"]
+        if heading == profile.FILES["resume"]:
+            # No draft passes without these sections, and headings can't be typed in Master resume and letter, so a resume
+            # that lacks one gets it here, with what the Timeline has for it, whether or not anything else changes.
+            over = _over_the_jobs(resume, {name for m in moves for name in (m["name"], m["old"].name if m["old"] else "")})
+            if moves and over is not None and not _has(resume, "## Experience"):
+                # The jobs are there, under a heading of its own words or none.
+                resume = _headed_experience(resume, over)
+                notes.append(f"The jobs in {profile.FILES['resume']} aren't under a heading that says ## Experience, which every draft "
+                             "needs, so saving puts them under one.")
+            elif moves and (not _has(resume, "## Experience") or not _has(resume, "### ")):
+                if over is None:
+                    moves = [{**m, "old": None, "roles": [{"old": None, "new": r["new"]} for r in m["roles"]]} for m in moves]
+                resume = _with_section(resume, "Experience", [], before="Education")
+                notes.append(f"{profile.FILES['resume']} lacks the Experience section or the employer headings every draft needs, "
+                             "so saving writes them from here.")
+            education = [entry.text for entry in after_labeled if entry.label.lower() == "education"]
+            if education and not _has(resume, "## Education"):
+                resume = _with_section(resume, "Education", [f"- {text}" for text in education])
+                notes.append(f"{profile.FILES['resume']} has no Education section, which every draft needs, so saving writes it from here.")
+        if touched or removed or any(m["removed"] or m["old"] is None for m in moves):
+            resume, resume_notes = _sync_headings(resume, moves, removed)
+            notes += resume_notes
         out["resume"] = resume
-        notes += resume_notes
+        count = count or int(resume != texts["resume"])
     if (touched or removed or any(m["removed"] for m in moves)) and heading and not _written(heading):
         notes.append(f"Every draft's employers, titles and dates are checked against {heading}, which this section "
                      "doesn't change. Change its ### and #### headings to match, or drafts that use the new ones will be blocked.")
@@ -393,8 +415,64 @@ def _pair_stints(stints: list[dict[str, Any]], heads: list[dict[str, Any]]) -> t
     return pairs, {a["key"] for a in left if any(not _apart(a["span"], b["span"]) for b in free)}
 
 
+def _has(text: str, start: str) -> bool:
+    """Whether a line of the resume starts so, as the fact check looks for a section or an employer's heading."""
+    return any(row.strip().startswith(start) for row in text.splitlines())
+
+
+def _with_section(text: str, name: str, rows: list[str], before: str = "") -> str:
+    """The resume with a `## name` section of these rows, before the section `before` or else at the end, unless it has one."""
+    if _has(text, f"## {name}"):
+        return text
+    doc = factsdoc.Doc(text)
+    at = next((i for i in range(len(doc.lines)) if before and doc.bare(i).strip().startswith(f"## {before}")), None)
+    if at is not None:
+        doc.insert(at, [f"## {name}", *rows, ""])
+    else:
+        blank = [""] if doc.lines and doc.bare(len(doc.lines) - 1).strip() else []
+        doc.insert(len(doc.lines), [*blank, f"## {name}", *rows])
+    return doc.render()
+
+
+def _over_the_jobs(text: str, employers: set[str]) -> int | None:
+    """The line of the ## heading that the resume's jobs are under, or of the first job where none is over it but another
+    section's. None when the resume heads no job: it has no ### heading, or only those of a section such as Projects."""
+    from ..resumeimport import KNOWN, OTHER_SECTIONS  # Here, since resumeimport reads this module's patterns.
+
+    doc = factsdoc.Doc(text)
+    found: list[tuple[int, int]] = []  # How surely each line is the one, surest first, and the line.
+    over: int | None = None
+    title, empty = "", True
+    for index in range(len(doc.lines)):
+        row = doc.bare(index).strip()
+        if row.startswith("## "):
+            over, title, empty = index, " ".join(row[3:].rstrip(": ").lower().replace("&", "and").split()), True
+        elif row.startswith("### "):
+            named = re.split(r"\s*\|\s*", row[4:].strip())[0] in employers
+            another = over is None or KNOWN.get(title, "Experience") != "Experience" or title in OTHER_SECTIONS
+            if named or not another:
+                rank = 3 if another else 0 if named else 1 if title in KNOWN else 2
+                found.append((rank, index if over is None or (another and not empty) else over))
+            empty = False
+        elif row:
+            empty = False
+    return min(found)[1] if found else None
+
+
+def _headed_experience(text: str, at: int) -> str:
+    """The resume with the ## heading at this line renamed "## Experience", or with one put over the job there."""
+    doc = factsdoc.Doc(text)
+    if doc.bare(at).strip().startswith("### "):
+        doc.insert(at, ["## Experience"])
+    else:
+        doc.lines[at] = "## Experience" + doc.lines[at][len(doc.bare(at)):]
+    return doc.render()
+
+
 def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdoc.Employer]) -> tuple[str, list[str]]:
     """profile/resume.md with its headings changed to match the Timeline: renamed, re-dated, added and removed."""
+    from ..resumeimport import _role_line  # Here, since resumeimport reads this module's patterns.
+
     doc = factsdoc.Doc(text)
     heads = _heads(doc)
     sep = next((h["dates"]["sep"] for h in heads if h["dates"]), " – ")
@@ -418,7 +496,10 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
         return named[0] if len(named) == 1 else None
 
     def new_role_head(role: dict[str, Any]) -> str:
-        return "#### " + " | ".join(p for p in (role["title"], role["place"], f"{role['start'][1]}{sep}{role['end'][1]}") if p)
+        return _role_line(role["title"], role["place"], f"{role['start'][1]}{sep}{role['end'][1]}")
+
+    def fields(head: str) -> list[str]:
+        return [part.strip() for part in head.split("|") if part.strip()]
 
     # Each employer's own heading. One worked at twice has two of the same name, told apart by their dates and roles.
     # Those in the Timeline already take theirs first, and one new to it may have what's left.
@@ -483,7 +564,8 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
                     if found is None:
                         plan.insert(_block_end(doc, mine["line"], top), [new_role_head(role)])
                     # An empty field, as in "Title | | dates", is how a heading with no place may be written.
-                    elif " | ".join(part for part in found["parts"] if part) != new_role_head(role)[5:]:
+                    # So is one an earlier version wrote, "Title | dates", which drafts may hold as it is.
+                    elif fields(" | ".join(found["parts"])) != fields(new_role_head(role)[5:]):
                         plan.set(found["line"], found["prefix"] + new_role_head(role)[5:])
                 continue
             start, end = _span_text([r["new"] for r in roles])
@@ -541,12 +623,12 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
                 parts[0] = new_title
             if new_place is not None:
                 if len(parts) >= 3:
-                    parts[1:2] = [new_place] if new_place else []
+                    parts[1] = new_place
                 elif new_place:
                     parts.insert(1, new_place)
             if found["dates"] and (new_start is not None or new_end is not None):
                 parts[-1] = _dates_part(found, new_start, new_end)
-            plan.set(found["line"], found["prefix"] + " | ".join(parts))
+            plan.set(found["line"], found["prefix"] + " | ".join(parts).replace("|  |", "| |"))
     plan.apply(doc)
     return doc.render(), notes
 

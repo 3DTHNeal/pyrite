@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -406,7 +407,8 @@ class Files(Second):
         "setting-up.json": "a setup that's under way", "setup-done.json": "worked out again from the profile",
         "market": "downloaded or looked up again", "places": "downloaded again", "prices": "downloaded again",
         "culture": "looked up again", "local-taxes.json": "looked up again", "skill-ages.json": "looked up again",
-        "work-search-rules.json": "looked up again",
+        "work-search-rules.json": "looked up again", "stop-{}-{}.tmp": "a stop asked of one run, over with it",
+        "update-lacks-a-package": "this computer's own",
     }
 
     def test_everything_written_in_data_is_in_the_zip_or_listed_as_left_out(self):
@@ -419,7 +421,9 @@ class Files(Second):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str) and (named := re.fullmatch(r"data/([\w-][\w.-]*)(/\S*)?", node.value)):
                     found[named[1]] = source.name
                 elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and re.search(r"(/ 'data'|^Path\('data'\))$", ast.unparse(node.left)):
-                    name = node.right.value if isinstance(node.right, ast.Constant) else constants.get(ast.unparse(node.right))
+                    # A name for each run, such as NAME.format(task), is listed as it's written, with its {}.
+                    pattern = node.right.func.value if isinstance(node.right, ast.Call) and isinstance(node.right.func, ast.Attribute) and node.right.func.attr == "format" else node.right
+                    name = pattern.value if isinstance(pattern, ast.Constant) else constants.get(ast.unparse(pattern))
                     self.assertIsInstance(name, str, f"{source.name}:{node.lineno} names a file in data/ in a way this can't read")
                     found[name] = source.name
         packed = {name.removeprefix("data/") for name in secondcopy.DECISIONS}
@@ -602,6 +606,36 @@ class Files(Second):
                     backup.make(self.root)
                     self.assertEqual(self.send()["state"], "copied")
                 self.assertNotIn(whole, self.zips())
+
+    def test_what_you_meant_to_be_gone_is_never_said_again_and_the_rest_still_is(self):
+        """#734: a sent job's folder deleted on purpose, or an empty file among what was sent, was said with every backup."""
+        self.applied("2026-12-quill", "2026-12-kestrel", "2026-12-tern")
+        backup.make(self.root)
+        self.assertEqual(self.send()["state"], "copied")
+        whole, = self.zips()
+        (self.root / "applications/2026-12-quill/sent/resume.md").unlink()
+        (self.root / "applications/2026-12-kestrel/sent/resume.md").write_bytes(b"")
+        backup.make(self.root)
+        self.assertIn("what you sent for 2 jobs", self.send()["said"])
+        kestrel, quill = self.about()["gone"]
+        self.assertEqual((kestrel["folder"], quill["folder"]), ("applications/2026-12-kestrel", "applications/2026-12-quill"))
+        secondcopy.meant_to_be_gone(self.root, **quill)
+        self.assertEqual(self.about()["gone"], [kestrel])
+        self.assertIn("what you sent for 1 job, in applications/2026-12-kestrel/", self.send()["said"])
+        with self.assertRaisesRegex(ValueError, "settled already"):
+            secondcopy.meant_to_be_gone(self.root, **quill)
+        secondcopy.meant_to_be_gone(self.root, **kestrel)
+        for _ in range(secondcopy.KEEP_FILES + 1):
+            backup.make(self.root)
+            self.assertEqual(self.send()["state"], "copied")
+            self.assertEqual(self.about()["whole"], self.about()["at"])
+        self.assertIn(whole, self.zips(), "the last zip that has them stays")
+        self.name_it("")
+        self.name_it()  # Naming the folder again asks nothing twice, and nor does a tidy that moves it.
+        self.assertEqual(self.send()["state"], "copied")
+        shutil.rmtree(self.root / "applications/2026-12-tern")
+        backup.make(self.root)
+        self.assertIn("in applications/2026-12-tern/", self.send()["said"])
 
     def test_the_last_zip_with_applications_in_it_is_kept_though_nothing_was_sent(self):
         backup.make(self.root)
@@ -915,6 +949,28 @@ class Page(Second, support.OnThePage):
         self.assertNotIn("whole zip", self.on_page(look, "#profile/workspace"))
         with full:
             self.assertIn("The last whole zip is from", self.on_page(look, "#profile/workspace"))
+
+    def test_one_deleted_on_purpose_is_settled_with_one_key(self):
+        Files.applied(self, "2026-12-quill", "2026-12-kestrel")
+        self.name_it()
+        shutil.rmtree(self.root / "applications")
+
+        def look(page, dialogs):
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.locator("button", has_text="Back up now").click()
+            panel = self.panel(page)
+            button = panel.get_by_role("button", name="It's meant to be gone: applications/2026-12-kestrel")
+            button.focus()
+            page.keyboard.press("Enter")
+            button.wait_for(state="detached")
+            left = panel.locator(".callout").inner_text(), page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+            fits = page.evaluate("() => document.body.scrollWidth <= innerWidth")
+            page.keyboard.press("Enter")
+            panel.locator(".callout").wait_for(state="detached")
+            return left, fits, page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+        (said, focus), fits, last = self.on_page(look, "#profile/workspace")
+        self.assertIn("what you sent for 1 job, in applications/2026-12-quill/", said)
+        self.assertEqual((focus, fits, last), ("It's meant to be gone: applications/2026-12-quill", True, "Second folder"))
 
     def test_a_refusal_is_said_beside_the_box_and_what_was_typed_stays(self):
         def look(page, dialogs):

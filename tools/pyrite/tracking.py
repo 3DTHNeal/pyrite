@@ -30,7 +30,7 @@ def oldest_day(today: date) -> date:
     return today.replace(year=year, day=28) if (today.month, today.day) == (2, 29) else today.replace(year=year)
 
 
-def past_day(raw: str, label: str = "The day") -> date:
+def past_day(raw: str, label: str = "The day", then: str = "Record an application once you've sent it.") -> date:
     """A day given as YYYY-MM-DD that has come, today if empty, and no more than OLDEST_YEARS ago."""
     today = datetime.now().astimezone().date()
     if not raw:
@@ -43,7 +43,7 @@ def past_day(raw: str, label: str = "The day") -> date:
     except ValueError:
         raise ValueError(f"{label} isn't a date. Give it as YYYY-MM-DD.") from None
     if day > today:
-        raise ValueError(f"{label} hasn't come yet. Record an application once you've sent it.")
+        raise ValueError(f"{label} hasn't come yet. {then}")
     oldest = oldest_day(today)
     if day < oldest:
         raise ValueError(f"{label}, {day.isoformat()}, is more than five years ago. Check the year: the earliest it "
@@ -68,32 +68,72 @@ def _asked(job, raw: str, anyway: Any) -> date:
 def day_sent(job, raw: str, anyway: Any = None) -> date | None:
     """The day I applied records, as typed, or None to leave it to set_status (#770)."""
     if job["applied_at"] and raw:
-        raise ValueError(f"This one is already on record as sent, on {store.local_day(job['applied_at'])}. "
+        raise ValueError(f"This one is already on record as sent, on {store.day_applied(job)}. "
                          "Edit changes the day.")
     return _asked(job, raw, anyway) if raw else None
+
+
+def day_moved(conn, job, status: str, raw: str) -> date:
+    """The day `pyrite status --on` gives a move to `status` (#938): for the first applied as I applied has it, and for any
+    other no day before the one you applied, or before the posting was found for one you never sent. Nor is it one before a
+    reply, an interview or an offer the job keeps, since those came first."""
+    if not raw.strip():
+        raise ValueError("Give the day as YYYY-MM-DD.")
+    if status == "applied":
+        day = day_sent(job, raw)
+        assert day  # Only an empty one gives none.
+        return day
+    day = past_day(raw, "The day you gave", "Record it once it has.")
+    if job["applied_at"] and day < (applied := store.day_applied(job)):
+        raise ValueError(f"The day you gave, {day:%b} {day.day}, is before the day you applied, {applied:%b} {applied.day}.")
+    if not job["applied_at"] and day < (found := store.local_day(job["first_seen"])):
+        raise ValueError(f"Pyrite found this posting on {found:%b} {found.day}, after the day you gave, {day:%b} {day.day}.")
+    for what, then in _came_first(conn, job, status, day):
+        if day < then:
+            raise ValueError(f"The day you gave, {day:%b} {day.day}, is before {what} on record, {then:%b} {then.day}.")
+    return day
+
+
+def _came_first(conn, job, status: str, day: date) -> list[tuple[str, date]]:
+    """What came to a job before it was moved to `status` on `day`, each with its own day: a reply, an interview or an offer of an
+    earlier stage, or any of them for a job that closes. And an interview it had, but for one that closing it then called off."""
+    from . import recorded_twice  # which imports modules that import this one
+    undone = store.undone_milestones(job["status"], status)
+    called = {"response_at": "the reply", "interview_at": "the interview", "offer_at": "the offer"}
+    came = [(called[stamp], store.local_day(at)) for stamp, stage in store.MILESTONES
+            if stamp not in undone and (status not in ACTIVE or ACTIVE.index(stage) < ACTIVE.index(status))
+            and (at := recorded_twice.own_stamp(conn, job, stamp)) and at != job["applied_at"]]
+    if status not in ACTIVE:
+        closed = {**dict(job), "status": status, "closed_out_at": store.noon(day), "closed_out_day": day.isoformat()}
+        came += [("the interview", date.fromisoformat(row["at"][:10])) for row in interviews.rounds(conn, job["id"])
+                 if row["kind"] != "take_home" and interviews.round_state({**closed, **dict(row)}, datetime.now()) == interviews.HELD]
+    return came
 
 
 def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) -> str | None:
     """Put the day an application was sent right. What was dated by it alone goes with it: its timeline line, its
     follow-up, and for an earlier application, whose outcome has no day of its own, the day that came. Undo puts it all
     back. Answers the timeline line, or None when that's the day already on record."""
+    from . import recorded_twice  # which imports modules that import this one
     was = job["applied_at"]
     if not was:
         raise ValueError("This one hasn't been sent, so it has no day to change.")
     if not raw:
         raise ValueError("The day you applied can't be empty.")
     # With no draft kept as sent, it's one of your own, which may well have gone before Pyrite found the posting.
-    day, old = _asked(job, raw, anyway if job["sent_files"] else True), store.local_day(was)
+    day, old = _asked(job, raw, anyway if job["sent_files"] else True), store.day_applied(job)
     if day == old:
         return None
     for key, what in (("response_at", "the reply"), ("closed_out_at", "the day it closed")):
-        if job[key] and job[key] != was and day > (then := store.local_day(job[key])):
+        at = recorded_twice.own_stamp(conn, job, key) if key == "response_at" else job[key]
+        if at and at != was and day > (then := store.local_day(at)):
             raise ValueError(f"The day you applied can't be after {what} on record, {then:%b} {then.day}.")
     before = before_change(conn, job["id"])
     ts = now() if day == datetime.now().astimezone().date() else store.noon(day)
     if job["ready_at"] and store.local_day(job["ready_at"]) == day:
         ts = max(ts, job["ready_at"])
     changes = {key: ts for key in ("applied_at", *OUTCOME_STAMPS) if job[key] == was}
+    changes |= {store.DAY_OF[key]: day.isoformat() for key in changes if key in store.DAY_OF}
     if job["next_action"] == "Follow up" and job["next_action_date"] == (old + timedelta(days=follow_up_days)).isoformat():
         changes["next_action_date"] = (day + timedelta(days=follow_up_days)).isoformat()
     # A timeline line written by the same press, which may have crossed into the next second.
@@ -115,12 +155,12 @@ def record_applied(conn, job_id: int, on: str, note: str, follow_up_days: int = 
     but with that day's date and without freezing the folder, whose draft isn't what went."""
     job = get_job(conn, job_id)
     if job["applied_at"]:
-        raise ValueError(f"This one is already on record as sent, on {job['applied_at'][:10]}.")
+        raise ValueError(f"This one is already on record as sent, on {store.day_applied(job)}.")
     day = past_day(on)
     today = datetime.now().astimezone().date()
     applied_at = now() if day == today else store.noon(day)
     # Stamped first, so set_status keeps this day and sees the job as sent already, which leaves the folder alone.
-    conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (applied_at, job_id))
+    conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ? WHERE id = ?", (applied_at, day.isoformat(), job_id))
     set_status(conn, job_id, "applied", " ".join(part for part in (NO_COPY, note.strip()) if part), follow_up_days)
     remind = (day + timedelta(days=follow_up_days)).isoformat()
     conn.execute("UPDATE jobs SET status_changed_at = ?, next_action_date = ? WHERE id = ?", (applied_at, remind, job_id))
@@ -173,7 +213,7 @@ def readd_applied(conn, job_id: int, on: str, outcome: str, follow_up_days: int 
     if job["status"] in ACTIVE or job["status"] in ("accepted", "rejected") or job["status"] == target:
         return "kept"
     set_status(conn, job_id, target, f"Added again as already applied: one application, sent "
-               f"{job['applied_at'][:10]}, put back from {words.status_name(job['status'])} rather than a second one.",
+               f"{store.day_applied(job)}, put back from {words.status_name(job['status'])} rather than a second one.",
                follow_up_days)
     # What it reached on the way goes on the day it was sent, as for an earlier application added, not on today.
     after = get_job(conn, job_id)
@@ -225,17 +265,21 @@ def _clean(field: str, value: Any) -> str | None:
     return value
 
 
+def written_in(conn, job_id: int, label: str) -> bool:
+    """Whether you've changed this part of a job, by its name in EDITABLE."""
+    return conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE ?", (job_id, f"{label}:%")).fetchone() is not None
+
+
 def pay_is_yours(conn, job) -> bool:
     """Whether a board's posting's pay is missing, or is what you wrote in for it, which you can change again."""
-    return not job["comp"] or conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Pay:%'",
-                                           (job["id"],)).fetchone() is not None
+    return not job["comp"] or written_in(conn, job["id"], EDITABLE["comp"])
 
 
 def text_is_yours(conn, job) -> bool:
     """Whether a board's posting came with no text, or with text that holds no job, as its draft's verdict says, or has what
     you pasted in for it, which you can change again (#808)."""
-    return not (job["description"] or "").strip() or bool(json.loads(job["check_result"] or "{}").get("no_posting")) or conn.execute(
-        "SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Description:%'", (job["id"],)).fetchone() is not None
+    return not (job["description"] or "").strip() or bool(json.loads(job["check_result"] or "{}").get("no_posting")) or written_in(
+        conn, job["id"], EDITABLE["description"])
 
 
 def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway: Any = None) -> list[str]:
@@ -322,6 +366,8 @@ def remove(conn, job_id: int) -> None:
         raise ValueError("Only a posting you added can be removed. A board's posting would only come back on the next check: pass on it instead.")
     if job["app_folder"]:
         raise ValueError("This one has an application folder, so it can't be removed from here. Pass on it instead.")
+    from . import recorded_twice  # Here, since it's built on modules that read this one.
+    recorded_twice.removing(conn, job_id)
     # Its activities come off the work search record with it, so nothing there is left taken off for a job that's gone.
     outreach = [f"outreach-{row[0]}" for row in conn.execute("SELECT id FROM events WHERE job_id = ? AND kind = ?", (job_id, store.REACHED_OUT))]
     # A day another job's round shares at the same employer stays off, though.
@@ -385,13 +431,14 @@ def mark_gone(conn, job, by: str, at: str = "") -> None:
 
 # What a status button can change on the job itself, put back as it was by Undo.
 UNDO_FIELDS = ("status", "status_changed_at", "ready_at", "applied_at", "response_at", "interview_at", "offer_at",
-               "closed_out_at", "next_action", "next_action_date", "sent_files", "priority", "left_out")
+               "closed_out_at", *store.DAY_OF.values(), "next_action", "next_action_date", "sent_files", "priority",
+               "left_out", "kept_anyway")
 # How long after a change Undo still takes it back. The page offers it for ten seconds, and I applied's on the job's panel for
 # as long as this (undo_takes_applied).
 UNDO_MINUTES = 10
 # Events a status button writes, which Undo takes away with the change, so it leaves the numbers and the work search
 # record as if it never happened.
-UNDONE_KINDS = (*STATUSES, "sent_copy", TAILOR_REQUESTED, "next_action")
+UNDONE_KINDS = (*STATUSES, "sent_copy", TAILOR_REQUESTED, "next_action", store.KEPT_ANYWAY)
 UNDONE = "undone"
 
 
@@ -521,7 +568,11 @@ def undo(conn, job_id: int) -> str:
     if _too_long_ago(kept):
         conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
         raise ValueError(f"That was too long ago to undo.{_instead(job)}")
-    fields = {key: kept["fields"].get(key) for key in UNDO_FIELDS}
+    # One kept by the version before an update may lack a field that this one has, which then stays as it is.
+    fields = {key: kept["fields"].get(key, job[key]) for key in UNDO_FIELDS}
+    for stamp, day in store.DAY_OF.items():
+        if day not in kept["fields"] and fields[stamp] != job[stamp]:
+            fields[day] = store.local_day(fields[stamp]).isoformat() if fields[stamp] else None
     if job["applied_at"] and not fields["applied_at"] and _met(conn, job_id):
         raise ValueError("This application has interview rounds or people on it now, so it can't be unsent. Take those off first.")
     if added:
@@ -609,6 +660,12 @@ def employer_jobs(conn, company: str) -> list[int]:
     return [row["id"] for row in conn.execute(
         f"SELECT id, company FROM jobs WHERE status IN ({marks}) AND applied_at IS NULL ORDER BY id", BY_EMPLOYER)
         if interviews.employer_key(row["company"]) == employer]
+
+
+def sent_not_passed(job) -> str | None:
+    """Why a job can't be passed on once it's sent, or None. Passing is for one you never sent: a sent one is withdrawn, which
+    leaves it an application on record, where a page from before it went would take it out of what you're waiting to hear on."""
+    return f"was sent on {store.day_applied(job)}, so it can't be passed." if job["applied_at"] and job["status"] != "passed" else None
 
 
 def why_not(job, action: str) -> str | None:

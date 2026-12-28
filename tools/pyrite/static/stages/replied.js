@@ -98,7 +98,7 @@ function repliedThread(detail) {
   return entries.sort((a, b) => new Date(a.ts) - new Date(b.ts) || Boolean(b.mail) - Boolean(a.mail));
 }
 
-// One line of the exchange: when, who, and what was said. Reaching out is logged as "On Dec 1, to Sam Lee. A note.",
+// One line of the exchange: when, who, and what was said. Reaching out is logged as "On Dec 1, 2026, to Sam Lee. A note.",
 // and the day in it is the one you gave, which can be before the day you logged it.
 function repliedEntry(id, entry) {
   let day = shortDate(entry.ts);
@@ -114,9 +114,9 @@ function repliedEntry(id, entry) {
     who = entry.afterMail ? "Your note on it" : "They got back to you";
     said = entry.note;
   } else {
-    const found = /^On ([A-Z][a-z]{2} \d{1,2})([\s\S]*)$/.exec(entry.wrote);
-    if (found) day = found[1];
-    const rest = (found ? found[2] : entry.wrote).trim();
+    const found = /^On ([A-Z][a-z]{2} \d{1,2})(?:, (\d{4}))?([\s\S]*)$/.exec(entry.wrote);
+    if (found) day = found[2] && found[2] !== localToday().slice(0, 4) ? `${found[1]}, ${found[2]}` : found[1];
+    const rest = (found ? found[3] : entry.wrote).trim();
     who = "You reached out";
     said = rest.startsWith(", to ") ? `To ${rest.slice(5)}` : rest.replace(/^\.\s*/, "");
   }
@@ -297,7 +297,7 @@ function repliedPrep(ctx, job, detail) {
       job.fit_reason ? [" ", job.fit_reason] : null)) : null,
     repliedBlock("Pay", pay ? h("p", { class: "replied-pay" }, short) : h("p", { class: "muted" }, "The posting gives none. They may ask what you expect, so have a number ready."),
       pay && short !== pay ? h("p", { class: "muted" }, pay) : null),
-    repliedBlock("Where", h("p", {}, shortPlace(job.location), milesTag(job))),
+    repliedBlock("Where", h("p", {}, shortPlace(job.location, job.near_place), milesTag(job))),
     repliedSent(job, detail),
   ];
   const employer = repliedEmployer(detail);
@@ -358,13 +358,12 @@ function repliedFoot(ctx, job) {
 function repliedOutreach(ctx, job) {
   const fields = ["outreachDay", "outreachTo", "outreachNote"];
   if (!ctx.memo.writing[job.id] && !repliedDrafted(job.id, fields)) return null;
-  const today = localToday();
   const to = h("input", { placeholder: "Who, such as the recruiter (optional)", "aria-label": `Who you wrote to at ${job.company}`, maxlength: "120" });
   keepDraft(job.id, "outreachTo", to, "");
   const note = h("input", { placeholder: "What you sent or asked (optional)", "aria-label": `What you sent ${job.company}`, maxlength: String(LIMITS.note) });
   keepDraft(job.id, "outreachNote", note, "");
-  const day = h("input", { type: "date", max: today, "aria-label": `Day you wrote to ${job.company}` });
-  keepDraft(job.id, "outreachDay", day, today);
+  const day = dayDone(h("input", { type: "date", "aria-label": `Day you wrote to ${job.company}` }), true);
+  keepDraft(job.id, "outreachDay", day, localToday());
   const close = () => {
     delete ctx.memo.writing[job.id];
     forgetDraft(job.id, fields);

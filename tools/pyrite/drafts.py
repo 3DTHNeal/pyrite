@@ -7,15 +7,16 @@ can't be edited at all.
 """
 import ast
 import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Any
 
 from assay import seal
 
-from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, keepdraft, nearfact, refresh, tasks
+from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, keepdraft, nearfact, refresh, tasks, util
 from .daily import TAILORING
-from .pipeline import DRAFT_LINE, finish_job, no_posting_said
+from .pipeline import DRAFT_LINE, JUDGED_ON, finish_job, forget_no_job, no_posting, no_posting_said
 from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, UnreadableFile, get_job, log_event, places_listed, sent_copies, shorten
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
@@ -435,13 +436,11 @@ def fix_now(conn, job, cfg: dict[str, Any]) -> str | None:
 _OFFERED: dict[int, tuple[tuple[Any, ...], dict[str, list[dict[str, Any]]]]] = {}
 
 
-def confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """confirmable(), read again only when something it reads has changed since: the job, its draft or posting, the
-    settings, a source, the facts, or the AI usage review. The state and the job's panel both ask here (#792)."""
-    row = get_job(conn, job["id"])
-    files = [ROOT / (row["app_folder"] or "") / name for name in (*FILES.values(), "posting.md")]
-    files += [ROOT / rel for rel in cfg["guard"]["approved_sources"]] + [ROOT / str(cfg["guard"].get("heading_source") or "")]
-    files += [ROOT / checks.FACTS_FILE, *(ROOT / aiusage.FOLDER / name for name in (aiusage.REVIEW, aiusage.EVIDENCE, aiusage.SEAL, aiusage.HIDDEN))]
+def stamps(cfg: dict[str, Any], files: list[Path], root: Path) -> tuple[Any, ...]:
+    """When each of these files, and each a check is judged by, last changed: the sources, the facts and the AI usage review."""
+    guard = cfg["guard"]
+    files = [*files, *(root / rel for rel in guard["approved_sources"]), root / str(guard.get("heading_source") or ""), root / checks.FACTS_FILE,
+             *(root / aiusage.FOLDER / name for name in (aiusage.REVIEW, aiusage.EVIDENCE, aiusage.SEAL, aiusage.HIDDEN))]
 
     def stamp(path):
         try:
@@ -449,8 +448,16 @@ def confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, 
         except OSError:
             return None
         return found.st_mtime_ns, found.st_size
+    return tuple(stamp(path) for path in files)
+
+
+def confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """confirmable(), read again only when something it reads has changed since: the job, its draft or posting, the
+    settings, a source, the facts, or the AI usage review. The state and the job's panel both ask here (#792)."""
+    row = get_job(conn, job["id"])
+    files = [ROOT / (row["app_folder"] or "") / name for name in (*FILES.values(), "posting.md")]
     read = [row[name] for name in ("status", "applied_at", "app_folder", "company", "title", "description", "source_key", "source_id")]
-    key = (str(ROOT), seal.value_digest([read, row["check_result"], cfg]), *(stamp(path) for path in files))
+    key = (str(ROOT), seal.value_digest([read, row["check_result"], cfg]), *stamps(cfg, files, ROOT))
     kept = _OFFERED.get(job["id"])
     if kept is None or kept[0] != key:
         try:
@@ -529,14 +536,15 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
         raise ValueError("There's no draft to check yet.")
     documents = {kind: text for kind, text in texts(job).items() if text is not None}
     documents.update(_given(job, body))
-    posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
+    posting = checks.posting_text(job, ROOT / job["app_folder"])
     called = checks.review_called_for(job["title"], posting)
     sources, heading_source, _ = checks._sealed_sources(cfg, ai=called)
     where: dict[str, Any] = {}
     titles_at: dict[str, set[int]] = {}
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                 job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where,
-                                titles_at=titles_at, location=places_listed(conn, job))
+                                titles_at=titles_at, location=places_listed(conn, job),
+                                written_from=checks.written_from(job, ROOT / job["app_folder"]))
     if not called:
         for kind, text in documents.items():
             found[FILES[kind]][1].extend(checks.review_use_warnings({checks.DRAFT_LABELS[FILES[kind]]: text}, cfg))
@@ -549,7 +557,7 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     for kind, text in documents.items():
         errors, warnings = found[FILES[kind]]
         lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors, where, titles_at)]
-        result[kind] = {"errors": here(errors), "warnings": allowed.sort_out({"warnings": warnings}, job_id)["warnings"], "lines": lines}
+        result[kind] = {"errors": here(errors), "warnings": allowed.of_job({"warnings": warnings}, job)["warnings"], "lines": lines}
     return result
 
 
@@ -566,11 +574,11 @@ def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     if not documents:
         return {}
     held: set[str] = set()
-    posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
+    posting = checks.posting_text(job, ROOT / job["app_folder"])
     sources, heading_source, _ = checks._sealed_sources(cfg, held, ai=checks.review_called_for(job["title"], posting))
     found = checks.confirmable({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                job["company"], job["title"], posting, job["source_key"], job["source_id"],
-                               frozenset(held))
+                               frozenset(held), written_from=checks.written_from(job, ROOT / job["app_folder"]))
     # Each line with the titles it gives that the record doesn't hold, and what the record calls each win it claims, so
     # confirming it names them (#580).
     return {kind: [{**entry, "titles": checks.titles_claimed(entry["errors"]), "wins": checks.wins_claimed(entry["errors"])}
@@ -617,33 +625,60 @@ def _save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[
         base = body.get("base")
         if isinstance(base, dict):
             now = hashes(texts(job))
-            moved = [FILES[kind] for kind in given if isinstance(base.get(kind), str) and base[kind] != now.get(kind)]
+            wanted = hashes(dict(given))  # What's there may be this very save, cut off before it could answer.
+            moved = [FILES[kind] for kind in given if isinstance(base.get(kind), str) and now.get(kind) not in (base[kind], wanted[kind])]
             if moved:
                 raise ValueError(f"{' and '.join(moved)} changed since you opened the editor, for instance by a refresh, so "
                                  "your edit wasn't saved over it. Copy what you need from the box, then Cancel and edit again.")
-        changed = _write(job, given)
-        if changed:
-            log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
-            handedit.remember(conn, job, changed)
+        files, changed = _to_write(job, given)
+        if files:
+            # Known for yours before it's on the disk, so a save the power cuts off halfway leaves nothing a run would write over.
+            handedit.expect(conn, job, {path.name: data for path, data in files.items() if path.name in changed})
+            conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            if get_job(conn, job_id)["applied_at"]:
+                raise ValueError(SENT)
+        with util.written_together(files):
+            if changed:
+                log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
+                handedit.remember(conn, job, changed)
+            if no_posting(job) == "changed" and (changed or hand_edited(conn, job_id)) and forget_no_job(ROOT / job["app_folder"]):
+                # The draft was written for a page with no job. This one is yours, for the text you pasted in since (#944).
+                log_event(conn, job_id, EDITED, "Your edit is for the posting's text as it is now, so the line that said it holds no job is "
+                          "out of the notes.")
+            conn.commit()
+    except OSError as err:
+        conn.rollback()
+        if err.errno in util.DISK_FULL:
+            raise ValueError("The disk is full, so nothing was saved. Free some space on it, then press Save and check again.") from err
+        name = Path(err.filename).name if isinstance(err.filename, str) else "The draft"
+        raise ValueError(f"{name} couldn't be written, so nothing was saved. Close it if it's open in another program, then press Save and "
+                         f"check again. ({err.strerror or err})") from err
     except Exception:
         conn.rollback()
         raise
-    conn.commit()
     # Your edit is no try at the draft, so a block uses none of the daily run's tries, which leaves an edited draft to you.
     report = finish_job(conn, cfg, job_id, count_try=False)
     conn.commit()
     return {**report, "draft_hash": hashes(texts(get_job(conn, job_id)))}
 
 
-def _write(job, given: dict[str, str]) -> list[str]:
+def _to_write(job, given: dict[str, str]) -> tuple[dict[Path, bytes], list[str]]:
+    """The files a save writes, each with what it will hold, the copy kept from before it first, and the names of the
+    documents that are yours after it. One that reads the same already is yours too when it isn't what Pyrite last checked: a
+    save that was cut off had written it, or you did, in another program."""
     folder = ROOT / job["app_folder"]
+    verdict = json.loads(job["check_result"] or "null") or {}
+    checked = verdict.get("checked") or (verdict.get(JUDGED_ON) or {}).get("files") or {}
+    files: dict[Path, bytes] = {}
     changed = []
     for kind, text in given.items():
         path = folder / FILES[kind]
         before = path.read_bytes()
-        if before == text.encode("utf-8"):
+        # A file written on Windows can end its lines with CRLF, which the box never gives back: on its own that's no edit.
+        if before.replace(b"\r\n", b"\n") != text.encode("utf-8"):
+            files[folder / PREVIOUS[kind]], files[path] = before, text.encode("utf-8")
+        elif checked.get(FILES[kind], seal.digest(before)) == seal.digest(before):
             continue
-        (folder / PREVIOUS[kind]).write_bytes(before)
-        path.write_text(text, encoding="utf-8", newline="\n")
         changed.append(FILES[kind])
-    return changed
+    return files, changed

@@ -486,6 +486,10 @@ class NewWorkspace(unittest.TestCase):
                           "## Education\n", encoding="utf-8")
         todos = self.todos()
         self.assertFalse([what for what in todos if what.startswith("profile/resume.md")])
+        # Work history writes the sections and the employer headings, so the finding opens it.
+        resume.write_text("# Alex Rivera\n@ Madison, WI · alex@example.com\n## Clinical Experience\n- Acme\n", encoding="utf-8")
+        found = next(todo for todo in WORKSPACE_TODOS(self.root, self.cfg()) if todo["what"].startswith("profile/resume.md"))
+        self.assertEqual(found["step"], "history")
         self.assertIn("profile/cover-letter.md has a contact line that differs from the resume's, so no letter drafted from it "
                       "can pass the assay.", todos)
 
@@ -1379,6 +1383,13 @@ class Open(unittest.TestCase):
                            ("", False)):
             with self.subTest(line):
                 self.assertEqual(bool(launch.SERVE.search(line)), ours)
+
+    def test_a_dashboard_in_a_folder_with_an_accent_is_still_told_by_its_command_line(self):
+        # PowerShell answers in the console's code page, where the byte for this letter may stand for nothing in the one
+        # Python reads by.
+        said = b"D:\\B\x81cher\\pyrite\\tools\\pyrite.py serve --port 8787"
+        found = launch._output([sys.executable, "-c", f"import sys; sys.stdout.buffer.write({said!r})"])
+        self.assertRegex(found, launch.SERVE)
 
     def test_the_listener_is_read_from_netstat_whatever_the_systems_language(self):
         text = ("\nActive Connections\n\n  Proto  Local Address          Foreign Address        State           PID\n"

@@ -12,14 +12,14 @@ import threading
 import time
 import unittest
 import unittest.mock as mock
-from datetime import date
+from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support
 from support import CFG, Base
 
-from pyrite import backup, checks, cli, demo, discover, doctor, launch, profile, refresh, server, store, tasks, words, worksearch, workspace
+from pyrite import backup, checks, cli, demo, discover, doctor, interviews, launch, profile, refresh, server, store, tasks, words, worksearch, workspace
 from pyrite import score as scoring
 from pyrite.sections import history as history_section
 
@@ -378,6 +378,97 @@ class CommandLine185(Command):
                                       f"what was sent. Follow up on {follow}.")
         code, out, err = self.command("status", str(job), "replied")
         self.assertEqual(out.strip(), f"{job} Acme - Firmware Lead: replied.")
+
+    def test_a_status_takes_the_day_it_happened(self):
+        """Each move was dated today, with no way to give the day (#938)."""
+        ago = lambda days: date.today() - timedelta(days=days)
+        job = self.add(status="ready", title="Firmware Lead", first_seen=support.local_noon(ago(20)))
+        other = self.add(source_id="2", status="responded", title="Test Lead", first_seen=support.local_noon(ago(20)),
+                         applied_at=support.local_noon(ago(10)), applied_day=ago(10).isoformat(), response_at=support.local_noon(ago(9)))
+        self.conn.commit()
+
+        def moved(status, days, *more):
+            code, out, err = self.command("status", str(job), *more, status, "--on", ago(days).isoformat())
+            self.assertIn(code, (0, None), err)
+            return out.strip(), store.get_job(self.conn, job)
+        said, row = moved("applied", 9)
+        self.assertEqual((store.day_applied(row), row["next_action_date"]), (ago(9), ago(2).isoformat()))
+        self.assertTrue(said.endswith(f"no copy of what was sent. Recorded as sent on {ago(9)}. Follow up on {ago(2)}."), said)
+        said, row = moved("replied", 9)  # The same day, and after it was sent, so how long it took is known.
+        self.assertEqual((store.local_day(row["response_at"]), row["response_at"] > row["applied_at"]), (ago(9), True))
+        self.assertEqual(said, f"{job} Acme - Firmware Lead: replied. Recorded on {ago(9)}.")
+        self.assertEqual(store.local_day(row["status_changed_at"]), ago(0), "mail from before today was seen by now")
+        _, row = moved("rejected", 3, str(other))
+        self.assertEqual((store.day_of(row, "closed_out_at"), store.local_day(row["response_at"])), (ago(3), ago(9)))
+        self.assertEqual(store.day_of(store.get_job(self.conn, other), "closed_out_at"), ago(3))
+        self.assertEqual([store.local_day(event["ts"]) for event in self.conn.execute(
+            "SELECT ts FROM events WHERE job_id = ? AND kind IN ('applied', 'responded', 'rejected') ORDER BY id", (job,))], [ago(9), ago(9), ago(3)])
+        self.assertIn("The day went with no move, so it wasn't used.", moved("rejected", 1)[0])
+
+        before = [tuple(row) for row in self.conn.execute("SELECT * FROM jobs")]
+        for status, day, why in (("withdrawn", ago(-1).isoformat(), "hasn't come yet"), ("withdrawn", "12/20", "YYYY-MM-DD"), ("withdrawn", "", "YYYY-MM-DD"),
+                                 ("offer", ago(11).isoformat(), "before the day you applied"), ("applied", ago(4).isoformat(), "already on record as sent")):
+            with self.subTest(status, day=day):
+                code, _, _ = self.command("status", str(other), str(job), status, "--on", day)
+                self.assertIn(why, str(code))
+                self.assertEqual([tuple(row) for row in self.conn.execute("SELECT * FROM jobs")], before, "none moves when one can't")
+        new = self.add(source_id="3", first_seen=support.local_noon(ago(5)))
+        self.conn.commit()
+        for status in ("passed", "applied"):
+            self.assertIn("Pyrite found this posting on", str(self.command("status", str(new), status, "--on", ago(6).isoformat())[0]))
+
+    def test_a_status_isnt_dated_before_what_the_job_came_to_already(self):
+        """`status 1 rejected --on` a day before its reply and its interview closed it before it had either (#938)."""
+        ago = lambda days: date.today() - timedelta(days=days)
+        sent = {"first_seen": support.local_noon(ago(40)), "applied_at": support.local_noon(ago(38)), "applied_day": ago(38).isoformat()}
+        talked = {"response_at": support.local_noon(ago(26)), "interview_at": support.local_noon(ago(25))}
+        for number, (had, status, day, why) in enumerate((
+                ({"status": "interviewing", **talked}, "rejected", 37, f"is before the reply on record, {ago(26):%b} {ago(26).day}."),
+                ({"status": "interviewing", **talked}, "withdrawn", 26, "is before the interview on record"),
+                ({"status": "interviewing", **talked}, "offer", 26, "is before the interview on record"),
+                ({"status": "offer", **talked, "offer_at": support.local_noon(ago(20))}, "accepted", 21, "is before the offer on record"),
+                ({"status": "ghosted", **talked}, "interviewing", 27, "is before the reply on record"),
+                ({"status": "interviewing", **talked}, "rejected", 25, ""), ({"status": "interviewing", **talked}, "responded", 30, ""),  # Back a stage, which takes the interview off.
+                # A reply with the day it was sent says nothing of when it came.
+                ({"status": "responded", "response_at": sent["applied_at"]}, "rejected", 38, ""))):
+            with self.subTest(number):
+                job = self.add(source_id=f"m{number}", title=f"Lead {number}", **sent, **had)
+                other = self.add(source_id=f"o{number}", title=f"Other {number}", status="applied", **sent)
+                self.conn.commit()
+                code, _, err = self.command("status", *([str(other)] if why else []), str(job), status, "--on", ago(day).isoformat())
+                self.assertEqual(store.get_job(self.conn, job)["status"], had["status"] if why else status, err)
+                self.assertEqual(store.get_job(self.conn, other)["status"], "applied", "none moves when one can't")
+                self.assertIn(why, str(code))
+
+    def test_a_reply_dated_before_the_rejection_of_a_reopened_job_is_the_reply_on_record(self):
+        # It said "Recorded on" the day given, and the reply on record stayed the day of the rejection.
+        ago = lambda days: date.today() - timedelta(days=days)
+        job = self.add(status="applied", first_seen=support.local_noon(ago(40)), applied_at=support.local_noon(ago(38)), applied_day=ago(38).isoformat())
+        self.conn.commit()
+        for status, day, reply in (("rejected", 10, 10), ("applied", None, 10), ("responded", 12, 12), ("interviewing", 8, 12), ("rejected", 5, 12)):
+            code, _, err = self.command("status", str(job), status, *(["--on", ago(day).isoformat()] if day else []))
+            self.assertIn(code, (0, None), err)
+            self.assertEqual(store.local_day(store.get_job(self.conn, job)["response_at"]), ago(reply), status)
+        self.assertEqual(store.local_day(store.get_job(self.conn, job)["interview_at"]), ago(8))
+
+    def test_a_close_isnt_dated_before_an_interview_that_happened(self):
+        ago = lambda days: date.today() - timedelta(days=days)
+        for number, (written, why) in enumerate(((ago(8), "is before the interview on record"), (ago(30), ""))):
+            with self.subTest(number):
+                job = self.add(source_id=f"r{number}", title=f"Lead {number}", status="applied", first_seen=support.local_noon(ago(40)),
+                               applied_at=support.local_noon(ago(38)), applied_day=ago(38).isoformat())
+                interviews.add_round(self.conn, job, {"at": ago(10).isoformat(), "kind": "onsite"})
+                self.conn.execute("UPDATE rounds SET created_at = ? WHERE job_id = ?", (support.local_noon(written), job))
+                self.conn.commit()
+                # One written down before that day was called off by it, and one written since tells of a talk you had.
+                self.assertIn(why, str(self.command("status", str(job), "rejected", "--on", ago(20).isoformat())[0]))
+                self.assertEqual(store.get_job(self.conn, job)["status"], "applied" if why else "rejected")
+
+    def test_a_day_to_come_says_so_of_what_was_asked(self):
+        job = self.add(status="applied", applied_at=support.local_noon(date.today() - timedelta(days=3)))
+        self.conn.commit()
+        said = str(self.command("status", str(job), "responded", "--on", (date.today() + timedelta(days=2)).isoformat())[0])
+        self.assertIn("The day you gave hasn't come yet. Record it once it has.", said)
 
     def test_queue_on_a_terminal_doesnt_call_a_posting_new_beside_its_age(self):
         said = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": 2, "is_new": True, "fit": "good"})
@@ -953,6 +1044,37 @@ class Floor426(Dashboard):
                                                   days_to_deadline: 1, deadline_firm: false }).className""")
         self.assertEqual(soon, "callout")
         self.assertEqual(tone, "callout")
+
+    def test_a_closing_date_with_no_year_gone_by_isnt_called_a_floor(self):
+        # The day after "Applications close Dec 31." the pill said the job was still open.
+        pill, why, block, floor, line, floor_line = self.js("""() => {
+          const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+          const job = { status: 'ready', deadline: day, days_to_deadline: -1, deadline_firm: false, deadline_gone: true, decide_soon: false };
+          const shown = deadlinePill(job), floor = { ...job, deadline_gone: false, decide_soon: true };
+          return [shown.textContent, shown.title, beforeApplyBlock(job).textContent, deadlinePill(floor).textContent,
+                  tailoringAtRisk(job, { run: 2 }, null, false), tailoringAtRisk(floor, { run: 2 }, null, false)]; }""")
+        self.assertRegex(pill, r"^Deadline \w+ \d+ passed$")
+        self.assertNotIn("still open", why)
+        self.assertIn("has passed", block)
+        self.assertNotIn("at least until", block)
+        self.assertEqual((floor, line, floor_line), ("May close any day", False, True))
+
+    def test_a_remote_job_s_row_gives_the_country_its_board_files_it_under(self):
+        rows = self.js("""(places) => places.map((location) => { const job = { status: 'new', location, location_kind: 'remote', days_since_applied: null };
+          return [remoteWhere(job), tailoringWhere(job), shortPlace(location)].map((said) => said.replace(/\\s/g, ' ')); })""",
+                       [scoring.with_country("Remote", "India"), "Remote", "Remote - US | Austin, TX"])
+        self.assertEqual(rows, [["Remote (India)"] * 3, ["Remote"] * 3, ["Remote", "Remote", "Remote - US | Austin, TX"]])
+
+    def test_a_day_gone_by_that_may_not_be_the_closing_date_says_it_may_close_any_day(self):
+        pill, tone, why, block, risk = self.js("""() => {
+          const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+          const job = { status: 'ready', deadline: day, days_to_deadline: -1, deadline_firm: false, deadline_gone: true, deadline_unsure: true, decide_soon: false };
+          const shown = deadlinePill(job);
+          return [shown.textContent, shown.className, shown.title, beforeApplyBlock(job).textContent, tailoringAtRisk(job, { run: 2 }, null, false)]; }""")
+        self.assertEqual((pill, tone, risk), ("May close any day", "pill muted", False))
+        for said in (why, block):
+            self.assertIn("takes applications until", said)
+            self.assertIn("may close any day", said)
 
 
 def workspace_told():

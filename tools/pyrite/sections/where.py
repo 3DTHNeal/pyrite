@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from .. import discover, factsdoc, market, nearby, score, store, tomledit, workspace
+from .. import dealbreakers, discover, factsdoc, market, nearby, score, store, tomledit, workspace
 from ..steps import Draft, _and, _config, _list, _one_line, _pattern, contact_parts, drafter, view_part
 
 MAX_PLACE = 120
@@ -140,6 +140,59 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
                 "check of the boards tries again. Until then it's judged by name: it isn't one of your places, and you "
                 "won't relocate.")
     return "It isn't one of your places, and you won't relocate."
+
+
+# Where the setting that decided a tested place is, as its name and the tab it's on: "" is this section.
+HERE = ("Where you'll work", "")
+CITIES = ("Settings › Cities and industries", "settings/ranking")
+REFUSED = ("Settings › Dealbreakers", "settings/dealbreakers")
+
+
+def _judged(location: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    """What becomes of a job in a place by every setting that reads one (#760): the kind the filters give it, whether it's
+    kept and as what, the setting that decided, with the tab it's on, and why, in words. The filters come first, as they do
+    for a posting: one they leave out never reaches your dealbreakers."""
+    kind = score.place_kind(location, "", cfg)
+    remote = bool(score.REMOTE.search(location))
+    moving = bool(cfg["location"].get("accept_relocation")) and (
+        score.placed(location, "", cfg) == score.FAR if kind == score.ELSEWHERE else kind == "unknown" and remote)
+    refused = next((hit for hit in dealbreakers.check({"location": location, "flags": [score.ELSEWHERE_FLAG] if kind == score.ELSEWHERE else []}, cfg)
+                    if hit["rule"] in ("places", "flags")), None)
+    why = [_why_place(location, cfg)]
+    if kind == "out":
+        said, by = ("Left out: it isn't in your area" if not remote else "Left out: you don't take remote roles"
+                    if not cfg["location"].get("accept_remote", True) else "Left out: it's remote only somewhere else"), HERE
+        if refused:
+            why.append(f"{REFUSED[0]} refuses it too.")
+    elif refused:
+        said, by = ("Left out: you refuse this place" if refused["rule"] == "places" else "Left out: you refuse jobs outside your area"), REFUSED
+        why = [f"{refused['label']}. A job there stays under Prospects, marked Dealbreaker, and isn't judged or drafted unless you pick it."]
+    elif moving:
+        said, by = "Kept, as a job you'd relocate for", HERE
+    elif kind == score.ELSEWHERE:
+        said, by = "Kept, as a job you'd relocate for, in a city you prefer", CITIES
+    else:
+        said, by = {"local": "Kept, as a job in your area", "remote": "Kept, as a remote role"}.get(
+            kind, "Kept, as a place Pyrite isn't sure of"), HERE
+    if not (refused and kind != "out"):
+        why += _preferred_why(location, kind, cfg)
+    return {"kind": kind, "said": said, "setting": by[0], "tab": by[1], "why": " ".join(why)}
+
+
+def _preferred_why(location: str, kind: str, cfg: dict[str, Any]) -> list[str]:
+    """What your preferred cities and industries do for a job in a place, where they do anything."""
+    points, names, _, _ = score.promotion({"location": location}, cfg)
+    if kind != "out":
+        return [f"A job there gets {points:+g} Priority for “{names[0]}”, a city you prefer."] if names and points else []
+    said = []
+    vague = [score._city_name(city) for city in score.preferred_cities(location, cfg) if not score._city_said(city)]
+    if vague:
+        said.append(f"You prefer “{vague[0]}” under {CITIES[0]}, but with no state it could be any city of that name, so it keeps nothing.")
+    anywhere = [str(each.get("name")) for each in score._tables(score._table(cfg.get("promote")).get("industry")) if each.get("anywhere") is True]
+    if anywhere and (not score._abroad(score.read_place(location, "", "", cfg), cfg["location"]) or score.may_be_abroad(location, cfg)):
+        said.append(f"A job plainly in {' or '.join(f'“{name}”' for name in anywhere)} is kept all the same, as {CITIES[0]} keeps "
+                    f"{'that industry' if len(anywhere) == 1 else 'those industries'} anywhere.")
+    return said
 
 
 def _miles(value: float) -> str:
@@ -408,10 +461,11 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     test = _one_line(edits.get("test"), "The location to test")
     tested = None
     if test:
-        tested = {"location": test, "now": score.place_kind(test, "", old_cfg), "after": score.place_kind(test, "", new_cfg),
-                  "why": _why_place(test, new_cfg),
+        was, will = _judged(test, old_cfg), _judged(test, new_cfg)
+        tested = {"location": test, "now": was["kind"], "after": will["kind"], **{key: will[key] for key in ("said", "setting", "tab", "why")},
+                  "was": {key: was[key] for key in ("said", "setting")},
                   # Beside why and not in it, so adding a first city doesn't have the answer read out again.
-                  "unmeasured": score.place_kind(test, "", new_cfg) == "out" and bool(nearby.towns_and_states(test))
+                  "unmeasured": will["kind"] == "out" and bool(nearby.towns_and_states(test))
                   and nearby.waiting(new_cfg) and not nearby.unmeasured(new_cfg["location"])}
     return Draft(out, count, notes, {"test": tested, "prospects": prospects, "where": after, "promoted_out": promoted_out,
                                      "left_out": discover.left_out_preview("location", new_cfg, old_cfg)})

@@ -1,7 +1,7 @@
 """What Pyrite already knows of a job, for the prompts that judge it and write its drafts.
 
-Its own markings (the place, pay, deadline and whether the posting may be a ghost), and, for a draft, what else you've
-sent that employer or have waiting for it. A drafting run used to get neither, so its notes warned of moves your settings
+Its own markings (the place, pay, deadline and whether the posting may be a ghost), and, for a draft, what its letter says
+of moving and what else you've sent that employer or have waiting for it. A drafting run used to get neither, so its notes warned of moves your settings
 allow, from run notes older than those, and took a folder's "-2" for a duplicate application."""
 import re
 from typing import Any
@@ -55,7 +55,7 @@ def _outcome(row, talked: set[int]) -> str:
 def employer(conn, job) -> str:
     """The other applications to this job's employer: those sent, with what came back, and the drafts waiting."""
     key = employer_key(job["company"])
-    rows = [row for row in conn.execute("SELECT * FROM jobs WHERE id != ? ORDER BY applied_at DESC, id DESC", (job["id"],))
+    rows = [row for row in conn.execute("SELECT * FROM jobs WHERE id != ? AND joined_to IS NULL ORDER BY applied_at DESC, id DESC", (job["id"],))
             if employer_key(row["company"]) == key]
     sent = [row for row in rows if row["applied_at"]]
     waiting = [row for row in rows if not row["applied_at"] and row["status"] in WAITING]
@@ -66,7 +66,7 @@ def employer(conn, job) -> str:
     def named(row) -> str:
         return '"' + " ".join((row["title"] or "").split()) + '"'
     talked = interviews.interviewed(conn)
-    lines = [f"- Sent {_day(row['applied_at'])}, {named(row)}: {_outcome(row, talked)}." for row in sent[:MOST]]
+    lines = [f"- Sent {_day(row['applied_day'] or row['applied_at'])}, {named(row)}: {_outcome(row, talked)}." for row in sent[:MOST]]
     lines += [f"- And {len(sent) - MOST} more sent earlier."] if len(sent) > MOST else []
     lines += [f"- Not sent, waiting: {named(row)}" for row in waiting]
     return (f"{opening}these other applications to this employer, and no more. Say in the notes what bears on this one, and never in the "
@@ -77,7 +77,8 @@ def employer(conn, job) -> str:
 def prompt_section(conn, cfg: dict[str, Any], job, folder: str) -> str:
     """What a run that writes a draft is told of its job and employer, from Pyrite's records as they are now."""
     marks = {**pipeline.ranked_now(conn, cfg, job["id"]), "description": job["description"]}
-    text = f"{markings(marks, cfg)}\n{THE_MARKING_WINS}{employer(conn, job)}"
+    text = (f"{markings(marks, cfg)}{signals.moving_marking(marks, cfg)}\n\n"
+            f"{THE_MARKING_WINS}{employer(conn, job)}")
     if NUMBERED.search(folder):
         text += "\nThe number at the end of the folder's name only keeps two folders from having one name. It's no sign of a duplicate.\n"
     return text

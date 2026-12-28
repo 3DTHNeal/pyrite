@@ -122,7 +122,7 @@ function companyFound() {
 
 function companyChoose(c) {
   companyAt = c.key;
-  companyAddressed(c);
+  companyAddressed(c, true);
   // The list stays as drawn, so the keyboard stays on the row that was pressed.
   document.querySelectorAll("#company-list .company-row").forEach((row) => companyMarkRow(row, c.key));
   renderCompany(c);
@@ -136,12 +136,36 @@ function companyInView() {
   if ($("company-page").getBoundingClientRect().top > window.innerHeight * 0.6) $("company-page").scrollIntoView({ block: "start" });
 }
 
-// The address names the company on show, or will once an open job's panel closes.
-function companyAddressed(c) {
+// The address names the company on show, or will once an open job's panel closes. One you `picked` is a step of its own,
+// so Back goes to the one before it (#742).
+function companyAddressed(c, picked = false) {
   const word = c ? encodeURIComponent(companyWord(c)) : "";
-  if (openJobId) hashBeforeJob = `#companies${word ? `/${word}` : ""}`;
+  if (picked && !openJobId && location.hash.startsWith("#companies") && location.hash !== `#companies/${word}`) {
+    history.pushState(null, "", `#companies/${word}`);
+    addressAt = location.hash;
+    addressStep = null;
+  } else if (openJobId) hashBeforeJob = `#companies${word ? `/${word}` : ""}`;
   else addressSettle("companies", word);
 }
+
+// A job opened from a company's page is a step after it, so Back goes to that page. Closing the job puts the company's
+// address back in the job's step, and the two steps then have one address, so Back and Forward pass over the second.
+const UNDER = "under", OVER = "over";
+
+function companyLeaveFor(hash) {
+  history.replaceState(UNDER, "");
+  history.pushState(OVER, "", hash);
+  addressAt = location.hash;
+  addressStep = OVER;
+}
+
+window.addEventListener("popstate", () => {
+  const [was, at] = [addressStep, addressAt];
+  addressStep = history.state;
+  if (location.hash !== at) return;
+  if (was === OVER && history.state === UNDER) history.back();
+  else if (was === UNDER && history.state === OVER) history.forward();
+});
 
 function companyMarkRow(row, key) {
   if (row.dataset.key === key) row.setAttribute("aria-current", "true");
@@ -235,7 +259,9 @@ function companiesNarrowed() {
 // To a company's page, from anywhere.
 function companyGo(key) {
   const c = companyNamed(key);
-  if (c) showTab(`companies/${companyWord(c)}`);
+  if (!c) return;
+  if (!$("view-companies").hidden) companyAddressed(c, true);
+  showTab(`companies/${companyWord(c)}`);
 }
 
 // ---- One company ----
@@ -282,7 +308,20 @@ function companyWatched(c) {
   const page = safeHref(c.by_hand);
   if (page) return h("p", { class: "muted" }, "Its postings don't come by themselves. You check ", h("a", { href: page, target: "_blank", rel: "noopener" }, "its careers page"), " by hand.");
   return h("p", { class: "muted" }, "Its own job board isn't watched, so a new posting may not show up here. Add it under ",
-    h("button", { class: "linkish", type: "button", onclick: () => profileGo("companies") }, "Companies to watch"), ".");
+    h("button", { class: "linkish", type: "button", onclick: () => companyToWatch(c) }, "Companies to watch"), ".");
+}
+
+// Opens Companies to watch with its name, and the board a posting of its is on, filled in (#827). Which addresses are a
+// board's is the server's to say, so the form tries one from each site its postings are on, the latest first.
+const WATCH_TRIES = 8;
+function companyToWatch(c) {
+  const sites = new Map();
+  for (const job of state.jobs.filter((j) => j.company_key === c.key && safeHref(j.url)).sort((a, b) => (b.first_seen || "").localeCompare(a.first_seen || ""))) {
+    const site = job.url.split("/", 3).join("/").toLowerCase();
+    if (!sites.has(site)) sites.set(site, job.url);
+  }
+  profileToWatch = { name: c.name, urls: [...sites.values()].slice(0, WATCH_TRIES) };
+  profileGo("companies");
 }
 
 function renderCompany(c) {
@@ -309,7 +348,7 @@ function renderCompany(c) {
     // One of symbols alone has nothing kept about it (companies.listed_as).
     /[\p{L}\p{N}]/u.test(c.name) ? companyInterest(c) : null,
     companyPart(c, "fresh", "What's new", parts.fresh, (job) => [job.seen ? null : pill("good", "Not looked at"), job.fit ? fitPill(job) : null, deadlinePill(job),
-      shortPlace(job.location), job.age_days === null || job.age_days === undefined ? "" : `posted ${daysAgo(job.age_days)}`], "Nothing open that you haven't acted on."),
+      shortPlace(job.location, job.near_place), job.age_days === null || job.age_days === undefined ? "" : `posted ${daysAgo(job.age_days)}`], "Nothing open that you haven't acted on."),
     companyWatched(c),
     companyPart(c, "play", "In play", parts.play, (job) => [job.status === "needs_fix" ? "Blocked by the fact check" : statusName(job.status),
       job.applied_at ? `applied ${shortDate(job.applied_at)}` : "", job.next_action ? clip(`next: ${job.next_action}${job.next_action_date ? `, ${shortDate(job.next_action_date)}` : ""}`, TABLE_REASON) : ""]),
@@ -397,7 +436,7 @@ function companySign(c, sign, job) {
 const companySignBoxes = (kind) => ({
   kind: fill(h("select", { "aria-label": "What they did" }), Object.entries((state && state.company_signs) || {}).map(([id, label]) =>
     h("option", { value: id, selected: id === kind }, label))),
-  day: h("input", { type: "date", max: localToday(), "aria-label": "The day they did", value: localToday() }),
+  day: dayDone(h("input", { type: "date", "aria-label": "The day they did", value: localToday() }), true),
   note: h("input", { placeholder: "Who, or what they said (optional)", "aria-label": "Note on the sign", maxlength: String(LIMITS.note) }),
 });
 

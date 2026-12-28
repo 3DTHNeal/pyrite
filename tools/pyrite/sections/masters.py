@@ -6,10 +6,12 @@ from .. import checks, doctor, factsdoc, profile
 from ..steps import Draft, Plan, _list, _one_line, _reader, drafter, view_part, with_contact
 
 # What to do about each thing doctor.master_problems finds, by a word in it. Name and contact puts a contact line in each
-# master that lacks one, and Work history writes the employer headings. The last is for anything else.
+# master that lacks one, and Work history writes the sections and the employer headings. The last is for anything else.
 MASTER_FIXES = (("differs", "Make its “@ ” line the same as the resume's."),
                 ("contact","Fill in Name and contact, and saving it puts the line in."),
-                ("Employer", "Add an employer under Work history, and saving it writes the heading."),
+                ("Experience", "Work history writes it: add an employer there if it has none, and save."),
+                ("Education", "Work history writes it: add an Education line there if it has none, and save."),
+                ("Employer", "Work history writes it: add an employer there if it has none, and save."),
                 ("' line", "Your name should be the first line. Name and contact changes it."),
                 ("", "See “How the documents are written” in docs/documents.md."))
 

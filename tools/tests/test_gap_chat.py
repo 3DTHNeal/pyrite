@@ -6,7 +6,7 @@ from pathlib import Path
 
 from support import CFG, assert_linear  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import claude_code, gapchat, gaps, profile, sends, server, spend, store
+from pyrite import claude_code, factsuggest, gapchat, gaps, plainly, profile, sends, server, spend, store
 from test_gaps import Workspace
 
 SAID = "I wrote a CAN driver in Rust for our test bench. It never shipped, it was only for the bench."
@@ -34,6 +34,75 @@ class Chat(Workspace):
         messages = [row for text in said for row in ({"from": "agent", "text": "Tell me more."}, {"from": "you", "text": text})][1:]
         return gapchat.chat(self.conn, CFG, {"gaps": list(ids), "messages": messages, **more}, self.facts(), claude="claude",
                             ask=self.ask_with(answer))
+
+
+class TakenBack(Chat):
+    """What you say next may take an answer back, and the card that came of it with it (#886)."""
+    CARD = {"text": FACT["text"], "quotes": FACT["quotes"], "kept": False}
+
+    def back(self, *said, cards=(CARD,)):
+        return [(row["card"], row["gone"], row["warning"]) for row in gapchat.taken_back(list(cards), list(said))]
+
+    def test_the_card_that_came_of_it_goes(self):
+        for said in ("No, that was my brother.", "no, that was my brother", "Sorry, scratch that.", "Actually, I didn't. Ken did.", "Wait, I made that up."):
+            with self.subTest(said):
+                self.assertEqual(self.back(SAID, said), [(0, True, gapchat.TAKEN_BACK)])
+
+    def test_an_answer_to_something_else_takes_nothing_back(self):
+        for said in ("No.", "No, I've never managed people.", "It was in 2022, for a year.", "I also ran the bench.", "My brother drives a truck.",
+                     "I wish I had shipped it.", "That was at Contoso."):
+            with self.subTest(said):
+                self.assertEqual(self.back(SAID, said), [])
+        self.assertEqual(self.back(SAID), [])
+        # Only the message right before it.
+        self.assertEqual(self.back(SAID, "I trained 4 interns.", "No, that was my brother."), [])
+
+    def test_of_several_the_ones_it_names_go_and_the_rest_are_marked(self):
+        said = "I wrote a CAN driver in Rust for our test bench. I trained 4 interns there."
+        cards = [self.CARD, {"text": "Trained 4 interns", "quotes": ["I trained 4 interns there"], "kept": False}]
+        self.assertEqual(self.back(said, "No, that was my brother.", cards=cards), [(0, False, gapchat.TAKEN_BACK), (1, False, gapchat.TAKEN_BACK)])
+        self.assertEqual(self.back(said, "No wait, the interns were my brother's.", cards=cards), [(0, False, gapchat.TAKEN_BACK), (1, True, gapchat.TAKEN_BACK)])
+
+    def test_one_you_accepted_is_marked_and_one_denied_later_is_too(self):
+        self.assertEqual(self.back(SAID, "No, that was my brother.", cards=[{**self.CARD, "kept": True}]), [(0, False, gapchat.TAKEN_BACK)])
+        said = "I never wrote a CAN driver in Rust for a test bench."
+        self.assertEqual(self.back(SAID, "It took a year.", said), [(0, False, factsuggest.DENIED)])
+        # One that rests on a line of the fact bank rests on none of your words.
+        self.assertEqual(self.back(SAID, said, cards=[{"text": "", "quotes": [], "kept": False}]), [])
+
+    def test_a_turn_says_so_and_refuses_cards_of_another_shape(self):
+        self.assertEqual(self.say(reply(), SAID, "No, that was my brother.", cards=[self.CARD])["taken_back"],
+                         [{"card": 0, "gone": True, "warning": gapchat.TAKEN_BACK}])
+        self.assertEqual(self.say(reply(), SAID)["taken_back"], [])
+        for cards in ("x", [1], [{"text": 1, "quotes": []}], [{"text": "x", "quotes": [1]}]):
+            with self.subTest(cards=cards), self.assertRaises(ValueError):
+                self.say(reply(), SAID, cards=cards)
+
+
+class LongChat(Chat):
+    def test_a_long_message_with_no_full_stops_is_read_quickly(self):
+        # Each verb was read against its whole sentence, so a message with none to end one took the square of its length (#886).
+        groups = [{"id": "rust", "label": "Rust", "members": [{"text": "Rust."}]}]
+        fact = {"gap": "rust", "size": "yes", "text": "Led the crews in the store room", "quotes": ["led the crews in the store room"], "section": "Work"}
+        for joined in (" but I wish I ", " and I ", ", ", " if I "):
+            def read(times, joined=joined):
+                gapchat.vet(reply(fact), ["I " + joined.join(["led the crews in the store room", "ran the bench in the shop room"] * times)], groups, "# F\n")
+            with self.subTest(joined):
+                assert_linear(self, read, 30)
+
+    def test_each_verb_is_read_against_what_is_near_it(self):
+        # Where a line's second verb is said over and over of someone else, each of those is read, so none may look all the way back.
+        def read(times):
+            plainly.said_plainly("Led the crews and ran the store", "I led the crews and " + "they ran the store and " * times)
+        assert_linear(self, read, 120)
+
+    def test_what_a_verb_far_into_a_run_on_message_says_is_marked_not_cleared(self):
+        filler = "in the shop by the yard with the crews " * 40
+        for said, plain in ((f"I led the crews {filler}", True), (f"I wish I had time {filler} and ran the store", False),
+                            (f"I never got to it {filler} ran the store", False), (f"I led the crews {filler} but then I ran the store", True)):
+            with self.subTest(said[:30]):
+                text = "Ran the store" if "ran the store" in said else "Led the crews"
+                self.assertEqual(plainly.said_plainly(text, said), plain)
 
 
 class Rails(Chat):
@@ -136,7 +205,7 @@ class Answers(Chat):
 
     def test_plain_words_and_a_fence_are_read(self):
         self.assertEqual(self.say("What did you build in Rust?", SAID),
-                         {"message": "What did you build in Rust?", "proposals": [], "left_out": []})
+                         {"message": "What did you build in Rust?", "proposals": [], "left_out": [], "taken_back": []})
         self.assertEqual(len(self.say(f"```json\n{reply(FACT)}\n```", SAID)["proposals"]), 1)
         self.assertEqual(len(self.say(f"Here you go.\n{reply(FACT)}", SAID)["proposals"]), 1)
 

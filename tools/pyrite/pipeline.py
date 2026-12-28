@@ -2,6 +2,7 @@
 and checking its documents. The command line and the dashboard call these; neither holds any of it.
 """
 import codecs
+import contextlib
 import itertools
 import json
 import re
@@ -304,10 +305,6 @@ def edited_by_hand(conn, jobs) -> set[int]:
     return {job["id"] for job in jobs if job["status"] == "needs_fix" and handedit.edited(conn, job)}
 
 
-# The fits a run writes first. Anything else, a stretch or no verdict yet, comes after them.
-TAILOR_FIT_ORDER = {"strong": 0, "good": 1}
-
-
 def written_last(job: dict[str, Any], run_cfg: dict[str, Any]) -> str | None:
     """Why a draft goes after the rest of the line, or None: "score", under `tailor_min_score`, which doesn't count for
     one you added (#539), or "stretch", a stretch fit. A job you picked is never last. Neither keeps a job from being
@@ -324,7 +321,8 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
                 unchecked: set[int] | frozenset[int] = frozenset()) -> tuple[list[dict[str, Any]], dict[int, str]]:
     """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
     own picks first, the latest ahead, then postings you added, then any whose deadline leaves just enough time to
-    tailor, then strong fits before good, then the best of the rest, with a far one's deadline moving it only past
+    tailor, then strong fits before good or unjudged ones, as they're sent (_fit_place), then the best of the rest, with a
+    far one's deadline moving it only past
     others outside your area (#848), and after all of those the ones written_last() names, in the same order among
     themselves. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
     `fix_attempts` times, which takes no place until you ask for it again; "edited", a blocked draft in `edited`, one
@@ -360,11 +358,11 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
             line.append(job)
     def ahead(j: dict[str, Any]) -> tuple[int, bool, bool, bool]:
         return -j["priority"], bool(written_last(j, run_cfg)), not j.get("added"), not (j["decide_soon"] and not (_far(j, cfg) and not _yours(j)))
-    line.sort(key=lambda j: (*ahead(j), TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
+    line.sort(key=lambda j: (*ahead(j), _fit_place(j), -j["rank"]))
     return _far_deadlines(line, cfg, ahead), left
 
 
-# The fits a draft ready to send goes by, best first. One with no verdict ("") goes with the good ones: you had it
+# The fits a draft goes by, best first, both to be written and to be sent. One with no verdict ("") goes with the good ones: you had it
 # tailored before any run judged its posting, and no verdict is no doubt about it.
 SEND_FIT_ORDER = {"strong": 0, "good": 1, "": 1, "stretch": 2, "skip": 3}
 
@@ -548,7 +546,7 @@ def fit_disagreement(job: dict[str, Any], run_cfg: dict[str, Any]) -> str:
     or a skip disagrees, and so does a low Score with a strong fit."""
     fit, score = job.get("fit"), job.get("score") or 0
     floor = run_cfg.get("tailor_min_score") or 0
-    reason = (job.get("fit_reason") or "").strip().rstrip(".")
+    reason = (job.get("fit_reason") or "").strip().rstrip(".") if job.get("fit_reason") != store.REASON_HELD else ""
     because = f": {reason}." if reason else "."
     if score >= (floor + 100) / 2 and fit in ("stretch", "skip"):
         claude = "Claude calls it a stretch" if fit == "stretch" else "Claude says skip it"
@@ -568,6 +566,7 @@ def changed_since_check(job: dict[str, Any], cfg: dict[str, Any], root: Path) ->
         return []
     changed = checks.changed_since(root / job["app_folder"], checked) + checks.sources_changed(cfg, result.get("checked_sources")) if checked else []
     if checked:
+        changed += checks.posting_changed(root / job["app_folder"], result)
         changed += checks.renamed_said(checks.renamed(root / job["app_folder"], cfg, result, job))
     # A pass from before its sources were recorded can't show that one changed, and no draft is ready while one can't be read (#767).
     return changed + [rel for rel in store.unread_sources(cfg) if rel not in changed]
@@ -649,20 +648,23 @@ def build_trouble(job) -> str | None:
 BOARD_FIELDS = ("title", "location", "workplace", "comp", "url", "posted_at", "first_posted_at")
 
 
-def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any] | None = None) -> None:
+def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any] | None = None, held: str = "") -> None:
     """Record a verdict on a posting that's still being weighed. Skip passes on it, and anything else shortlists it.
 
     `advice` is what the judging run said of a stretch's gap and the honest material for it (stretch.py). Any other
-    verdict, or one given without it, clears what an earlier verdict left."""
+    verdict, or one given without it, clears what an earlier verdict left. `held` is why the reason can't be shown
+    (stretch.reason_held): the verdict stands without it, here and on the timeline."""
     job = get_job(conn, job_id)
     if job["status"] not in ("new", "shortlisted", "needs_fix", "passed"):
         # A wrong id must not close out a job you've applied to.
         raise ValueError(f"{job_id} {job['company']} - {job['title']} is already {job['status'].replace('_', ' ')}, so triage left it alone.")
     if job["applied_at"]:
         # Sent once, it stays sent, whatever its status was set back to since.
-        raise ValueError(f"{job_id} {job['company']} - {job['title']} was sent on {store.local_day(job['applied_at']).isoformat()}, so triage left it alone.")
+        raise ValueError(f"{job_id} {job['company']} - {job['title']} was sent on {store.day_applied(job)}, so triage left it alone.")
     kept = json.dumps(advice) if advice and fit == "stretch" else ""
-    conn.execute("UPDATE jobs SET fit = ?, fit_reason = ?, fit_advice = ? WHERE id = ?", (fit, reason, kept, job_id))
+    conn.execute("UPDATE jobs SET fit = ?, fit_reason = ?, reason_held = ?, fit_advice = ? WHERE id = ?",
+                 (fit, "" if held else reason, held or None, kept, job_id))
+    reason = store.REASON_HELD if held else reason
     if fit == "skip":
         set_status(conn, job_id, "passed", f"Triage: {reason}")
     elif job["status"] == "new":
@@ -852,9 +854,21 @@ def note_no_job(folder: Path, report: dict[str, Any]) -> None:
         util.write_bytes_atomic(path, line + end + (end + notes if notes else b""))
 
 
+def forget_no_job(folder: Path) -> bool:
+    """Take the line that says the posting holds no job out of a draft's notes, once you've written the draft to the text it
+    has now (#944), as a new draft leaves it out. True when one was there. The rest of the notes stays as it is."""
+    path = folder / "notes.md"
+    rows = path.read_bytes().splitlines(keepends=True) if path.is_file() else []
+    kept = [row for row in rows if deadline.no_job(row.removeprefix(codecs.BOM_UTF8).decode("utf-8", errors="replace")) is None]
+    if len(kept) == len(rows):
+        return False
+    util.write_bytes_atomic(path, b"".join(kept))
+    return True
+
+
 def posting_digest(job) -> str:
     """A hash of what a verdict reads of a job besides its folder and the sources."""
-    posting = job["description"] or checks.saved_posting(store.ROOT / job["app_folder"])
+    posting = checks.posting_text(job, store.ROOT / job["app_folder"])
     # The folder as it was first made: one that's been tidied into another place is the same draft.
     judged = {**{key: job[key] or "" for key in JUDGED_BY}, "app_folder": places.as_first_made(job["app_folder"] or "")}
     return seal.value_digest([judged[key] for key in JUDGED_BY if key != "description"] + [posting])
@@ -865,11 +879,21 @@ def _judged_on(cfg: dict[str, Any], job) -> dict[str, Any]:
     as changed since, rather than as one the check read."""
     folder = store.ROOT / job["app_folder"]
     sources = checks.source_fingerprints(cfg)
-    if checks.review_called_for(job["title"], job["description"] or checks.saved_posting(folder)):
+    if checks.review_called_for(job["title"], checks.posting_text(job, folder)):
         items = aiusage.fact_items(cfg, store.ROOT)
         if items:
             sources[checks.AI_REVIEW_KEY] = aiusage.lines_digest(items)
-    return {"files": _files_now(folder), "sources": sources, "posting": posting_digest(job)}
+    return {"files": _files_now(folder), "sources": sources, "posting": posting_digest(job), **_posting_read(folder)}
+
+
+def _posting_read(folder: Path) -> dict[str, str]:
+    """posting.md as a check is about to read it, as a pass keeps it: apart from the posting_digest, so that a block from before
+    this, which has none, is still told from one whose posting changed."""
+    try:
+        found = checks.posting_print(checks.saved_posting(folder))
+    except OSError:
+        found = ""
+    return {checks.WRITTEN_FROM: found} if found else {}
 
 
 def _files_now(folder: Path, drafts: bool = True) -> dict[str, str]:
@@ -988,7 +1012,7 @@ def edited_since(before: dict[str, Any], report: dict[str, Any]) -> dict[str, An
 
 def _frozen(job) -> dict[str, Any]:
     return {"ok": False, "warnings": [], "overlap": None, "errors": [
-        f"Applied on {store.local_day(job['applied_at']).isoformat()}, so this job's documents are frozen and won't be rebuilt. "
+        f"Applied on {store.day_applied(job)}, so this job's documents are frozen and won't be rebuilt. "
         "A new application is a new job with its own folder."]}
 
 
@@ -1037,6 +1061,8 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
     if report["ok"]:
         if status in ("new", "shortlisted", "needs_fix"):
             set_status(conn, job_id, "ready", passed)
+        with contextlib.suppress(OSError):  # Left there, it only holds the next check to more.
+            (folder / checks.POSTING_BEFORE).unlink(missing_ok=True)
     elif status == "needs_fix" and not count_try:
         pass  # Still blocked, for what the new verdict says, with no try used.
     elif status in ("new", "shortlisted", "needs_fix", "ready"):
@@ -1159,7 +1185,7 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source:
         if not result.get("ok") or not checked or not recorded or recorded.get(source) != was:
             continue
         folder = store.ROOT / row["app_folder"]
-        if not folder.is_dir() or checks.changed_since(folder, checked) \
+        if not folder.is_dir() or checks.changed_since(folder, checked) or checks.posting_changed(folder, result) \
                 or set(checks.sources_changed(cfg, recorded)) - {checks.CHECKER_KEY} != {source}:
             continue
         if seconds is not None and found["checked"] and time.monotonic() - begun >= seconds:

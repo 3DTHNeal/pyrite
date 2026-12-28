@@ -316,7 +316,32 @@ class Vet(Base):
             {"text": "Maintained the build scripts for a small team", "quote": "maintained the build scripts for a small team"},
         ]), source=source)
         self.assertEqual([s["text"] for s in found["suggestions"]], ["Maintained the build scripts for a small team"])
-        self.assertEqual(found["dropped"], 4)
+        self.assertEqual(found["dropped"], 3)
+
+    def test_a_line_that_only_shares_few_words_with_its_quote_is_listed_apart(self):
+        # #847: true more often than not. A new number, name or tool is still left out for good.
+        source = "I was the go-to person when boards came back dead. My manager was there too, and Dana designed the rig."
+        quote = "the go-to person when boards came back dead"
+        found = self.vet(answer([
+            {"text": "Diagnosed failed hardware returns", "quote": quote, "section": "Robotics"},
+            {"text": "Diagnosed 40 failed hardware returns", "quote": quote},
+            {"text": "Diagnosed failed hardware returns in Altium", "quote": quote},
+            {"text": "Diagnosed failed hardware returns", "quote": "words that aren't there"},
+            {"text": "Diagnosed  failed hardware returns", "quote": quote},
+            {"text": "Diagnosed failures", "quote": "go-to person"},
+            {"text": "Designed the rig", "quote": "designed the rig"},
+        ]), source=source)
+        self.assertEqual([(s["text"], s["quote"]) for s in found["loose"]],
+                         [("Diagnosed failed hardware returns", "I was the go-to person when boards came back dead.")])
+        self.assertEqual([s["text"] for s in found["suggestions"]], ["Designed the rig"])
+        self.assertEqual(found["dropped"], 5)
+
+    def test_the_whole_sentence_shows_beside_a_line_marked_or_not(self):
+        for source, text, quote in (("The rig, as it happens, was designed by Dana. I ran it.", "Designed the rig", "designed by Dana"),
+                                    ("I failed to ship the bench on time.", "Shipped the bench on time", "ship the bench on time")):
+            with self.subTest(source):
+                found = self.vet(answer([{"text": text, "quote": quote}]), source=source)
+                self.assertEqual([s["quote"] for s in found["suggestions"] + found["loose"]], [source.split(" I ran")[0]])
 
     def warnings(self, cases, warned):
         """Vet each (source, line, quote) case, the whole source quoted where none is given, and hold it to `warned`."""

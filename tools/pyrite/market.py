@@ -23,7 +23,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import interviews, net, outlook, score, util
+from . import interviews, net, outlook, score, store, util
 from .store import ROOT
 
 QCEW = "https://data.bls.gov/cew/data/api/{year}/{quarter}/area/{area}.csv"
@@ -331,10 +331,12 @@ def history(jobs: list[dict[str, Any]], industry: dict[str, Any], mentions_neede
 
 SEEN_COLUMNS = ("id", "company", "title", "description", "location_kind", "first_seen", "posting_closed_at",
                 "applied_at", "response_at", "interview_at", "offer_at")
-# Replied the way the dashboard's Reply rate counts it: heard back, and that answer was a reply, an interview or an
-# offer. A rejection is hearing back too, but it isn't a reply. `history` counts a job with an interview as one too.
-REPLIED = """(response_at IS NOT NULL AND (interview_at IS NOT NULL OR offer_at IS NOT NULL OR id IN
-              (SELECT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')))) AS replied"""
+
+
+def _replied(job, answered: set[int]) -> bool:
+    """Replied the way the dashboard's Reply rate counts it: heard back, and that answer was a reply, an interview or an
+    offer. A rejection is hearing back too, but it isn't a reply. `history` counts a job with an interview as one too."""
+    return bool(job["response_at"]) and bool(job["interview_at"] or job["offer_at"] or job["id"] in answered)
 
 
 def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]:
@@ -342,9 +344,9 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
     today = today or datetime.now().date()
     promote = cfg.get("promote") or {}
     industries = promote.get("industry", [])
-    talked = interviews.interviewed(conn, booked=True)
-    jobs = [{**row, "interviewed": row["id"] in talked}
-            for row in conn.execute(f"SELECT {', '.join(SEEN_COLUMNS)}, {REPLIED} FROM jobs WHERE left_out IS NULL")]
+    talked, answered = interviews.interviewed(conn, booked=True), store.replied(conn)
+    jobs = [{**row, "interviewed": row["id"] in talked, "replied": _replied(row, answered)}
+            for row in conn.execute(f"SELECT {', '.join(SEEN_COLUMNS)} FROM jobs WHERE left_out IS NULL AND joined_to IS NULL")]
     first = min((job["first_seen"] for job in jobs), default=None)
     needed = promote.get("mentions_needed", 3)
 

@@ -16,7 +16,25 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, allowed, checks, claude_code, demo, discover, drafthold, fill, outcomes, pipeline, score, store, util, words, worksearch, workspace
+from . import (
+    __version__,
+    allowed,
+    checks,
+    claude_code,
+    demo,
+    discover,
+    drafthold,
+    fill,
+    outcomes,
+    pipeline,
+    score,
+    signals,
+    store,
+    util,
+    words,
+    worksearch,
+    workspace,
+)
 from .offers import ACCEPTED, taken_now
 from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
@@ -89,12 +107,13 @@ def cmd_discover(args, conn):
     started, cfg = store.now(), load_config()
     try:
         with stop_on_signals():
-            stats = tasks.discover_now(conn, cfg, lambda: discover.run(conn, only=args.only, fresh=args.fresh, cfg=cfg,
-                                                                       max_minutes=args.max_minutes))
+            stats = tasks.discover_now(conn, cfg, lambda stop: discover.run(conn, only=args.only, fresh=args.fresh, cfg=cfg,
+                                                                            max_minutes=args.max_minutes, stop=stop))
     except tasks.Refused as err:
         sys.exit(str(err))
     # The dashboard's own board check settles these after it reads mail. This one reads none, so their line says so.
-    stats["ghosted"] = len(discover.settle_gone(conn, cfg, unread=mail.unread_said(conn, cfg, started)))
+    # Nor does one you stopped: settling them is the last step of a whole check.
+    stats["ghosted"] = 0 if stats.get("stopped") else len(discover.settle_gone(conn, cfg, unread=mail.unread_said(conn, cfg, started)))
     new_ids = stats.pop("new_ids")
     if _as_json(args):
         # Inside the JSON, so a script reading stdout gets one document it can parse.
@@ -201,14 +220,17 @@ def cmd_job(args, conn):
     """Print one posting. Everything a job board supplied is untrusted, and marked as such."""
     job = job_dict(get_job(conn, args.id), include_description=True)
     description = job.pop("description", "")
-    job["flags"] = score.flags_now(job["flags"], job["title"], description, load_config())
+    cfg = load_config()
+    job["flags"] = score.flags_now(job["flags"], job["title"], description, cfg)
+    whole = {**job, "description": description}
     for key in ("source_key", "source_id", "dedupe_key"):
         job.pop(key, None)
     # The company's name came from the board as well, so it's inside the fence with the rest.
     board = {key: job.pop(key, "") for key in ("company", *pipeline.BOARD_FIELDS)}
     if _as_json(args):
         # The fenced block goes inside the JSON whole, markers and all, so stdout is one document a script can parse.
-        _print_json({**job, "untrusted_posting": claude_code.posting_block(board, description)})
+        # Where it is by your settings and what a letter says of moving are Pyrite's words, so they stand outside it (#947).
+        _print_json({**job, **signals.place_and_moving(whole, cfg), "untrusted_posting": claude_code.posting_block(board, description)})
         return
     # On a terminal, for a person: words, with what the board supplied made safe to print. The daily run reads the JSON.
     events = [{"day": _local_day(row["ts"]), "kind": row["kind"], "detail": row["detail"]} for row in conn.execute(
@@ -235,10 +257,12 @@ def cmd_folder(args, conn):
 
     pipeline.ensure_folder(conn, args.id)
     moves = tidy.before_work(conn, args.id, load_config())
-    folder = ROOT / get_job(conn, args.id)["app_folder"]
-    masters = {"resume.md": load_config()["guard"]["heading_source"], "cover-letter.md": "profile/cover-letter.md"}
+    job = get_job(conn, args.id)
+    folder = ROOT / job["app_folder"]
+    if not (folder / "resume.md").exists() and discover.posting_is_old(conn, job):
+        pipeline.write_posting(folder, job)  # Nothing is written from the posting as it was (#764).
     copied = []
-    for name, rel in masters.items():
+    for name, rel in store.masters(load_config()).items():
         if (ROOT / rel).is_file() and not (folder / name).exists():
             shutil.copyfile(ROOT / rel, folder / name)
             copied.append(name)
@@ -262,7 +286,7 @@ def cmd_finish(args, conn):
     try:  # A verdict now would be of text that's about to change (#616).
         with drafthold.holding(conn, args.id, drafthold.CHECK,
                                lambda: refresh.run_writing(conn, args.id, "Finish it") or refresh.rewriting(conn, args.id)):
-            report = allowed.sort_out(pipeline.finish_job(conn, cfg, args.id, say_building=True), args.id)
+            report = allowed.of_job(pipeline.finish_job(conn, cfg, args.id, say_building=True), get_job(conn, args.id))
     except drafthold.Held as err:
         sys.exit(str(err))
     if _as_json(args):
@@ -975,8 +999,8 @@ def cmd_check(args):
     from . import generic
     lean = generic.folder_leans_to_ai(folder) if not posting else None
     report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean,
-                                      sent=bool(job["applied_at"]) if job else None)
-    report = allowed.sort_out(report, job["id"] if job else None)
+                                      sent=bool(job["applied_at"]) if job else None, generic=lean is not None)
+    report = allowed.of_job(report, job) if job else allowed.sort_out(report, None)
     _check_said(args, report, folder)
 
 
@@ -1018,7 +1042,7 @@ def cmd_fill(args):
             job = get_job(conn, int(args.job))
             if job["applied_at"]:
                 # As the dashboard's Make fill sheet says: the folder of a sent job is the record of what was sent.
-                sys.exit(f"Job {args.job} was sent on {_local_day(job['applied_at'])}, so its folder is a record and gets no "
+                sys.exit(f"Job {args.job} was sent on {store.day_applied(job)}, so its folder is a record and gets no "
                          f"new fill sheet. {SECOND_APPLICATION}")
             if not job["app_folder"]:
                 sys.exit("No application folder. Run `pyrite folder <id>` first.")
@@ -1117,7 +1141,7 @@ def cmd_sent(args, conn):
 
 @_with_db
 def cmd_status(args, conn):
-    from . import answers, refresh
+    from . import answers, refresh, tracking
 
     cfg = load_config()
     if args.status == "applied":
@@ -1128,14 +1152,19 @@ def cmd_status(args, conn):
     uncovered = {}  # What a ready draft's pass doesn't cover, said with what was kept.
     for job_id in args.id:
         job = before[job_id] = get_job(conn, job_id)
-        if args.status == "passed" and job["applied_at"] and job["status"] != "passed":
-            # Passing is for one you never sent, as the dashboard has it: a sent one is withdrawn.
-            sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't be passed. "
-                     f"`pyrite status {job_id} withdrawn` takes it out of the running.")
+        sent = tracking.sent_not_passed(job) if args.status == "passed" else None
+        if sent:
+            sys.exit(f"Job {job_id} {sent} `pyrite status {job_id} withdrawn` takes it out of the running.")
+        if args.on is not None and (job["status"] != args.status or job["left_out"]):
+            try:
+                tracking.day_moved(conn, job, args.status, args.on)
+            except ValueError as err:
+                sys.exit(f"Job {job_id}: {err}" + (" I applied on the dashboard asks, and records it once you say so."
+                                                   if isinstance(err, tracking.BeforeFound) else ""))
         if args.status in NOT_YET_SENT and job["applied_at"]:
             # Back in those, the daily run would judge or tailor it again and rewrite the folder that's the record of what
             # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
-            sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
+            sys.exit(f"Job {job_id} was sent on {store.day_applied(job)}, so it can't go back to {args.status}. "
                      f"`pyrite status {job_id} applied` reopens it as sent. {SECOND_APPLICATION}")
         if args.status == "applied" and not job["applied_at"]:
             held = refresh.unsettled(conn, job, "Mark it applied")
@@ -1159,7 +1188,8 @@ def cmd_status(args, conn):
             try:
                 if args.status == "applied":
                     answers.record_as_shown(before[job_id], args.keep)
-                set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"], keep=args.keep)
+                set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"], keep=args.keep,
+                           on=tracking.day_moved(conn, before[job_id], args.status, args.on) if args.on is not None else None)
             except store.WhichSent as err:
                 sys.exit(f"Job {job_id}: {err} {WHICH_SENT}")
             except ValueError as err:
@@ -1167,9 +1197,10 @@ def cmd_status(args, conn):
     conn.commit()
     for job_id in dict.fromkeys(args.id):
         job = before[job_id]
-        unsaved = " The note went with no move, so it wasn't saved." if args.note else ""
+        unsaved = (" The note went with no move, so it wasn't saved." if args.note else "") + (
+            " The day went with no move, so it wasn't used." if args.on is not None else "")
         print(f"{job_id} {words.plain(job['company'])} - {words.plain(job['title'])}: already {words.status_name(args.status).lower()}. "
-              f"Nothing was changed.{unsaved}" if job_id in there else _status_said(conn, args.status, job, uncovered.get(job_id, "")))
+              f"Nothing was changed.{unsaved}" if job_id in there else _status_said(conn, args.status, job, uncovered.get(job_id, ""), args.on))
 
 
 def _sent_copy_said(conn, job_id: int) -> str:
@@ -1177,9 +1208,9 @@ def _sent_copy_said(conn, job_id: int) -> str:
     return conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'sent_copy' ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()[0]
 
 
-def _status_said(conn, status: str, job, uncovered: str = "") -> str:
-    """What `pyrite status` says it did to one job, given the job as it was before and, for one marked applied, why the
-    assay's pass doesn't cover the documents it kept, if it doesn't."""
+def _status_said(conn, status: str, job, uncovered: str = "", on: str | None = None) -> str:
+    """What `pyrite status` says it did to one job, given the job as it was before, for one marked applied, why the
+    assay's pass doesn't cover the documents it kept, if it doesn't, and the day you gave, if you did."""
     after = get_job(conn, job["id"])
     said = f"{job['id']} {words.plain(job['company'])} - {words.plain(job['title'])}: {STATUS_SAID.get(status, status)}."
     if status == "applied" and not job["applied_at"]:
@@ -1188,11 +1219,15 @@ def _status_said(conn, status: str, job, uncovered: str = "") -> str:
         said += (f" {_sent_copy_said(conn, job['id'])}." if kept
                  else " It has no application folder, so Pyrite has no copy of what was sent." if not after["app_folder"]
                  else " Its folder had no documents to keep a copy of, so Pyrite has no copy of what was sent.")
-        day = _local_day(after["applied_at"])
-        if day != _local_day(store.now()):
+        day = store.day_applied(after)
+        if on:
+            said += f" Recorded as sent on {day}."
+        elif kept and day != store.local_day(store.now()):
             said += f" Recorded as sent on {day}, the day that copy was made."
         if kept and uncovered:
             said += f" {uncovered}"
+    elif on:
+        said += f" Recorded on {on}."
     if status == "applied" and after["next_action"] == "Follow up" and after["next_action_date"]:
         said += f" Follow up on {after['next_action_date']}."
     return said
@@ -1305,6 +1340,8 @@ def cmd_worksearch(args, conn):
         state = f" in {rule['state']}" if rule["state"] else ""
         print(f"The rule{state}: {rule['per_week']} activities a week{mix}, weeks starting "
               f"{rule['week_starts'].capitalize()}." + ("" if rule["claim_start"] else " Set claim_start under [work_search] to count from your claim."))
+        if found["found_else"]:
+            print(words.plain(found["found_else"]))
     for week in found["weeks"][:args.weeks]:
         print()
         print("\n".join(_week_text(week, rule)))
@@ -1313,17 +1350,14 @@ def cmd_worksearch(args, conn):
     _print_called_off(found["called_off"])
 
 
-def _print_twice(pairs: list[list[dict[str, Any]]]) -> None:
-    """Applications counted apart that went to one posting, and how to take one off the record."""
+def _print_twice(pairs: list[dict[str, Any]]) -> None:
+    """Applications counted apart that went to one posting, and where to say whether each was one."""
     if not pairs:
         return
     print()
-    for items in pairs:
-        print("One posting, counted as separate applications. If you applied once, take one off, as "
-              f"`pyrite worksearch remove {items[-1]['id']}` does.")
-        for item in items:
-            day = date.fromisoformat(item["day"])
-            print(f"  {day:%b} {day.day}  {words.plain(item['employer'])}, {words.plain(item['position'])}  [job {item['job_id']}, {item['id']}]")
+    print("Recorded twice. To do on the dashboard asks of each whether it was one application.")
+    for pair in pairs:
+        print(f"  {words.plain(pair['said'])}{' ' + pair['why'] if pair['why'] else ''}")
 
 
 def _print_undated(jobs: list[dict[str, Any]]) -> None:
@@ -1458,7 +1492,8 @@ def cmd_backup(args):
     print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.", flush=True)
     second = secondcopy.send(store.ROOT, secondcopy.config(), made=made)
     if second["state"] == "failed":
-        print(f"Your second folder: {second['said']}", file=sys.stderr)
+        meant = " If you deleted it on purpose, say so in Profile › Workspace and backup." if secondcopy.about(store.ROOT)["gone"] else ""
+        print(f"Your second folder: {second['said']}{meant}", file=sys.stderr)
     elif second["said"]:
         print(second["said"])
 
@@ -1723,9 +1758,9 @@ def cmd_seed(args, conn):
             applied_at = f"{applied_on}T12:00:00+00:00"
             remind = (date.fromisoformat(applied_on) + timedelta(days=follow_up)).isoformat()
             conn.execute(
-                """UPDATE jobs SET status = 'applied', status_changed_at = ?, applied_at = ?,
+                """UPDATE jobs SET status = 'applied', status_changed_at = ?, applied_at = ?, applied_day = ?,
                        next_action = 'Follow up', next_action_date = ? WHERE id = ?""",
-                (applied_at, applied_at, remind, job_id),
+                (applied_at, applied_at, applied_on, remind, job_id),
             )
             log_event(conn, job_id, "applied", note)
         added += 1
@@ -2136,6 +2171,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help=f"one of {', '.join(SETTABLE)}, or the dashboard's name for it: "
                         + ", ".join(f"{name} ({status})" for name, status in STATUS_NAMES.items()))
     p.add_argument("--note", default="", help="a note for the job's timeline, in quotes")
+    p.add_argument("--on", help="the day it happened, as YYYY-MM-DD (today if left out)")
     p.add_argument("--keep", choices=("draft", "sent"),
                    help="with applied: which was sent, the draft or a copy already in the job's sent/")
     p.set_defaults(func=cmd_status)

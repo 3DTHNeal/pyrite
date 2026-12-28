@@ -26,9 +26,27 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SEPARATOR = " · "
 DATE_SEP = " – "
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
-_WHEN = rf"(?:{_MONTH}\s+\d{{4}}|\d{{1,2}}/\d{{4}}|\d{{4}})"
-DATES = re.compile(rf"(?P<start>{_WHEN})\s*(?:[–—-]|\bto\b|\buntil\b)\s*(?P<end>{_WHEN}|present|current|now|today)\b",
+# A month by its name, cut short or misspelt as it often is ("Febuary", "Septemeber"), and never a word that only starts
+# like one: the end of "Director of Marketing", "Janitor" and "Mayfield Decorators" were March, January and December. A
+# PDF can run a title into it, as "Shift SupervisorJune 2018", so a capital after a small letter starts one too.
+_MONTH = (r"(?:(?<![^\W\d_])|(?-i:(?<=[a-z])(?=[A-Z])))(?:jan(?:[aeruy]{2,7})?|feb(?:[aeruy]{2,7})?|mar(?:c?h)?|apr(?:i?l)?|may|june?|july?|aug(?:u?e?st)?|"
+          r"sept?(?:[aebrt]{0,4}m[abemrt]{1,6})?|oct(?:[abeoru]{3,6})?|nov(?:[ae]{0,2}m[abemr]{1,6})?|"
+          r"dec(?:[ae]{0,2}m[abemr]{1,6})?)\.?")
+
+
+def _full_date(sep: str) -> str:
+    """A day, a month and a year in figures, in whichever order, with `sep` naming the group for what's between them."""
+    return rf"(?<!\d)(?<!\d[/.-])\d{{1,2}}(?P<{sep}>[/.-])\d{{1,2}}(?P={sep})\d{{4}}"
+
+
+def _end(sep: str) -> str:
+    """One end of a date range. A number starts at its own first figure, so 09/01/2012 is never read as 01/2012."""
+    return (rf"(?:{_MONTH}\s+\d{{4}}|{_full_date(sep)}|(?<!\d)(?<!\d/)\d{{1,2}}/\d{{4}}|(?<!\d)(?<!\d/)\d{{4}})(?!\d)")
+
+
+FULL_DATE = re.compile(_full_date("sep") + r"(?!\d)")
+DATES = re.compile(rf"(?P<start>{_end('from_sep')})\s*(?:[–—-]|\bto\b|\buntil\b)\s*"
+                   rf"(?P<end>{_end('to_sep')}|present|current|now|today)\b",
                    re.I)
 # A bullet's mark as extractors give it: the usual glyphs, Symbol-font private-use ones, and "o" from Word's lists.
 BULLET_MARK = re.compile(r"^(?:[•●▪■◦○◆◇➢➤►▸✓✔‣⁃∙·*\-–]|o(?=\s))\s*")
@@ -37,6 +55,9 @@ LONE_MARK = re.compile(r"^(?:[•●▪■◦○◆◇➢➤►▸✓✔‣⁃�
 FIELD_SEP = re.compile(r"\s*(?:\||\t+| {3,})\s*|\s+[•·●◦]\s+|\s+[–—-]\s+")
 PLACE = re.compile(r"^(?:[A-Z][A-Za-z.' -]+,\s*(?:[A-Z]{2}|[A-Z][a-z]+(?: [A-Z][a-z]+)?)(?:\s+\d{5})?|Remote|Hybrid)$")
 TRAILING_PLACE = re.compile(r",\s*(?P<place>[A-Z][A-Za-z.' -]+,\s*[A-Z]{2})$")
+# Two places a job was at, or one by the other: "Akron, OH, then Duluth, MN", "Mill Bay, WI, near Duluth, MN".
+_TOWN = r"[A-Z][A-Za-z.' -]+,\s*[A-Z]{2}"
+TWO_PLACES = re.compile(rf"(?:^|,\s*)(?P<place>{_TOWN},?\s+(?:and|later|near|now|then)\s+{_TOWN})$")
 TITLE_WORD = re.compile(
     r"\b(?:engineer|engineering|manager|director|developer|analyst|lead|leader|specialist|consultant|designer|"
     r"scientist|architect|intern|officer|coordinator|administrator|president|vp|head|technician|associate|assistant|"
@@ -44,6 +65,53 @@ TITLE_WORD = re.compile(
     r"coo|supervisor|representative|advisor|adviser|instructor|teacher|professor|editor|writer|accountant|"
     r"nurse|attorney|counsel|partner|strategist|planner|producer|operator|mechanic|electrician|chemist)\b",
     re.I)
+# Titles that are as often part of an employer's name, as in "Cook County" or "Baker Hughes", so only the last word counts.
+# An employer's name can end in one too, as "Thomas Cook" and "Coach" do: see _sure_title.
+LAST_TITLE_WORD = re.compile(
+    r"\b(?:agent|aide|apprentice|assembler|baker|barista|bartender|bookkeeper|buyer|caregiver|carer|carpenter|cashier|chef|cleaner|"
+    r"clerk|coach|cook|counselor|courier|custodian|dishwasher|dispatcher|driver|farmer|foreman|gardener|guard|handler|helper|"
+    r"host|hostess|housekeeper|inspector|installer|janitor|laborer|landscaper|librarian|loader|machinist|mate|merchandiser|"
+    r"packer|painter|paramedic|pharmacist|physician|picker|plumber|receptionist|roofer|salesperson|secretary|server|stocker|"
+    r"therapist|trainer|tutor|waiter|waitress|welder|worker)(?:\s+(?:i{1,3}|iv|\d))?$", re.I)
+# A service, never somebody's title, though it ends in one of those words.
+GUARD = re.compile(r"\b(?:national|coast) guard$", re.I)
+# The words that go before one of those in a title anybody would know for one, such as "Line Cook" or "Forklift Driver".
+TITLE_LEADS = frozenset("""
+    academic accounts activities admissions and appliance athletic auto automotive banquet bank barn basketball bath bay beverage billing
+    boatswain's bosun's breakfast building bus cab camp car career carpet case catering cdl cellar certified child childcare claims
+    class clinic clinical cnc collections commercial concrete construction control counter court credit custodial customer dairy data
+    day deli delivery desk dietary dining dinner dishwashing dock document dog dough elementary entry equipment escort escrow
+    evening event events factory farm field first fitness floor food football foreign forklift framing freight front fry fulfillment
+    furniture garden gate general golf grade greenhouse grill grocery guidance gunner's gym hall head health helpdesk high home
+    hospital hotel house housekeeping hvac ice industrial insurance inventory jr junior kitchen lab landscape laundry law lead leasing library
+    licensed life line linen live-in loan lunch machine machinist's mail mailroom maintenance massage master mate material materials math
+    meat medical mental metal mig morning motor night nurse nurse's nursing nutrition occupational office operations order overnight package
+    pantry parcel parking parts pastry patient payable payroll pet personal pharmacy physical picker pipe pizza plant police porter
+    postal prep print private production produce program purchasing quality ramp reading real estate receivable receiving records
+    recovery recreation registration rehab reservations residential respiratory restaurant retail return route safety sales salad
+    school school-based second security senior service sheet shelf shift ship shipping shuttle ski sr soccer social solar sous special
+    speech sports staff stage stock store street student substance abuse substitute support sushi swim system tax taxi teacher teacher's
+    technical tennis third ticket tig tile tool tow town track tractor trailer transit transport transportation travel tree truck
+    ultrasound utility van vehicle veterinary volunteer volleyball ward warehouse waste wedding weekend window wood yard yoga youth
+    """.split())  # noqa: SIM905  A list of 200 quoted words is harder to read.
+# A department, a unit or a shift by the names most have, so that what follows a title there is its team: "Staff Nurse,
+# Med-Surg", "Science Teacher, Grade 6". Any other name after a title could be an employer's, and is read as one.
+_TEAM = (r"(?:(?:grades?|years?|floor|unit|ward|wing|team|shift|crew|level|room|area|zone)\s+(?:[k\d]{1,2}(?:\s*[-–]\s*\d{1,2})?|[a-d])|k\s*[-–]\s*\d{1,2}|"
+         r"(?:\d{1,2}(?:st|nd|rd|th)?|first|second|third|fourth|fifth|sixth|seventh|eighth)\s+(?:grade|shift|floor|north|south|east|west)|"
+         r"(?:am|pm|day|days|night|nights|evening|evenings|morning|weekend|weekends|swing|overnight|graveyard)(?:\s+(?:shift|crew))?|"
+         r"med(?:ical)?[\s/-]*surg(?:ical)?|icu|er|ed|nicu|picu|micu|sicu|ccu|cvicu|pacu|telemetry|oncology|pediatrics|maternity|"
+         r"labor (?:and|&) delivery|postpartum|emergency(?: room| department)?|(?:intensive|critical|acute|ambulatory) care|step[\s-]?down|orthopedics|"
+         r"cardiology|radiology|neurology|psychiatry|surgery|operating room|dialysis|inpatient|outpatient|intake|triage|pharmacy|"
+         r"kindergarten|pre-?k|(?:elementary|middle|high) school|special education|mathematics|math|science|english|history|"
+         r"accounting|accounts (?:payable|receivable)|advertising|analytics|audit|billing|checkout|claims|communications|compliance|corporate development|"
+         r"customer (?:care|experience|service|success|support)|data(?: engineering| infrastructure| platform| science)?|design|devops|distribution|"
+         r"embedded(?: software| systems)?|engineering|facilities|finance|firmware|fraud|front (?:desk|end|office)|frontend|fulfillment|growth|hardware|"
+         r"housekeeping|hr|human resources|identity|information technology|infrastructure|integration|inventory|it(?: support)?|legal|logistics|maintenance|"
+         r"marketing|mobile|operations|payments|payroll|platform|procurement|product|production|purchasing|qa|quality (?:assurance|control)|"
+         r"r&d|receiving|reliability|research(?: and development)?|retail|risk|robotics|sales|search|security|shipping|software|supply chain|support|tax|"
+         r"tech(?:nical)? support|test(?: engineering| systems)?|testing|tools|training|treasury|underwriting|warehouse|web)")
+TEAM = re.compile(rf"(?:the\s+)?{_TEAM}(?:\s*(?:,|/|&|\band\b|\s[–-]\s|\s)\s*{_TEAM})*"
+                  r"(?:\s+(?:team|department|dept\.?|division|unit|ward|floor|wing|shift|crew|org|organization))?", re.I)
 SECTIONS = {
     "Summary": ("summary", "professional summary", "profile", "professional profile", "about", "about me",
                 "objective", "career objective", "career summary", "executive summary", "overview", "summary of qualifications"),
@@ -59,9 +127,17 @@ SECTIONS = {
 OTHER_SECTIONS = ("projects", "selected projects", "key projects", "publications", "patents", "patent", "awards",
                   "honors", "awards and honors", "honors and awards", "achievements", "key achievements", "volunteer",
                   "volunteering", "volunteer experience", "languages", "interests", "affiliations",
+                  "volunteer work", "volunteer history", "community service", "community involvement",
                   "professional affiliations", "memberships", "professional memberships", "leadership", "training",
                   "courses", "coursework", "presentations", "speaking", "additional information", "references")
+# These are headings, and an employer's line over a volunteer's jobs as well, in a resume that lists them with the others.
+MAYBE_EMPLOYERS = ("volunteer work", "volunteer history", "community service", "community involvement")
 KNOWN = {name: canon for canon, names in SECTIONS.items() for name in names}
+# "Clinical Experience" or "Teaching Experience" is a heading over jobs. These words before it make it a heading over what
+# isn't a job, which stays a section of its own, or a skill or a team's name, as in "Customer Experience".
+NOT_JOBS = frozenset(["community", "leadership", "project", "projects", "volunteer", "volunteering"])
+NOT_HEADINGS = frozenset(["brand", "buyer", "client", "consumer", "customer", "developer", "digital", "employee", "guest", "life",
+                          "member", "patient", "product", "student", "travel", "user", "visitor"])
 
 
 class Refused(Exception):
@@ -88,6 +164,7 @@ class Employer:
     name: str
     dates: str = ""
     place: str = ""  # given once for the employer, and used by each role that names none
+    headed: bool = False  # named on a line of its own above its roles, so what follows a title below is the title's
     roles: list[Role] = field(default_factory=list)
 
 
@@ -108,14 +185,17 @@ def read_lines(path: Path) -> list[Line]:
 def read(path: Path) -> tuple[list[Line], list[str]]:
     """The file's lines, and notes on anything in it that couldn't be placed or read."""
     suffix = path.suffix.lower()
+    notes: list[str] = []
     if not path.is_file():
         raise Refused(f"There's no file at {path}.")
     if suffix == ".docx":
         return _docx_lines(path)
     if suffix == ".pdf":
-        return _wrapped(_pdf_text(path)), []
+        text = _pdf_text(path)
+        return _wrapped(text, notes), notes
     if suffix in (".txt", ".md", ".text"):
-        return _wrapped(_plain_text(path)), []
+        text = _plain_text(path)
+        return _wrapped(text, notes), notes
     if suffix == ".doc":
         raise Refused("That's an old Word .doc. Open it in Word or LibreOffice, save it as .docx, and import that.")
     raise Refused(f"Pyrite reads a .docx, a .pdf or a .txt resume, not {suffix or 'a file with no extension'}.")
@@ -417,11 +497,49 @@ def _join(first: str, rest: str) -> str:
     return f"{first} {rest}"
 
 
-def _wrapped(text: str) -> list[Line]:
-    """Lines from plain text, where a long bullet or paragraph is wrapped across several lines and has to be joined."""
+# How full a line has to be, next to the longest one in the file, for its text to have run onto the next. A PDF's lines
+# are laid out by the width of their letters, so equally full ones differ by some characters.
+FULL_LINE = 0.8
+# A line that ends in one of these, a comma, a slash or a hyphen goes on, whatever the next one looks like.
+GOES_ON = re.compile(r"(?:[,/&-]|\b(?:a|about|across|an|and|as|at|by|during|for|from|in|including|into|of|on|or|over|that|the|"
+                     r"through|to|under|using|via|which|while|with|within))$", re.I)
+SMALL_WORDS = frozenset(["a", "an", "and", "at", "by", "de", "del", "for", "in", "la", "of", "on", "the", "to"])
+
+
+def _placed(text: str) -> bool:
+    """Whether a line is a name and then a place, as an employer's is: "Kestrel Diner, Toledo, OH"."""
+    parts = _fields(text)
+    return len(parts) > 1 and _kind(parts[-1]) == "place" and _real_place(parts[-1])
+
+
+def _over_a_job(text: str, after: list[str]) -> bool:
+    """Whether a line reads as an employer's or a title's own line: a short name, with the dates on one of the two lines
+    under it, `after`."""
+    words = re.findall(r"[^\W\d_][\w'’.-]*", text)
+    if (len(text) > 80 or text.endswith(SENTENCE_END) or not words or not text[:1].isalnum() or text[:1].islower()
+            or not (_placed(text) or all(word[:1].isupper() or word in SMALL_WORDS for word in words))):
+        return False
+    for under in after:
+        dated = DATES.search(under)
+        if under[:1].islower() or _section(under) or (BULLET_MARK.match(under) and not DATES.match(under)):
+            return False
+        if dated:
+            return True
+        if len(under) > 80 or under.endswith(SENTENCE_END):
+            return False
+    return False
+
+
+def _wrapped(text: str, notes: list[str] | None = None) -> list[Line]:
+    """Lines from plain text, where a long bullet or paragraph is wrapped across several lines and has to be joined.
+    `notes` gains each line it joined that could as well have been an employer's or a title's."""
     out: list[Line] = []
     after_mark = False
-    for raw in text.replace("\f", "\n").splitlines():
+    rows = text.replace("\f", "\n").splitlines()
+    filled = [at for at, row in enumerate(rows) if row.strip()]
+    order = {at: n for n, at in enumerate(filled)}
+    widest = max((len(rows[at].rstrip()) for at in filled if not DATES.search(rows[at])), default=0)
+    for at, raw in enumerate(rows):
         stripped = raw.replace(" ", " ").strip()
         if not stripped:
             if out and out[-1].text:
@@ -440,7 +558,18 @@ def _wrapped(text: str) -> list[Line]:
                 and not out[-2].text.endswith(SENTENCE_END)):
             out.pop()
         prev = out[-1] if out else None
-        if prev and prev.text and _continues(prev, line):
+        joins = bool(prev and prev.text and _continues(prev, line))
+        if joins and prev and not GOES_ON.search(prev.text):
+            after = [rows[n].replace("\xa0", " ").strip() for n in filled[order[at] + 1:order[at] + 3]]
+            if _over_a_job(line.text, after):
+                # An employer or a title, unless the line above it was full, so that its text may have run on.
+                above = rows[filled[order[at] - 1]].rstrip()
+                full = len(above) + 1 + len(line.text.split()[0]) > FULL_LINE * widest
+                joins = full and not _placed(line.text)
+                if joins and notes is not None:
+                    notes.append(f"Read {line.text!r} as the end of the line above it. If it's an employer or a title, "
+                                 "the job under it is in the wrong place.")
+        if prev and joins:
             out[-1] = Line(_join(prev.text, line.text), prev.bullet, prev.heading)
         else:
             out.append(line)
@@ -457,6 +586,22 @@ def _continues(prev: Line, line: Line) -> bool:
     if "|" in prev.text or _contact_pieces(line.text) or _contact_pieces(prev.text):
         return False  # Fields or contact details, which are laid out one line each.
     return line.text[:1].islower() or not prev.text.rstrip().endswith((".", "!", "?", ":", ";"))
+
+
+def _date_note(lines: list[Line]) -> list[str]:
+    """A note on dates such as 09/01/2012, which are read with the month first and could be the first of September or the
+    ninth of January, unless one such as 08/31/2016 shows which."""
+    dates = [match for line in lines for ends in [DATES.search(line.text)] if ends for match in FULL_DATE.finditer(ends[0])]
+    read: list[tuple[str, int, int]] = []
+    for match in dates:
+        first, second, _year = match[0].split(match["sep"])
+        if match["sep"] != ".":
+            read.append((match[0], int(first), int(second)))
+    if any(first <= 12 < second for _, first, second in read):
+        return []
+    unsure = next((text for text, first, second in read if first <= 12 and second <= 12 and first != second), "")
+    return [f"Read {unsure} as {_when(unsure)}, with the month first. If your resume puts the day first, correct it and any "
+            "like it."] if unsure else []
 
 
 # Reading the structure ---------------------------------------------------------------------------------------------
@@ -476,11 +621,54 @@ def _section(text: str, styled: bool = False, in_experience: bool = False) -> st
     return None
 
 
+def _own_heading(lines: list[Line], at: int, within: str) -> str | None:
+    """The section the line at `at`, in the section `within`, starts, where it's a heading of its own words that ends in
+    "Experience" and has dates under it: "Experience" for one over jobs, such as "Clinical Experience" or "Teaching
+    Experience", and its own words for "Leadership Experience" and the like."""
+    line = lines[at]
+    text = line.text.strip().rstrip(":")
+    words = text.lower().split()
+    if (line.bullet or not 2 <= len(words) <= 5 or words[-1] != "experience" or " ".join(words) in (*KNOWN, *OTHER_SECTIONS)
+            or NOT_HEADINGS & set(words) or not all(w[:1].isupper() or w in SMALL_WORDS or w == "&" for w in text.split())):
+        return None
+    above = lines[at - 1] if at else None
+    if within == "Experience" and above and not above.bullet and not line.heading and len(above.text) < 60:
+        return None  # Under an employer's or a title's line, it's a team's name.
+    under = itertools.takewhile(lambda below: not _section(below.text, in_experience=True), lines[at + 1:])
+    if not any(DATES.search(below.text) for below in under):
+        return None
+    if NOT_JOBS & set(words):
+        return text.capitalize() if text.isupper() else text
+    return "Experience"
+
+
+def _over_a_volunteers_job(lines: list[Line], at: int) -> bool:
+    """Whether a line such as "Community Service", in the Experience section, is an employer's: it isn't set as a heading,
+    and a title with dates is right under it."""
+    line = lines[at]
+    if line.heading or line.bullet or " ".join(line.text.strip().rstrip(":").lower().split()) not in MAYBE_EMPLOYERS:
+        return False
+    under = list(itertools.takewhile(lambda below: not below.bullet, lines[at + 1:at + 3]))
+    dated = next((n for n, below in enumerate(under) if DATES.search(below.text)), None)
+    return dated is not None and any(_kind(p) == "title" for below in under[:dated + 1]
+                                     for p in _split_title(_fields(_dates(below.text)[1])))
+
+
+def _day_first(first: int, sep: str, second: int) -> bool:
+    """Whether a full date in figures is day, month, year: 31/08/2016 has to be, and 31.08.2016's form always is."""
+    return second <= 12 and (first > 12 or sep == ".")
+
+
 def _when(text: str) -> str:
     text = text.strip().rstrip(".")
     low = text.lower()
     if low in ("present", "current", "now", "today"):
         return "Present"
+    full = re.fullmatch(r"(\d{1,2})([/.-])(\d{1,2})\2(\d{4})", text)
+    if full:
+        first, second = int(full[1]), int(full[3])
+        month = second if _day_first(first, full[2], second) else first
+        return f"{MONTHS[month - 1]} {full[4]}" if 1 <= month <= 12 else full[4]
     numeric = re.fullmatch(r"(\d{1,2})/(\d{4})", text)
     if numeric and 1 <= int(numeric[1]) <= 12:
         return f"{MONTHS[int(numeric[1]) - 1]} {numeric[2]}"
@@ -520,9 +708,9 @@ def _fields(text: str) -> list[str]:
         part = _trim(part)
         if not part:
             continue
-        trailing = TRAILING_PLACE.search(part)
+        trailing = TWO_PLACES.search(part) or TRAILING_PLACE.search(part)
         if trailing and not PLACE.match(part):
-            parts += [part[:trailing.start()].strip(" ,"), trailing["place"]]
+            parts += [piece for piece in (part[:trailing.start()].strip(" ,"), trailing["place"]) if piece]
         else:
             parts.append(part)
     return parts
@@ -565,7 +753,7 @@ def _comma_fields(text: str) -> list[str]:
     for part in (_trim(p) for p in text.split(",")):
         if not part:
             continue
-        if out and (_region(part) or COMPANY_ENDINGS.match(part)):
+        if out and (_region(part) or COMPANY_ENDINGS.match(part) or (_kind(out[-1]) == "place" and re.match(r"(?:and|later|near|now|then)\s+[A-Z]", part))):
             out[-1] = f"{out[-1]}, {part}"
             continue
         town = TOWN_AND_STATE.match(part)
@@ -589,6 +777,8 @@ def _role_fields(rest: str, alone: bool) -> list[str]:
                or any(kind == "place" and not _real_place(part) for part, kind in read_as)
                or any(kind == "org" and (TOWN_AND_STATE.match(part) or _region(part)) for part, kind in read_as))
     listed = _comma_fields(chunks[0])
+    if not all(_sure_title(part) for part in listed if _kind(part) == "title"):
+        listed = _with_employer(listed, first=True)  # "Thomas Cook, Sales Associate, Milwaukee, WI"
     read = [_kind(part) for part in listed]
     return listed if misread and "title" in read and "org" in read else parts
 
@@ -598,18 +788,82 @@ def _split_title(parts: list[str]) -> list[str]:
     out = []
     for part in parts:
         split = re.fullmatch(r"(?P<title>.+?)(?:,\s+|\s+at\s+|\s+@\s+)(?P<org>[^,]+)", part)
-        if (split and TITLE_WORD.search(split["title"]) and not TITLE_WORD.search(split["org"])
-                and not PLACE.match(split["org"]) and not COMPANY_ENDINGS.match(split["org"].strip())):
-            out += [split["title"].strip(), split["org"].strip()]
+        if not split or PLACE.match(split["org"]) or COMPANY_ENDINGS.match(split["org"].strip()):
+            out.append(part)
+            continue
+        first, second = split["title"].strip(), split["org"].strip()
+        at = part[split.end("title"):split.start("org")].strip() in ("at", "@")
+        if _titled(first) and (not _titled(second) or (at and not TITLE_WORD.search(second))):
+            out += [first, Employed(second)]
+        elif _titled(first) and not _sure_title(first) and _sure_title(second) and not TITLE_WORD.search(second):
+            out += [Employed(first), second]  # "Thomas Cook, Travel Agent"
+        elif _titled(first) and not _sure_title(second):
+            out += [first, Employed(second)]  # "Sales Associate, Thomas Cook"
         else:
             out.append(part)
     return out
 
 
+class Employed(str):
+    """A field that's an employer's name by where it stands, though its last word could be a title's."""
+
+
+def _titled(part: str) -> bool:
+    """Whether a field reads as a job title."""
+    return not GUARD.search(part) and bool(TITLE_WORD.search(part) or LAST_TITLE_WORD.search(part))
+
+
+def _sure_title(part: str) -> bool:
+    """Whether a field is a title that couldn't as well be an employer's name. "Line Cook" is one. "Thomas Cook", "Anderson
+    Baker" and "Coach" are titles only where nothing else on their lines is."""
+    if not _titled(part):
+        return False
+    if TITLE_WORD.search(part):
+        return True
+    last = LAST_TITLE_WORD.search(part)
+    leads = re.split(r"[\s/]+", part[:last.start()].lower().replace("’", "'").strip()) if last else []
+    return all(word in TITLE_LEADS for word in leads if word) and part.strip().lower() != "coach"
+
+
 def _kind(part: str) -> str:
-    if PLACE.match(part):
+    if isinstance(part, Employed):
+        return "org"
+    if TWO_PLACES.match(part):
         return "place"
-    return "title" if TITLE_WORD.search(part) else "org"
+    if PLACE.match(part) and (_real_place(part) or not _titled(part.rsplit(",", 1)[-1])):
+        return "place"  # And not "Crew Lead, Forklift Driver", which has a place's shape.
+    return "title" if _titled(part) else "org"
+
+
+def _with_employer(parts: list[str], first: bool) -> list[str]:
+    """The fields, with one that could be either a title or an employer's name taken for the name when they hold a title
+    besides it and no employer: the first such, or the last where one of them is plainly a title."""
+    kinds = [_kind(p) for p in parts]
+    if "org" in kinds or kinds.count("title") < 2:
+        return parts
+    unsure = [at for at, p in enumerate(parts) if kinds[at] == "title" and not TITLE_WORD.search(p)]
+    unsure = [at for at in unsure if not _sure_title(parts[at])] or unsure
+    if not unsure:
+        return parts
+    at = unsure[0 if first or len(unsure) == kinds.count("title") else -1]
+    return [*parts[:at], Employed(parts[at]), *parts[at + 1:]]
+
+
+# A street address, which no resume needs: the number and the street, or a PO box, with a flat's number after it or not.
+STREET = re.compile(
+    r"(?:\d+[A-Za-z]?(?:-\d+)?\s+(?:[\w.'’-]+\s+){1,4}?(?:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|court|ct|"
+    r"circle|cir|way|place|pl|terrace|ter|trail|trl|parkway|pkwy|highway|hwy|square|sq|loop|row)\b\.?(?:\s+(?:n|s|e|w|ne|nw|se|sw)\b\.?)?"
+    r"|p\.?\s?o\.?\s+box\s+\d+)"
+    r"(?:,?\s+(?:apt|apartment|unit|suite|ste|floor|fl|lot|#)\.?\s*[\w-]+)?", re.I)
+
+
+def _street(text: str) -> tuple[str, str] | None:
+    """A street address as its street and the place after it, "" where that's on another line, or None if it isn't one."""
+    found = STREET.match(text) or re.match(r"\d+\s+[^,]+(?=,.*\d{5}$)", text)  # "120 Broadway, New York, NY 10005"
+    if not found or any(word[0].islower() for word in re.findall(r"(?<![\w'’])[^\W\d_]\w*", found[0])):
+        return None
+    rest = text[found.end():].strip(" ,")
+    return (found[0], rest) if (not rest and found.re is STREET) or (PLACE.match(rest) and _real_place(rest)) else None
 
 
 def _contact_pieces(text: str) -> list[str] | None:
@@ -622,7 +876,7 @@ def _contact_pieces(text: str) -> list[str] | None:
         if len(inner) > 1:
             at = pieces.index(piece)
             pieces[at:at + 1] = inner
-    contact = [p for p in pieces if EMAIL.fullmatch(p) or PHONE.fullmatch(p) or LINK.fullmatch(p) or PLACE.match(p)]
+    contact = [p for p in pieces if EMAIL.fullmatch(p) or PHONE.fullmatch(p) or LINK.fullmatch(p) or PLACE.match(p) or _street(p)]
     if not contact:
         return None
     return pieces
@@ -671,11 +925,16 @@ class _Experience:
             self._employer("").roles.append(Role("", body=list(self.pending)))
         self.pending = []
 
-    def read(self, lines: list[Line]) -> list[str]:
-        self.lines, self.at = lines, 0
-        while self.at < len(lines):
-            self.line(lines[self.at])
-            self.at += 1
+    def read(self, bodies: list[list[Line]]) -> list[str]:
+        """The Markdown under ## Experience, from the lines under each heading that jobs came under."""
+        for lines in bodies:
+            self.lines, self.at = lines, 0
+            while self.at < len(lines):
+                self.line(lines[self.at])
+                self.at += 1
+            self._flush_pending()
+            if self.employers:
+                self.employers[-1].headed = False  # The next heading's first job isn't at this one's last employer.
         return self.finish()
 
     def _employer_next(self) -> list[str] | None:
@@ -687,9 +946,20 @@ class _Experience:
             return None
         parts = _fields(nxt.text)
         if not any(_kind(p) == "org" for p in parts):
-            return None
+            unsure = next((at for at, p in enumerate(parts) if _kind(p) == "title" and not _sure_title(p)), None)
+            if unsure is None:
+                return None
+            parts[unsure] = Employed(parts[unsure])  # "Sales Associate, dates" over "Thomas Cook | Toledo, OH"
         self.at += 1
         return parts
+
+    def _roles_next(self) -> bool:
+        """Whether the next line is a title with no employer on it, as one under an employer's own line is."""
+        nxt = self.lines[self.at + 1] if self.at + 1 < len(self.lines) else None
+        if not nxt or nxt.bullet or len(nxt.text) > 70 or nxt.text.rstrip().endswith("."):
+            return False
+        kinds = [_kind(p) for p in _split_title(_fields(_dates(nxt.text)[1]))]
+        return "title" in kinds and "org" not in kinds
 
     def line(self, line: Line) -> None:
         if line.bullet:
@@ -699,18 +969,70 @@ class _Experience:
             if self.role:
                 self.role.body.append(f"- {line.text}")
             else:
-                self.notes.append(f"A bullet came before any role, so it was kept as written: {line.text[:60]!r}")
+                if self.employers and self.employers[-1].name:
+                    self.notes.append(f"Read {self.employers[-1].name!r} as an employer, with no title under it. Check whether "
+                                      "it's an employer or a title.")
+                else:
+                    self.notes.append(f"A bullet came before any role, so it was kept as written: {line.text[:60]!r}")
                 self._employer("").roles.append(Role("", body=[f"- {line.text}"]))
             return
         dates, rest = _dates(line.text)
         if not dates:
             self.pending.append(line.text)  # The next line settles what it is: an employer, a title or a paragraph.
             return
-        self._dated(dates, _role_fields(rest, alone=not self.pending), line.text)
+        if not self._whole_title(dates, rest):
+            self._dated(dates, _role_fields(rest, alone=not self.pending), line.text)
+
+    def _whole_title(self, dates: str, rest: str) -> bool:
+        """Take a dated line such as "Staff Nurse, Med-Surg" as one title, where its employer is named on a line of its own:
+        what follows the title there is its team, not an employer. Only a department's own name is sure enough for that,
+        since "Sales Associate, Big Oak Grocers" is written the same way. False, with nothing taken, for any other line."""
+        parts = _split_title(_fields(rest))
+        employer = self.employers[-1] if self.employers else None
+        places = [p for p in parts if _kind(p) == "place"]
+        title, *team = [p for p in parts if p not in places] or [""]
+        if self.pending or not team or _kind(title) != "title" or any(_kind(p) != "org" for p in team):
+            return False
+        if any(COMPANY_ENDINGS.match(p.split()[-1]) for p in team) or re.search(rf"\s(?:at|@)\s+{re.escape(team[0])}", rest):
+            return False  # "Engineer at Acme" and "Engineer, Acme Inc." name an employer.
+        whole = ", ".join([title, *team])
+        first, *others = whole.split(", ")
+        a_team = _kind(first) == "title" and all(TEAM.fullmatch(p) or _sure_title(p) for p in others)
+        if employer and employer.headed:
+            if not a_team or any(p != employer.place for p in places):
+                return False
+            self.notes.append(f"Read {whole!r} as one title at {employer.name!r}. If {team[-1]!r} is another employer, this "
+                              "job is under the wrong one.")
+            self._add_role(whole, places[0] if places else "", dates, rest)
+            return True
+        # "Software Engineer, Payments" over "Contoso | Tacoma, WA": the employer is on the line below, unless that one is
+        # over the next job's title and dates.
+        below, under = (self.lines[at] if at < len(self.lines) else None for at in (self.at + 1, self.at + 2))
+        ours = below and _placed(below.text) and (a_team or not under or under.bullet)
+        named = self._employer_next() if ours and not places else None
+        if not named:
+            return False
+        name = next(p for p in named if _kind(p) == "org")
+        self.notes.append(f"Read {whole!r} as one title at {name!r}. If {team[-1]!r} is the employer, this job is under the wrong one.")
+        self._employer(name)
+        self._add_role(whole, named[-1], dates, rest)
+        return True
 
     def _dated(self, dates: str, parts: list[str], source: str) -> None:
         pending, self.pending = self.pending, []
         before = _split_title([p for text in pending for p in _fields(text)])
+        if any(_kind(p) == "title" for p in parts) and not any(_kind(p) == "org" for p in before):
+            at = next((at for at, p in enumerate(before) if _kind(p) == "title" and not _sure_title(p)), None)
+            if at is not None:
+                before[at] = Employed(before[at])  # "Thomas Cook | Toledo, OH" over "Travel Agent, dates"
+        if not any(_kind(p) == "org" for p in parts + before):
+            both = _with_employer(before + parts, first=bool(before))
+            before, parts = both[:len(before)], both[len(before):]
+        if not pending and [_kind(p) for p in parts if _kind(p) != "place"] == ["title"] and self._roles_next():
+            at = next(at for at, p in enumerate(parts) if _kind(p) == "title")
+            if not _sure_title(parts[at]):
+                parts[at] = Employed(parts[at])  # "Coach, dates" over "Store Manager"
+                self.notes.append(f"Guessed {parts[at]!r} is an employer, and the title is on the line below. ({source})")
         if not pending and not any(_kind(p) == "org" for p in parts) and any(_kind(p) == "title" for p in parts):
             parts += self._employer_next() or []
         place = next((p for p in parts + before if _kind(p) == "place"), "")
@@ -719,7 +1041,15 @@ class _Experience:
         titles = [p for p in here + earlier if _kind(p) == "title"]
         orgs = [p for p in earlier + here if _kind(p) == "org"]
         if titles and orgs:
+            above = self.employers[-1] if self.employers else None
             employer = self._employer(orgs[0])
+            said = re.search(rf"\s(?:at|@)\s+{re.escape(orgs[0])}", source)  # "Barista at Northside Coffee"
+            if _titled(orgs[0]) and not said:
+                self.notes.append(f"Guessed {orgs[0]!r} is the employer and {titles[0]!r} the title. Swap them if not. ({source})")
+            elif above and above is not employer and above.headed and orgs[0] in here and place in ("", above.place) and not said:
+                self.notes.append(f"Read {orgs[0]!r} as the employer of {titles[0]!r}. If it's a team at {above.name!r}, this job is "
+                                  "under the wrong one.")
+            employer.headed = employer.headed or orgs[0] in earlier
             if place and place not in parts:
                 employer.place = place  # It came on the employer's own line.
             title = titles[0]
@@ -742,12 +1072,16 @@ class _Experience:
         elif len(orgs) >= 2:
             # Two names, neither an obvious title: "Employer" on one line and "Title, dates" on the next is the common
             # order, so the earlier one is taken as the employer.
-            self._employer(orgs[0])
+            employer = self._employer(orgs[0])
+            employer.headed = orgs[0] in earlier
+            if place and place not in parts:
+                employer.place = place
             self._add_role(orgs[1], place, dates, source)
             self.notes.append(f"Guessed {orgs[0]!r} is the employer and {orgs[1]!r} the title. Swap them if not. ({source})")
         elif orgs:
             # An employer with its overall dates. Its roles come on the lines after.
-            self._employer(orgs[0], dates).place = place
+            employer = self._employer(orgs[0], dates)
+            employer.place, employer.headed = place, True
         else:
             self.notes.append(f"Found dates but no title or employer, so the line was kept as written: {source!r}")
             if self.role:
@@ -760,6 +1094,7 @@ class _Experience:
         parts = [p for text in pending for p in _fields(text)]
         place = next((p for p in parts if _kind(p) == "place"), "")
         titles = [p for p in parts if _kind(p) == "title"]
+        titles = [p for p in titles if _sure_title(p)] or titles
         employer = self.employers[-1] if self.employers else None
         named = titles or [p for p in parts if p != place]
         if employer and not employer.roles and named:
@@ -773,7 +1108,6 @@ class _Experience:
             self._employer("").roles.append(Role("", body=list(pending)))
 
     def finish(self) -> list[str]:
-        self._flush_pending()
         out: list[str] = []
         for employer in self.employers:
             if not employer.name and all(not r.title for r in employer.roles):
@@ -808,8 +1142,16 @@ def convert(lines: list[Line], name: str = "") -> Draft:
     notes: list[str] = []
     header: list[Line] = []
     sections: list[tuple[str, list[Line]]] = []
-    for line in lines:
-        title = _section(line.text, line.heading, bool(sections) and sections[-1][0] == "Experience")
+    for at, line in enumerate(lines):
+        within = sections[-1][0] if sections else ""
+        own = _own_heading(lines, at, within) if sections or header else None
+        title = own or _section(line.text, line.heading, within == "Experience")
+        if title and within == "Experience" and _over_a_volunteers_job(lines, at):
+            title = None
+            notes.append(f"Read {line.text!r} as an employer, since there's a title with dates under it. If it's a heading, take that "
+                         "job out of Work history.")
+        if own == "Experience":
+            notes.append(f"Read {line.text!r} as your Experience section, since there are dates under it.")
         if title and (sections or header):
             sections.append((title, []))
         elif sections:
@@ -850,10 +1192,17 @@ def convert(lines: list[Line], name: str = "") -> Draft:
         else:
             extra.append(line.text)
     if not header:
-        notes.append("Nothing came before the first section heading, so there's no name or contact line. Add '# Your Name' "
-                     "and an '@ ' line at the top.")
+        out += [f"# {name}"] if name else []
+        notes.append("Nothing came before the first section heading, so there's no "
+                     + ("contact line. Add an '@ ' line under your name." if name else
+                        "name or contact line. Add '# Your Name' and an '@ ' line at the top."))
+    notes += _date_note(lines)
     if headline:
         out.append(f"= {headline}")
+    streets = [street[0] for street in map(_street, contact) if street]
+    if streets:
+        contact = [p for p in ((_street(p) or ("", p))[1] for p in contact) if p]
+        notes.append(f"Left your street address, {streets[0]!r}, off the contact line: a town and state are enough on a resume.")
     if contact:
         places = [p for p in contact if PLACE.match(p)]
         out.append("@ " + SEPARATOR.join(places[:1] + [p for p in contact if p not in places[:1]]))
@@ -864,10 +1213,14 @@ def convert(lines: list[Line], name: str = "") -> Draft:
         notes.append(f"Kept {len(extra)} line(s) from the top as written, under the contact line: "
                      + "; ".join(repr(t[:50]) for t in extra))
 
+    # Jobs under two headings, such as Clinical Experience and Other Experience, are one Experience section.
+    jobs = [body for title, body in sections if title == "Experience"]
     for title, body in sections:
+        if title == "Experience" and body is not jobs[0]:
+            continue
         out += ["", f"## {title}"]
         if title == "Experience":
-            out += _Experience(notes).read(body)
+            out += _Experience(notes).read(jobs)
         elif title == "Skills":
             out += [_skill(line.text) for line in body]
         elif title == "Summary":

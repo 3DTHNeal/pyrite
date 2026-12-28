@@ -297,5 +297,5 @@ def of_job(conn, job) -> dict[str, Any] | None:
     if not key:
         return None
     columns = "id, company, status, applied_at, response_at, interview_at, offer_at, closed_out_at, posting_closed_at"
-    jobs = [dict(row) for row in conn.execute(f"SELECT {columns} FROM jobs") if company_key(row["company"]) == key]
+    jobs = [dict(row) for row in conn.execute(f"SELECT {columns} FROM jobs WHERE joined_to IS NULL") if company_key(row["company"]) == key]
     return _one(key, jobs, said(conn).get(key), _touched(conn))

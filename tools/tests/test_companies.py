@@ -507,6 +507,104 @@ class OnThePage(Browser):
             return self.rows(page), page.input_value("#company-search")
         self.assertEqual(self.page(look), (["Klm"], "klm"))
 
+    def test_back_goes_to_the_company_you_had_open_before_then_out(self):
+        def look(page, dialogs):
+            shown = "(name) => { const at = document.querySelector('#view-companies:not([hidden]) .company-detail h3'); return at && at.textContent === name; }"
+            page.evaluate("location.hash = '#prospects'")
+            page.evaluate("location.hash = '#companies/klm'")
+            page.wait_for_function(shown, arg="Klm")
+            page.click(".company-lens button:has-text('All')")
+            for name in ("Abc", "Nimbus"):
+                page.click(f"#company-list .company-row:has-text('{name}')")
+                page.wait_for_function(shown, arg=name)
+            page.click("#company-list .company-row:has-text('Nimbus')")  # Pressed again, it's no step of its own.
+            page.evaluate("companyGo('klm')")
+            page.wait_for_function(shown, arg="Klm")
+            seen = []
+            for name in ("Nimbus", "Abc", "Klm"):
+                page.go_back()
+                page.wait_for_function(shown, arg=name)
+                seen.append(page.evaluate("location.hash"))
+            page.go_back()
+            page.wait_for_selector("#view-prospects:not([hidden]), #view-radar:not([hidden])")
+            page.go_forward()
+            page.wait_for_function(shown, arg="Klm")
+            return seen
+        self.assertEqual(self.page(look), ["#companies/nimbus", "#companies/abc", "#companies/klm"])
+
+    def test_back_from_a_job_goes_to_the_company_it_was_opened_from(self):
+        """The job's address took the place of its company's, so Back went to the company before that one (#742)."""
+        for title, source_id in (("Fitter", "k1"), ("Welder", "k2")):
+            self.add(company="Klm", source_id=source_id, title=title)
+        self.conn.commit()
+
+        def look(page, dialogs):
+            shown = "(name) => { const at = document.querySelector('#view-companies:not([hidden]) .company-detail h3'); return !openJobId && at && at.textContent === name; }"
+            page.evaluate("location.hash = '#prospects'")
+            page.evaluate("location.hash = '#companies/abc'")
+            page.wait_for_function(shown, arg="Abc")
+            page.click(".company-lens button:has-text('All')")
+            page.click("#company-list .company-row:has-text('Klm')")
+            page.wait_for_function(shown, arg="Klm")
+
+            def job(name):
+                page.click(f".company-detail .company-job button:text-is('{name}')")
+                page.wait_for_function("(name) => openJobId && document.querySelector('#drawer h2').textContent.includes(name)", arg=name)
+            job("Fitter")
+            page.go_back()
+            page.wait_for_function(shown, arg="Klm")
+            seen = [page.evaluate("location.hash"), page.is_hidden("#drawer")]
+            page.go_forward()
+            page.wait_for_function("() => openJobId !== null")
+            page.go_back()
+            page.wait_for_function(shown, arg="Klm")
+            # Closed instead, however many were opened, and one Back is still one company back.
+            for name in ("Fitter", "Welder"):
+                job(name)
+                page.keyboard.press("Escape")
+                page.wait_for_function(shown, arg="Klm")
+            seen.append(page.evaluate("location.hash"))
+            page.go_back()
+            page.wait_for_function(shown, arg="Abc")
+            page.go_forward()
+            page.wait_for_function(shown, arg="Klm")
+            page.go_back()
+            page.wait_for_function(shown, arg="Abc")
+            page.go_back()
+            page.wait_for_selector("#view-radar:not([hidden])")
+            return seen
+        self.assertEqual(self.page(look), ["#companies/klm", True, "#companies/klm"])
+
+    def watched(self, name: str, *urls: str):
+        """What Companies to watch opens with from `name`'s page, whose postings are at `urls`, and what it asked to save."""
+        for n, url in enumerate(urls):
+            self.add(company=name, source_id=f"w{n}", title=f"Watched {n}", url=url)
+        self.conn.commit()
+
+        def look(page, dialogs):
+            page.evaluate("(name) => { location.hash = `#companies/${name.toLowerCase()}`; }", name)
+            page.click(".company-detail button:text-is('Companies to watch')")
+            page.wait_for_selector("#profile-view input[aria-label=\"The company's name\"]")
+            shown = page.input_value("#profile-view input[aria-label=\"The company's name\"]")
+            told = page.inner_text("#profile-view section[aria-label='Add a company']")
+            address = page.input_value("#profile-view section[aria-label='Add a company'] input >> nth=0")
+            before = page.evaluate("Boolean(profilePending)")
+            page.evaluate("location.hash = '#todo'")  # Nothing you typed is there to lose, so nothing is asked.
+            return shown, told, address, before, list(dialogs)
+        return self.page(look)
+
+    def test_companies_to_watch_opens_on_the_company_you_came_from(self):
+        shown, told, address, pending, asked = self.watched("Quillmesh", "https://www.linkedin.com/jobs/view/1", "https://boards.greenhouse.io/quillmesh/jobs/4001")
+        self.assertEqual((shown, address), ("Quillmesh", "https://boards.greenhouse.io/quillmesh/jobs/4001"))
+        self.assertIn("Greenhouse", told)
+        self.assertEqual((pending, asked), (False, []))
+
+    def test_with_no_board_among_its_postings_it_has_the_name_and_asks_for_the_address(self):
+        shown, told, address, pending, asked = self.watched("Quillmesh", "https://www.linkedin.com/jobs/view/1", "https://jobs.example.com/2")
+        self.assertEqual((shown, address), ("Quillmesh", ""))
+        self.assertIn("Paste the address of Quillmesh's job board", told)
+        self.assertEqual((pending, asked), (False, []))
+
     def test_on_a_phone_an_address_brings_the_company_into_view(self):
         def look(page, dialogs):
             page.evaluate("location.hash = '#companies/klm'")

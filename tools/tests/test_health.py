@@ -7,7 +7,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from support import CFG, Base
+from support import CFG, Base, ClaudeRun, OnThePage
 
 from pyrite import answers, backup, claude_code, cli, drafthold, health, interviews, notices, outreach, prep, refresh, schedule, server, store, tasks
 
@@ -213,7 +213,8 @@ class ScheduledRuns(Health):
         for minutes in (0, 0, 0):
             self.watch(NOON + timedelta(minutes=minutes))
         self.assertEqual(self.check("jobs")["state"], health.OK)
-        self.assertIsNone(store.get_meta(self.conn, f"{health.SILENT}:jobs"))
+        looks = health._looks(self.conn, "jobs")
+        self.assertEqual((len(looks), [look for look in looks.values() if "past" in look]), (1, []))
 
     def test_a_rewrite_started_in_a_terminal_is_known_by_its_hold(self):
         job = self.on_a_job(refresh.STARTED, NOON - timedelta(days=2), pid=None)
@@ -229,6 +230,75 @@ class ScheduledRuns(Health):
         said = self.check("jobs", NOON + timedelta(minutes=15))["detail"]
         for part in ("Interview prep", "4321", "Refresh resume", " 99 "):
             self.assertIn(part, said)
+
+    def test_each_run_past_its_limit_gets_a_second_look_of_its_own(self):
+        # #915: only the longest did, so another was named at the first look that found it.
+        self.on_a_job(prep.STARTED, NOON - timedelta(days=3))
+        later = NOON + timedelta(minutes=15)
+        self.on_a_job(refresh.STARTED, later - timedelta(minutes=refresh.STALE_MINUTES + 1), pid=99)
+        self.watch(NOON)
+        found = self.check("jobs", later)
+        self.assertIn("Interview prep", found["detail"])
+        self.assertNotIn("Refresh resume", found["detail"])
+        self.watch(later)
+        self.assertIn("Refresh resume", self.check("jobs", later + timedelta(minutes=15))["detail"])
+
+    def sleeps(self, check: str, limit: int, seen: bool) -> None:
+        """A run that started at noon, with the computer asleep for eight hours from five past. `seen`: a look had found it
+        going by then."""
+        if seen:
+            self.watch(NOON + timedelta(minutes=2))
+        woke = NOON + timedelta(hours=8, minutes=5)
+        with mock.patch.object(health.util, "slept", return_value=8 * 3600.0):
+            for minutes in range(0, limit - 5, 15):
+                self.watch(woke + timedelta(minutes=minutes))
+                self.assertEqual(self.check(check, woke + timedelta(minutes=minutes))["state"], health.OK, minutes)
+            self.watch(woke + timedelta(minutes=limit))
+            self.assertEqual(self.check(check, woke + timedelta(minutes=limit + 5))["state"], health.OK)
+            self.assertEqual(self.check(check, woke + timedelta(minutes=limit + 15))["cause"], "silent")
+        # Asleep for an hour between the two looks, it's as if that hour hadn't passed.
+        with mock.patch.object(health.util, "slept", return_value=9 * 3600.0):
+            self.assertEqual(self.check(check, woke + timedelta(minutes=limit + 65))["state"], health.OK)
+
+    def test_the_time_a_computer_slept_counts_for_no_run_on_one_job(self):
+        for seen in (True, False):
+            with self.subTest(seen=seen):
+                self.watch(NOON - timedelta(minutes=10))
+                self.conn.execute("DELETE FROM events")
+                self.on_a_job(prep.STARTED, NOON, company=f"{EMPLOYER} {seen}")
+                self.sleeps("jobs", prep.STALE_MINUTES, seen)
+
+    def test_the_time_a_computer_slept_counts_for_no_board_check(self):
+        for seen in (True, False):
+            with self.subTest(seen=seen):
+                self.watch(NOON - timedelta(minutes=10))
+                task_id = self.hung()
+                self.conn.execute("UPDATE tasks SET started_at = ?, updated_at = ? WHERE id = ?", (iso(NOON), iso(NOON), task_id))
+                self.sleeps("pan", tasks.STALE_MINUTES[tasks.SWEEP], seen)
+
+    def test_one_seen_first_after_a_restart_or_a_long_time_unwatched_is_still_found_stuck(self):
+        self.watch(NOON - timedelta(days=9))
+        with mock.patch.object(health.util, "slept", return_value=300 * 3600.0):
+            self.watch(NOON - timedelta(days=8))
+        self.on_a_job(prep.STARTED, NOON - timedelta(hours=5))
+        # Started again since, it has slept two of those hours. Or it has slept far longer than this has been going.
+        for slept, wait in ((2, 0), (900, prep.STALE_MINUTES + 1)):
+            with self.subTest(slept=slept), mock.patch.object(health.util, "slept", return_value=slept * 3600.0):
+                self.conn.execute("DELETE FROM meta WHERE key LIKE ?", (f"{health.SILENT}%",))
+                self.watch(NOON)
+                self.watch(NOON + timedelta(minutes=wait))
+                self.assertEqual(self.check("jobs", NOON + timedelta(minutes=wait + 15))["cause"], "silent")
+
+    def test_what_an_older_pyrite_noted_of_a_run_is_looked_at_afresh(self):
+        self.on_a_job(prep.STARTED, NOON - timedelta(days=3))
+        store.set_meta(self.conn, f"{health.SILENT}:jobs", json.dumps({"mark": "1 2026-12-16", "at": iso(NOON - timedelta(days=1))}))
+        self.watch(NOON)
+        self.assertEqual(self.check("jobs", NOON + timedelta(minutes=15))["cause"], "silent")
+
+    def test_how_long_this_computer_has_slept_is_told_by_its_own_clocks(self):
+        before = health.util.slept()
+        self.assertGreaterEqual(before, 0)
+        self.assertLess(health.util.slept() - before, 60, "It counts time awake.")
 
     def test_one_refused_since_one_was_going_shows_until_that_one_ends(self):
         task_id = self.hung()
@@ -929,6 +999,24 @@ class OnTheDashboard(Health):
         fields = {f["id"]: f for section in options.view()["sections"] for panel in section["panels"] for f in panel["fields"]}
         self.assertIn("dashboard.notify_health", fields)
         self.assertTrue(fields["dashboard.notify_health"]["default"])
+
+
+class StatusLine(OnThePage, ClaudeRun):
+    def test_a_run_that_may_be_stuck_counts_as_a_problem_even_while_its_kind_is_going(self):
+        # #915: it was only in the details, so nothing on the page said to look.
+        stuck, other = ({"id": "jobs", "label": "Runs on one job", "state": "warn", "detail": "Past its limit.", "cause": cause, "why": ""}
+                        for cause in ("silent", "old"))
+        board = {**stuck, "id": "pan", "label": "Board check"}
+
+        def look(page, _dialogs):
+            said = {}
+            for name, check, going in (("another warning", other, {}), ("one job", stuck, {}),
+                                       ("the board check itself", board, {"sweep": {"id": 1, "state": "running", "started_at": store.now(), "detail": ""}})):
+                page.evaluate("([check, tasks]) => { state.health = { checks: [check] }; state.tasks = tasks; $('health').dataset.said = '';"
+                              " renderHealth(); renderStatus(); }", [check, going])
+                said[name] = (" · 1 problem" in page.inner_text("#status-text"), page.evaluate("$('status').classList.contains('problem')"))
+            return said
+        self.assertEqual(self.on_page(look), {"another warning": (False, False), "one job": (True, True), "the board check itself": (True, True)})
 
 
 class Command(Health):

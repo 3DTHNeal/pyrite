@@ -8,7 +8,7 @@ Text from a job board can carry terminal control codes, so every string that cam
 import re
 from typing import Any
 
-from . import checks
+from . import checks, runstop
 
 # Everything below a space except tab and newline, and DEL with the C1 codes after it. That covers ESC and CSI,
 # which start the sequences that move the cursor, clear the screen or retitle the window.
@@ -20,7 +20,10 @@ REJECTED = {"title": "by title", "location": "by location", "score": "below the 
 
 
 # The same for one prospect your filters stopped taking, after "Left out by your filters: ".
-LEFT_OUT = {"title": "title", "location": "location", "score": "score", "not_open": "not an opening", "scam": "a scam's tells"}
+LEFT_OUT = {"title": "title", "location": "location", "score": "score", "not_open": "not an opening", "scam": "a scam's tells",
+            "expired": "past its closing date"}
+# What the posting of one left out for its wording reads as, after "reads as ", for the list on Sources (#775).
+READS_AS = {"not_open": "no opening", "scam": "a scam", "expired": "past its closing date"}
 
 
 def left_out_by(reason: str) -> str:
@@ -108,8 +111,19 @@ def boards_missed(boards: list[dict[str, Any]]) -> str:
     return " ".join([*said, TRIED_AGAIN])
 
 
+def check_stopped(stats: dict[str, Any]) -> str:
+    """What a board check you stopped (#790) says of the boards, and of your prospects if it scored them again first. Nothing
+    of what the filters leave out or what came down, which it can't know."""
+    said = (f"{runstop.SAID}, with {stats['reached']:,} of {plural(stats['sources'], 'board')} read: {plural(stats['postings'], 'posting')}, "
+            f"{stats['new']:,} new" + (f", {stats['failed']:,} failing" if stats["failed"] else "") + ". The next check reads them all.")
+    return " ".join(filter(None, (said, drafts_closed(stats["drafts_closed"]) if stats.get("drafts_closed") else "",
+                                  rescored(stats.get("rescored")), stats.get("rescore_put_off"))))
+
+
 def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     """A board check in two or three lines, then the best of what it found. `new_jobs` holds each new job's id, company, title and score."""
+    if stats.get("stopped"):
+        return "\n".join([check_stopped(stats), *_best_new(new_jobs)])
     read = f"Read {stats['postings']:,} postings from {plural(stats['sources'], 'source')}"
     if stats.get("partial"):
         read += " picked with --only"
@@ -148,11 +162,13 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
         lines.append(stats["rescore_put_off"])
     if stats.get("unmeasured"):
         lines.append(f"{stats['unmeasured']} Places were judged by name alone, and the next check tries again.")
-    best = sorted(new_jobs, key=lambda job: (-(job["score"] or 0), job["id"]))
-    lines += [f"New: #{job['id']} {plain(job['company'])}, {plain(job['title'])} (score {job['score']})" for job in best[:NAMED]]
-    if len(best) > NAMED:
-        lines.append(f"And {len(best) - NAMED:,} more. `pyrite queue` lists what's waiting, best first.")
-    return "\n".join(lines)
+    return "\n".join(lines + _best_new(new_jobs))
+
+
+def _best_new(jobs: list[dict[str, Any]]) -> list[str]:
+    best = sorted(jobs, key=lambda job: (-(job["score"] or 0), job["id"]))
+    more = [f"And {len(best) - NAMED:,} more. `pyrite queue` lists what's waiting, best first."] if len(best) > NAMED else []
+    return [f"New: #{job['id']} {plain(job['company'])}, {plain(job['title'])} (score {job['score']})" for job in best[:NAMED]] + more
 
 
 def again(stats: dict[str, Any]) -> list[str]:
@@ -298,13 +314,15 @@ STATUS_NAMES = {"new": "Prospect", "shortlisted": "Being tailored", "needs_fix":
 # The dashboard's panel is sent these with each event. A kind not here reads as its own name, without the underscores.
 EVENT_NAMES = {
     "new": "Back among prospects", "left_out": "Left out by your filters", "let_in": "Your filters take it again",
+    "kept_anyway": "You kept it",
     "found": "Found", "shortlisted": "Picked to tailor", "needs_fix": "Needs a fix",
     "ready": "Ready to send", "applied": "Applied", "responded": "Replied", "interviewing": "Interviewing", "offer": "Offer",
     "accepted": "Accepted", "rejected": "Rejected", "ghosted": "Ghosted", "withdrawn": "Withdrew", "passed": "Passed",
     "closed": "Closed", "sent_copy": "Sent copy", "sent_changes_acknowledged": "Said the changed files are fine",
     "reply_detected": "Possible reply in your mail", "reply_dismissed": "Dismissed a possible reply", "reached_out": "Reached out",
     "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
-    "listing_moved": "Follows another listing of it", "closing_moved": "Closing date moved",
+    "listing_moved": "Follows another listing of it", "closing_moved": "Closing date moved", "posting_changed": "The posting changed",
+    "other_spelling": "Employer's name spelled two ways",
     "posting_down": "Posting came down", "posting_up": "Posting back up", "offer_terms": "Offer terms", "next_action": "Next step",
     "fill_sheet": "Wrote the fill sheet", "superseded": "Old-name documents put aside",
     "polished": "Polished", "retried": "Asked Claude again", "triage_failed": "Judging failed", "tailor_failed": "Tailoring failed",
@@ -322,7 +340,7 @@ EVENT_NAMES = {
     "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
     "autofill_started": "Autofill started", "autofill_done": "Autofill done", "autofill_failed": "Autofill failed",
     "gap_answered": "Answered a gap", "gap_reopened": "Put a gap back in triage", "gap_seen": "Kept the draft after a gap",
-    "terms_blocked": "The assay blocked terms", "work_search": "Work search record",
+    "terms_blocked": "The assay blocked terms", "work_search": "Work search record", "recorded_twice": "Recorded twice",
     "edited": "Edited", "undone": "Undone", "round_added": "Interview round added", "round_removed": "Interview round taken off",
     "round_moved": "Interview round moved",
     "person_added": "Person added", "person_removed": "Person taken off",
@@ -364,7 +382,7 @@ def job(data: dict[str, Any], description: str = "", events: list[dict[str, Any]
     if data.get("app_folder"):
         lines.append(f"Folder: {plain(data['app_folder'])}")
     if data.get("applied_at"):
-        lines.append(f"Applied on {data['applied_at'][:10]}.")
+        lines.append(f"Applied on {data.get('applied_day') or data['applied_at'][:10]}.")
     if data.get("next_action"):
         when = f" on {data['next_action_date']}" if data.get("next_action_date") else ""
         lines.append(f"Next: {plain(data['next_action'])}{when}.")

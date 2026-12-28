@@ -61,7 +61,73 @@ class History(support.ProfileSection):
         after = lf(result, "resume")
         self.assertEqual(after.count("### Initech"), 1, after)
         self.assertIn("## Experience\n### Initech\n#### Staff Engineer | Remote | Dec 2026 – Present\n- Shipped the thing\n"
-                      "#### Engineer | Austin, TX | Jan 2025 – Nov 2026\n#### Intern | Jun 2024 – Dec 2024\n", after)
+                      "#### Engineer | Austin, TX | Jan 2025 – Nov 2026\n#### Intern | | Jun 2024 – Dec 2024\n", after)
+
+    def resume_is(self, text):
+        (self.root / "profile" / "resume.md").write_bytes(text.encode())
+        self.load()
+
+    def test_a_resume_left_without_its_sections_gets_them_as_the_section_opens(self):
+        # As an import of "Clinical Experience" left it, with the employers typed here since. Master resume and letter said
+        # to add an employer here, which was done, and nothing wrote the heading.
+        self.resume_is("# Alex Rivera\n@ alex@example.com\n\n## Clinical Experience\n- Northbridge Robotics\n")
+        errors = steps.draft("masters", {}, profile.versions())["preview"]["resume"]["errors"]
+        self.assertTrue(any("no '## Experience' section, so no draft made from it can pass. Work history writes it: add an employer there if "
+                            "it has none, and save." in error for error in errors), errors)
+        result = self.draft("history", {"employers": self.employers()})
+        self.assertEqual((set(result["changes"]), result["count"]), ({"resume"}, 1))
+        resume = lf(result, "resume")
+        self.assertTrue(resume.startswith("# Alex Rivera\n@ alex@example.com\n\n## Clinical Experience\n- Northbridge Robotics\n"), resume)
+        self.assertEqual([row for row in resume.splitlines() if row.startswith("### ")],
+                         [f"### {e['name']} | {e['start']} – {e['end']}" for e in self.view["timeline"]["employers"]])
+        self.assertIn("\n## Education\n- ", resume)
+        profile.write(result["changes"], profile.versions(), "x")
+        self.load()
+        self.assertEqual(self.draft("history", {"employers": self.employers()})["changes"], {})
+        self.assertFalse([e for e in steps.draft("masters", {}, profile.versions())["preview"]["resume"]["errors"] if e.startswith("It has")])
+
+    def test_jobs_under_another_heading_are_put_under_experience(self):
+        # An empty "## Experience" was added and the jobs stayed under their own heading, so a draft copied from it passed
+        # with a resume that ended in EXPERIENCE and nothing under it.
+        was = profile.read("resume").replace("\r\n", "\n")
+        for heading in ("## Professional Experience", "## EXPERIENCE", "## Where I've worked", ""):
+            for change in (False, True):
+                with self.subTest(heading, change=change):
+                    self.resume_is(was.replace("## Experience\n", f"{heading}\n" if heading else ""))
+                    employers = self.employers()
+                    if change:
+                        employers[0]["roles"][0]["place"] = "Akron, OH"
+                    result = self.draft("history", {"employers": employers})
+                    after = lf(result, "resume")
+                    if change:
+                        self.assertIn("Akron, OH", after)
+                    else:
+                        self.assertEqual(after, was)
+                    self.assertEqual([row for row in after.splitlines() if row.startswith("## ")],
+                                     [row for row in was.splitlines() if row.startswith("## ")])
+                    self.assertTrue(any("so saving puts them under one" in note for note in result["notes"]), result["notes"])
+
+    def test_the_heading_over_projects_isnt_taken_for_the_jobs(self):
+        self.resume_is("# Alex Rivera\n@ alex@example.com\n\n## Projects\n### Widget\n- Made it\n\n## Education\n- B.S., 2012\n")
+        resume = lf(self.draft("history", {"employers": self.employers()}), "resume")
+        names = [f"### {e['name']} | {e['start']} – {e['end']}" for e in self.view["timeline"]["employers"]]
+        self.assertIn("## Projects\n### Widget\n- Made it\n\n## Experience\n" + names[0], resume)
+        self.assertEqual([row for row in resume.splitlines() if row.startswith("### ")], ["### Widget", *names])
+
+    def test_of_two_headings_with_jobs_the_first_is_experience(self):
+        was = profile.read("resume").replace("\r\n", "\n")
+        second = [row for row in was.splitlines() if row.startswith("### ")][1]
+        self.resume_is(was.replace("## Experience\n", "## Volunteer Work\n### Harbor Shelter\n- Helped\n\n## Clinical Experience\n")
+                       .replace(second, f"## Other Experience\n{second}"))
+        resume = lf(self.draft("history", {"employers": self.employers()}), "resume")
+        self.assertEqual([row for row in resume.splitlines() if row.startswith("## ") and ("Exp" in row or "Vol" in row)],
+                         ["## Volunteer Work", "## Experience", "## Other Experience"])
+
+    def test_the_experience_section_goes_before_education(self):
+        self.resume_is("# Alex Rivera\n@ alex@example.com\n\n## Education\n- B.S., 2012\n")
+        resume = lf(self.draft("history", {"employers": self.employers()}), "resume")
+        self.assertIn("alex@example.com\n\n## Experience\n### ", resume)
+        self.assertTrue(resume.endswith("\n\n## Education\n- B.S., 2012\n"), resume[-80:])
 
     def test_a_removed_role_takes_its_resume_heading_and_bullets(self):
         employers = self.employers()

@@ -171,7 +171,8 @@ STEPS: tuple[dict[str, Any], ...] = (
     {"id": "priorities", "group": "Your search", "label": "What comes first", "required": False, "fallback": "settings/ranking",
      "settings": "Cities and industries", "files": ("config",),
      "meanwhile": "Set on the Settings tab, under Cities and industries, beside the points each one adds to a job's score.",
-     "why": "Cities and industries you want to see first. These change the order of what you see, not what's kept.",
+     "why": "Cities and industries you want to see first. A city written with its state also keeps the onsite jobs there "
+            "that are outside your area.",
      "writes": ("search.toml › [promote]",)},
     {"id": "avoid", "group": "Your search", "label": "What to avoid", "required": False, "fallback": "settings/dealbreakers",
      "settings": "Dealbreakers", "files": ("config",),
@@ -748,7 +749,7 @@ def _clean(key: str, text) -> str:
             parsed = tomllib.loads(text)
         except tomllib.TOMLDecodeError as err:
             raise ValueError(f"profile/search.toml wouldn't read after that change ({err}), so nothing was saved.") from err
-        if not str(parsed.get("candidate", {}).get("name", "")).strip():
+        if not str(store._table(parsed, "candidate").get("name", "")).strip():
             raise ValueError("search.toml needs [candidate] name, so nothing was saved.")
     return text
 

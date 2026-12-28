@@ -75,7 +75,7 @@ def says(port: int, going: bool = False) -> dict[str, Any]:
 
 def _output(command: list[str], seconds: int = 15) -> str:
     try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=seconds, creationflags=NO_WINDOW).stdout or ""
+        return subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=seconds, creationflags=NO_WINDOW).stdout or ""
     except (OSError, subprocess.SubprocessError):
         return ""
 

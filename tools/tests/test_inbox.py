@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
 
-from support import CFG, Base
+from support import CFG, Base, assert_linear
 
 from mail_wordings import CANDIDATE, COLLEAGUE, FORWARDS, REJECTIONS
 from pyrite import claude_code, cli, discover, hosts, inbox, interviews, mailtext, server, sources, store, tasks
@@ -606,6 +606,176 @@ NOT_FROM_A_SHORTER_ADDRESS = (
 )
 
 
+PLAIN = "Hi Jordan, this is worth a look. See it on our careers page."
+# What an employer sends everyone on its list from its own full address, by subject and text: no answer to an application.
+MAILINGS = (
+    ("Firmware Engineer II and 5 more jobs for you", PLAIN), ("5 more jobs for you", PLAIN), ("7 new jobs for you this week", PLAIN),
+    ("3 new roles that match you", PLAIN), ("More opportunities for you at Contoso", PLAIN), ("Contoso: new openings matching you", PLAIN),
+    ("Recommended jobs for you", PLAIN), ("Jobs for you: Firmware Engineer II", PLAIN), ("New positions picked for you", PLAIN),
+    ("Job alert: Firmware Engineer II at Contoso", PLAIN), ("Your Contoso job alert", PLAIN), ("Contoso Job Alerts", "2 new jobs. Interview tips inside."),
+    ("Complete your profile", PLAIN), ("Jordan, complete your candidate profile", "Tell us about your skills so we can match you."),
+    ("Finish your Contoso profile", PLAIN), ("Reminder: finish your profile", PLAIN), ("Update your career profile", PLAIN),
+    ("Job alert: Test Technician", "Hi Jordan,\nNew jobs match your saved search.\nTest Technician\nFargo, ND | Full-time\nPosted 2 days ago\n"
+                                   "Buyer II\nDuluth, MN\nView all jobs\nUnsubscribe | Privacy policy"),
+    ("Contoso: new openings matching you", "Systems Technician, Duluth. Buyer, Fargo. View all jobs."),
+    ("Matching jobs for you", "Machinist II. Test Technician. Field Engineer. See details."), ("Your weekly job alert", "We found 4 new jobs near you. View all jobs."),
+    ("Recommended jobs for you", "Based on your profile, we picked these. Buyer. Planner. Welder. See more."),
+    ("20 new jobs for you", "We're hiring! See all open positions."), ("Jobs for you", "Welcome to Contoso Careers! Browse open roles."),
+    ("Your job alert", "4 new jobs match your saved search. Edit your alert settings or unsubscribe at any time."),
+    ("Complete your profile", "Join the Contoso talent community and hear about new jobs first."),
+    ("Complete your profile", "Add your skills so recruiters can find you."), ("Finish your profile", "Finish your profile and get job alerts. Visit our careers site."),
+)
+# The same words from someone answering you, and others near them.
+NOT_MAILINGS = (
+    ("Re: 5 more jobs for you", PLAIN), ("Fwd: Job alert", PLAIN), ("RE: Complete your profile", PLAIN),
+    ("Your application, and 3 more jobs for you", PLAIN), ("Complete your profile for your interview", PLAIN),
+    ("Complete your profile", "Please complete it before we meet. Are you free on Tuesday at 2?"),
+    ("Complete your profile", "We'd like to schedule an interview with you."), ("2 more roles for you", "Let me know if either would suit."),
+    ("Job alert", "Unfortunately, we have decided to move forward with other candidates."),
+    ("Another role for you", PLAIN), ("Is this the right role for you?", PLAIN), ("The job is yours", PLAIN), ("An interview with our founder", PLAIN),
+    ("Next steps in robotics", PLAIN), ("A few questions for you", PLAIN), ("Your profile", PLAIN), ("We looked at your profile", PLAIN),
+    ("Complete your coding test", PLAIN), ("Complete your background form", PLAIN), ("Other jobs for you to consider", PLAIN),
+    # From a person's own address, whatever it says.
+    ("5 more jobs for you", PLAIN), ("Complete your profile", PLAIN),
+)
+# What an employer writes to you alone in a mailing's words, from the address its mailings come from. Every one shows.
+TO_YOU_ALONE = (
+    ("Next step: complete your candidate profile", "To move your application forward we need you to complete your candidate profile by Friday."),
+    ("Please finish your profile", "Congratulations, you have been selected for the next stage. Please finish your profile."),
+    ("Complete your profile to schedule your phone screen", PLAIN), ("Complete your profile for Dana", "See our careers page."),
+    ("Complete your online profile", "We'd like to invite you to complete an online assessment."),
+    ("Action required: update your profile", "We are unable to process your application. Update your profile or your application will be withdrawn."),
+    ("A few more roles for you", "Unfortunately the role has been filled but I have two that suit you better. Can we talk this week? Dana"),
+    ("3 more roles for you", "Hi Jordan, following on from our chat, here are the three. Dana"),
+    ("Complete your profile", "We need this from you by Monday to go on."), ("Complete your job profile", ""),
+    ("Update your profile", "Your resume did not attach. Please upload it again within 5 days."),
+    ("Two new roles for you", "The Firmware Engineer II role has closed. We put you forward for these two instead."),
+    ("2 more jobs for you", "Would you be open to either of these? They report to the same manager you met."),
+    ("Job alert", "I saw you'd be good for this one too. Shall I send your resume over?"),
+    ("Complete your talent profile", "You've been shortlisted. Fill in the form so the panel has it."),
+    ("Recommended roles for you", "You didn't get this one, but the manager asked us to pass these on."),
+    ("Job alert: position reopened", "You applied for this before. We have reopened it and would like to look at you again."),
+    # The same with a mailing's own lines beside it, or in one.
+    ("Complete your profile", "It was lovely seeing you at the plant. See the open roles on our careers site and pick your favorite."),
+    ("2 more jobs for you", "The firmware role went to someone inside. See these jobs on our careers page."),
+    ("Complete your profile", "Your profile has no phone number, so nobody could ring you. Add it on our careers site."),
+    ("Job alert", "Your old role at Contoso is open again and the lead wants you back. See job."),
+    ("Recommended jobs for you", "We hired another person for the one you wanted. See more jobs here."),
+    ("Update your profile", "You're through to the final four. Update your careers page login."),
+    ("New roles for you", "It's a no for this one. See our open roles."), ("5 more jobs for you", "Rejected: Firmware Engineer. View all jobs."),
+    ("More roles for you", "Firmware Engineer II\nStatus: Not chosen\nView all jobs"), ("More roles for you", "Firmware Engineer: No\nSee more jobs"),
+    ("Complete your profile", "Welcome to Contoso! Add your skills on our careers site."), ("Job alert", "Contoso Has Picked You. View Details."),
+    ("Complete your profile", "PLEASE FINISH BY FRIDAY. SEE OUR CAREERS PAGE."), ("Complete your profile: Position Filled", "View all jobs."),
+    ("Complete your profile", "Sam wants your profile finished on our careers site."), ("More jobs for you", "See details\nDana Lee\nRecruiter"),
+    ("Update your profile", "Add your certifications on our careers site so the lab lead can sign off."),
+    ("More roles for you", "The first role went elsewhere, so see our open roles."), ("Job alert", "Hi Jordan we want you back! See all jobs."),
+)
+
+
+# What an employer writes back while its offer stands, and one that takes it back: none is a rejection to log.
+ON_AN_OFFER = (
+    "Thanks for the call. Unfortunately we're not able to move on base salary, but we can add a $10,000 signing bonus. The offer stands until December 31.",
+    "Unfortunately we can't extend the deadline past December 31. Please let us know by then.",
+    "We cannot go any further on base, but the offer is still open.",
+    "We have to rescind the offer, since the position has been filled.",
+)
+
+
+class AfterAnOffer(InboxBase):
+    def kinds(self, body, status, subject="Re: Offer"):
+        for table in ("events", "reply_mail", "jobs", "meta"):
+            self.conn.execute(f"DELETE FROM {table}")
+        job = self.applied("Brightwater Motion", title="Controls Engineer", url="https://brightwater.example/jobs/3", status=status)
+        self.scan(mail("Dana Okafor <dana@brightwater.example>", subject, body=body))
+        return [store.possible_replies(self.conn)[job]["kind"]]
+
+    def test_an_answer_about_its_terms_isnt_marked_a_rejection(self):
+        for body in ON_AN_OFFER:
+            with self.subTest(body):
+                self.assertNotEqual(self.kinds(body, "offer"), ["rejection"])
+        self.assertEqual(self.kinds(ON_AN_OFFER[0], "offer"), [""])
+
+    def test_before_one_the_same_words_are_marked_as_they_were(self):
+        for status in ("applied", "interviewing"):
+            for body in (*ON_AN_OFFER[:3], "Unfortunately, we have decided to move forward with other candidates."):
+                with self.subTest(status=status, body=body):
+                    self.assertEqual(self.kinds(body, status), ["rejection"])
+
+
+class EmployersMailings(InboxBase):
+    """#944, #915: more jobs, a job alert or a profile to fill in, from the employer's own full address."""
+
+    def shown(self, sender, subject, body, **kw):
+        job = self.applied(title=kw.pop("title", "Firmware Engineer II"), **kw)
+        first = self.scan(mail(sender, subject, body=body))
+        self.assertEqual(first["state"], "ok")
+        kept = store.possible_replies(self.conn).get(job)
+        for table in ("events", "reply_mail", "jobs", "meta"):
+            self.conn.execute(f"DELETE FROM {table}")
+        return kept
+
+    def test_they_arent_replies(self):
+        for sender in ("Contoso Careers <careers@contoso.com>", "Contoso <no-reply@us.greenhouse-mail.io>"):
+            for subject, body in MAILINGS:
+                with self.subTest(sender=sender, subject=subject):
+                    self.assertIsNone(self.shown(sender, subject if "contoso.com" in sender else f"Contoso: {subject}", body))
+
+    def test_an_answer_in_much_the_same_words_is(self):
+        for subject, body in NOT_MAILINGS:
+            with self.subTest(subject=subject, body=body):
+                self.assertIsNotNone(self.shown("Sam Lee <sam@contoso.com>", subject, body))
+
+    def test_a_request_or_an_answer_from_the_same_address_is(self):
+        """An employer asks for a profile when your application waits on it, and one hidden is never seen."""
+        for sender in ("Contoso Careers <careers@contoso.com>", "Contoso <contoso@myworkday.com>"):
+            for subject, body in TO_YOU_ALONE:
+                with self.subTest(sender=sender, subject=subject, body=body):
+                    self.assertIsNotNone(self.shown(sender, subject, body))
+
+    def test_nor_is_one_whose_text_isnt_all_there(self):
+        """Gmail's preview is cut, and it refuses the text of some."""
+        start = f"{PLAIN} We're hiring! See all open positions. View all jobs. Browse open roles."
+        for more in ({"snippet": start}, {"snippet": ""}):
+            with self.subTest(more):
+                job = self.applied(title="Firmware Engineer II")
+                mailcheck.ingest(self.conn, GMAIL_CFG, mailcheck.parse_export(json.dumps([exported("careers@contoso.com", "5 more jobs for you", **more)])))
+                self.assertEqual(len(self.replies(job)), 1)
+                for table in ("events", "reply_mail", "jobs", "meta"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_a_long_one_takes_no_longer_a_word(self):
+        for piece in ("View all jobs. ", "Buyer in Fargo ", "welcome to Contoso ", "hi Jordan "):
+            assert_linear(self, lambda size, piece=piece: inbox._said_to_all(piece * (size // len(piece)) + "View all jobs."), 20_000)
+
+    def test_a_jobs_own_title_doesnt_make_it_one(self):
+        self.assertIsNotNone(self.shown("Sam Lee <sam@contoso.com>", "Job Alerts Engineer", PLAIN, title="Job Alerts Engineer"))
+
+    def test_nor_is_anything_from_someone_on_the_job(self):
+        job = self.applied(title="Firmware Engineer II")
+        interviews.add_person(self.conn, job, {"name": "Riley", "role": "outside_recruiter", "email": "riley@agency.example"})
+        self.scan(mail("Riley <riley@agency.example>", "3 more roles for you", body=PLAIN))
+        self.assertEqual(len(self.replies(job)), 1)
+
+    def test_one_isnt_read_again_and_doesnt_hold_back_the_follow_up(self):
+        week = datetime.now(UTC) - timedelta(days=9)
+        for gmail in (False, True):
+            with self.subTest(gmail=gmail):
+                for table in ("events", "reply_mail", "jobs", "meta"):
+                    self.conn.execute(f"DELETE FROM {table}")
+                job = self.applied(title="Firmware Engineer II", applied_at=week.isoformat(timespec="seconds"), status_changed_at=week.isoformat(timespec="seconds"),
+                                   next_action="Follow up", next_action_date=date.today().isoformat())
+                when = week + timedelta(days=4)
+                if gmail:
+                    item = exported("careers@contoso.com", "Complete your profile", date=when.isoformat(), snippet=PLAIN)
+                    mailcheck.ingest(self.conn, GMAIL_CFG, mailcheck.parse_export(json.dumps([item])))
+                else:
+                    alert = mail("careers@contoso.com", "5 more jobs for you", date=f"{when:%a, %d %b %Y %H:%M:%S} +0000", body=PLAIN)
+                    self.scan(alert)
+                    self.scan(alert)
+                    self.assertNotIn(inbox.BODY_FETCH, [command[-1] for command in self.fake.commands])
+                self.assertEqual([o["kind"] for o in server.build_state(self.conn, CFG)["orders"] if o["job_id"] == job], ["Follow up"])
+
+
 class FromAShorterAddress(InboxBase):
     REJECTS = "Unfortunately, we have decided to move forward with other candidates."
 
@@ -752,6 +922,15 @@ class ThroughAService(InboxBase):
         job = self.applied("Quill Robotics", title="Staff Engineer")
         result = self.gmail(reply_to="ana@quillrobotics.com")
         self.assertEqual((len(self.replies(job)), len(result["alerts"])), (1, 1))
+
+    def test_over_gmail_an_offer_answered_at_the_employers_known_address_has_no_warning(self):
+        # This used to warn, as the one above still does, where the employer's domain is only guessed from its name. The
+        # warning says "Don't click", which on a real offer letter can cost the offer, and a service that signs for an
+        # employer always sends from its own address with the employer's to reply to. So with that address on record, from
+        # the posting's link here, where the answers go is no sign. ScamRules has what still warns.
+        job = self.applied("Quill Robotics", title="Staff Engineer", url="https://quillrobotics.com/jobs/7")
+        result = self.gmail(reply_to="ana@quillrobotics.com", from_name="Ana Reyes via Docusign")
+        self.assertEqual((len(self.replies(job)), result["alerts"]), (1, []))
 
     def test_over_gmail_an_offer_answered_to_someone_else_is_a_warning_alone(self):
         # Anyone can have DocuSign send an offer in an employer's name, with the answers coming to them.
@@ -2199,7 +2378,7 @@ class MailExport(MailBase):
                                                         labels=["CATEGORY_PROMOTIONS"], body="B" * 10000)]))
         item = items[0]
         self.assertEqual((item.name, item.address, item.subject), ("Sam Lee", "sam@contoso.com", "Your application"))
-        self.assertEqual(item.reply_domain, "gmx.com")
+        self.assertEqual(item.reply_domains, ("gmx.com",))
         self.assertEqual(item.links, ("wa.me",))
         self.assertTrue(item.bulk)
         self.assertLessEqual(len(item.text), mailcheck.MAX_TEXT)
@@ -2318,6 +2497,89 @@ class ScamRules(unittest.TestCase):
         # With no domain known, the name alone is all there is to go on.
         self.assertEqual(mailcheck.assess(self.item(from_address="talent@aperture.ai", subject="Aperture AI interview"),
                                           {"Aperture AI": set()}), [])
+
+    def through(self, **kw):
+        """What's wrong with a mail about Contoso's offer that came through a service, with this about it changed."""
+        said = {"from_address": "dse@docusign.net", "from_name": "Dana Okafor via Docusign", "subject": "Contoso: offer letter for Jordan Ellis",
+                "reply_to": "dana@contoso.com", **kw}
+        return self.reasons(**said)
+
+    def test_answers_to_the_employers_known_address_are_no_sign_through_a_signing_or_scheduling_service(self):
+        for kw in ({}, {"reply_to": "Dana Okafor <dana@contoso.com>"}, {"reply_to": "dana@mail.contoso.com"}, {"from_address": "no-reply@calendly.com",
+                   "from_name": "Calendly", "subject": "Confirmed: interview with Contoso"}, {"from_address": "echosign@echosign.com", "from_name": "Contoso"},
+                   {"from_address": "dse@eumail.docusign.net"}):
+            with self.subTest(kw):
+                self.assertEqual(self.through(**kw), [])
+
+    def test_and_nothing_else_about_such_mail_is_let_off(self):
+        """Each of these warned before that did, and has to go on."""
+        there = "Replies would go to"
+        for what, kw, sign in (
+                # Who the answers go to.
+                ("a lookalike's address", {"reply_to": "dana@contoso-offers.com"}, there),
+                ("the name at a cheap ending", {"reply_to": "dana@contoso.top"}, there),
+                ("the name at another ending than its own", {"reply_to": "dana@contoso.net"}, there),
+                ("a misspelling", {"reply_to": "dana@contosso.com"}, there),
+                ("its address in front of someone else's", {"reply_to": "dana@contoso.com.hr-verify.example"}, there),
+                ("letters of another alphabet", {"reply_to": "dana@\u0441ontoso.com"}, there),
+                ("a personal address", {"reply_to": "contoso@" + "gmx.com"}, there),
+                ("another employer's address", {"reply_to": "dana@hooli-mailcheck.example"}, there),
+                ("a stranger's", {"reply_to": "dana@agency.example"}, there),
+                ("a stranger's and the employer's", {"reply_to": "pay@agency.example, dana@contoso.com"}, there),
+                ("a stranger's under the employer's name", {"reply_to": '"dana@contoso.com" <pay@agency.example>'}, there),
+                ("both, each in brackets", {"reply_to": "Dana <dana@contoso.com>, <pay@agency.example>"}, "to contoso.com and agency.example"),
+                ("the employer's twice", {"reply_to": "Dana <dana@contoso.com>, Sam <sam@contoso.com>"}, there),
+                # Who sent it.
+                ("a service that isn't one", {"from_address": "dse@docusign-mail.example"}, there),
+                ("a service's name in front of another domain", {"from_address": "dse@docusign.net.sign-now.example"}, there),
+                ("a service's name at a cheap ending", {"from_address": "dse@docusign.top"}, there),
+                ("a testing service", {"from_address": "noreply@codesignal.com", "subject": "Contoso: your coding assessment"}, there),
+                ("a payroll service", {"from_address": "no-reply@adp.com"}, there),
+                ("no service at all", {"from_address": "dana@agency.example", "from_name": "Dana Okafor"}, there),
+                # Two weak signs of other kinds, and one strong.
+                ("a second employer named", {"subject": "Contoso and Hooli Autonomy: offer letter"}, "Names Hooli Autonomy"),
+                ("a rush", {"body": "Sign within 24 hours."}, "Pushes for speed"),
+                ("flattery", {"body": "You have been selected."}, "Too easy"),
+                ("a hidden link", {"links": ["https://bit.ly/x"]}, "Links through bit.ly"),
+                ("a form", {"links": ["https://forms.gle/x"]}, "Asks for details on a form"),
+                ("a free page", {"links": ["https://contoso-offer.vercel.app/x"]}, "anyone can put up a page"),
+                ("ID", {"body": "Send a copy of your passport."}, "Mentions passport"),
+                ("LinkedIn in place of a site", {"body": "Look me up on LinkedIn."}, "Points you to LinkedIn"),
+                ("code to run", {"body": "Clone the repo first."}, "fake interviews"),
+                ("money", {"body": "Pay the onboarding fee to accept."}, "never pay"),
+                ("a chat app", {"body": "Text us on WhatsApp to accept."}, "WhatsApp"),
+                ("a code", {"body": "Send me the code we just texted you."}, "opens your accounts"),
+                ("another address shown", {"from_name": "dana@contoso.com"}, "Shows dana@contoso.com")):
+            with self.subTest(what):
+                reasons = self.through(**kw)
+                self.assertTrue(any(sign in reason for reason in reasons), reasons)
+
+    def test_every_address_to_reply_to_is_read_however_the_list_is_written(self):
+        """A list with its addresses in brackets was read as none, so it gave no sign."""
+        personal = "pay@" + "gmx.com"
+        away = lambda reply_to: [reason for reason in self.reasons(from_address="dana@contoso.com", from_name="Dana Okafor", subject="Contoso: offer letter",
+                                                                  body="Pay the onboarding fee to accept.", reply_to=reply_to) if "Replies would" in reason]
+        for reply_to, named in (
+                ("Dana <dana@contoso.com>, <pay@agency.example>", "agency.example"), ("<pay@agency.example>, Dana <dana@contoso.com>", "agency.example"),
+                ("dana@contoso.com, pay@agency.example", "agency.example"), ("pay@agency.example, dana@contoso.com", "agency.example"),
+                ("dana@contoso.com; Pay <pay@agency.example>", "agency.example"), ("dana@contoso.com pay@agency.example", "agency.example"),
+                ('"Okafor, Dana" <dana@contoso.com>, "Pay" <pay@agency.example>', "agency.example"), ("dana@contoso.com <pay@agency.example>", "agency.example"),
+                (f"<a@agency.example>, <{personal}>", "gmx.com and agency.example"), ("<pay@agency.example", "agency.example"),
+                (", ".join(f"Dana <dana{n}@contoso.com>" for n in range(20)) + ", <pay@agency.example>", "agency.example")):
+            with self.subTest(reply_to):
+                self.assertEqual(away(reply_to), [f"Replies would go to {named}, not contoso.com"])
+        for reply_to in ("", "Dana <dana@contoso.com>, Sam <sam@contoso.com>", "dana@contoso.com (Dana Okafor)", '"Okafor, Dana" <dana@contoso.com>',
+                         "Dana <dana@contoso.com>, <reply+1@greenhouse.io>", '"pay@agency.example" <dana@contoso.com>', "Dana Okafor", "<>, <>"):
+            with self.subTest(reply_to):
+                self.assertEqual(away(reply_to), [])
+        # A personal one among them is a sign by itself, as it is alone.
+        self.assertTrue(self.reasons(from_address="dana@contoso.com", subject="Contoso interview", reply_to=f"Dana <dana@contoso.com>, <{personal}>"))
+
+    def test_an_employer_the_sender_only_signs_for_isnt_the_one_answered(self):
+        # Two known employers, one named and one only signed for in the text: the answers go to the second.
+        self.assertTrue(self.through(reply_to="dana@hooli-mailcheck.example", body="I'm Dana, founder of Hooli Autonomy. About the interview."))
+        # Nor is one whose own address isn't on record.
+        self.assertTrue(mailcheck.assess(self.item("dse@docusign.net", "Contoso: offer letter", reply_to="dana@contoso.com"), {"Contoso": set()}))
 
     def test_a_personal_address_claiming_the_company_is_a_strong_sign(self):
         reasons = self.reasons(from_address="contoso.recruiting@gmx.com", from_name="Contoso HR", subject="Interview")

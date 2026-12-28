@@ -236,6 +236,8 @@ def _backdate(conn, job_id: int, age: float, steps: list[str], follow_up: int) -
         # Only the dates set_status set: a job that never heard back has no reply date to move.
         if when:
             conn.execute(f"UPDATE jobs SET {column} = ? WHERE id = ? AND {column} IS NOT NULL", (when, job_id))
+            if day := store.DAY_OF.get(column):
+                conn.execute(f"UPDATE jobs SET {day} = ? WHERE id = ? AND {column} IS NOT NULL", (store.local_day(when).isoformat(), job_id))
     if "applied" in stamps:
         # The follow-up falls due a set time after applying, as it would have then.
         due = (datetime.fromisoformat(stamps["applied"]) + timedelta(days=follow_up)).astimezone().date().isoformat()

@@ -127,11 +127,9 @@ class InUse(ClaudeRun):
 
     def test_autofill_is_waited_for_and_never_named_as_one_to_end(self):
         # #915: it notes no process, and ending one would close a form that's being filled.
-        ahead = store.now()
         self.started(workday.STARTED)
         claude_code.note_process(self.conn, self.job, workday.STARTED)
-        late = datetime.fromisoformat(ahead) + timedelta(days=3)
-        self.assertEqual(inuse.silent(self.conn, late), [])
+        self.assertEqual(inuse.on_a_job(self.conn), [])
         self.assertIn("Autofill is going", inuse.going(self.conn))
 
     def test_a_start_dated_ahead_is_over_unless_its_process_is_there(self):

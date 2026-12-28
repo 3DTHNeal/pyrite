@@ -1,12 +1,16 @@
 """Small helpers that many modules need and none owns."""
+import errno
 import hashlib
 import json
 import os
 import re
 import stat
+import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -34,6 +38,25 @@ def time_is_up(started: str, minutes: float) -> bool:
     """Whether a run that started then is over, for one that no process says is still there: longer ago than `minutes`, or so
     far ahead that it would otherwise count as going until that day came (#906)."""
     return not -AHEAD_MINUTES <= (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds() / 60 <= minutes
+
+
+def slept() -> float:
+    """The seconds this computer has been asleep since it was started, for every process alike, or 0 where it can't say. Each
+    system keeps two clocks that nobody sets, one of which stops while it sleeps."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            kernel32, awake = ctypes.windll.kernel32, ctypes.c_ulonglong()
+            kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+            if not kernel32.QueryUnbiasedInterruptTime(ctypes.byref(awake)):  # In tenths of a microsecond.
+                return 0.0
+            return max(0.0, kernel32.GetTickCount64() / 1000 - awake.value / 10_000_000)
+        if sys.platform == "darwin":
+            return max(0.0, time.clock_gettime(time.CLOCK_MONOTONIC) - time.clock_gettime(time.CLOCK_UPTIME_RAW))
+        return max(0.0, time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC))
+    except (AttributeError, OSError):
+        return 0.0
 
 
 def plural(count: int, one: str, many: str = "") -> str:
@@ -85,8 +108,38 @@ def company_key(name: str | None) -> str:
     return " ".join(kept)
 
 
+def employer_key(name: str | None) -> str:
+    """What two spellings of one employer's name share: company_key, or for a name with no letters or digits, the name."""
+    return company_key(name) or " ".join((name or "").split()).casefold()
+
+
+def dedupe_key(title: str, description: str) -> str:
+    """A posting's fingerprint, from its title and how its text starts, which often appears once per city. Its employer's name
+    isn't in it, since one employer's is spelled several ways, so whatever finds two alike compares the employers too
+    (discover._exact_twin). Stored with each job, so changing it needs a migration."""
+    norm = re.sub(r"\W+", " ", f"{title}|{description[:600]}").lower()
+    return hashlib.sha1(norm.encode(), usedforsecurity=False).hexdigest()
+
+
 # What starts a formula in a spreadsheet, the full-width forms some versions of Excel read the same way included.
 _FORMULA = tuple("=+-@＝＋－＠")
+
+
+_SENTENCE_BREAK = re.compile(r"[.!?](?=[\s\"”’')]|$)|\n")
+
+
+def sentence_at(text: str, start: int, end: int, most: int = 160) -> str:
+    """The sentence of `text` around the words from `start` to `end`, to quote: on one line, and cut with "…" where it runs
+    on for more than `most` characters either side of them. No more of the text than that is read."""
+    low, high = max(0, start - most), min(len(text), end + most)
+    opened = [found.end() for found in _SENTENCE_BREAK.finditer(text, low, start)]
+    closed = _SENTENCE_BREAK.search(text, max(start, end - 1), high)
+    said = " ".join(text[opened[-1] if opened else low:closed.end() if closed else high].split()).lstrip("\"”’')•*- ")
+    if low and not opened:
+        said = "…" + said.partition(" ")[2]
+    if high < len(text) and not closed:
+        said = said.rpartition(" ")[0].rstrip(" ,;:") + "…"
+    return said
 
 
 def sheet_cell(value: Any) -> str:
@@ -164,12 +217,8 @@ def write_atomic(path: Path, text: str) -> None:
     write_bytes_atomic(path, text.encode("utf-8"))
 
 
-def write_bytes_atomic(path: Path, data: bytes) -> None:
-    """Write a whole file or nothing: to a temporary file of its own beside it, flushed to the disk, then moved over it in
-    one step, so a power cut leaves the one or the other too (#824). A reader never sees half a file, and two writers at
-    once never share a temporary name, so one never moves the other's. The move is replace()'s, which raises Busy when
-    something keeps the file open. The file keeps its permissions; a new one gets what an ordinary write would give it."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _beside(path: Path, data: bytes) -> Path:
+    """A temporary file of its own beside `path`, on the disk whole, with the permissions the file there has."""
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as file:
@@ -177,11 +226,69 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
             file.flush()
             os.fsync(file.fileno())
         os.chmod(temporary, _mode_for(path))
-        replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+    return Path(temporary)
+
+
+def write_bytes_atomic(path: Path, data: bytes) -> None:
+    """Write a whole file or nothing: to a temporary file of its own beside it, flushed to the disk, then moved over it in
+    one step, so a power cut leaves the one or the other too (#824). A reader never sees half a file, and two writers at
+    once never share a temporary name, so one never moves the other's. The move is replace()'s, which raises Busy when
+    something keeps the file open. The file keeps its permissions; a new one gets what an ordinary write would give it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = _beside(path, data)
+    try:
+        replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     flush_folder(path.parent)
+
+
+# What a write says on a full disk, or once this account has used up its share of one.
+DISK_FULL = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+
+
+@contextmanager
+def written_together(files: dict[Path, bytes]) -> Iterator[None]:
+    """Write these files in this order, all of them or none, around what records it: when one can't be written, or what's inside
+    this fails, those already changed go back to what they held. Each is on the disk beside its place before the first one
+    changes, with a copy of what's there now, so a full disk stops this early and putting back needs no room. Raises OSError,
+    which names the file."""
+    new, old, moved = {}, {}, []
+    try:
+        for path, data in files.items():
+            try:
+                new[path] = _beside(path, data)
+                if path.exists():
+                    old[path] = _beside(path, path.read_bytes())
+            except OSError as err:
+                err.filename, err.filename2 = str(path), None
+                raise
+        for path in files:
+            try:
+                replace(new[path], path)
+            except OSError as err:
+                err.filename, err.filename2 = str(path), None
+                raise
+            moved.append(path)
+        for folder in {path.parent for path in files}:
+            flush_folder(folder)
+        yield
+    except BaseException:
+        for path in reversed(moved):
+            with suppress(OSError):
+                if path in old:
+                    replace(old[path], path)
+                else:
+                    path.unlink()
+        raise
+    finally:
+        for temporary in (*new.values(), *old.values()):
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
 
 
 _METRO_SUFFIX = re.compile(r"\s+(msa|micro\s?sa|metropolitan statistical area|\(metropolitan statistical area\))$")

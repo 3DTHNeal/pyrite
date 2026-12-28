@@ -222,7 +222,7 @@ class Settings(SettingsBase):
         for pair in (("Chicago, IL", "Chicago, Illinois"), ("Chicago, Illinois", "chicago, il"), ("St. Louis, MO", "Saint Louis, Missouri"),
                      ("Portland, OR", "Portland, Oregon"), ("Madison, WI", "Madison, WI, USA")):
             with self.subTest(pair=pair):
-                with self.assertRaisesRegex(ValueError, f"'{re.escape(pair[0])}' and '{re.escape(pair[1])}' are the same city"):
+                with self.assertRaisesRegex(ValueError, f"^“{re.escape(pair[0])}” and “{re.escape(pair[1])}” are the same city. Take one out.$"):
                     settings.save(self.body(cities=[{"name": name} for name in pair]))
                 self.assertEqual(self.text(), SETTINGS_TOML)
         others = ["Portland, OR", "Portland, ME", "Chicago", "Chicago, IL", "Greater Chicago, IL", "Kansas City, MO", "Kansas City, KS",

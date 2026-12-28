@@ -1,0 +1,227 @@
+"""Figures a draft writes in ways the assay doesn't read as one: "twentyfold", "x8", "three quarters", "2/3", "$3.000.000",
+"7-figure" and "4O" with a letter for its zero (#285).
+
+The assay blocks a number no source gives, and these pass it without a word. This finds them, says what each one is, and
+whether a source gives that amount in any form. It judges nothing: checks.figure_warnings warns of one that none does. What the
+assay does read is left to it, so a form it learns to read stops being found here by itself.
+"""
+import functools
+import re
+from collections.abc import Iterator
+from typing import NamedTuple
+
+from assay.numbers import quantities
+
+from . import units
+
+MULTIPLE, SHARE, NUMBER, SUM = "multiple", "share", "number", "sum"
+
+
+class Figure(NamedTuple):
+    """One figure: where it stands in its line, as it's written, and what it is. A share is a part of one, and a sum
+    is known only by how many figures long it is."""
+    start: int
+    end: int
+    said: str
+    kind: str
+    amount: float
+
+    def read(self) -> str:
+        """What the figure is, as a warning says it."""
+        if self.kind == SUM:
+            return f"a sum {self.amount:.0f} figures long"
+        if self.kind == SHARE:
+            return f"or {int(100 * self.amount + 0.5)}%"
+        return f"or {self.amount:,.12g}{'x' if self.kind == MULTIPLE else ''}"
+
+
+_ONES = {name: at for at, name in enumerate(("one", "two", "three", "four", "five", "six", "seven", "eight", "nine"), 1)}
+_TEENS = {name: at for at, name in enumerate(("eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"), 11)}
+_TENS = {name: 10 * at for at, name in enumerate(("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"), 2)}
+_PARTS = {"half": 2, "third": 3, "quarter": 4, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10}
+
+_FOLD = re.compile(rf"\b(?:(?P<tens>{'|'.join(_TENS)})(?:[- ]?(?P<ones>{'|'.join(_ONES)}))?|(?P<teens>{'|'.join(_TEENS)}))[- ]?fold\b", re.I)
+# "x8", but not the lanes of a card, "PCIe x8", nor the name of a processor.
+_BY = re.compile(r"(?<![\w.,/×-])(?<!\d )[x×](?!(?:86|64|32)\b)(?P<by>\d{1,4}(?:\.\d+)?)(?![\w/×]|-(?!x\d)|\.\d)")
+_LANES = re.compile(r"(?:\bPCIe?|\bPCI[ -]Express|\bSATA|\bNVMe|\bDDR\w*|\bGen\s?\d|\blanes?|\bslots?)\s*$", re.I)
+_LANES_AFTER = re.compile(r"\s*(?:lanes?|slots?|links?|cards?|risers?|architectures?|processors?)\b", re.I)
+_TIMES = re.compile(r"(?<![\w.,-])(?P<times>\d{1,4}(?:\.\d+)?)(?:-times\b|\s+times\s+over\b)", re.I)
+
+_WORDED = re.compile(rf"\b(?P<of>a|{'|'.join(_ONES)}|\d{{1,2}})[- ](?P<part>{'|'.join(_PARTS)})(?P<more>s?)\b(?![-'’])", re.I)
+_SLASHED = re.compile(r"(?<![\w./⁄$€£-])(?<!\d )(?P<top>\d)(?P<bar>\s?[/⁄]\s?)(?P<bottom>\d{1,2})(?![\w/⁄-]|\.\d|[\"”″'])")
+# What a part is cut into, or a length or a time that a fraction only measures: "a half hour", "3/8 inch", "one third party".
+_MEASURED = re.compile(r"\s+(?:(?:an?\s+)?(?:hours?|days?|minutes?|seconds?|weeks?|months?|years?|inch(?:es)?|in\.|miles?|feet|foot|ft|m?m\b|cm|"
+                       r"cups?|points?|steps?|turns?|marathons?|scale|dozen|percent|million|billion|part(?:y|ies)|rounds?|graders?|grade)\b)", re.I)
+# What says a fraction is a share of something, before it or after it.
+_OF_IT = re.compile(r"\s+(?:of\b(?!\s+(?:(?:steady|strong|straight|consecutive|solid|record|revenue|sales|profit)\s+)*(?:growth|profits?|results|losses|"
+                    r"(?:19|20)\d\d|fiscal|last|this|next)\b)|(?:less|more|fewer|faster|slower|lower|higher|shorter|smaller|larger|cheaper|quicker|"
+                    r"the|as)\b)", re.I)
+_NEARLY = r"(?:about|around|roughly|nearly|almost|approximately|just|over|under|only|some)"
+_BY_IT = re.compile(rf"\b(?:(?:by|than|least|most|{_NEARLY})\s+)(?:{_NEARLY}\s+)*$", re.I)
+_WHILE = re.compile(rf"\b(?:for|in|within|over|last|past|next|first|final|after|every|each)\s+(?:the\s+)?(?:(?:last|past|next|first|final)\s+)?"
+                    rf"(?:{_NEARLY}\s+)*$", re.I)
+# What two numbers and a slash name rather than share: "phase 2/3".
+_NAMES = re.compile(r"\b(?:phase|tier|level|type|class|stage|version|page|part|step|gen|generation|group|category|grade|season|section|"
+                    r"question|SIL|ASIL)s?\s+$", re.I)
+NEAR = 40  # How far before and after a figure is read for what it says.
+
+_MONEY = re.compile(r"(?P<sign>[$€£])\s?(?P<money>\d{1,3}(?:\.\d{3}){2,4}|\d{2,3}\.\d{3}|\d\.000)(?![\d,]|\.\d)")
+_DOTTED = re.compile(r"(?<![\w.,$€£-])(?<![$€£] )(?P<dotted>\d{1,3}(?:\.\d{3}){2})(?![\w-]|[.,]\d)")
+_UNDERSCORED = re.compile(r"(?<![\w.,])(?P<under>\d{1,3}(?:_\d{3})+)(?![\w.]\d|\w)")
+_LONG = re.compile(r"(?<![\w.,-])(?P<long>[4-9]|1[0-2])(?:-figures?\b|\s+figure\b|\s+figures\b(?P<many>))", re.I)
+_MONEY_BEFORE = re.compile(r"\b(?:sav\w+|earn\w*|worth|into|reach\w*|low|mid|high|rais\w+|made|making|paid|clos\w+|sold|won|spen[dt]\w*)\s+$", re.I)
+_LISTED = re.compile(r"\s*(?:and|or|in|for|with|,)", re.I)
+# A letter O where a zero belongs. A small one only between digits, since "4o" names a model.
+_LETTER_O = re.compile(r"(?<![\w.,-])(?<!GPT )(?=\d*[Oo])(?P<zeros>\d(?:\d|O|o(?=\d))*)(?P<scale>[KkMB])?(?!\w)")
+_SCALES = {"": 1, "k": 1e3, "m": 1e6, "b": 1e9}
+
+
+def _shares(text: str, sure: bool = False) -> Iterator[Figure]:
+    """The fractions a line gives as a share. With `sure`, any it gives, however it's put, as a source's are read."""
+    for m in _WORDED.finditer(text):
+        of, part = m["of"].lower(), m["part"].lower()
+        top, bottom = int(of) if of.isdigit() else _ONES.get(of, 1), _PARTS[part]
+        if not 0 < top < bottom:
+            continue
+        before, after = text[max(0, m.start() - NEAR):m.start()], text[m.end():m.end() + NEAR]
+        if sure:
+            share = True
+        elif _MEASURED.match(after) or (top == 1) == bool(m["more"]):
+            share = False
+        elif of == "a":
+            share = before.lower().endswith("by ")  # "By a half". The assay reads "by a third".
+        elif part == "quarter":
+            share = bool(_OF_IT.match(after) or _BY_IT.search(before) and not _WHILE.search(before))  # Or a stretch of a year.
+        else:
+            share = "-" in m[0] or bool(_OF_IT.match(after) or _BY_IT.search(before))
+        if share:
+            yield Figure(m.start(), m.end(), m[0], SHARE, top / bottom)
+    for m in _SLASHED.finditer(text):
+        top, bottom = int(m["top"]), int(m["bottom"])
+        if not 0 < top < bottom or not sure and bottom > 10:
+            continue
+        before, after = text[max(0, m.start() - NEAR):m.start()], text[m.end():m.end() + NEAR]
+        if sure or _MEASURED.match(after) is None and not _NAMES.search(before) and ("⁄" in m["bar"] or _OF_IT.match(after) or _BY_IT.search(before)):
+            yield Figure(m.start(), m.end(), m[0].replace("⁄", "/"), SHARE, top / bottom)
+
+
+def _found(text: str) -> Iterator[Figure]:
+    for m in _FOLD.finditer(text):
+        amount = _TEENS[m["teens"].lower()] if m["teens"] else _TENS[m["tens"].lower()] + _ONES.get((m["ones"] or "").lower(), 0)
+        yield Figure(m.start(), m.end(), m[0], MULTIPLE, amount)
+    for m in _BY.finditer(text):
+        if not _LANES.search(text, max(0, m.start() - NEAR), m.start()) and not _LANES_AFTER.match(text, m.end()):
+            yield Figure(m.start(), m.end(), m[0], MULTIPLE, float(m["by"]))
+    for m in _TIMES.finditer(text):
+        yield Figure(m.start(), m.end(), m[0], MULTIPLE, float(m["times"]))
+    yield from _shares(text)
+    for pattern, name in ((_MONEY, "money"), (_DOTTED, "dotted"), (_UNDERSCORED, "under")):
+        for m in pattern.finditer(text):
+            yield Figure(m.start(), m.end(), m[0], NUMBER, float(re.sub(r"[._]", "", m[name])))
+    for m in _LONG.finditer(text):
+        if m["many"] is None or _MONEY_BEFORE.search(text, max(0, m.start() - NEAR), m.start()) and not _LISTED.match(text, m.end()):
+            yield Figure(m.start(), m.end(), m[0], SUM, float(m["long"]))
+    for m in _LETTER_O.finditer(text):
+        yield Figure(m.start(), m.end(), m[0], NUMBER, float(re.sub("[Oo]", "0", m["zeros"])) * _SCALES[(m["scale"] or "").lower()])
+
+
+# What each figure has in it, so a line with none is passed by at once.
+_ANY = re.compile(r"fold\b|[x×]\d|\btimes\b|-times|hal(?:f|ves)\b|(?:third|quarter|fourth|fifth|sixth|seventh|eighth|ninth|tenth)s?\b|"
+                  r"\d\s?[/⁄]\s?\d|\d\.\d{3}|\d_\d|figure|\d[Oo]", re.I)
+
+
+def unread(text: str) -> list[Figure]:
+    """The figures of one line that the assay doesn't read, in the order they stand."""
+    if not _ANY.search(text):
+        return []
+    found = sorted(set(_found(text)))
+    held = [(q.start, q.end) for q in quantities(text) if q.kind == MULTIPLE] if found else []
+    return [figure for figure in found if not any(start < figure.end and figure.start < end for start, end in held)]
+
+
+class Given(NamedTuple):
+    """What the sources give, in every form a figure may be checked against."""
+    said: frozenset[str]
+    multiples: tuple[float, ...]
+    shares: tuple[float, ...]
+    numbers: frozenset[float]
+    sums: frozenset[int]
+
+
+_WORD_MULTIPLE = re.compile(r"\b(?:(?P<two>doubl\w+|twice)|(?P<three>tripl\w+|thrice)|(?P<four>quadrupl\w+)|(?P<half>halv\w+|half))\b", re.I)
+_N_TIMES = re.compile(r"(?<![\w.,])(\d{1,4}(?:\.\d+)?)[- ]times\b", re.I)
+_SUM_SAID = re.compile(r"(?<![\w.,])(\d{1,2})[- ]figures?\b", re.I)
+# What joins two numbers of a line that give one share or multiple between them: "8 of 12", "from 40 minutes to 10".
+_JOINED = re.compile(r"(?:\bout\s+of\b|\bof\b|\bto\b|\binto\b|\binstead\s+of\b|\brather\s+than\b|\bagainst\b|\bversus\b|\bvs\b|/|→|->|=>)", re.I)
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[-\s]+", " ", text.replace("⁄", "/")).strip().lower()
+
+
+@functools.lru_cache(maxsize=16)
+def given(sources: str) -> Given:
+    """What these sources give. A line is read with its small numbers in words as digits too, so they're to be in it both ways
+    (checks.figure_warnings). Two numbers a line joins give the share and the multiple between them as well: that's a sum to
+    check, and no figure of its own."""
+    said: set[str] = set()
+    multiples: set[float] = set()
+    shares: set[float] = set()
+    numbers: set[float] = set()
+    sums: set[int] = set()
+    for row in sources.splitlines():
+        found = quantities(row)
+        for figure in _found(row):
+            said.add(_plain(figure.said))
+            {MULTIPLE: multiples, SHARE: shares, NUMBER: numbers, SUM: sums}[figure.kind].add(figure.amount)  # type: ignore[attr-defined]
+        shares.update(figure.amount for figure in _shares(row, sure=True))
+        for m in _WORD_MULTIPLE.finditer(row):
+            if m["half"]:
+                shares.add(0.5)
+            else:
+                multiples.add(2 if m["two"] else 3 if m["three"] else 4)
+        multiples.update(float(m[1]) for m in _N_TIMES.finditer(row))
+        sums.update(int(m[1]) for m in _SUM_SAID.finditer(row))
+        counted = []
+        for q in found:
+            if q.amount is None:
+                continue
+            amount = float(q.amount)
+            if q.kind == "percent":
+                shares.add(amount / 100)
+                multiples.add(amount / 100)
+                numbers.add(amount)
+            elif q.kind == MULTIPLE:
+                multiples.add(amount)
+            else:
+                counted.append(q)
+                numbers.add(amount)
+                if 0 < amount < 1:
+                    shares.add(amount)
+                if q.money and amount >= 1:
+                    sums.add(len(str(int(amount))))
+        measured = units.read(row, counted) if len(counted) > 1 else {}
+        for one, other in zip(counted, counted[1:], strict=False):
+            if other.start - one.end > NEAR or not _JOINED.search(row, one.end, other.start):
+                continue
+            sizes = [_size(float(q.amount or 0), measured.get(q.start)) for q in (one, other)]
+            low, high = sorted(sizes if measured.get(one.start) and measured.get(other.start) else [float(one.amount or 0), float(other.amount or 0)])
+            if low > 0:
+                shares.update((low / high, 1 - low / high))
+                multiples.add(high / low)
+    return Given(frozenset(said), tuple(sorted(multiples)), tuple(sorted(shares)), frozenset(numbers), frozenset(sums))
+
+
+def _size(amount: float, measured: units.Amount | None) -> float:
+    return measured.number * measured.readings[0].size if measured and measured.readings else amount
+
+
+def holds(sources: Given, figure: Figure) -> bool:
+    """Whether the sources give the figure in some form: a share to the nearest percent either way, so 66% is two thirds."""
+    if _plain(figure.said) in sources.said:
+        return True
+    if figure.kind == SHARE:
+        return any(abs(share - figure.amount) < 0.01 for share in sources.shares)
+    if figure.kind == MULTIPLE:
+        return any(abs(multiple - figure.amount) <= 0.02 * figure.amount for multiple in sources.multiples)
+    return figure.amount in (sources.sums if figure.kind == SUM else sources.numbers)

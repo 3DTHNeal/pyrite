@@ -33,7 +33,7 @@ from . import (
     prompts,
     recheck,
     refresh,
-    signals,
+    runstop,
     skillage,
     stretch,
     whyfailed,
@@ -57,7 +57,7 @@ from .pipeline import (
     text_read,
     worth_a_look,
 )
-from .store import NO_TEXT, NO_VERDICT, ROOT, UnreadableFile, get_job, log_event, now, shorten, unclear_verdicts
+from .store import NO_TEXT, NO_VERDICT, ROOT, UnreadableFile, get_job, load_config, log_event, now, shorten, unclear_verdicts
 
 FITS = ("strong", "good", "stretch", "skip")
 # A first draft and two fixes, as the instructions for a hand-run session allow.
@@ -179,7 +179,7 @@ def tailor_prompt(job, folder: str, cfg: dict[str, Any], feedback: str = "", pol
     text += culture.tailor_section(job["company"] or "", today)
     text += myroles.prompt_section(job, ROOT)
     # The AI usage review's fact lines, only when the job asks for AI skills: otherwise they aren't a source for it.
-    posting = job["description"] or checks.saved_posting(ROOT / folder)
+    posting = checks.posting_text(job, ROOT / folder)
     text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)
     if feedback:
         text += f"\nThe fact checker blocked your last draft. Fix the draft:\n{claude_code.quoted(feedback)}\n"
@@ -219,7 +219,7 @@ def judge(conn, job_id: int, claude: str, deadline: float, marks: dict[str, Any]
                   "Claude's answer held no single verdict, so this posting wasn't judged. The next run asks again.")
         conn.commit()
         return None
-    apply_triage(conn, job_id, *verdict, verdict_advice(reply))
+    apply_triage(conn, job_id, *verdict, verdict_advice(reply), stretch.reason_held(job, verdict[1], cfg or load_config()))
     conn.commit()
     return verdict[0]
 
@@ -297,8 +297,8 @@ def tailor(conn, cfg: dict[str, Any], job_id: int, claude: str, deadline: float,
 
     The draft is the run's own until this returns: raises drafthold.Held, having touched nothing, when a rewrite you
     started has it (#616), and OutOfTime when the run's time is up with a try left to make. `say` hears each step before it starts, so a long job keeps showing signs of life on the
-    dashboard. The run may read only its own job's folder. `budget` is what the run may still spend under your limits: a try it doesn't allow
-    isn't made, so a draft stops as the assay last left it."""
+    dashboard. The run may read only its own job's folder. `budget` is what the run may still spend under your limits, which it asks before
+    each draft: a second or third try it doesn't allow isn't made, so a draft stops as the assay last left it."""
     with drafthold.holding(conn, job_id, drafthold.RUN, lambda: refresh.rewriting(conn, job_id)):
         folder = ensure_folder(conn, job_id)  # Once it's held, since a tidy moves only a folder that nothing holds.
         with claude_code.own_folder_only(ROOT, folder) as settings:
@@ -310,7 +310,11 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             budget: calllimit.Budget | None = None) -> bool:
     files = [ROOT / path for path in tailor_files(folder, cfg)]
     row = get_job(conn, job_id)
-    ai = checks.review_called_for(row["title"], row["description"] or checks.saved_posting(ROOT / folder))
+    # A whole draft is written from the posting as it is today, put back with the draft where a try fails (#764).
+    anew = discover.posting_is_old(conn, row)
+    if anew:
+        files.append(ROOT / folder / checks.POSTING_FILE)
+    ai = checks.review_called_for(row["title"], checks.posting_text(row, ROOT / folder))
     profile = claude_code.profile_snapshot(ROOT, ai)
     about, feedback = known.prompt_section(conn, cfg, row, folder), ""
     for attempt in range(1, ATTEMPTS + 1):
@@ -323,13 +327,14 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
                                                    "tries this draft again.")
                 conn.commit()
             raise OutOfTime("The run's time was up before Claude could be asked again.")
-        if budget is not None and not budget.allows():
-            if attempt > 1:
-                # Checked and blocked, it waits for the next run's try, which costs you nothing more to ask for.
-                budget.cut += 1
-                log_event(conn, job_id, LIMIT_CUT, f"Your limit on Claude calls stopped the run before try {attempt} of "
-                                                   f"{ATTEMPTS}, so the next run tries this draft again.")
-                conn.commit()
+        # The run asked before it began this draft. A Stop since then counts as made during its first try, or the run would
+        # say it tailored one it never began.
+        if attempt > 1 and budget is not None and not budget.allows():
+            # Checked and blocked, it waits for the next run's try, which costs you nothing more to ask for.
+            budget.cut += 1
+            log_event(conn, job_id, LIMIT_CUT, f"{'You' if budget.by_you else 'Your limit on Claude calls'} stopped the run "
+                                               f"before try {attempt} of {ATTEMPTS}, so the next run tries this draft again.")
+            conn.commit()
             return False
         if attempt > 1:
             # Each try is a Claude call of its own, so the timeline says this one was another (#555).
@@ -338,11 +343,13 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             conn.commit()
         say(f"writing draft {attempt}")
         # The draft from before this try stays on disk until the try is judged, so a stop at any point loses nothing (#779).
-        there = any(path.exists() for path in files)
+        there = any(path.exists() for path in files if path.name != checks.POSTING_FILE)
         stopped = (TAILOR_FAILED, "The run stopped before it finished writing this draft, so "
                                   + ("the draft is back as it was." if there else "nothing it wrote was kept as the draft."))
         with keepdraft.writing(conn, ROOT / folder, [path.name for path in files], job_id=job_id, settles=True, said=(stopped,)) as keep:
             kept = keep.was
+            if anew:
+                keepdraft.new_posting(conn, ROOT / folder, job)
             try:
                 _ask(conn, job_id, "tailor", cmd, tailor_prompt(job, folder, cfg, feedback, about=about), deadline)
             except ClaudeFailed:
@@ -355,7 +362,9 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
                 return False
             say(f"checking draft {attempt}")
             # What you allowed on an earlier draft is no reason to write the line again.
-            report = allowed.sort_out(finish_job(conn, cfg, job_id, read=text_read(job)), job_id)
+            report = allowed.of_job(finish_job(conn, cfg, job_id, read=text_read(job)), job)
+        discover.drafted_anew(conn, job_id)
+        conn.commit()
         if report["ok"]:
             polish(conn, cfg, job_id, folder, cmd, report, deadline, profile, say, budget)
             # A polish that failed puts this draft back, which is ready again unless its documents couldn't be (#748).
@@ -399,7 +408,7 @@ def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         if get_job(conn, job_id)["status"] == "ready":
             others = keep.only(keepdraft.asked_of(report, asks))  # It was told to change nothing else (#862).
             say("checking the cleared draft")
-            checked = allowed.sort_out(finish_job(conn, cfg, job_id), job_id)
+            checked = allowed.of_job(finish_job(conn, cfg, job_id), job)
             # A pass that only polishes adds no title to check: one it adds puts the passing draft back (adv-warnings).
             added, lost = checks.title_changes(report, checked) if checked["ok"] else ([], [])
             if checked["ok"] and not added:
@@ -431,7 +440,8 @@ def _count(number: int, one: str, many: str | None = None) -> str:
 
 
 TRIAGE_FAILED, TAILOR_FAILED = "triage_failed", "tailor_failed"
-# A draft blocked on a try, whose next try your limit on Claude calls (#562) or the run's time (#780) left for the next run.
+# A draft blocked on a try, whose next try your limit on Claude calls (#562), the run's time (#780) or your Stop (#790) left for
+# the next run.
 LIMIT_CUT = "limit_cut"
 
 
@@ -491,8 +501,7 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     in line when the run had to stop, so it doesn't say nothing was. `dealbroken` is what your dealbreakers held back,
     as dealbreakers.held_said() puts it (#606). `unclear` are the postings Claude gave no clear verdict on that the next
     run asks about again, and `yours` the prospects no run can judge, which are left to you (#808). `near` is how many
-    of those it judged are in your area, whichever place each took in the line, or 0 when you've turned off what being
-    there adds (#756). `not_reached` is how many drafts the run's time, or a change to your profile, left for the next run
+    of those it judged are in your area, whichever place each took in the line (#756, #851). `not_reached` is how many drafts the run's time, or a change to your profile, left for the next run
     (#780), which the first sentence counts. `unchecked` are the blocked drafts still to be checked again after an update
     to the fact check, which the run left alone (#895)."""
     parts = []
@@ -610,8 +619,9 @@ def _research_skills(conn, cfg: dict[str, Any], waiting: list[dict[str, Any]], c
     return queue(conn, cfg)["to_triage"]
 
 
-def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None = None) -> str:
-    """Judge the new postings, tailor the best, and leave a briefing. Returns the briefing."""
+def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None = None, stop: runstop.Asked = runstop.never) -> str:
+    """Judge the new postings, tailor the best, and leave a briefing. Returns the briefing. `stop` says whether you've
+    stopped it (#790), and is asked before each Claude call."""
     claude = claude or find_claude()
     if not claude:
         missing = _failed("Claude Code wasn't found on this PC.", "", worked=False)
@@ -619,7 +629,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         raise missing
     began = now()  # The field report ends with what the run's own calls used since (#555).
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
-    budget = calllimit.Budget(conn, cfg, RUN_KINDS)
+    budget = calllimit.Budget(conn, cfg, RUN_KINDS, stop)
     judged, unjudged, near = dict.fromkeys(FITS, 0), 0, 0
     # The Claude runs that failed, by what each said, and how many jobs Claude got through without failing.
     errors: list[str] = []
@@ -681,7 +691,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
             worked += 1
         if fit:
             judged[fit] += 1
-            near += job["location_kind"] == "local" and signals.near_points(cfg) > 0
+            near += job["location_kind"] == "local"
         else:
             unjudged += 1
 
@@ -754,7 +764,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         if done:
             written.add(job["id"])
             ready.append(name)
-            if checks.title_warnings(allowed.sort_out(json.loads(get_job(conn, job["id"])["check_result"] or "{}"), job["id"])):
+            if checks.title_warnings(allowed.of_job(json.loads(get_job(conn, job["id"])["check_result"] or "{}"), job)):
                 unsure.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
             (retrying if budget.cut > cut else blocked).append(name)
@@ -765,7 +775,8 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written,
              worth_a_look(can_go[0])) if can_go else None
     # Some of the work, but not all of it: what Claude's failures cost opens the report, marked (#622).
-    failing_all = bool(halted or (errors and not worked))
+    # One you stopped hadn't had its last try, so what Claude failed on until then is only what it cost.
+    failing_all = bool(halted or (errors and not worked and not budget.by_you))
     lost = None if failing_all else _lost(len(not_written), len(ready) + len(blocked) + len(retrying) + len(not_written),
                                           not_judged, len(waiting) - held_back - unasked, errors)
     edited = [f"{job['company']} ({job['title']})" for job in map(functools.partial(get_job, conn), found["edited"])]
@@ -775,8 +786,8 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
                     len(drafts) if halted else 0, rewriting, held["line"] if held else "", unclear, [_named(job) for job in found["yours"]], near,
                     late_drafts + waits, [_named(get_job(conn, job_id)) for job_id in found["unchecked"]])
     if budget.why:
-        # First, so the morning's report says at once that your limit, not a failure, ended it (#562).
-        text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut, calllimit.until(conn, cfg))} {text}"
+        # First, so the morning's report says at once that your limit, or you, and not a failure ended it (#562, #790).
+        text = f"{budget.said(cfg, held_back, not_reached + budget.cut)} {text}"
     up = f"Stopped after {_run_time()}, the longest a run may take" if late or late_drafts else ""
     if up:
         text = f"{calllimit.stopped(up, late, late_drafts)} {text}"
@@ -829,7 +840,7 @@ BATCH_NAME = "The tailoring batch"
 BATCH_LIMIT = 1000  # a batch takes everything that's waiting, not the daily share
 
 
-def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None = None) -> str:
+def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None = None, stop: runstop.Asked = runstop.never) -> str:
     """Write every draft in line under Being tailored, and say how it went.
 
     The Tailor these now button. It judges nothing and leaves no briefing: the drafts land as ready
@@ -840,7 +851,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         raise _failed("Claude Code wasn't found on this PC.", "", worked=False, name=BATCH_NAME)
     began = now()
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
-    budget = calllimit.Budget(conn, cfg, ("tailor",))
+    budget = calllimit.Budget(conn, cfg, ("tailor",), stop)
     keepdraft.mend_all(conn)
     recheck.before_a_run(conn, cfg, report)
     found = queue(conn, cfg, limit=BATCH_LIMIT)
@@ -914,15 +925,15 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         parts.append(f"{waits} {'waits' if waits == 1 else 'wait'} for the next run")
     from . import spend  # Here, since spend reads this module's limits.
 
-    stop = f"{calllimit.stopped(budget.why, 0, held_back + budget.cut, calllimit.until(conn, cfg))} " if budget.why else ""
+    cut_short = f"{budget.said(cfg, 0, held_back + budget.cut)} " if budget.why else ""
     asked = len(drafts) - left - held_back - waits - len(rewriting)
     tailored = asked - len(not_written)
     if rewriting:
         skipped = f" {left_to_rewrites(rewriting)}{skipped}"
-    failing_all = bool(halted or (not_written and len(not_written) == asked))
+    failing_all = bool(halted or (not_written and len(not_written) == asked and not budget.by_you))
     lost = None if failing_all else _lost(len(not_written), asked, 0, 0, errors)
     errors_said = first_failure(_unsaid(errors, lost))
-    said = ((f"{lost['line']} {lost['next']} " if lost else "") + stop + f"Tailored {tailored} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}"
+    said = ((f"{lost['line']} {lost['next']} " if lost else "") + cut_short + f"Tailored {tailored} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}"
             + (": " + ", ".join(parts) if parts else "") + "." + (f" {errors_said}" if errors_said else "") + skipped
             + f" {spend.run_said(conn, began, ('tailor',))}")
     if stopped:

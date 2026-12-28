@@ -29,6 +29,35 @@ class Words(unittest.TestCase):
                 self.assertTrue(said[key].startswith("Sends to Anthropic, through Claude Code: "), said[key])
                 self.assertTrue(said[key].endswith("."), said[key])
 
+    def test_it_names_who_the_run_really_goes_to(self):
+        """Every button said Anthropic, also with Claude Code pointed at another service."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        clean = {name: "" for name in (sends.BASE_URL, *sends.CLOUDS)}
+        for env, who in (({}, "Anthropic"), ({"ANTHROPIC_BASE_URL": "https://api.anthropic.com"}, "Anthropic"),
+                         ({"ANTHROPIC_BASE_URL": "https://someone:secret@models.contoso.example:8443/v1"}, "models.contoso.example:8443"),
+                         ({"ANTHROPIC_BASE_URL": "http://localhost:4000"}, "localhost:4000"), ({"ANTHROPIC_BASE_URL": "nonsense"}, "the address in ANTHROPIC_BASE_URL"),
+                         ({"ANTHROPIC_BASE_URL": "https://[broken"}, "the address in ANTHROPIC_BASE_URL"),
+                         ({"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BASE_URL": "https://models.contoso.example"}, "Amazon Bedrock"),
+                         ({"CLAUDE_CODE_USE_VERTEX": "true"}, "Google Vertex AI"), ({"CLAUDE_CODE_USE_FOUNDRY": "1"}, "Microsoft Foundry"),
+                         ({"CLAUDE_CODE_USE_BEDROCK": "0"}, "Anthropic")):
+            with self.subTest(env), mock.patch.dict("os.environ", {**clean, **env}):
+                for said in (*sends.view(TheMailCheck.GMAIL, root).values(), *sends.brief(CFG, root).values(), server.judge_sends()):
+                    self.assertTrue(said.startswith(f"Sends to {who}, through Claude Code: "), said)
+                    self.assertEqual("Anthropic" in said, who == "Anthropic", said)
+
+    def test_the_workspaces_own_claude_settings_count_for_a_run_that_starts_there(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = root / ".claude" / "settings.json"
+        path.parent.mkdir()
+        with mock.patch.dict("os.environ", {name: "" for name in (sends.BASE_URL, *sends.CLOUDS)}):
+            for text, who in (('{"env": {"CLAUDE_CODE_USE_VERTEX": "1"}}', "Google Vertex AI"), ('{"env": {"CLAUDE_CODE_USE_VERTEX": 1}}', "Google Vertex AI"),
+                              ("{", "Anthropic"), ('{"env": []}', "Anthropic"), ("[]", "Anthropic")):
+                with self.subTest(text):
+                    path.write_text(text, encoding="utf-8")
+                    said = sends.view(CFG, root)
+                    self.assertTrue(said[tasks.TAILOR].startswith(f"Sends to {who},"), said[tasks.TAILOR])
+                    self.assertTrue(said["culture"].startswith("Sends to Anthropic,"), "it starts in an empty folder")
+
     def test_the_help_page_says_the_same_words(self):
         page = PAGE.read_text(encoding="utf-8")
         flat = " ".join(page.split())
@@ -66,7 +95,7 @@ class TheMailCheck(ClaudeRun):
     def test_said_only_when_gmail_is_on(self):
         self.assertNotIn("mail", sends.view({**CFG, "inbox": {"source": "imap"}}, Path("/nowhere")))
         said = sends.view(self.GMAIL, Path("/nowhere"))["mail"]
-        self.assertTrue(said.startswith(sends.LEAD), said)
+        self.assertTrue(said.startswith("Sends to Anthropic, through Claude Code: "), said)
         self.assertIn("Gmail", said)
 
     def test_held_to_the_prompt(self):
@@ -251,8 +280,8 @@ class OnThePage(unittest.TestCase):
         self.assertEqual(set(state["sends"]), set(sends.view(CFG, store.ROOT)))
         # The Judge item says it too, in short, since its button asks with the whole of it.
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
-        self.assertIn(server.JUDGE_SENDS, judge["detail"])
-        self.assertIn("fact bank, run notes", server.JUDGE_SENDS)
+        self.assertIn(server.judge_sends(), judge["detail"])
+        self.assertIn("fact bank, run notes", server.judge_sends())
 
     def test_every_question_that_spends_also_says_what_it_sends(self):
         # Wherever a question carries a run's estimate, it carries what that run sends, after it (#574).

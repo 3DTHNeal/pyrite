@@ -163,7 +163,7 @@ def _held(path: Path) -> set[str] | None:
     """What a copy has of what can't be made again: any "jobs", and any you "sent". None for one that can't be read."""
     try:
         with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
-            return {what for what, where in (("jobs", ""), ("sent", "WHERE applied_at IS NOT NULL"))
+            return {what for what, where in (("jobs", ""), ("sent", f"WHERE {store.EVER_SENT}"))
                     if conn.execute(f"SELECT 1 FROM jobs {where} LIMIT 1").fetchone()}
     except (sqlite3.Error, OSError):
         return None

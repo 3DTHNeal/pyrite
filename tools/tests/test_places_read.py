@@ -7,9 +7,10 @@ from pathlib import Path
 import support
 from support import Base
 
-from pyrite import daily, discover, nearby, score, signals, sources, store
+from pyrite import daily, discover, nearby, score, server, signals, sources, store
 from pyrite.sections import where
 from test_areas import GOOD, WithPlaces, config
+from test_detail_pane import Browsing
 
 PLACES = """\
 # Places, with their land in square miles
@@ -63,11 +64,39 @@ class EachTownWithItsOwnState(Read):
         self.assertEqual((self.kind(both, cfg=cfg), score.miles(both, "local", cfg)), ("local", 0.0))
         self.assertGreater(score.miles("Austin, TX", "out", cfg), 900)
 
+    def test_a_place_many_postings_list_is_read_once(self):
+        # Each refresh read every place of every posting again, most of its time with 2,500 jobs (#851).
+        cfg = config(**HOME)
+        listed = "|".join(f"Town{n}, TX" for n in range(20)) + "|Worthington, OH"
+        with mock.patch.object(score, "placed", side_effect=score.placed) as read:
+            found = {score.miles(f"{listed}|Town{n}, NM", "local", cfg) for n in range(30)}
+        self.assertEqual(found, {score.miles("Worthington, OH", "local", cfg)})
+        self.assertLessEqual(read.call_count, 21 + 30)
+        # What you change under Where you'll work counts at once.
+        both = "Worthington, OH|Austin, TX"
+        self.assertLess(score.miles(both, "local", cfg), 25)
+        self.assertGreater(score.miles(both, "local", config(places=["Austin, TX"], home="Columbus, OH", radius_miles=1)), 900)
+
     def test_a_place_your_pattern_makes_local_shows_its_own_miles(self):
         cfg = config(home="Madison, WI", radius_miles=25, local=["redmond"])
         location = "Boston, MA | Redmond, WA"
         self.assertEqual(self.kind(location, cfg=cfg), "local")
         self.assertEqual(score.miles(location, "local", cfg), score.miles("Redmond, WA", "local", cfg))
+
+    def test_the_place_that_makes_a_long_list_yours_is_named(self):
+        """Prospects shows three of a posting's places, and they were all far away on a job at the top for being near."""
+        far = "Austin, TX | Boston, MA | Denver, CO | Atlanta, GA"
+        near, listed = config(home="Madison, WI", radius_miles=25), config(places=["Madison, WI", "Redmond, WA"])
+        for location, kind, cfg, want in (
+                (f"{far} | Madison, WI", "local", near, "Madison, WI"),
+                (f"{far}; US-WI-Madison ; Reno, NV", "local", listed, "US-WI-Madison"),
+                (f"{far} | Redmond, WA | Madison, WI", "local", listed, "Redmond, WA"),
+                (f"{far} | Redmond, WA | Madison, WI", "local", config(home="Madison, WI", radius_miles=25, places=["Redmond, WA"]), "Madison, WI"),
+                # Three or fewer are all shown, and a job that isn't local has none of yours.
+                ("Austin, TX | Boston, MA | Madison, WI", "local", near, ""), (far, "out", near, ""), (f"{far} | Remote", "remote", near, ""),
+                ("", "local", near, ""), (far, "local", near, "")):
+            with self.subTest(location, kind=kind):
+                self.assertEqual(score.near_place(location, kind, cfg), want)
 
     def test_a_long_place_is_read_only_so_far(self):
         with mock.patch.object(nearby, "towns_beside", wraps=nearby.towns_beside) as beside:
@@ -211,6 +240,21 @@ class KeptAnywhereAbroad(Read):
         self.assertEqual(kept("Pay: \u20ac60,000 a year."), [])
         self.assertEqual(kept("", "https://careers.contoso.co.uk/1"), [])
         self.assertEqual(kept("Pay: $120,000 a year.", "https://careers.contoso.co.uk/1"), ["Robots"])
+
+    def test_one_that_asks_for_the_right_to_work_there_is_abroad(self):
+        cfg = self.anywhere()
+        kept = lambda place, said: bool(score.kept_anywhere("Tessellate Robotics", "x", place, cfg, f"Robots. {said}"))
+        for place, said, want in (
+                ("Dublin", "You must have the right to work in Ireland.", False), ("Dublin", "Right to work in the Republic of Ireland is required.", False),
+                ("London Office", "Candidates need the right to live and work in the UK.", False), ("London", "Eligible to work in the United Kingdom.", False),
+                ("Paris", "You are authorised to work in France.", False),
+                # Of another country, of the US as well, or no such thing: the town may still be the one in the US.
+                ("Dublin", "You must have the right to work in Germany.", True), ("Dublin", "You must have the right to work in the United States.", True),
+                ("Dublin", "The right to work in Ireland, or authorized to work in the U.S.", True), ("Paris", "We have offices in Paris, France.", True),
+                ("Dublin", "Our team in Ireland will work with you.", True), ("Dublin, OH", "You must have the right to work in Ireland.", True),
+                ("Dublin", "The right to work in Ireland. Pay: $120,000 a year.", True), ("Omaha, NE", "The right to work in Ireland helps.", True), ("Dublin", "", True)):
+            with self.subTest(place=place, said=said):
+                self.assertIs(kept(place, said), want)
 
     def test_one_that_may_be_abroad_is_marked(self):
         cfg = self.anywhere()
@@ -415,6 +459,20 @@ class ReadAgain(Base):
         with mock.patch.object(discover, "_watchlist", return_value=[]):
             discover.run(self.conn, cfg={**support.CFG, **self.CFG})
         self.assertEqual(self.left(), 0)
+
+
+class OnTheRow(Browsing):
+    def test_a_job_near_you_shows_your_own_place_first(self):
+        towns = " | ".join(f"Town{n}, TX" for n in range(12))
+        ids = [server.add_manual_job(self.conn, support.CFG, "Quillmesh", title, "", location, "Builds motor controllers.")
+               for title, location in (("Test Technician", f"{towns} | Madison, WI"), ("Lab Technician", "Town0, TX | Town1, TX | Madison, WI"))]
+        self.conn.commit()
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.goto(f"{base}/#pipeline")
+            return [page.text_content(f"tr[data-id='{job}'] .place") for job in ids]
+        self.assertEqual(self.browse(look), ["Madison, WI | Town0, TX | Town1, TX and 10 more", "Town0, TX | Town1, TX | Madison, WI"])
 
 
 if __name__ == "__main__":

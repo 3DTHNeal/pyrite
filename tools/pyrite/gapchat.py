@@ -54,6 +54,8 @@ NOT_CHOSEN = "It isn't one of the gaps in this chat."
 JOINED = "Check this one: no one thing you said has all of it."
 NOTE_ADDS = "Check the note: it names something you didn't."
 NO_SIZE = "It gave it a size that doesn't exist."
+TAKEN_BACK = "Check this one: you may have taken it back since."
+AGAINST = (factsuggest.DENIED, factsuggest.NOT_YOURS, factsuggest.SWAPPED)  # Hoping for more takes nothing back.
 
 IT_THEN = re.compile(r"\b(?:one|it|that|them|some)\b", re.I)
 
@@ -188,6 +190,16 @@ def _an_answer(quote: str, said: list[str]) -> bool:
         _plain(quote).strip(" .!") == _plain(part) for message in said for part in re.split(r"[.,;:!?\n]+", message))
 
 
+def _roots(text: str) -> set[str]:
+    return {_root(word) for word in WORD.findall(text)}
+
+
+def _about(ours: set[str], theirs: set[str]) -> bool:
+    """Whether a sentence is about what a line says, by the words of each: it has half the line's, so a no to something else
+    isn't read as a no to this."""
+    return bool(ours) and 2 * len(ours & theirs) >= len(ours)
+
+
 def _check(text: str, said: list[str], quoted: list[str]) -> str | None:
     """What to check in a new fact against everything you've said, "" when a sentence of yours plainly says it all, or None when
     you haven't said you did it. `quoted` is what factsuggest reads in the passages the fact quotes.
@@ -197,19 +209,16 @@ def _check(text: str, said: list[str], quoted: list[str]) -> str | None:
     It never comes from a wish, a plan or a denial, unless you say elsewhere that you did it after all."""
     opens = factsuggest._telling(text)
     verb = _root(opens[0].group(0)) if opens else ""
-    ours = {_root(word) for word in WORD.findall(text)}
-    whole, others, did, undone = [], [], [], []
+    ours = _roots(text)
+    whole, others, undone = [], [], []
     rows = [(sentence, f"{beside}\n{after}" if plainly.RETRACTED.match(after) else beside)
             for message, after in zip(said, [*said[1:], ""], strict=True) for sentence, beside in plainly.sentences(message)]
     for sentence, beside in rows:
-        theirs = {_root(word) for word in WORD.findall(sentence)}
-        if verb in theirs and plainly.did(verb, sentence, beside):
-            did.append(sentence)
-        # Only a sentence that's about the same thing, so a no to something else isn't read as a no to this.
-        if 2 * len(ours & theirs) < len(ours):
+        theirs = _roots(sentence)
+        if not _about(ours, theirs):
             continue
         warned = _warning(text, sentence)
-        if _rests_on(text, sentence) and (not verb or verb in theirs):
+        if (not verb or verb in theirs) and _rests_on(text, sentence):
             whole.append(warned or ("" if plainly.said_plainly(text, sentence, beside) else plainly.UNSURE))
             if warned in factsuggest.UNDONE:
                 undone.append(theirs)
@@ -223,9 +232,8 @@ def _check(text: str, said: list[str], quoted: list[str]) -> str | None:
     if not turned:
         return taken_back or JOINED
     # "I wish I'd run one at work", then "I ran one at home": you did, though no one sentence has it all.
-    if any(IT_THEN.search(sentence) for sentence in did) or (did and not any(ours <= theirs for theirs in undone)):
-        return turned
-    return None
+    enough = not any(ours <= theirs for theirs in undone)
+    return turned if any((enough or IT_THEN.search(sentence)) and plainly.did(verb, sentence, beside) for sentence, beside in rows) else None
 
 
 class _LeftOut(Exception):  # Not an error: the page says why a proposal isn't shown.
@@ -297,6 +305,29 @@ def vet(answer: str, said: list[str], groups: list[dict[str, Any]], facts: str) 
     return {"message": message, "proposals": list(kept.values()), "left_out": [row for gap, row in left.items() if gap not in kept]}
 
 
+def taken_back(cards: list[dict[str, Any]], said: list[str]) -> list[dict[str, Any]]:
+    """What your latest message does to the cards already on the page, as [{"card": its place in `cards`, "gone": whether it
+    goes, "warning": what to check in one that stays}]. "No, that was my brother" takes back the message right before it:
+    the one card that came of that goes, or of several the ones it names. The rest from that message are marked, and so is
+    any other card this one denies or gives to someone else. One you've accepted is only ever marked, since it's in your changes."""
+    if len(said) < 2:
+        return []
+    *before, last = said
+    turned = plainly.RETRACTED.match(last) or plainly.I_DIDNT.match(last)
+    latest = _roots(last)
+    theirs = {n for n, card in enumerate(cards) if turned and any(_said_in(quote, before) == before[-1] for quote in card["quotes"])}
+    named = {n for n in theirs if any(_root(word) in latest for word in factsuggest.CONTENT_WORD.findall(cards[n]["text"].lower()))}
+    gone = theirs if len(theirs) == 1 else named
+    found = []
+    for n, card in enumerate(cards):
+        if n in theirs:
+            found.append({"card": n, "gone": n in gone and not card["kept"], "warning": TAKEN_BACK})
+        elif card["quotes"] and (warned := next((said_now for sentence, _ in plainly.sentences(last) if _about(_roots(card["text"]), _roots(sentence))
+                                                 and (said_now := _warning(card["text"], sentence)) in AGAINST), "")):
+            found.append({"card": n, "gone": False, "warning": warned})
+    return found
+
+
 # ---------- a turn ----------
 
 def _messages(raw: Any) -> list[dict[str, str]]:
@@ -322,6 +353,16 @@ def _decided(raw: Any) -> list[dict[str, str]]:
             for row in raw[-MAX_MESSAGES:] if row.get("gap") and row.get("state") in tuple(DECIDED) and row.get("size") in SIZE_IDS]
 
 
+def _cards(raw: Any) -> list[dict[str, Any]]:
+    """The cards on the page that you haven't turned down or saved, for `taken_back`."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(row, dict) and isinstance(row.get("text"), str) and isinstance(row.get("quotes"), list)
+                                            and all(isinstance(quote, str) for quote in row["quotes"]) for row in raw):
+        raise ValueError("The cards in the chat should be a list, each with its text and quotes.")
+    return [{"text": row["text"][:factsuggest.MAX_LINE], "quotes": row["quotes"][:MAX_QUOTES], "kept": row.get("kept") is True} for row in raw[:4 * MAX_GAPS]]
+
+
 def chat(conn, cfg: dict[str, Any], body: dict[str, Any], facts: str, claude: str | None = None, ask=None) -> dict[str, Any]:
     """One turn. ValueError for anything to tell the person, including an answer that was refused. The run is counted on
     the Claude usage panel either way."""
@@ -331,7 +372,7 @@ def chat(conn, cfg: dict[str, Any], body: dict[str, Any], facts: str, claude: st
     ids = list(dict.fromkeys(str(gap_id) for gap_id in ids))
     if len(ids) > MAX_GAPS:
         raise ValueError(f"Choose up to {MAX_GAPS} gaps for one chat.")
-    messages, decided = _messages(body.get("messages")), _decided(body.get("decided"))
+    messages, decided, cards = _messages(body.get("messages")), _decided(body.get("decided")), _cards(body.get("cards"))
     found = gaps.view()
     # One a run has since given another name is left out, and what's proposed for it says so.
     groups = [group for group in found["groups"] if group["id"] in ids]
@@ -348,7 +389,8 @@ def chat(conn, cfg: dict[str, Any], body: dict[str, Any], facts: str, claude: st
             answer = (ask or claude_code.ask)(conn, None, KIND, claude_code.command(claude, [], cfg), prompt(groups, messages, decided, facts),
                                               Path(nowhere), TIME_LIMIT_MINUTES * 60, TIME_LIMIT_MINUTES)
         try:
-            return vet(str(answer), [row["text"] for row in messages if row["from"] == "you"], groups, facts)
+            said = [row["text"] for row in messages if row["from"] == "you"]
+            return {**vet(str(answer), said, groups, facts), "taken_back": taken_back(cards, said)}
         except claude_code.ClaudeFailed:
             claude_code.mark_failed(conn, answer)
             raise ValueError(REFUSED) from None

@@ -1777,7 +1777,7 @@ class RunsYouStart(Base):
         tasks.begin(self.conn, tasks.CLAUDE)
 
     def test_a_run_records_the_process_doing_it(self):
-        def look(conn, cfg, report):
+        def look(conn, cfg, report, stop):
             seen.append(conn.execute("SELECT pid FROM tasks WHERE id = ?", (task,)).fetchone()[0])
             return "Done."
         seen = []
@@ -2159,7 +2159,7 @@ class TheScheduledRun(Base):
         def held(conn, task_id, detail):
             raise sqlite3.OperationalError("database is locked")
 
-        def work(conn, cfg, report):
+        def work(conn, cfg, report, stop):
             report("Judging")
             return "Done."
         daily.run.side_effect = work

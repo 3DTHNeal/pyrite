@@ -286,9 +286,9 @@ def _setting_todos(root: Path) -> list[dict[str, Any]]:
     sections = {field["id"]: section for section in options.SECTIONS for panel in section["panels"] for field in panel["fields"]}
     todos = []
     for id, said in found:
-        section = PROMOTE_SECTION if id == store.PROMOTE_PATTERNS else sections.get(id)
+        section = PROMOTE_SECTION if id in (store.PROMOTE_PATTERNS, store.PROMOTE_CITIES) else sections.get(id)
         place = f"under Settings › {section['label']}, or " if section else ""
-        fix = f"Set it {place}in profile/search.toml with a text editor."
+        fix = f"{'Change it' if id == store.PROMOTE_CITIES else 'Set it'} {place}in profile/search.toml with a text editor."
         todos.append({"what": said, "title": said, "fix": fix, "detail": fix,
                       **({"tab": f"settings/{section['id']}"} if section else {})})
     return todos
@@ -700,11 +700,12 @@ def _master_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
             todos.append({"what": f"{rel} has {_and(problems)}, so no {kind} drafted from it can pass the assay.",
                           "fix": f"Every {kind} is checked against it. {FORMAT_DOCS}", "severity": "bad",
                           # The section that writes what's missing, where one section does.
-                          "step": "basics" if all("'# " in p or "'@ '" in p for p in problems) else "masters",
+                          "step": "basics" if all("'# " in p or "'@ '" in p for p in problems)
+                          else "history" if all("'##" in p for p in problems) else "masters",
                           "title": f"Your master {called} has {_and(problems)}, so "
                                    f"no {kind} drafted from it can pass the assay.",
-                          "detail": "Name and contact writes the name and contact line, and Work history the employer "
-                                    f"headings. {FORMAT_DOCS}"})
+                          "detail": "Name and contact writes the name and contact line, and Work history the Experience and "
+                                    f"Education sections and the employer headings. {FORMAT_DOCS}"})
         elif kind == "resume" and unwritten(text):
             todos.append({"what": f"{rel} has its headings and nothing under them, so every draft starts from an empty resume.",
                           "fix": "Write the summary and each role's bullets under Master resume and letter on the Profile tab, or have "

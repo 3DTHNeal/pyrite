@@ -37,7 +37,8 @@ from . import hosts, interviews, mailtext, net
 from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
-from .store import ACTIVE, REPLY_DETECTED, SETTLES_NOTHING, STATUSES, get_meta, log_event, mail_read_back, mail_was_read_back, now, set_meta
+from .store import ACTIVE, REPLY_DETECTED, SENT, SETTLES_NOTHING, STATUSES, get_meta, log_event, mail_read_back, mail_was_read_back, now, set_meta
+from .util import employer_key
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -128,6 +129,57 @@ SENT_FOR_AN_EMPLOYER = re.compile(
     r"|offer|employment|sign|signature|document|agreement|contract)\b", re.I)
 # A list of openings that names the title of one you applied to, such as "Firmware Engineer II and 5 more jobs for you".
 A_JOB_LIST = re.compile(r"\b(?:jobs?|roles?|positions?|openings?) for you\b", re.I)
+# The subject of mail an employer sends anyone on its list, which can't be about an application: more openings, a job alert,
+# or a profile to fill in. From someone writing back it says "Re:", and one about yours says so (YOUR_APPLICATION).
+A_MAILING = re.compile(
+    r"\b(?:\d{1,4}|more|new|latest|recommended|matching)(?: (?:more|new|open|matching|recommended)){0,3}"
+    r" (?:jobs|roles|positions|openings|opportunities) (?:for|that match|matching|picked for|chosen for) you\b"
+    r"|^\W*(?:jobs|roles|positions|openings|opportunities) for you\b|\b(?:your (?:\w+ )?)?job alerts?\b"
+    r"|\b(?:complete|completing|finish|finishing|update|updating) your (?:(?:candidate|career|careers|talent|job|online|applicant) )?profile\b"
+    r"(?! (?:for|with|before|by|so|to)\b)", re.I)
+WRITTEN_BACK = re.compile(r"\s*(?:re|fwd?|fw)\s*:", re.I)
+# What such mail says to everyone, and an answer needn't: where the openings are, or what a profile is for.
+SAID_TO_ALL = re.compile(
+    r"\b(?:careers? (?:page|site|website|portal|home)|job (?:alerts?|recommendations?)|saved search|talent (?:community|network|pool)"
+    r"|(?:\d{1,4}|all|more|new|newest|latest|open|fresh|matching|these|our|see|view|search|browse|explore|find) "
+    r"(?:open |new )?(?:jobs?|roles?|positions?|openings?|opportunit(?:y|ies))"
+    r"|(?:view|see) (?:details|all|more)|(?:add|about) your (?:skills|interests|experience|certifications)"
+    r"|interview(?:ing)? tips|unsubscribe|privacy (?:policy|notice))\b", re.I)
+# Its other ways to say "you" and "we", which it means of anyone on the list, and its stock lines.
+_PROFILE = (r"your (?:(?:new|saved|job|career|online|talent|candidate) ){0,2}"
+            r"(?:profile|skills|interests|experience|certifications|alerts?|search(?:es)?|inbox|preferences)")
+STOCK_LINES = re.compile(
+    rf"\b(?:{_PROFILE}|(?:so (?:that )?)?(?:we|recruiters) can (?:match|find) you|recruiters find you|match(?:es)? you"
+    r"|(?:jobs|roles|positions|openings|opportunities)(?: \w+)? for you|near you|we're (?:growing|hiring)|we (?:picked|found|chose)"
+    r"|we'll send (?:you )?new jobs|you're now signed up|you (?:signed up|subscribed) (?:for|to)|(?:is|this is) worth a look|take a look at|get started"
+    r"|based on|welcome to (?-i:(?:[A-Z][\w'&.-]* ){1,4})careers|tell us about|hear about|new jobs first|at any time|stand out to|made for you"
+    r"|meet our (?:people|teams?)|read their stories|no longer want these emails|with a friend|all rights reserved"
+    r"|(?:full|part)-time|posted (?:\d{1,3}\+? \w+ ago|today|yesterday)|interview(?:ing)? tips|(?:in|on) your (?:web )?browser)\b", re.I)
+# The rest of its words. A line with any other in it, but for names and numbers, isn't one it surely has.
+STOCK_WORDS = re.compile(
+    r"a|across|add|alert|alerts|all|an|and|are|at|browse|browser|by|career|careers|check|click|community|complete|completing"
+    r"|details|discover|edit|email|emails|engineering|explore|few|find|finish|for|fresh|from|get|here|here's|hiring|hybrid|in"
+    r"|inside|interests|is|it|job|jobs|join|keep|latest|link|list|location|locations|look|manage|match|matches|matching|month"
+    r"|more|near|network|new|newest|notice|now|of|on|onsite|open|opening|openings|opportunities|opportunity|or|our|page"
+    r"|people|personalized|policy|portal|position|positions|preferences|privacy|profile|recommendations|recommended|remote"
+    r"|role|roles|sales|search|see|settings|share|similar|site|sites|skills|stories|subscribe|talent|that|the|these|this|to"
+    r"|today|unsubscribe|update|use|view|visit|website|week|week's|weekly|what's|with", re.I)
+NOT_A_NAME = re.compile(r"i|i'\w+|you|you'\w+|yours?|we|we'\w+|us|me|my|no|not|none|gone|yes|was|back", re.I)
+# What may be meant for you alone, for the words that names, capitals and a subject let by. Wide on purpose: a mailing on show
+# is one press to dismiss, and an answer left out is never seen.
+MEANT_FOR_ONE = re.compile(
+    r"\b(?:applications?|candidacy|applied|resume|references?|submission|file|account|offers?|start date|recruiter|next|process\w*|select\w*"
+    r"|chosen|reject\w*|declined|accepted|approved|shortlist\w*|finalists?|consider\w*|withdr[ae]w\w*|filled|closed|reopened|hold"
+    r"|instead|unfortunately|regret|sorry|decided|decision|status|congratulations|onboarding|paperwork|contract|background|proceed\w*|action|urgent"
+    r"|interview\w*|screen|calls?|talk|speak|chat|meet|meeting|conversation|schedul\w+|manager|panel|asked"
+    r"|need(?:s|ed)?|requir(?:e|ed|es)|must|missing|incomplete|unable|assessment|tests?(?! (?-i:[A-Z]))|deadline|due|expires?|final|last"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|reply|respond|thanks?)\b", re.I)
+# The first part of an address that no one person writes from. Mail from any other, such as dana@, may be someone's own.
+SENDS_TO_ALL = re.compile(
+    r"career|job|talent|recruit|hiring|reply|alert|notif|news|update|market|candidate|staffing|employment|(?<![a-z])(?:hr|info|team|mail|people|apply|hello)(?![a-z])")
+GREETING = re.compile(r"\s*(?:hi|hello|hey|dear)(?: (?:there|all|everyone|(?-i:[A-Z])[\w'.-]*)){0,3}\s*[,!:\n]\s*", re.I)
+# Gmail's preview is cut at about 200 characters. One shorter than this is all there is.
+WHOLE_PREVIEW = 100
 # Automatic mail that every application sets off: the receipt, and the candidate account's password and codes.
 # None of it is the company answering. "Thank you for your interest" isn't here, since rejections often say that.
 RECEIPT_SUBJECT = mailtext.RECEIPT_SUBJECT
@@ -397,11 +449,13 @@ def _names_company(text: str, core: str) -> bool:
 
 
 def employer_domains(job, cfg: dict[str, Any], contacts: dict[str, set[str]] | None = None) -> set[str]:
-    """Domains known to belong to this employer: from search.toml, and the posting's own link. With them go the whole
-    addresses of the people on your applications there (interviews.py), which match only themselves."""
-    listed = cfg.get("inbox", {}).get("domains", {}).get(job["company"], [])
-    domains = {registrable(domain) for domain in listed}
-    domains |= (contacts or {}).get(job["company"].strip().lower(), set())
+    """Domains known to belong to this employer: from search.toml, under any spelling of its name, and the
+    posting's own link. With them go the whole addresses of the people on your applications there (interviews.py), which
+    match only themselves."""
+    employer = employer_key(job["company"])
+    domains = {registrable(domain) for name, listed in cfg.get("inbox", {}).get("domains", {}).items() if employer_key(name) == employer
+               for domain in listed}
+    domains |= (contacts or {}).get(employer, set())
     host = urlparse(job["url"] or "").hostname or ""
     if host and DOMAIN_SHAPE.fullmatch(host.lower()) and not _within(host.lower(), ATS_DOMAINS + JOB_BOARDS):
         domains.add(registrable(host))
@@ -430,7 +484,7 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
         return False
     names = spelt(core)
     if _within(message.domain, ATS_DOMAINS):
-        board = job["source_key"].partition(":")[2].lower()
+        board = job["source_key"].partition(":")[2].partition("/")[0].lower()  # A Workday one's tenant, whichever its site.
         return (_names_company(message.name, core) or _names_company(message.subject, core)
                 or message.local in {*names, board} or own_part(job["company"], message.domain)
                 or registrable(message.domain) in domains)  # One you listed in search.toml, since its postings never are.
@@ -547,7 +601,7 @@ def tracked_jobs(conn) -> list[sqlite3.Row]:
                       THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING}
                             ORDER BY id DESC LIMIT 1)
                       ELSE status_changed_at END AS updated_by_you
-            FROM jobs WHERE applied_at IS NOT NULL AND (status IN ({active}) OR status = 'ghosted')""",
+            FROM jobs WHERE {SENT} AND (status IN ({active}) OR status = 'ghosted')""",
         (*STATUSES, *STATUSES, *ACTIVE)).fetchall()
 
 
@@ -771,6 +825,8 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
 
 # What tells a receipt apart, as a mark that changes when any of it does. One left out by older rules is then judged again.
 RECEIPT_RULES = hashlib.sha256("\n".join([Path(mailtext.__file__).read_text(encoding="utf-8"), SHOP_SUBJECT.pattern, HIRING_SUBJECT.pattern,
+                                          A_MAILING.pattern, WRITTEN_BACK.pattern, SAID_TO_ALL.pattern, STOCK_LINES.pattern, STOCK_WORDS.pattern,
+                                          NOT_A_NAME.pattern, GREETING.pattern, MEANT_FOR_ONE.pattern, SENDS_TO_ALL.pattern, str(WHOLE_PREVIEW),
                                           str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
 
 
@@ -788,6 +844,47 @@ def is_receipt(message: Message, applied: Iterable[datetime]) -> bool:
             or any(abs(message.date - when) <= RECEIPT_WINDOW for when in applied))
 
 
+def is_mailing(message: Message, about: Sequence[sqlite3.Row]) -> bool:
+    """Whether this is plainly mail an employer sends everyone on its list. When it isn't plain, it's no mailing and shows: an
+    employer asks you to complete your profile when your application waits on it, too. So its subject has to be a mailing's
+    (A_MAILING) without the titles of the jobs it may be `about`, its address one that writes to many, and its whole text at
+    hand and all of it a mailing's (`_said_to_all`), with no job of yours by its title."""
+    subjects = [_rest_of(message.subject, job) for job in about]
+    if WRITTEN_BACK.match(message.subject) or not all(map(A_MAILING.search, subjects)) or not _writes_to_many(message, about):
+        return False
+    if not message.body and len(message.snippet) >= WHOLE_PREVIEW:
+        return False
+    return (not any(MEANT_FOR_ONE.search(subject) or _unlike_a_mailing(A_MAILING.sub(" ", subject)) for subject in subjects)
+            and _said_to_all(message.whole) and not _named_in(message.whole, list(about)))
+
+
+def _said_to_all(text: str) -> bool:
+    """Whether a text is a mailing's from start to end: each line made of its words alone (`_unlike_a_mailing`), and the last
+    of them about openings or a profile, since a name there may be someone's own."""
+    text = GREETING.sub("", mailtext.WRAPPED.sub(" ", text), count=1)
+    said = [part for part in map(str.strip, mailtext.SENTENCE_END.split(text)) if part]
+    return bool(said) and SAID_TO_ALL.search(said[-1]) is not None and not any(map(_unlike_a_mailing, said))
+
+
+def _unlike_a_mailing(line: str) -> bool:
+    """Whether a line has a word no mailing is sure to have, or one that may be meant for you. A capital makes a name, as of a
+    job or a town. The first word of a line has one anyway, so it's taken for a name only in a line of names: "Buyer in Fargo"."""
+    line = re.sub("[\u2018\u2019\u02bc]", "'", line)
+    rest = STOCK_LINES.sub(" ", line)
+    words = re.findall(r"[^\W\d_][\w'-]*", rest)
+    known = [STOCK_WORDS.fullmatch(word) is not None for word in words]
+    if words and not known[0] and any(word[0].islower() and word not in ("and", "at", "in", "of") for word in words):
+        return True
+    return MEANT_FOR_ONE.search(rest) is not None or any(
+        not stock and (word[0].islower() or NOT_A_NAME.fullmatch(word) is not None) for word, stock in zip(words, known, strict=True))
+
+
+def _writes_to_many(message: Message, about: Iterable[sqlite3.Row]) -> bool:
+    """Whether a message's address is a list's, a hiring system's or a department's, such as careers@, not one person's."""
+    return (message.bulk or _within(message.domain, ATS_DOMAINS) or SENDS_TO_ALL.search(message.local.lower()) is not None
+            or any(message.local.lower() in spelt(_core_name(job["company"])) for job in about))
+
+
 def _words(text: str) -> str:
     return " " + " ".join(re.findall(r"[a-z0-9]+", (text or "").lower())) + " "
 
@@ -801,7 +898,7 @@ def _other_jobs(conn, matched: list[sqlite3.Row]) -> list[sqlite3.Row]:
     """The applications at the same companies other than these, such as one you've heard back on. Prospects never sent are
     left out, so mail naming one isn't hidden when it's about an application you did send."""
     ids, companies = {job["id"] for job in matched}, {company_key(job["company"]) for job in matched}
-    rows = conn.execute("SELECT id, company, title FROM jobs WHERE applied_at IS NOT NULL").fetchall()
+    rows = conn.execute(f"SELECT id, company, title FROM jobs WHERE {SENT}").fetchall()
     return [row for row in rows if row["id"] not in ids and company_key(row["company"]) in companies]
 
 
@@ -871,10 +968,10 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
                    receipts: set[str] | None = None, scam: Callable[[Message], bool] = lambda message: False) -> list[dict[str, Any]]:
     """Add each new match to its job's timeline. This never touches a job's status.
 
-    Receipts are left out, but one that comes long after you applied is shown with no label. When a message matches
-    several applications at one company and its subject names some of their titles, only those get it. A subject that
-    names another job at that company, such as one already closed, goes to none of them. Otherwise there's no telling which it's
-    about, so they all do, but for one marked ghosted beside one still going (_live_first).
+    Receipts and an employer's mailings are left out, but a receipt that comes long after you applied is shown with
+    no label. When a message matches several applications at one company and its subject names some of their titles,
+    only those get it. A subject that names another job at that company, such as one already closed, goes to none of
+    them. Otherwise there's no telling which it's about, so they all do, but for one marked ghosted beside one still going (_live_first).
 
     Beside each match goes what kind of reply it looks like and the start of its text, kept under the timeline line
     it belongs to, never in it, so the timeline stays the sender's headers alone.
@@ -892,7 +989,10 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         targets = _belongs_to(conn, about, message)
         # Every application there counts unless the subject names one, since a receipt a minute older than the one it's
         # for isn't mail about another.
-        if targets and (not sure and scam(message) or is_receipt(message, (_as_utc(job["applied_at"]) for job in _named_in(message.subject, about) or about))):
+        # Someone you put on the job writes to you, whatever they call it: a recruiter's "3 more roles for you" is an answer.
+        known = any(message.address.lower() in domains[job["id"]] for job in about)
+        if targets and (not sure and scam(message) or not known and is_mailing(message, about)
+                        or is_receipt(message, (_as_utc(job["applied_at"]) for job in _named_in(message.subject, about) or about))):
             if receipts is not None:
                 receipts.add(message.mark())
         elif targets:
@@ -904,7 +1004,10 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         detail = message.detail()
         # After an interview at any of them, since its one label shows on each (#846).
         kind = message.kind(any(job["id"] in talked for job in targets))
-        kind = "" if kind == mailtext.RECEIPT or not sure else kind  # A late one, or maybe not theirs, so there's no telling.
+        if kind == mailtext.RECEIPT or not sure:
+            kind = ""  # A late one, or maybe not theirs, so there's no telling.
+        elif kind == mailtext.REJECTION and any(job["status"] == "offer" for job in targets):
+            kind = ""  # With an offer on the table, "unfortunately we can't move on base" is an answer to what you asked.
         for job in targets:
             if had := _lines(message) & seen[job["id"]]:
                 if message.text:

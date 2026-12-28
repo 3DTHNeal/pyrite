@@ -230,7 +230,7 @@ class TakenOffAndPutBack(Interviewing):
         self.assertEqual((row["next_action"], row["next_action_date"]), ("Phone screen with Dana, the recruiter, 10:00 AM", LATER))
         kind, detail = self.as_it_is()[3][-1]
         self.assertEqual(kind, "round_moved")
-        self.assertRegex(detail, r"^Phone screen with Dana, the recruiter: \w{3} \w{3} \d+, 2:30 PM → \w{3} \w{3} \d+, 10:00 AM$")
+        self.assertRegex(detail, r"^Phone screen with Dana, the recruiter: \w{3} \w{3} \d+(, \d{4})?, 2:30 PM → \w{3} \w{3} \d+(, \d{4})?, 10:00 AM$")
         self.act(action="update_round", id=rid, fields={"at": f"{LATER}T10:00"})
         self.act(action="update_round", id=rid, fields={"notes": "Bring both."})
         self.assertEqual(self.as_it_is()[3][-1], (kind, detail), "nothing moved, so nothing more is said")
@@ -453,8 +453,9 @@ class AskedForItsDay(OnThePage, ClaudeRun):
 
     def setUp(self):
         super().setUp()
+        # Applied a week ago, so a round three days ago comes after it.
         self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ?, next_action = 'Follow up', next_action_date = ? WHERE id = ?",
-                          (store.now(), (date.today() + timedelta(days=5)).isoformat(), self.job))
+                          ((datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds"), (date.today() + timedelta(days=5)).isoformat(), self.job))
         self.conn.commit()
 
     FOCUS = "() => document.activeElement.getAttribute('aria-label')"

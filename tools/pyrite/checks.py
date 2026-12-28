@@ -36,7 +36,7 @@ from assay.numbers import quantities as number_quantities
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, named_terms, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
-from . import aiusage, employer_forms, nearby, score, units
+from . import aiusage, employer_forms, figures, nearby, score, ties, units
 from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_guard, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
 from .util import company_key
@@ -142,9 +142,13 @@ DRAFTER_VERSION = "3"
 # sources give only in a date (#915) are worth a look.
 # 23: what only the master resume or letter gives, a language the fact for that work doesn't name, and a bullet no source says
 # anything like are worth a look; "5 medium issues" are the "5 medium findings" of a fact. Nothing blocks that didn't.
+# 24: a draft is held to its posting.md as well as the job's text, so a skill copied from either blocks, and a pass covers that
+# file (#782). Worth a look: a figure the number check reads past, "x8" or "2/3" (#285), a bullet under another role at the
+# same employer (#910), a lesser win on a line confirmed for its title (#734), another tool where a fact names one, and a long
+# bullet that only shares a few words with a fact (#944).
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "23"  # 23: warns of what only the master resume says
+CHECKS_VERSION = "24"  # 24: holds a draft to its posting.md too
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -593,11 +597,46 @@ def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None,
 
 
 def saved_posting(folder: Path) -> str:
-    """The posting text from a folder's posting.md, without the header `pyrite folder` puts on it."""
-    path = folder / "posting.md"
-    if not path.exists():
+    """The posting text from a folder's posting.md, without the header `pyrite folder` puts on it. A character
+    saved in another encoding is read as a mark, since the rest is still the posting's."""
+    try:
+        text = (folder / POSTING_FILE).read_bytes().decode("utf-8", errors="replace")
+    except FileNotFoundError:
         return ""
-    return path.read_text(encoding="utf-8").partition("- **Saved:**")[2].partition("\n")[2].strip()
+    return text.replace("\r\n", "\n").replace("\r", "\n").partition("- **Saved:**")[2].partition("\n")[2].strip()
+
+
+def posting_text(job: Any, folder: Path) -> str:
+    """The text a job's draft is written to: the job's own, or the copy in its folder when it has none. What a posting lets a
+    draft say, a requisition number or the AI usage review's lines, is read from this alone."""
+    return job["description"] or saved_posting(folder)
+
+
+def written_from(job: Any, folder: Path) -> str:
+    """posting.md, the posting the draft was written from, where the job's text says something else now, or "". A draft is held
+    to it as well, and it only ever adds to what's blocked: a skill copied from it is still copied once the job's text has lost
+    the line (#782). So is what posting.md said before a new draft was written, until a draft passes (POSTING_BEFORE)."""
+    try:
+        return _held_to(folder, saved_posting(folder), job["description"] or "")
+    except OSError:
+        return ""  # Which check_application blocks for.
+
+
+def posting_before(folder: Path) -> str:
+    """What POSTING_BEFORE keeps, or "" where there's none."""
+    try:
+        return (folder / POSTING_BEFORE).read_text(encoding="utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def _held_to(folder: Path, saved: str, now: str) -> str:
+    before = posting_before(folder)
+    return "\n\n".join(said for said in (_said_apart(saved, now), before if before.split() not in (saved.split(), now.split()) else "") if said)
+
+
+def _said_apart(saved: str, now: str) -> str:
+    return saved if now and saved.split() != now.split() else ""
 
 
 def _pages(pdf: Path) -> int | None:
@@ -763,10 +802,13 @@ class Asked(NamedTuple):
     known: bool  # Whether it also names something your sources have.
 
 
-def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, title: str, posting: str, places: str) -> Asked:
+def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, title: str, posting: str, places: str,
+                written_from: str = "") -> Asked:
     """The names in an application's question. The employer's, the job's whole title and its own towns are never among
-    them (#744, #872). In a question all in one case or in title case, a name is only what the posting shows to be one."""
-    question, company, title, posting = (matchable(part) for part in (question, company, title, posting))
+    them (#744, #872). In a question all in one case or in title case, a name is only what the posting shows to be one, as it
+    is now or as the draft was written from it (written_from())."""
+    question, company, title = (matchable(part) for part in (question, company, title))
+    postings = [matchable(said) for said in (posting, written_from) if said]
     text = _place_pattern(matchable(places)).sub(" ", _set_aside_title(set_aside(question, company), title, "answer"))
     patterns = [*(pattern for pattern, _ in blocked_patterns(cfg)), *cfg["guard"].get("unsupported", [])]
     ruled_out = list(dict.fromkeys(match.group(0) for pattern in patterns if (match := re.search(pattern, text, re.I)) and match.group(0).strip()))
@@ -775,11 +817,11 @@ def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, 
     text = _clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", text)).strip()).replace("/", " / ")  # Each of "Python/C++" is asked about.
     vocab = _words_on_record(cfg, _sources_text(sources), unsupported_text(cfg))
     allowed = {word.lower() for word in cfg["guard"].get("ordinary_words", [])} | _FORM_WORDS | vocabulary(company)
-    found = [*_novel_terms(text, vocab, allowed), *_borrowed_terms(text, posting, vocab, allowed, [])]
+    found = [*_novel_terms(text, vocab, allowed), *(term for said in postings for term in _borrowed_terms(text, said, vocab, allowed, []))]
     if text[1:].islower() or any(word[0].isupper() and word.lower() in _IN_TITLE_CASE
                                  for sentence in _sentences(text) for word in WORD.findall(sentence)[1:]):
         capitals = WORD.sub(lambda match: match.group(0)[0].upper() + match.group(0)[1:], text)
-        shown = {word.lower() for word in _borrowed_terms(capitals, posting, vocab, allowed, [])}
+        shown = {word.lower() for said in postings for word in _borrowed_terms(capitals, said, vocab, allowed, [])}
         return Asked(list(dict.fromkeys(word for word in WORD.findall(text) if word.lower() in shown)), [], ruled_out, False)
     names: list[str] = []
     end = -1
@@ -788,7 +830,7 @@ def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, 
             beside = end >= 0 and text[end:match.start()] == " "
             names[-1:] = [f"{names[-1]} {match.group(0)}"] if beside else [*names[-1:], match.group(0)]
             end = match.end()
-    in_posting = named_terms(posting)
+    in_posting = {name for said in postings for name in named_terms(said)}
     tools = [name for name in dict.fromkeys(names) if any(word.lower().strip("+") in in_posting for word in WORD.findall(name))]
     return Asked(list(dict.fromkeys(names)), tools, ruled_out, names_yours(text, cfg, sources))
 
@@ -924,6 +966,25 @@ def _set_aside_in(text: str, places: re.Pattern[str]) -> str:
                  or not after and done_at_it < end and _ID_BE_THERE.match(rest) and _PLACE_FIRST.search(before))
         return re.sub(r"[^\n]", " ", found.group(0)) if there else found.group(0)
     return places.sub(blank, text)
+
+
+def tie_warnings(body: str, sources: str, location: str, label: str, flagged: list[str]) -> list[str]:
+    """A warning for each sentence of a letter or an answer that claims a tie to the job's town or state, such as family
+    there, that no line of your sources gives (#948). A place in `flagged`, the terms already named as not on record, isn't
+    named again. Read by the paragraph, as set_aside_places does."""
+    places, states = _place_pattern(location), {name.lower(): code for code, name in score.US_STATES.items()}
+    named = {word for term in flagged for word in term.lower().split()}
+    warnings: list[str] = []
+    for paragraph in re.split(r"\n[^\S\n]*\n|\n(?=\s*[-*•]\s)", body):
+        earlier = ""
+        for sentence in _sentences(" ".join(paragraph.split())):
+            found = next((tie for tie in ties.found_in(sentence, places, earlier) if not re.fullmatch(_COUNTRY, tie.place)
+                          and not named & set(re.findall(r"\w+", tie.place.lower())) and not ties.backed(tie, sources, places, states)), None)
+            if found:
+                warnings.append(f"{label} claims a tie to {found.place} that no line of your sources gives, in "
+                                f"{_BULLET.sub('', sentence, count=1)[:160]!r}. If it's true, add it to your fact bank; if not, take it out.")
+            earlier = next((place[0] for place in places.finditer(sentence)), "")
+    return list(dict.fromkeys(warnings))
 
 
 # A job's requisition number, as a posting labels it: "Requisition ID: R-0145", "Req #: 5123", "Job ID JR2026528875".
@@ -1780,7 +1841,7 @@ def check_text(
     record: str | None = None, facts: str | None = None, terms_out: list[str] | None = None,
     confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
     where_out: dict[str, dict[str, list[dict[str, Any]] | None]] | None = None, titles_at: dict[str, set[int]] | None = None,
-    location: str = "", today: date | None = None,
+    location: str = "", today: date | None = None, written_from: str = "",
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
     question, which has no name or contact line and is blocked, as a resume is, for a term your sources don't use, whether
@@ -1802,7 +1863,9 @@ def check_text(
     titles_at, when given, gains for each title or win finding the numbers of the lines that claim it, counting from 1, since a
     line that only names the same title isn't blocked for it (#484). It gains nothing where the rows can't be matched.
     location is where the job is listed, whose own towns and states a letter and an answer may name (set_aside_places).
-    today, when given, is the day a month still "expected" is held to (overdue_warnings)."""
+    today, when given, is the day a month still "expected" is held to (overdue_warnings).
+    written_from is the posting the draft was written from, when `posting` says something else now (written_from()). Its terms
+    are looked for as the posting's are, each read by itself, since a name one of them also writes in lowercase isn't one there."""
     errors, warnings = [], []
     given = text.split("\n")
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
@@ -1831,7 +1894,7 @@ def check_text(
         errors.append(f"{label} has an unfilled placeholder: {blank[:120]!r}")
     # The draft and everything it's compared with are read the same way.
     sources = _sources_text(sources)
-    text, company, title, posting = (matchable(part) for part in (text, company, title, posting))
+    text, company, title, posting, written_from = (matchable(part) for part in (text, company, title, posting, written_from))
     employer = company  # As given: an answer is held to a long name too.
     title_as_given = title  # As given: a placeholder is looked for past the whole of a long title too.
     company, title = _as_name(company, NAME_WORDS["company"]), _as_name(title, NAME_WORDS["title"])
@@ -1976,7 +2039,8 @@ def check_text(
     measured, known_numbers = FISCAL_YEAR.sub(_fiscal, body), without_contact(FISCAL_YEAR.sub(_fiscal, sources))
     numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
     errors += numbers_found
-    warnings += count_warnings(measured, known_numbers, label)
+    unread, counted = figure_warnings(measured, known_numbers, label)
+    warnings += unread + count_warnings(counted, known_numbers, label)
     warnings += unsupported_warnings([line for line in lines if line not in exempt], unbacked, label, set_aside_text,
                                      disclaimer_patterns(guard), unsupported)
     if kind == "resume":
@@ -1986,12 +2050,18 @@ def check_text(
     if record:
         warnings += employer_warnings([row for row in cited_text.splitlines() if without_citations(row).strip() not in exempt],
                                       matchable(record), sources, bank, label, set_aside_text)
+        if kind == "resume":
+            warnings += role_warnings([row for row in cited_text.splitlines() if without_citations(row).strip() not in exempt],
+                                      matchable(record), sources, label, set_aside_text)
     # A win your sources call less is for you to say, as a title is, so it's read without the lines you confirmed (#736).
     won = body
     if marked:
         won = set_aside_text(claimed)
         for pattern, _where in blocked:
             won = re.sub(pattern, " ", won, flags=re.I)
+        warnings += _confirmed_wins([row if i in marked else UNCONFIRMED for i, row in enumerate(text.split("\n"))], set_aside_text,
+                                    lambda rows: title_errors(rows, held_by, guard, label, kind, title, [], None)
+                                    + experience_title_errors(rows, held_by, label), _without_terms(sources, cfg), label)
     win_rows: dict[str, set[int]] = {}
     wins_found = award_errors(won, _without_terms(sources, cfg), label, win_rows)
     if kind == "answer":
@@ -2055,7 +2125,7 @@ def check_text(
             _line_at(given, rows_at[j]) for j, row in enumerate(plain_rows) if term in row and term in flagged(row)]
             for term in terms}
     # An answer is never told to approve a word the posting alone uses: that would let every draft claim it (#872).
-    asked_for = vocabulary(posting) if kind == "answer" and posting else set[str]()
+    asked_for = vocabulary(posting) | vocabulary(written_from) if kind == "answer" else set[str]()
     theirs = [term for term in novel if known_term(term.lower().strip("+"), asked_for)]
     not_yours = ". Take them out: only the posting uses them, which makes them no part of your record."
     denied_terms: list[str] = []
@@ -2080,7 +2150,13 @@ def check_text(
                    "Keep it if it's true.")
         warnings.append(message)
         note_terms(message, denied_terms[:15], lambda row: _novel_terms(row, vocab, allowed))
-    borrowed = _borrowed_terms(plain, posting, vocab, allowed, [*novel, *denied_terms, *employer_at]) if posting else []
+
+    if kind in ("letter", "answer") and location:
+        warnings += tie_warnings(body, _without_terms(sources, cfg), location, label, [*novel, *denied_terms])
+
+    def copied(said: str, already: list[str]) -> list[str]:
+        return list(dict.fromkeys(term for asks in (posting, written_from) if asks for term in _borrowed_terms(said, asks, vocab, allowed, already)))
+    borrowed = copied(plain, [*novel, *denied_terms, *employer_at])
     if terms_out is not None and kind == "resume":
         terms_out += [term for term in [*novel, *borrowed] if term not in terms_out]
     if record and kind != "answer":
@@ -2097,7 +2173,9 @@ def check_text(
             warnings += master_only_warnings(flagged[len(novel):], _master_figures(measured, master_numbers, besides), label)
         rows_said = [row for row in claimed_text.splitlines() if row.strip() not in exempt]
         warnings += language_warnings(rows_said, facts_said, label, disclaimer_patterns(guard), flagged)
-        if kind == "resume":
+        if kind == "resume":  # A letter names the employer's teams and tools too, in the same places.
+            warnings += swapped_warnings(rows_said, facts_said, _without_terms(sources, cfg), label, disclaimer_patterns(guard),
+                                         frozenset({*allowed, *vocabulary(f"{company} {title}"), *(term.lower() for term in flagged)}))
             blocked_words = [*novel, *(found.text.strip() for found in invented)]
             judged = [*guard["unsupported"], *(pattern for pattern, _where in blocked), *(rf"(?<!\w){re.escape(said)}(?!\w)" for said in blocked_words)]
             warnings += unlike_warnings(rows_said, _without_terms(sources, cfg), label, judged)
@@ -2109,7 +2187,7 @@ def check_text(
             errors.append(message)
         else:
             warnings.append(message)
-        note_terms(message, borrowed[:15], lambda row: _borrowed_terms(row, posting, vocab, allowed, novel))
+        note_terms(message, borrowed[:15], lambda row: copied(row, novel))
     if review_ids:
         errors += review_only_errors(cited_text, label, sources, allowed, contact_line, set_aside_text)
         if kind == "resume":
@@ -6325,6 +6403,35 @@ def _same_defects(after: str, noun: str, count: str, lines: Iterable[str]) -> bo
     return any(_stem(m[1]) in _DEFECTS for line in lines for m in same.finditer(line))
 
 
+@functools.lru_cache(maxsize=16)
+def _figures_given(sources: str) -> figures.Given:
+    """The figures the sources give, with each small number they write in words read as digits too."""
+    def digits(m: re.Match[str]) -> str:
+        return next(iter(_worded(m[0])), m[0])
+    return figures.given(f"{sources}\n{IN_WORDS.sub(digits, sources)}")
+
+
+def figure_warnings(body: str, sources: str, label: str) -> tuple[list[str], str]:
+    """A warning for each figure of a draft that the assay reads past, such as "twentyfold", "x8" or "2/3", and that no source
+    gives in any form (#285), and the body with every such figure blanked, given or not, so count_warnings doesn't ask about
+    its digits as counts. Blocking one is the assay's, and what it learns to read isn't found here."""
+    warnings: list[str] = []
+    rows = body.split("\n")
+    for i, row in enumerate(rows):
+        if row.lstrip().startswith(("#", "@ ")) or not (found := figures.unread(row)):
+            continue
+        for figure in found:
+            if not figures.holds(_figures_given(sources), figure):
+                sentence = next((said for said in _sentences(row) if row[figure.start:figure.end] in said), row)
+                quoted = " ".join(_BULLET.sub("", sentence, count=1).replace("\u2044", "/").split())[:160]
+                warnings.append(f"{label} gives {figure.said}, {figure.read()}, in {quoted!r}, and no line of your sources gives that. "
+                                "If it's true, add it to your fact bank; if not, change the line.")
+        for figure in found:
+            row = f"{row[:figure.start]}{' ' * (figure.end - figure.start)}{row[figure.end:]}"
+        rows[i] = row
+    return list(dict.fromkeys(warnings)), "\n".join(rows)
+
+
 def count_warnings(body: str, sources: str, label: str) -> list[str]:
     """A warning for each number a draft gives that its sources give only beside other words, or in another unit (#261),
     and for sole credit for an amount the sources say was shared, each quoting the source line, for the writer to judge
@@ -6741,11 +6848,24 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
                                            for won in wins):
                         break
                     words -= _named_by(best[2])
-                    message = f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what the record says."
+                    message = f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. {_RECORD_CALLS_IT}"
                     errors.append(message)
                     if rows_out is not None:
                         rows_out.setdefault(message, set()).add(at)
     return list(dict.fromkeys(errors))
+
+
+_RECORD_CALLS_IT = "Say what the record says."
+
+
+def _confirmed_wins(rows: list[str], set_aside_text: Callable[[str], str], titles: Callable[[str], list[str]], sources: str, label: str) -> list[str]:
+    """A warning for each win that a line you confirmed claims and your sources call less, where it's a line blocked for a title as
+    well (#734): one confirmed before a win blocked was only asked about its title. One that claims only the win was confirmed for it."""
+    found: list[str] = []
+    for row in rows:
+        if row != UNCONFIRMED and (wins := award_errors(set_aside_text(row), sources, label)) and titles(row):
+            found += [win.replace(_RECORD_CALLS_IT, "You confirmed this line for its title, so make sure the win is true too.") for win in wins]
+    return list(dict.fromkeys(found))
 
 
 # #870: a fact that says what you didn't do, as "Studied for the PMP, but has not sat the exam" does, approves its words,
@@ -7030,10 +7150,14 @@ def _heads_gaps(title: str) -> bool:
 
 def _beyond_gaps(rows: list[str], terms: set[str], disclaimers: list[str]) -> str:
     """A brief's rows as text, with each of `terms` taken out where the brief names it only as something not held: in a
-    sentence that denies it, wherever that stands, or under a heading for gaps, in a line that names it as one (#588)."""
+    sentence that denies it, wherever that stands, or under a heading for gaps, in a line that names it as one (#588), or in
+    a list of what not to say (#944)."""
     out = []
     level = 0  # The level of the heading for gaps this row is under, or 0.
     stated = False  # Whether a further heading there ended the list, "Strengths:", so a term must be said to be a gap (#649).
+    rows = list(rows)
+    for i, (start, end) in _not_said(rows).items():
+        rows[i] = rows[i][:start] + WORD.sub(lambda match: "it" if match.group(0) in terms else match.group(0), rows[i][start:end]) + rows[i][end:]
     plain = [_clean_markup(row) for row in rows]
     for i, row in enumerate(rows):
         heading = re.match(r"(#{1,6})\s+(.*)", row)
@@ -7124,14 +7248,85 @@ _HAS_YEARS = re.compile(rf"\b(?:I|you)(?:['’]ve|\s+have|\s+had)\s+(?:(?:got|ov
                         rf"(?:more\b|(?:\d+|{'|'.join(sorted(NUMBER_WORDS))})\+?(?=\s*(?:[.,;!]|$)|\s+(?:years|of)\b))", re.I)
 
 
+# A brief's heading over what not to say, which its prompt asks for: "Don't say", "What not to claim" (#944). Nothing may follow
+# but another such verb: "Don't say no to the rota" and "Don't just say" head something else.
+_SAYING = r"(?:say(?:ing)?|claim(?:ing)?|imply(?:ing)?|mention(?:ing)?)"
+NOT_SAID_HEADING = re.compile(
+    rf"\W*(?:\d+\W+)?(?:(?:what|things)\s+)?(?:do\s+not|don['’]t|never|avoid|not\s+to|to\s+avoid)\s+{_SAYING}"
+    rf"(?:\s*(?:,|/|\bor\b|\band\b)\s*{_SAYING})*\W*", re.I)
+# What a line there says not to say, up to where it turns to something else.
+_NOT_SAID = re.compile(r"\s*(?:(?:[-+*•]|\d+[.)])\s+)?(?P<said>.*?)(?=[;:!?(]|\.(?:\W|$)|\s[-–—]+\s|,\s+(?!(?:or|nor|and)\b)|$)")
+# What may follow it: more of the list, "IEC 61508 or any other certification", each a name or "any" of a kind, or a denial.
+_LISTED_TOO = re.compile(r"\s*(?:(?:or|nor|and)\s+)?(?:any|other|anything|similar|[\w-]*[A-Z0-9][\w/+#.-]*)(?:\s+[\w/+#-]+){0,5}\s*")
+_DENIES_IT = re.compile(rf"{_NEVER}|\b(?:no|without|none|nothing|nowhere|unsupported|unproven|silent|lacks?|lacking|missing|gap)\b", re.I)
+# One that tells you how to be isn't one: "don't be shy". "Never claim it" is.
+_BE_BOLD = re.compile(rf"\W*(?:do\s+not|don['’]t|never)\s+(?!(?:ever\s+)?(?:{_SAYING}|have|use|offer|raise|bring|volunteer)\b)", re.I)
+_PARTS = re.compile(r"[.;!?](?=\W|$)|\s[-–—]+\s|[()]")
+_YOURS_OR_TOLD = re.compile(r"\b(?:you|your|yours|I|my|mine)\b|^\W*(?:(?:so|and|but)\s+)?(?:do|say|lead|talk|offer|name|bring|point|tell|use|start|open|show|"
+                            r"focus|explain|mention|stress|give|make|ask|be)\b", re.I)
+# What makes a line there more than a thing not to say: "Don't forget X", "Too little about X", "Lead with X".
+_SAID_ANYWAY = re.compile(
+    rf"{_NEVER}|\b(?:no|nothing|without|too|less|least|little|few|fewer|only|just|merely|enough|forget|undersell|downplay|instead|rather|but|since|because|unless|"
+    r"until|except|so)\b|^\W*(?:do|say|lead|talk|offer|name|bring|point|tell|use|start|open|show|focus|explain|mention|stress|give|make|ask|be)\b", re.I)
+_YOU_HELD = re.compile(rf"\b(?:you|I)(?:['’]ve|\s+have|\s+did)?\s+(?:\w+ly\s+)?{_USED}\b", re.I)
+
+
+def _only_denied(rest: str) -> bool:
+    """Whether what follows a thing not to say, up to the end of its line, is nothing, more of the list or a denial, and so
+    says nothing for it: "strongest card, lead with it" does (#944)."""
+    parts = [part for part in _PARTS.split(rest) if re.search(r"\w", part)]
+    items = re.split(r",\s*(?=\S)|\s+(?=(?:or|nor)\s)", parts[0].lstrip(" ,")) if parts and rest.lstrip()[:1] in (",", "(") else []
+    if items and all(_LISTED_TOO.fullmatch(item) and not _SAID_ANYWAY.search(item) for item in items):
+        parts = parts[1:]
+    for part in parts:
+        first, *more = re.split(r",\s+|:\s+", part.strip(" ,:-+*•"))
+        if not _DENIES_IT.search(first) or _BE_BOLD.match(first) or any(
+                _YOURS_OR_TOLD.search(clause) and not _DENIES_IT.search(clause) for clause in more):
+            return False
+    return True
+
+
+def _not_said(rows: list[str]) -> dict[int, tuple[int, int]]:
+    """Where each line of a brief's list of what not to say names it, by row: "ISO 26262" in "- ISO 26262: the record has
+    none." A line that goes on to say you have it, or that isn't only a thing not to say, has no place here."""
+    found: dict[int, tuple[int, int]] = {}
+    depth: int | None = None  # How far in the list's lines stand, -1 before the first, or None outside such a section.
+    for i, row in enumerate(rows):
+        if not row.strip():
+            continue
+        if row.startswith("#") or _lone_title(rows, i) or TITLE_LINE.match(row) and row.rstrip().endswith(":"):
+            depth = -1 if NOT_SAID_HEADING.fullmatch(row.lstrip("# ")) else None
+            continue
+        if depth is None:
+            continue
+        first, indent = depth < 0, len(row) - len(row.lstrip())
+        depth = indent if first else depth
+        if indent != depth or not first and not re.match(r"\s*(?:[-+*•]|\d+[.)])\s", row):
+            continue  # Under a line, or a paragraph after the list: what's said there is said.
+        said = _NOT_SAID.match(row)
+        after = [part[:claims.DENIAL_WINDOW] for part in (row[said.end():] if said else "", *_rows_under(rows, rows, i))]
+        rest = " ".join(after)
+        if said and not _SAID_ANYWAY.search(said["said"]) and all(map(_only_denied, after)) and not any(
+                held.search(rest) for held in (NO_GAP_AFTER_ALL, USED_BEFORE, _HAS_YEARS, _YOU_HELD)):
+            found[i] = said.span("said")
+    return found
+
+
 def _denied_gaps(given: str, text: str, patterns: list[str]) -> tuple[str, list[str]]:
     """A brief's text with "it" for each unsupported claim that a line under its heading for gaps denies only in its next
     sentence, "**ISO 26262.** I haven't done that.", or denies some years of, and the words of those claims (#882). `given`
-    is the text before its bold was taken out. A claim with no such denial after it, or anywhere else, is left."""
+    is the text before its bold was taken out. A claim with no such denial after it, or anywhere else, is left. A line that
+    a list of what not to say names one in denies it too (#944)."""
     rows, plain = given.splitlines(), text.splitlines()
     if len(rows) != len(plain):
         return text, []
     denied: list[str] = []
+    for i, (start, end) in _not_said(plain).items():
+        said = plain[i][start:end]
+        for pattern in patterns:
+            denied += [match.group(0) for match in re.finditer(pattern, said, re.I) if match.group(0)]
+            said = re.sub(pattern, "it", said, flags=re.I)
+        plain[i] = plain[i][:start] + said + plain[i][end:]
     level = 0  # The level of the heading for gaps this row is under, or 0.
     for i, row in enumerate(rows):
         heading = re.match(r"(#{1,6})\s+(.*)", row)
@@ -7603,6 +7798,60 @@ def check_advice(text: str, cfg: dict[str, Any], sources: str, company: str = ""
     return list(dict.fromkeys(errors))
 
 
+# What reads as yours in the one line Claude gives with a verdict, and what says the clause is about the posting instead.
+_REASON_YOURS = re.compile(r"\b(?:your|you(?:['’]ve|\s+have|\s+(?:led|ran|built|managed|held|hold|own|owned|did|worked|shipped|spent|were|are|bring)))\b", re.I)
+_REASON_BREAK = re.compile(r"[.;:!?—–]+|,\s+(?=(?:but|and\s+(?:the|it|this|its)|while|though|so|which|yet)\b)"
+                           r"|\s+(?=(?:but|while|though|whereas|yet|than|against)\s)")
+_REASON_ASKED = re.compile(r"\b(?:asks?|wants?|needs?|requir\w+|expects?|calls?\s+for|core|role|job|posting|unsupported|gaps?|short"
+                           r"|outside|only|excludes?|rules?\s+out)\b", re.I)
+# "Your time at Quillmesh is what they ask for" claims the first half, whatever the second says.
+_REASON_VERB = re.compile(r"\s(?=(?:is|are|was|were|match\w*|fits?|meets?|covers?)\s)")
+# A name after "at", and not "at Staff level" or "at Series B startups".
+_REASON_NAME = (r"([A-Z][\w&+'’-]*(?:\s+(?:(?:of|and|the|&)\s+)?[A-Z][\w&+'’-]*)*)"
+                r"(?![\w&+'’-]|\s+[A-Z]|\s+(?:level|scale|stage|size|compan|startup|firm|employer))")
+_REASON_EMPLOYER = re.compile(rf"\b(?:at|(?:years|time|tenure|stint|days|worked|working|work)\s+(?:with|for))\s+{_REASON_NAME}")
+
+
+def _longer_name(said: str, found: re.Match[str], record: str) -> bool:
+    """Whether words found in `said` only start a name the record has, as "Control Studio" isn't the "Controls" that a
+    line under "Unsupported" names."""
+    after = re.match(r"\s+[A-Z]\w+", said[found.end():])
+    return bool(after) and re.sub(r"\s+", " ", f"{found[0]}{after[0] if after else ''}").casefold() in record
+
+
+def check_reason(text: str, cfg: dict[str, Any], sources: str, company: str = "", facts: str | None = None) -> list[str]:
+    """Why the reason Claude gave with a verdict isn't shown, or nothing when it is (#873): said as yours, it names an
+    employer the approved sources don't, or something a line under "Unsupported" does. It's shown on a card, never sent, so
+    it's held to those two alone: held to what advice is (check_advice), a third of honest reasons went. A clause that says
+    what's asked for or what's missing claims nothing."""
+    read = set_aside(matchable(text), _as_name(matchable(company), NAME_WORDS["company"]))
+    yours = []
+    for clause in _REASON_BREAK.split(read):
+        found = _REASON_YOURS.search(clause)
+        if not found or NEGATIVE.search(clause):
+            continue
+        said = clause[found.start():]
+        said = _REASON_VERB.split(said)[0] if found[0].lower() == "your" else said
+        if not _REASON_ASKED.search(f"{clause[:found.start()]} {said}"):
+            yours.append(said)
+    if not yours:
+        return []
+    errors = []
+    record = re.sub(r"\s+", " ", matchable(sources)).casefold()
+    for said in yours:
+        for named in _REASON_EMPLOYER.finditer(said):
+            name = re.sub(r"['’]s$", "", named[1])
+            if any(word.casefold() not in record for word in re.findall(r"\w+", _legal_core(name) or name)):
+                errors.append(f"It names {name!r} as somewhere you worked, and your record doesn't.")
+    for line in dict.fromkeys(matchable(unsupported_text(cfg, facts)).splitlines()):
+        for thing in _things_named(line):
+            words = re.compile(r"\W+(?:\w+\W+)?".join(map(_unsupported_pattern, thing)), re.I)
+            if thing and any(not _longer_name(said, found, record) for said in yours for found in words.finditer(said)):
+                errors.append(f"It says you have what your fact bank lists as unsupported: {line[:120]!r}")
+                break
+    return list(dict.fromkeys(errors))
+
+
 # Where a sentence that names two employers may turn from one to the other.
 _EMPLOYER_CLAUSE = re.compile(r"[,;:]\s|\s[–—-]\s|\s(?=(?:and|but|then|while|where|before|after)\s)")
 # Right before an employer's name, words that say the rest of the sentence was somewhere else: "After Contoso, I led ...".
@@ -7765,10 +8014,86 @@ def employer_warnings(rows: Iterable[str], record: str, sources: str, facts: str
     return list(dict.fromkeys(warnings))
 
 
+class _Roles(NamedTuple):
+    """The roles on record at one employer, each by its title, and what your sources say under or of each. `lines` gives each
+    role its heading, as compared."""
+    lines: dict[tuple[str, ...], int]
+    held: _Employers
+
+
+@functools.lru_cache(maxsize=16)
+def _under_roles(record: str, sources: str) -> tuple[_Roles, ...]:
+    """What the record puts under each role at an employer with more than one (#910)."""
+    every: dict[str, list[tuple[tuple[str, ...], str, list[str]]]] = {}
+    here: list[tuple[tuple[str, ...], str, list[str]]] | None = None
+    open_role = False
+    for row in record.splitlines():
+        line = row.strip()
+        if line.startswith("#### "):
+            open_role = here is not None and bool(_role_parts(line))
+            if here is not None and open_role:
+                here.append((tuple(_role_fields(line)), _role_parts(line)[0], []))
+        elif line.startswith("#"):
+            parts = _role_parts(line) if line.startswith("### ") else []
+            here, open_role = every.setdefault(_legal_core(parts[0]).casefold(), []) if parts else None, False
+        elif here and open_role:
+            here[-1][2].append(line)
+    found: list[_Roles] = []
+    for roles in every.values():
+        if len(roles) < 2:
+            continue
+        names = tuple(title for _key, title, _rows in roles)
+        named = tuple(_phrase_pattern(name) for name in names)
+
+        def told(at: int, line: str) -> list[_Told]:
+            return [_Told(at, said.strip(), frozenset(_roots(said, 4)), frozenset((q.kind, q.value) for q, _small in _measures_in(said)))
+                    for said in _sentences(without_citations(_BULLET.sub("", line, count=1)))]
+        held = tuple(one for at, (_key, _title, rows) in enumerate(roles) for row in rows for one in told(at, row))
+        own: list[_Told] = []
+        under: set[int] = set()
+        for row in sources.splitlines():
+            if row.startswith("#### "):
+                under = set()  # The record's own headings, read above.
+                continue
+            titled = {at for at, pattern in enumerate(named) if pattern.search(row)}
+            if row.startswith("#"):
+                under = titled
+            else:
+                own += [one for at in titled | under for one in told(at, row)]
+        found.append(_Roles({key: at for at, (key, _title, _rows) in enumerate(roles)}, _Employers(names, (), held, (*held, *own))))
+    return tuple(found)
+
+
+def role_warnings(rows: Iterable[str], record: str, sources: str, label: str, set_aside_text: Callable[[str], str]) -> list[str]:
+    """A warning for each bullet a resume puts under one role that the record, the heading source's text, gives only to another at
+    the same employer, naming both and quoting the record (#910). It's told by the rule employer_warnings() has."""
+    known = _under_roles(record, sources)
+    warnings: list[str] = []
+    here: tuple[_Roles, int] | None = None
+    for row in rows if known else ():
+        line = row.strip()
+        if line.startswith("#"):
+            key = tuple(_role_fields(line)) if line.startswith("#### ") else ()
+            here = next(((roles, roles.lines[key]) for roles in known if key in roles.lines), None)
+            continue
+        if here is None or not _BULLET.match(row):
+            continue
+        roles, at = here
+        for sentence in _sentences(_BULLET.sub("", line, count=1)):
+            found = _said_elsewhere(without_citations(set_aside_text(sentence)), at, roles.held)
+            if found:
+                warnings.append(f"{label} may put a line under the wrong role, {roles.held.names[at]}, in "
+                                f"{' '.join(without_citations(sentence).split())[:160]!r}, but your sources say {found.said[:LIMIT_QUOTE]!r} "
+                                f"under {roles.held.names[found.employer]}. Move it there, or take it out.")
+    return list(dict.fromkeys(warnings))
+
+
 # What only your master resume or letter says, a language your fact for the work doesn't name, and a bullet no source says
 # anything like. Each word of them is on record somewhere, so the terms check passes them, and they're only ever warned about.
 # With fewer lines than this a fact bank has hardly been started, so it says nothing by what it leaves out.
 FEW_FACTS = 5
+# How much of a bullet the line of the sources nearest to it holds, and how much of it no line does, for it to be like none.
+NEAR_SHARE, STRANGE_SHARE = 0.4, 0.1
 # The sections of a master resume that are themselves the record of what they list, as its headings are of your roles.
 _RECORD_SECTION = re.compile(r"##\s+.*\b(?:education|training|certif\w*|licen[cs]\w*|credentials?|registrations?|accreditations?|patents?|"
                              r"publications?|awards?|honou?rs|memberships?)\b", re.I)
@@ -7920,6 +8245,11 @@ def _fact_rows(facts: str) -> tuple[_Fact, ...]:
     return tuple(found)
 
 
+@functools.lru_cache(maxsize=16)
+def _roots_on_record(known: tuple[_Fact, ...]) -> frozenset[str]:
+    return frozenset().union(*(_said_roots(one.said) for one in known))
+
+
 def _names_section(said: frozenset[str], fact: _Fact) -> bool:
     """Whether a sentence says whose work it is by its section's title, as "Lodestar, a Python tool" does of a fact under
     "## Lodestar (personal project)": by the title's first word, or one the fact itself doesn't use."""
@@ -7983,10 +8313,75 @@ def language_warnings(rows: Iterable[str], facts: str, label: str, disclaimers: 
     return list(dict.fromkeys(warnings))
 
 
+# A name as a tool's is written: a capital first, and so "KiCad", "MQTT" and "STM32". A compound such as "Grafana-based" isn't one.
+_PROPER = re.compile(r"(?<![\w+#.-])[A-Z](?:[\w+#./]*[\w+#])?(?![\w+#-])")
+_NAME_OPENS = re.compile(r"(?:^|[.!?:;]\s)\W*$")  # Where any word has a capital.
+
+
+@functools.lru_cache(maxsize=1024)
+def _names_in_place(text: str) -> dict[str, tuple[str, str]]:
+    """Each name in a text, other than a language, with the words right before and after it. One that opens a sentence counts
+    only when it has another capital or a figure in it."""
+    found: dict[str, tuple[str, str]] = {}
+    for m in _PROPER.finditer(text):
+        if _LANGUAGE.fullmatch(m[0]) or _NAME_OPENS.search(text[max(0, m.start() - 4):m.start()]) and not re.search(r"[A-Z0-9]", m[0][1:]):
+            continue
+        before, after = re.search(r"([\w'’-]+)\s+$", text[max(0, m.start() - 40):m.start()]), re.match(r"\s+([\w'’-]+)", text[m.end():m.end() + 40])
+        found.setdefault(m[0], (before[1].lower() if before else "", after[1].lower() if after else ""))
+    return found
+
+
+def _same_name(one: str, other: str) -> bool:
+    """Whether two names may be one, said in short and in full: "STM" and "STM32", or "FEA" and the "Element" of its "Finite Element"."""
+    one, other = sorted((one, other), key=len)
+    return one.lower() in other.lower() or one.isupper() and other[0] in one
+
+
+def swapped_warnings(rows: Iterable[str], facts: str, sources: str, label: str, disclaimers: list[str], ordinary: frozenset[str]) -> list[str]:
+    """A warning for each sentence of a resume that plainly retells one fact and has another tool where the fact names one: "in Altium" where
+    the fact has "in KiCad" (#944). The two have the same word before them or after, the fact's own is gone, and no line of
+    `sources` about that work names the draft's. `ordinary` is names that are no tool of yours, as the employer's is."""
+    known = _fact_rows(facts)
+    if len(known) < FEW_FACTS:
+        return []
+    warnings: list[str] = []
+    listing = False
+    for row in rows:
+        line = row.strip()
+        if line.startswith("## "):
+            listing = bool(_SKILLS_HEADING.match(line))
+        if listing or line.startswith(("#", "= ", "@ ")) or _SKILLS_LABEL.match(line):
+            continue
+        for sentence in _sentences(_BULLET.sub("", line, count=1)):
+            named = {name: place for name, place in _names_in_place(sentence).items() if name.lower() not in ordinary}
+            if not named:
+                continue
+            said = _said_roots(_LANGUAGE.sub(" ", sentence)) - _MADE_ROOTS
+            fact = max(known, key=lambda one: len(said & one.roots))
+            shared = len(said & fact.roots)
+            if shared < MOVED_WORDS or shared < MOVED_SHARE * min(len(said), len(fact.roots)):
+                continue
+            low = sentence.lower()
+            gone = {name: place for name, place in _names_in_place(fact.said).items() if name.lower() not in low}
+            for name, (before, after) in named.items():
+                instead = next((other for other, (first, last) in gone.items() if before and before == first or after and after == last), "")
+                if not instead or any(_same_name(name, other) for other in gone) or _DENIES.search(sentence):
+                    continue
+                at = low.index(name.lower())
+                if _disclaimed(sentence[:at], sentence[at + len(name):], disclaimers) or any(
+                        name.lower() in other.said.lower() and (len(said & other.roots) >= 3 or 2 * len(said & other.roots) >= len(other.roots))
+                        for other in _fact_rows(sources)):
+                    continue
+                warnings.append(f"{label} says {name} in {' '.join(sentence.split())[:160]!r}, where your fact for that work says {instead}: "
+                                f"{fact.said[:LIMIT_QUOTE]!r}. If the line is true, add it to your fact bank; if not, change the line.")
+    return list(dict.fromkeys(warnings))
+
+
 def unlike_warnings(rows: Iterable[str], sources: str, label: str, patterns: list[str]) -> list[str]:
     """A warning for each bullet of a resume's work that no line of the sources says anything like: it shares fewer than three
     words, names or numbers with every one, and less than half its own. "Rewrote the slowest parts of the motion planner in
-    C++" passes the terms check wherever C++ is on record. One that holds what `patterns` match, a name, a figure or a claim
+    C++" passes the terms check wherever C++ is on record. Of one with more words the nearest line holds under NEAR_SHARE, and
+    more than STRANGE_SHARE are in no line at all (#944). One that holds what `patterns` match, a name, a figure or a claim
     blocked already, isn't judged twice."""
     known = _fact_rows(sources)
     if len(known) < FEW_FACTS:
@@ -8001,7 +8396,10 @@ def unlike_warnings(rows: Iterable[str], sources: str, label: str, patterns: lis
         if not work or not bullet or any(re.search(pattern, line, re.I) for pattern in patterns):
             continue
         said = _said_roots(line[bullet.end():])
-        if len(said) >= 4 and all(len(said & _said_roots(one.said)) < min(3, len(said) / 2) for one in known):
+        if len(said) < 4:
+            continue
+        nearest = max(len(said & _said_roots(one.said)) for one in known)
+        if nearest < min(3, len(said) / 2) or nearest < NEAR_SHARE * len(said) and len(said - _roots_on_record(known)) > STRANGE_SHARE * len(said):
             warnings.append(f"{label} says {' '.join(line[bullet.end():].split())[:160]!r}, and no line of your sources says anything like it. "
                             "If the line is true, add it to your fact bank; if not, take it out.")
     return list(dict.fromkeys(warnings))
@@ -8127,6 +8525,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
     dates = _record_dates(reference)
     employed = _employer_dates(reference)
     licences = _licences(reference)
+    own_rows = {row.strip() for row in reference.splitlines()}
     banked = _licences(facts, labelled=True) if facts else []
     # The candidate's name, so a title said of it is theirs: "Alex Rivera, who was VP of Engineering at ..." (adv-who).
     own = _no_one_else(text, reference)
@@ -8144,7 +8543,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
                     "## Certifications, where it doesn't read as a role." if licensed
                     else FACT_BANK_LICENCE + ("it passes here." if listed else "put it under one here too.")
                     if any(_comparable(fields) <= licence for licence in banked)
-                    else _dates_wrong(line, roles, dates, employed) or ""))
+                    else _dates_wrong(line, roles, dates, employed) or (NO_ROLE_OF_YOURS if line in own_rows else "")))
             continue
         # In a sentence too, a title named with an employer has to be one held there: "As Principal Firmware Engineer
         # at Lakeshore Instruments, I built ..." is a role the record doesn't hold, though each half is on it (#312).
@@ -8216,6 +8615,10 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
     return errors
 
 
+# What a block for a line shaped like a role adds where the master resume has that very line, but heads no role with it.
+ADD_THE_JOB = " If it was a job, add it under Work history. If it wasn't, such as volunteer work, write"
+NO_ROLE_OF_YOURS = (". Your master resume has this line, set out as a role, but heads no role with it."
+                    f'{ADD_THE_JOB} it as a sentence, as in "Volunteer usher at the Riverside Theatre in 2021".')
 # What the role check says of a title held at an employer or dates the record doesn't have, and of one the line may not
 # say is the candidate's, or held there (s2-warn).
 _DIFFER = "Employer, title or dates differ from your record"
@@ -9865,6 +10268,41 @@ def _employers(doc: str) -> dict[str, str | None]:
     return pairs
 
 
+# A field of a role heading that is only dates, however they're written: "Mar 2019 – Dec 2021", "03/2019 to present", "2019",
+# "Summer 2018", "2015 – 2017, 2019 – 21". A place may hold a year or a month's name, "Expo 2020" or "March, UK", and is none.
+_ONE_DATE = (r"(?:(?:early|mid|late)[ -])?(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?"
+         r"|nov(?:ember)?|dec(?:ember)?|spring|summer|fall|autumn|winter)\.?,?\s+(?:\d{1,2},?\s+)?|(?:\d{1,2}[/.-]){1,2})?(?:19|20)\d\d(?:[-/.]\d{1,2}(?!\d))?")
+_ENDS = rf"(?:{_ONE_DATE}|\d\d|present|now|current(?:ly)?|today|ongoing)"
+_SPAN = rf"(?:(?:since|from)\s+)?{_ONE_DATE}(?:\s*(?:[-–—‐‑\u2012\u2212]|\b(?:to|until|till?|through)\b)\s*{_ENDS}?)?"
+ONLY_DATES = re.compile(rf"\(?{_SPAN}(?:\s*(?:[,;&]|\band\b)\s*{_SPAN})*\)?", re.I)
+
+
+def heading_fields(parts: list[str]) -> tuple[str, str, str]:
+    """The role, place and dates of a "#### Role | place | dates" heading, from its fields. With the place left out and
+    its bar too, "Role | dates", the second field is the dates."""
+    role, place, dates = (parts + ["", ""])[:3]
+    return (role, "", place) if not dates and ONLY_DATES.fullmatch(" ".join(place.split())) else (role, place, dates)
+
+
+def misdated(folder: Path, resume: str) -> list[str]:
+    """The roles whose dates the paste text in a folder gives where the place goes, as an earlier builder did for a heading
+    with no place, so what was built with it gives them their employer's dates too."""
+    wrong, company = {}, ""
+    for row in map(str.strip, printed(resume).splitlines()):
+        if row.startswith("### "):
+            company = row[4:].split("|")[0].strip()
+        elif row.startswith("#### "):
+            parts = [part.strip() for part in row[5:].split("|")]
+            role, _place, when = heading_fields(parts)
+            if when and when == (parts + [""])[1]:
+                wrong[" | ".join(part for part in (company, when) if part)] = role
+    if not wrong:
+        return []
+    rows = {row.strip() for path in folder.glob("*.txt") if _built(path) and LETTER_DOCUMENT not in path.name
+            for row in path.read_text(encoding="utf-8", errors="replace").splitlines()}
+    return list(dict.fromkeys(role for line, role in wrong.items() if line in rows))
+
+
 def drafter_versions(folder: Path) -> dict[str, str]:
     """Which drafter built each .docx in the folder. Files from before versioning read as "1"."""
     import zipfile
@@ -9894,6 +10332,33 @@ def fingerprints(folder: Path) -> dict[str, str]:
     """A hash of each file a passing check covered: the two sources and the documents built from them."""
     covered = [p for p in sorted(folder.iterdir()) if p.is_file() and (p.name in ("resume.md", "cover-letter.md") or _built(p))]
     return {p.name: seal.digest(p.read_bytes()) for p in covered}
+
+
+POSTING_FILE = "posting.md"
+# The text posting.md had before a whole new draft was written from the posting as it is now. Every check of the draft is held
+# to it too until one passes, which takes it away: else a skill copied from the posting would clear once the posting lost it.
+POSTING_BEFORE = "posting.previous.md"
+# Under this, a pass keeps a hash of posting.md as it was read, apart from `checked_sources`, which every draft shares. A pass
+# from before this, or made with no posting there, has none, and so says nothing of it (#782).
+WRITTEN_FROM = "written_from"
+
+
+def posting_print(saved: str) -> str:
+    """A hash of posting.md's text, or "" when there's none. The day it was saved and how its lines are spaced aren't in it."""
+    words = " ".join(saved.split())
+    return seal.value_digest(words) if words else ""
+
+
+def posting_changed(folder: Path, result: dict[str, Any] | None) -> list[str]:
+    """posting.md, among what changed after the verdict `result`, where that kept what it said and it says something else now,
+    or can't be read."""
+    was = (result or {}).get(WRITTEN_FROM)
+    if not was:
+        return []
+    try:
+        return [] if posting_print(saved_posting(folder)) == was else [POSTING_FILE]
+    except OSError:
+        return [POSTING_FILE]
 
 
 GUARD_KEY = "search.toml [guard]"
@@ -10064,7 +10529,7 @@ def not_covered(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | str 
     if not checked:
         return "The assay's last pass didn't record which files it covered."
     reasons = []
-    files = changed_since(folder, checked)
+    files = changed_since(folder, checked) + posting_changed(folder, result)
     if files:
         reasons.append(f"{', '.join(files)} changed after the assay passed the draft.")
     sources = sources_changed(cfg, result.get("checked_sources"))
@@ -10154,14 +10619,15 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                  claims_out: dict[str, list[str]] | None = None,
                  where_out: dict[str, dict[str, Any]] | None = None,
                  titles_at: dict[str, set[int]] | None = None, location: str = "",
-                 today: date | None = None) -> dict[str, tuple[list[str], list[str]]]:
+                 today: date | None = None, written_from: str = "") -> dict[str, tuple[list[str], list[str]]]:
     """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
     folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
     terms_out, when given, gains each term the resume is blocked for as not in the sources. confirmed is the lines you
     confirmed as honest (see check_text), and claims_out, when given, gains each document's title, role and win findings.
     where_out, when given, gains for each finding that lists numbers or terms {"file", "values"}: the lines each stands
     on, as check_text's where_out gives them, for flagged_where (#531). titles_at is as in check_text; each finding
-    starts with its document's label, so the two documents' are apart. today is the day they're checked, by default this one."""
+    starts with its document's label, so the two documents' are apart. today is the day they're checked, by default this one.
+    written_from is as in check_text."""
     today = today or date.today()
     found: dict[str, tuple[list[str], list[str]]] = {}
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
@@ -10171,7 +10637,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         resume = drafts["resume.md"]
         errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source,
                                       terms_out=terms_out, confirmed=confirmed, claims_out=claims["resume.md"],
-                                      where_out=placed["resume.md"], titles_at=titles_at, today=today)
+                                      where_out=placed["resume.md"], titles_at=titles_at, today=today, written_from=written_from)
         more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source, confirmed, claims["resume.md"])
         found["resume.md"] = (errors + more_errors, warnings + more_warnings)
     if "cover-letter.md" in drafts:
@@ -10179,7 +10645,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         errors, warnings = check_text(letter, "letter", cfg, sources, company, title, posting=posting,
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source,
                                       confirmed=confirmed, claims_out=claims["cover-letter.md"], location=location,
-                                      where_out=placed["cover-letter.md"], titles_at=titles_at, today=today)
+                                      where_out=placed["cover-letter.md"], titles_at=titles_at, today=today, written_from=written_from)
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
         roles = prose_role_errors(_unconfirmed(letter, confirmed, "letter"), cfg, heading_source, company, title, sources, warnings)
@@ -10209,7 +10675,7 @@ LICENCE_REFUSAL = ("That line gives a licence and its dates, which is held to yo
 
 def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
                 title: str, posting: str = "", source_key: str = "", source_id: str = "",
-                confirmed: frozenset[str] = frozenset()) -> dict[str, list[dict[str, Any]]]:
+                confirmed: frozenset[str] = frozenset(), written_from: str = "") -> dict[str, list[dict[str, Any]]]:
     """The lines of each draft blocked for a title, a role or a win, by file name (#417), as [{"line": n, "text": the line as
     the file has it, "stored": as the fact bank would hold it, "errors": the title, role and win findings confirming it
     would cover, "still": the findings that point at it and that confirming leaves, "refused": why it can't be
@@ -10235,7 +10701,7 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         check_text's titles_at."""
         said: dict[str, list[str]] = {}
         found = check_drafts({name: text}, cfg, sources, heading_source, company, title, posting, source_key, source_id,
-                             confirmed=confirmed | also, claims_out=said, titles_at=at)
+                             confirmed=confirmed | also, claims_out=said, titles_at=at, written_from=written_from)
         return said.get(name, []), found[name][0]
 
     def absolute(row: str) -> bool:
@@ -10574,7 +11040,7 @@ def review_use_warnings(drafts: dict[str, str], cfg: dict[str, Any]) -> list[str
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
                       source_key: str = "", source_id: str = "", names: bool = True,
                       rebuilding: bool = False, ai: bool | None = None, sent: bool | None = None,
-                      location: str = "", today: date | None = None) -> dict[str, Any]:
+                      location: str = "", today: date | None = None, generic: bool = False) -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
 
     `names` says whether `company` is the one the job has on record and its documents can still be rebuilt, so a
@@ -10586,7 +11052,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
 
     A pass records, under `checked` and `checked_sources`, a hash of the bytes this check read: each draft and built
     document, and each source it was judged against. Hashing a second read instead would let a file saved in between
-    be recorded as passed without ever being checked.
+    be recorded as passed without ever being checked. Under WRITTEN_FROM it records what posting.md said, which the draft
+    is held to beside `description`, the job's text now (written_from()).
 
     `ai` says whether the drafts call for the AI usage review's fact lines. Left out, the job's title and posting decide,
     as review_called_for() reads them; a generic resume, which has neither, says by its lean. When they're called for, a
@@ -10596,13 +11063,20 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     no job, holding a sent copy says so. A draft can hold one too, left from before an older database was put back.
 
     `location` is the job's location field, for the town a letter may name (check_text). `today` is as in
-    check_drafts."""
+    check_drafts. `generic` says it's a generic resume's folder, which a line confirmed in one counts for."""
     errors, warnings = [], []
     copies = [] if sent is False else sent_copies(folder)
     confirmed: set[str] = set()
-    posting = description or saved_posting(folder)
+    try:
+        saved = saved_posting(folder)
+    except OSError as exc:
+        saved = ""
+        errors.append(f"Couldn't read {POSTING_FILE}: {exc.strerror or exc}.")
+    posting = description or saved
     called = review_called_for(title, posting) if ai is None else ai
     sources, heading_source, checked_sources = _sealed_sources(cfg, confirmed, ai=called)
+    if generic:
+        confirmed = confirmations.in_generic(confirmed)
     warnings += [f"approved_sources under [guard] in profile/search.toml names {rel!r}, which isn't in your workspace, "
                  "so nothing in it counts as a source." for rel in missing_sources(cfg)]
     broken = aiusage.seal_warning(ROOT)  # Only a note: a broken review is no source, so nothing else here uses it.
@@ -10637,7 +11111,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     for name, (found_errors, found_warnings) in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
                                                              source_key, source_id, terms_out=blocked_terms,
                                                              confirmed=frozenset(confirmed), claims_out=claimed,
-                                                             where_out=placed, location=location, today=today).items():
+                                                             where_out=placed, location=location, today=today,
+                                                             written_from=_held_to(folder, saved, description)).items():
         errors += found_errors
         warnings += found_warnings
         documents[name]["errors"] += found_errors
@@ -10687,6 +11162,10 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             errors.append(f"{pdf.name} is {pages} pages; the limit is {limit}.")
             documents["cover-letter.md" if is_letter else "resume.md"]["errors"].append(errors[-1])
 
+    if not rebuilding and not copies and (wrong := misdated(folder, resume)):
+        errors.append(f"Build failed: an earlier version built these documents with the wrong dates for {' and '.join(wrong)}, "
+                      "whose heading has no place. The draft is right. Check again to build them from it.")
+
     drafter = drafter_versions(folder)
     if not copies:
         warnings += _rebuild_advice(drafter)
@@ -10710,6 +11189,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         # What exactly passed, so a later change to any of it shows on the dashboard.
         report["checked"] = checked
         report["checked_sources"] = checked_sources
+        if saved:
+            report[WRITTEN_FROM] = posting_print(saved)
     if copies:
         # What was sent is the record, so an older drafter is only a fact about it. Rebuilding would make the folder
         # differ from what the company has, which the dashboard then flags as changed after sending.

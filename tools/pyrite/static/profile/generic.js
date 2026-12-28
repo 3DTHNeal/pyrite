@@ -91,16 +91,32 @@ profileStep("generic", {
       return box;
     };
 
+    // The lines of a blocked one that are yours to confirm, with the button and the code a job's draft has (#839).
+    const honestLines = (data, item) => confirmLinesBlock({
+      id: item.folder, generic: true, status: "needs_fix", confirmable: { resume: item.confirmable },
+      facts_version: data.facts_version, record_titles: data.record_titles, confirm_needs_code: data.confirm_needs_code,
+      confirmed: async (done) => {
+        const found = done.check.ok ? "It passes the assay now, and its documents are built." : "It's still blocked.";
+        if (done.check.ok) confirmedLines.delete(item.folder);
+        await load();
+        const row = [...box.querySelectorAll(".generic-made > li")].find((li) => li.dataset.folder === item.folder);
+        const to = row && (row.querySelector(".confirm-done") || row);
+        if (to) to.focus();
+        announce(`Confirmed. ${found}`);
+      },
+    });
+
     const madePanel = (data) => h("section", { class: "panel stack", "aria-label": "Made so far" },
       h("h3", { class: "profile-sub" }, "Made so far"),
       data.made.length
         ? h("ol", { class: "generic-made" }, data.made.map((item) => {
           const [tone, said] = GENERIC_VERDICTS[item.verdict] || ["", item.verdict];
-          return h("li", { class: "stack" },
+          return h("li", { class: "stack", tabindex: "-1", "data-folder": item.folder },
             h("div", { class: "row" }, h("b", {}, item.label || "No lean"), pill(tone, said),
               h("span", { class: "spacer" }), h("small", { class: "muted" }, item.folder)),
             item.pitch ? h("p", {}, item.pitch) : null,
             item.verdict === "blocked" && item.errors.length ? h("ul", { class: "error" }, item.errors.slice(0, 3).map((e) => h("li", {}, e))) : null,
+            item.verdict === "blocked" ? honestLines(data, item) : null,
             item.why ? h("p", { class: "muted" }, `${item.why} pyrite generic --finish ${item.folder} checks it again and builds it if it passes.`) : null,
             // Only documents a pass vouches for are offered. One that changed since is named, not linked.
             item.documents.length && item.verdict === "passed"

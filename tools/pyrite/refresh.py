@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, allowed, checks, claude_code, drafthold, findings, keepdraft, known, myroles, prompts, skillage, store, tasks
+from . import aiusage, allowed, checks, claude_code, discover, drafthold, findings, keepdraft, known, myroles, prompts, skillage, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import (
     NO_JOB,
@@ -74,6 +74,8 @@ PREVIOUS_OF = keepdraft.PREVIOUS_OF
 PREVIOUS = PREVIOUS_OF[DRAFT]
 ATTEMPTS = 3
 TIME_LIMIT_MINUTES = 20
+# Said while one goes, in place of a Stop: three tries at most share that time.
+ENDS = f"It ends by itself: Claude gets {TIME_LIMIT_MINUTES} minutes for it in all."
 # Claude is never started with less than a minute of the time limit left, but the documents may still be built after
 # it: once for the last rewrite, and once more to put the passing one back after a failed polish, each up to five
 # minutes. Only past all of that has a run died.
@@ -181,7 +183,8 @@ def states(conn) -> dict[int, dict[str, Any]]:
     for row in rows:
         if row["job_id"] in found:
             run, which = found[row["job_id"]], _which(row["kind"])
-            run.update(which=which, unchanged=run["state"] == "done" and run["detail"] == left_as_it_was(which))
+            run.update(which=which, unchanged=run["state"] == "done" and run["detail"] == left_as_it_was(which),
+                       ends=ENDS if run["state"] == "running" else "")
     return found
 
 
@@ -389,7 +392,7 @@ def prompt(job, folder: str, feedback: str = "", polish: str = "", missing: str 
     text += about + skillage.prompt_section(skillage.signals(job["description"] or "", today))
     text += myroles.prompt_section(job, ROOT)
     # The AI usage review's fact lines, only when the job asks for AI skills: otherwise they aren't a source for it.
-    posting = job["description"] or checks.saved_posting(ROOT / folder)
+    posting = checks.posting_text(job, ROOT / folder)
     text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)
     if ask:
         text += _your_line(ask)
@@ -454,7 +457,7 @@ def _judge(conn, cfg, job_id: int, folder: str, which: str, judged: list[dict[st
     report = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND, undecided=True, read=read)
     judged.append(report)
     keepdraft.tried(ROOT / folder, report)
-    return allowed.sort_out(report, job_id)
+    return allowed.of_job(report, get_job(conn, job_id))
 
 
 def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, Any], deadline: float, which: str, ask: str,
@@ -587,11 +590,22 @@ def _failed(became: str, why: str) -> str:
 def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
     which, ask = request(conn, job_id)
     job = get_job(conn, job_id)
-    write_posting(ROOT / job["app_folder"], job, overwrite=False)
-    with keepdraft.writing(conn, ROOT / job["app_folder"], changes(which, cfg), job_id=job_id, tools=False,
+    folder = ROOT / job["app_folder"]
+    write_posting(folder, job, overwrite=False)
+    # A whole new draft is written from the posting as it is today (#764). A resume or a letter alone goes with the other, which
+    # was written from the posting as it was.
+    anew = which == AGAIN_KIND and discover.posting_is_old(conn, job)
+    with keepdraft.writing(conn, folder, (*changes(which, cfg), *([checks.POSTING_FILE] if anew else [])), job_id=job_id, tools=False,
                            documents=document_names(cfg, job["company"]),
                            ended=((FAILED, "The run stopped before it finished, so the draft is as it was before it."),)) as keep:
-        return _run_kept(conn, cfg, job_id, claude, which, ask, job, keep)
+        if anew:
+            keepdraft.new_posting(conn, folder, job)
+            keepdraft.writes(folder)
+        done = _run_kept(conn, cfg, job_id, claude, which, ask, job, keep)
+        if done and anew:
+            discover.drafted_anew(conn, job_id)
+            conn.commit()
+        return done
 
 
 def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, job, keep: keepdraft.Kept) -> bool:

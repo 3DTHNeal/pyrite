@@ -9,7 +9,7 @@ from collections.abc import Callable
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES, assert_linear
 
-from pyrite import checks, store
+from pyrite import checks, findings, store
 
 MASTER = (store.ROOT / CFG["guard"]["heading_source"]).read_text(encoding="utf-8")
 
@@ -1582,6 +1582,22 @@ class RoleLines(unittest.TestCase):
         # A licence the record doesn't list is held to its roles, under any heading.
         draft = RESUME.replace("## Education", "## Certifications\n- Registered Nurse (NMC), 2012 – present\n\n## Education")
         self.assertTrue(any("differ from your record" in error for error in checks.check_resume_structure(draft, CFG)[0]))
+
+    def test_a_line_of_the_masters_own_that_reads_as_a_role_says_the_way_past(self):
+        line = "- Quillmesh Free Clinic, vaccination nurse, 2021"
+        extra = lambda resume, said=line: resume.replace("## Education", f"## Volunteer Work\n{said}\n\n## Education")
+        for draft in (extra(MASTER), extra(RESUME)):  # The master itself, and a draft that copies it.
+            errors = checks.check_resume_structure(draft, CFG, extra(MASTER))[0]
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("If it was a job, add it under Work history. If it wasn't, such as volunteer work, write it as a sentence", errors[0])
+            told = findings.for_claude(errors[0])  # Which may change no record of yours.
+            self.assertNotIn("Work history", told)
+            self.assertIn('heads no role with it. Write it as a sentence, as in "Volunteer usher', told)
+        for said in ("- Vaccination nurse at the Quillmesh Free Clinic in 2021", "- Volunteer usher at the Riverside Theatre in 2021"):
+            self.assertEqual(checks.check_resume_structure(extra(MASTER, said), CFG, extra(MASTER, said))[0], [])
+        # A line only a draft has is blocked as before, with no such way past.
+        errors = checks.check_resume_structure(extra(RESUME), CFG, MASTER)[0]
+        self.assertEqual(errors, [f"Employer, title or dates differ from your record: {line!r}"])
 
     def test_a_licence_only_the_fact_bank_lists_says_where_it_has_to_be(self):
         # #475: a licence in facts.md but not the master resume was blocked under Certifications with no word of why.

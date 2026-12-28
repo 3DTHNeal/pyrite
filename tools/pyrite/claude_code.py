@@ -313,21 +313,41 @@ def model_documents(root: Path) -> list[str]:
     return found
 
 
+def master_documents(root: Path) -> list[str]:
+    """Your master resume and letter, for a run whose notes name no model document that's there: the headings its draft is
+    held to have to reach it. Neither one still as a new workspace has it, with no more of yours in it than your name."""
+    from .doctor import unwritten  # Here, since doctor reads this module.
+
+    found = []
+    for path in store.masters(_rules(store.source_bytes(root / SEARCH))).values():
+        if path not in PROFILE_FILES and (root / path).is_file():
+            text = given(root, path)
+            if not unwritten(text) or any(row.strip().startswith("### ") for row in text.splitlines()):
+                found.append(path)
+    return found
+
+
 def files_section(root: Path, folder: str, drafts: tuple[str, ...], models: bool = True) -> str:
     """The workspace files a writing run needs, in the prompt itself, so it spends its turns writing rather than reading.
 
-    The fact bank, run notes and approved terms, then the model documents the run notes name (unless `models`
-    is false), the job's posting, and whichever of `drafts` already exist in its folder. A file that doesn't
+    The fact bank, run notes and approved terms, then the model documents the run notes name, or your master resume and
+    letter where they name none (neither if `models` is false), the job's posting, and whichever of `drafts` already exist in its folder. A file that doesn't
     exist is left out. The posting is fenced as a job board's, and the drafts as written after reading it.
     """
     posting = f"{folder}/posting.md"
     written = [f"{folder}/{name}" for name in drafts]
-    paths = [*PROFILE_FILES, *(model_documents(root) if models else []), posting, *written]
+    named = model_documents(root) if models else []
+    masters = master_documents(root) if models and not named else []
+    paths = [*PROFILE_FILES, *named, *masters, posting, *written]
     blocks = []
     for path in paths:
         if (root / path).is_file():
             blocks.append(file_block(path, given(root, path), untrusted="posting" if path == posting else "draft" if path in written else ""))
-    return "\n## The files\n\nEach file below is given in full, under its path. Any file that isn't here doesn't exist.\n\n" + "\n".join(blocks)
+    said = " and ".join(f"`{path}`" for path in masters)
+    start = (f"The run notes name no model documents, so start from the candidate's own masters: {said}. Where these instructions say the "
+             "model resume, the model letter or the model documents, they mean these.\n\n") if masters else ""
+    return ("\n## The files\n\nEach file below is given in full, under its path. Any file that isn't here doesn't exist.\n\n"
+            + start + "\n".join(blocks))
 
 
 # What a run may never read, even though it can read the rest of the workspace. A writing run reads because Edit

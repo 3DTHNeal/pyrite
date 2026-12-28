@@ -21,7 +21,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, checks, claude_code, confirm, factsdoc, findings, keepdraft, pipeline, prompts, runnotes, store
+from . import aiusage, checks, claude_code, confirm, confirmed, drafts, factsdoc, findings, keepdraft, pipeline, prompts, runnotes, store
 from .claude_code import ClaudeFailed, find_claude
 from .daily import ATTEMPTS, LOOSENING, ProfileChanged
 
@@ -248,7 +248,7 @@ def finish(cfg: dict[str, Any], rel: str, pitch: str = "") -> dict[str, Any]:
     folder = store.ROOT / rel
     _set_aside(folder)
     ai = bool(folder_leans_to_ai(folder))  # As the lean was when the folder was made.
-    report = checks.check_application(folder, cfg, "", "", names=False, ai=ai)
+    report = checks.check_application(folder, cfg, "", "", names=False, ai=ai, generic=True)
     if report["ok"]:
         paper = cfg.get("documents", {}).get("paper", "letter")
         try:
@@ -261,7 +261,7 @@ def finish(cfg: dict[str, Any], rel: str, pitch: str = "") -> dict[str, Any]:
             report = {**report, "ok": False, "errors": [*report["errors"], "Build failed: making the documents took over "
                                                         f"{pipeline.BUILD_TIMEOUT_SECONDS // 60} minutes, so it was stopped."]}
         else:
-            report = pipeline.edited_since(report, checks.check_application(folder, cfg, "", "", names=False, ai=ai))
+            report = pipeline.edited_since(report, checks.check_application(folder, cfg, "", "", names=False, ai=ai, generic=True))
     record_check(rel, report, pitch)
     return report
 
@@ -394,3 +394,34 @@ def listing(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         })
     found.sort(key=lambda item: (item["created"], item["folder"]), reverse=True)
     return found
+
+
+# The lines each blocked one offers to confirm, by folder, with what they were read from, as drafts keeps a job's.
+_OFFERED: dict[str, tuple[tuple[Any, ...], list[dict[str, Any]]]] = {}
+
+
+def confirmable(rel: str, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """The lines of a generic resume you could confirm as honest, as drafts.confirmable() finds a job's (#839). Only one
+    the last check blocked has any. Each one's place says it's a generic resume's, so confirming it clears no job's
+    draft. Read again only when something it's read from has changed, since that checks the resume a line at a time."""
+    folder = store.ROOT / rel
+    check = (_record(folder) or {}).get("check")
+    resume = folder / "resume.md"
+    if not isinstance(check, dict) or check.get("ok") or not resume.is_file():
+        return []
+    key = (str(store.ROOT), seal.value_digest([check, cfg]), *drafts.stamps(cfg, [resume], store.ROOT))
+    kept = _OFFERED.get(rel)
+    if kept and kept[0] == key:
+        return kept[1]
+    held: set[str] = set()
+    try:
+        text = resume.read_text(encoding="utf-8")
+        sources, heading_source, _ = checks._sealed_sources(cfg, held, ai=bool(folder_leans_to_ai(folder)))
+    except (OSError, UnicodeDecodeError, store.UnreadableFile):
+        return []  # The check says which, and nothing can be confirmed against it.
+    found = checks.confirmable({"resume.md": text}, cfg, sources, heading_source, "", "",
+                               confirmed=frozenset(confirmed.in_generic(held))).get("resume.md", [])
+    lines = [{**entry, "where": confirmed.GENERIC + entry["where"], "titles": checks.titles_claimed(entry["errors"]),
+              "wins": checks.wins_claimed(entry["errors"])} for entry in found]
+    _OFFERED[rel] = (key, lines)
+    return lines

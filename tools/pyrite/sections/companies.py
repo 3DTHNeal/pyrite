@@ -2,10 +2,11 @@
 import re
 import sqlite3
 import tomllib
+from collections.abc import Container
 from contextlib import closing
 from typing import Any
 
-from .. import demo, discover, store, tomledit
+from .. import demo, discover, sources, store, tomledit
 from ..steps import Draft, _and, _config, _list, _one_line, drafter, view_part
 
 MANUAL_FIELDS = ("name", "url", "why")
@@ -27,9 +28,10 @@ def _watching(cfg: dict[str, Any]) -> dict[tuple[str, str], Any]:
 
 
 def _board_form(kind: str, key: str, spec) -> dict[str, Any]:
-    """A watched board as the section's form shows it: a Workday site is a table of name, wd and site, a Lever board on
-    Lever's EU site a table of name and eu, and every other board its company's name."""
+    """A watched board as the section's form shows it: a Workday site is a table of name, wd and site, under its tenant, a
+    Lever board on Lever's EU site a table of name and eu, and every other board its company's name."""
     if kind == "workday":
+        key = sources.workday_tenant(key)
         table = spec if isinstance(spec, dict) else {"name": spec}
         name, wd, site = (table.get(part) for part in ("name", "wd", "site"))
     elif isinstance(spec, dict):
@@ -125,11 +127,21 @@ def _companies_view(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _workday_key(tenant: str, site: str, old: str, taken: Container[str]) -> str:
+    """The key one Workday site is written under (#796). A company's first has the tenant alone and keeps it whatever its
+    site becomes. Another has "tenant/Site", so with its site changed it's another board. `old` is the key it had, or ""."""
+    was, another, named = old.partition("/")
+    if was == tenant and (not another or named.casefold() == site.casefold()):
+        return old
+    return f"{tenant}/{site}" if was == tenant or tenant in taken else tenant
+
+
 def _boards(config: str, cfg: dict[str, Any], raws) -> tuple[str, int, list[str], dict[tuple[str, str], Any]]:
     """[watch.*] as the form has it: each board added, changed, renamed or taken off a key at a time. Returns the new
     text, how many boards changed, what to know, and every board as search.toml will read afterwards."""
     current = _watching(cfg)
     kept: set[tuple[str, str]] = set()
+    sites: set[tuple[str, str]] = set()  # Each Workday site met, by its tenant and name.
     # Each board wanted, by (kind, key): its entry, the board it was, and whether it changed.
     wanted: dict[tuple[str, str], tuple[Any, tuple[str, str] | None, bool]] = {}
     for raw in _list(raws, "Companies"):
@@ -155,6 +167,14 @@ def _boards(config: str, cfg: dict[str, Any], raws) -> tuple[str, int, list[str]
         if old_id is None and not any(form[part] for part in ("key", "name", "wd", "site")):
             continue  # A row just added and not yet typed in.
         ident = (kind, form["key"])
+        if kind == "workday":
+            twice = (form["key"], form["site"].casefold())
+            if twice in sites:
+                raise ValueError(f"{form['key']}/{form['site']} is listed twice under Workday.")
+            sites.add(twice)
+            # One taken off in the same save still has its key, or its jobs would be the new site's.
+            ident = (kind, _workday_key(form["key"], form["site"], old_id[1] if old_id and old_id[0] == kind else "",
+                                        {key for of, key in (*current, *wanted) if of == kind}))
         if ident in wanted:
             raise ValueError(f"{form['key']} is listed twice under {discover.BOARD_KINDS[kind]}.")
         if old_id == ident and _board_form(kind, ident[1], current[ident]) == form:

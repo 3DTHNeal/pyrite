@@ -64,7 +64,7 @@ function readyHolds(job) {
   if (job.kept_copy) add("warn", "Sent already?", job.kept_copy);
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined && days < 0 && job.deadline_firm !== false) {
-    add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed, so the next board check passes on it. Check it's still up before you send.`, "deadline");
+    add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed${job.deadline_kept ? "" : ", so the next board check passes on it"}. Check it's still up before you send.`, "deadline");
   }
   if ((job.scam_signs || []).length) {
     add("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't. Check it on the company's own site before you apply, or pass on it.`);
@@ -100,12 +100,14 @@ function readyHolds(job) {
   return holds;
 }
 
-// The same, as tags for a line in the queue, without the notes' things to settle, which are on the desk. The deadline and
+// The same, as tags for a line in the queue, without the notes' things to settle, which are on the desk, but for a stated
+// minimum they say you don't meet, since that can rule the draft out before you open it (#944). The deadline and
 // what you've sent there show as they do on a card: the deadline's own tag, and the history tags, which also count what
 // you've sent there below your limit.
 function readyHoldPills(job) {
   const rest = readyHolds(job).filter((hold) => !hold.kind).map((hold) => pill(hold.tone, hold.label, hold.text));
-  return [worthLookPill(job.worth_a_look), deadlinePill(job), ...outsidePills(job), ...historyPills(job), ...rest].filter(Boolean);
+  const minimum = job.unmet_minimum ? pill("warn", "Below a stated minimum", `From this job's notes: ${job.unmet_minimum}`) : null;
+  return [minimum, worthLookPill(job.worth_a_look), deadlinePill(job), ...outsidePills(job), ...historyPills(job), ...rest].filter(Boolean);
 }
 
 // The one resume and one letter to upload, in the format the posting's site takes, as the job panel picks them.
@@ -175,7 +177,7 @@ function readyHead(job) {
       h("button", { class: "btn small", type: "button", title: "The notes, the posting's text and the timeline, at the side",
         onclick: () => openJob(job.id, stageOrder().length ? stageOrder() : [job.id]) }, "Open job panel")),
     h("p", { class: "ready-facts" },
-      h("span", {}, job.location_kind === "remote" ? "Remote" : [shortPlace(job.location), milesTag(job)]),
+      h("span", {}, job.location_kind === "remote" ? remoteWhere(job) : [shortPlace(job.location), milesTag(job)]),
       job.comp ? h("span", { title: job.comp }, shortPay(job.comp)) : null,
       job.age_days !== null && job.age_days !== undefined ? h("span", {}, `Posted ${daysAgo(job.age_days)}`) : null,
       job.ready_at ? h("span", {}, `Ready since ${shortDate(job.ready_at)}`) : null,
@@ -277,6 +279,7 @@ function readyDesk(ctx, job) {
 
   const recordStep = readyStep(4, "Submit it there, then record it", false,
     h("p", {}, "Once you've clicked Submit on their site. I applied keeps a read-only copy of what was sent, freezes the folder and sets a follow-up reminder."),
+    postingChanged(job),
     h("div", { class: "row" }, applied, readyPass(ctx, job)));
 
   return readyCard(job, readyStops(job), h("ol", { class: "ready-steps" }, postingStep, filesStep, checkStep, recordStep));
@@ -415,7 +418,7 @@ const readyPass = (ctx, job) => stageTriage(job, "pass", "Pass", "btn", () => re
 // A draft in the list, as one button that puts it on the desk. Numbered by its place in line if it can go now, with
 // what would stop or slow it, or why it can't go.
 function readyPick(ctx, job, { position = 0, on = false, pills = [] } = {}) {
-  const facts = [job.fit && job.fit !== "skip" ? `${capitalized(job.fit)} fit` : "", job.location_kind === "remote" ? "Remote" : shortPlace(job.location),
+  const facts = [!job.fit ? "Not judged" : job.fit !== "skip" ? `${capitalized(job.fit)} fit` : "", job.location_kind === "remote" ? remoteWhere(job) : shortPlace(job.location),
     job.age_days !== null && job.age_days !== undefined ? `posted ${daysAgo(job.age_days)}` : ""].filter(Boolean);
   return h("li", {}, h("button", { type: "button", class: `stage-open ready-pick${on ? " on" : ""}${position ? "" : " plain"}`, "data-job": String(job.id),
     "aria-current": on ? "true" : null, title: on ? "On the desk" : "Put it on the desk", onclick: () => readyChoose(ctx, job) },

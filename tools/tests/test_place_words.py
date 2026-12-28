@@ -2,9 +2,11 @@
 call, and what only the posting names still blocks an answer (#871, #872)."""
 import re
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import support
 from support import CFG, LETTER, RESUME, SOURCES, assert_linear
@@ -28,6 +30,99 @@ def letter(text, location=DULUTH, posting=POSTING):
     assert draft != LETTER
     return checks.check_drafts({"cover-letter.md": draft}, CFG, SOURCES, corpus.RIVERA.record, *corpus.RIVERA.letter_role,
                                posting, location=location)["cover-letter.md"]
+
+
+class ATieToTheTown(unittest.TestCase):
+    """#948: a clause that claims a tie to the job's town is worth a look unless your sources say it. One that only says you live
+    near it or would move there isn't."""
+    DAYTON = "Dayton, OH"
+    TIE = "claims a tie to"
+    CLAIMED = (
+        "I grew up near Dayton and want to move back.", "I have friends in Dayton, and I would move for this role.",
+        "I was born in Dayton.", "I was born and raised in Dayton, Ohio.", "I have family in Ohio.", "I have close family living near Dayton.",
+        "My wife's family lives in Dayton.", "My parents live an hour from Dayton.", "I lived in Dayton for six years.",
+        "I used to live near Dayton.", "I own a house in Dayton.", "We have a home near Dayton.", "I spent my childhood in Dayton.",
+        "I would move to Dayton, where I grew up.", "I would move to Dayton, where my sister lives.", "I'm from Dayton.",
+        "I would love to move to Dayton, since I have family there.", "I would move to Dayton. I have family there.",
+        "I'd relocate to Dayton to be closer to family in the area.", "Dayton is my hometown.", "I grew up on a farm outside Dayton.",
+        "I do not live in Dayton, but I have family there.", "I grew up\nnear Dayton.", "I was brought up in Dayton.",
+        "I was born and brought up in Dayton.", "Brought up in Dayton, I know the area.", "My wife was brought up near Dayton.", "I built a house in Dayton.",
+        "I built my home in Dayton.", "My partner lives in Dayton.", "Our kids were born in Dayton.",
+    )
+    PLAIN = (
+        "I would move to Dayton.", "I live near Dayton.", "I live an hour from Dayton.", "I'm 40 minutes from Dayton.", "I am near Dayton.",
+        "My family and I would move to Dayton.", "My wife and I live near Dayton.", "My family would be happy to live in Dayton.",
+        "I have no family in Dayton.", "I have never lived in Dayton.", "My home is 40 minutes from Dayton.",
+        "I would like to raise a family in Dayton.", "I am moving to Dayton in June with my family.", "I would find a home in Dayton.",
+        "Dayton is where I would like to live.", "I have a home office near Dayton.", "I have lived in the United States since 2015.",
+    )
+    # Work, and names that share a word with a tie. Any of these may name Dayton as a term, and none as a tie.
+    WORK = ("Our sister plant in Dayton built the drives.", "I have a family of drives running in Dayton.", "I raised yield at the plant in Dayton.",
+            "I grew up fixing tractors, and I ran a plant in Dayton.", "We brought up our first board in Dayton.",
+            "I brought up the motor board at the lab in Dayton.", "I designed and brought up the drives in Dayton.", "Brought up the motor board in Dayton.",
+            "The board was brought up in Dayton.", "The product was born in Dayton.", "I built a home automation controller in Dayton.",
+            "I built home energy meters in Dayton.", "I've lived the problem you describe in Dayton.", "I worked with our partner in Dayton.", "I would be glad to work with your partner teams in Dayton.")
+
+    def ties(self, text, check=letter, sources=SOURCES, location=DAYTON):
+        # With the town in the sources, as one you've worked in is, no other warning names it.
+        with_town = f"{sources}\n- Commissioned drives at a customer's plant in Dayton, Ohio"
+        with mock.patch.object(sys.modules[__name__], "SOURCES", with_town):
+            errors, warnings = check(text, location)
+        self.assertEqual([error for error in errors if self.TIE in error], [])
+        return [warning for warning in warnings if self.TIE in warning]
+
+    def test_a_tie_no_source_gives_is_worth_a_look_and_quoted(self):
+        for text in self.CLAIMED:
+            for check in (letter, answer):
+                with self.subTest(text, check=check.__name__):
+                    [said] = self.ties(text, check)
+                    self.assertIn(" ".join(re.split(r"(?<=\.) ", text)[-1].split())[:40], said)
+
+    def test_with_the_town_in_no_source_it_warns_once_and_never_blocks(self):
+        for text in ("I grew up near Dayton and want to move back.", "I have friends in Dayton, and I would move for this role.",
+                     "My sister has a farm in Dayton, so I would relocate for this role."):
+            with self.subTest(text):
+                errors, warnings = letter(text, self.DAYTON)
+                self.assertEqual((errors, len([said for said in warnings if "Dayton" in said])), ([], 1), warnings)
+
+    def test_living_near_it_or_moving_there_isnt_a_tie(self):
+        for text in self.PLAIN + self.WORK:
+            for check in (letter, answer):
+                with self.subTest(text, check=check.__name__):
+                    self.assertEqual(self.ties(text, check), [])
+        for text, location in WhereTheJobIs.LIVING:
+            if text not in WhereTheJobIs.TIES:
+                with self.subTest(text):
+                    self.assertEqual(self.ties(text, location=location), [])
+
+    def test_your_sources_can_say_it_and_only_that(self):
+        for fact, text, backed in (
+                ("Grew up in Dayton, Ohio", "I grew up near Dayton and want to move back.", True),
+                ("Grew up in Dayton, Ohio", "I grew up in Ohio.", True),
+                ("Family near Dayton, OH", "My sister lives in Dayton.", True),
+                ("Family near Dayton, OH", "I have friends in Dayton.", False),
+                ("Grew up in Ohio", "I grew up in Dayton.", False),
+                ("Firmware Engineer, Dayton, OH, Aug 2012 to Jun 2017", "I lived in Dayton for five years.", True),
+                ("Firmware Engineer, Dayton, OH, Aug 2012 to Jun 2017", "I grew up in Dayton.", False)):
+            with self.subTest(fact, text=text):
+                self.assertEqual(not self.ties(text, sources=f"{SOURCES}\n- {fact}"), backed)
+
+    def test_a_town_by_its_states_two_letters_is_in_that_state(self):
+        for line, text, backed in (
+                ("Jordan Ellis | Madison, WI | jordan@example.com", "I have lived in Wisconsin for ten years.", True),
+                ("Jordan Ellis | Madison, WI 53703 | (555) 010-0142", "I have lived in Wisconsin for ten years.", True),
+                ("Jordan Ellis | Madison, Wisconsin | jordan@example.com", "I have lived in Wisconsin for ten years.", True),
+                ("- Family near Madison, WI", "I have family in Wisconsin.", True), ("- Family near Madison, WI", "I have friends in Wisconsin.", False),
+                ("Jordan Ellis | Fargo, ND | jordan@example.com", "I have lived in Wisconsin for ten years.", False),
+                ("Jordan Ellis | Madison, WI | jordan@example.com", "I have lived in Middleton for ten years.", False),
+                ("Jordan Ellis | wired, wi and jordan@example.com", "I have lived in Wisconsin for ten years.", False)):
+            with self.subTest(line, text=text):
+                self.assertEqual(checks.tie_warnings(text, line, "Middleton, WI", "Letter", []) == [], backed)
+
+    def test_a_long_row_takes_no_longer_a_word(self):
+        for piece in ("I have family and friends and a home near Dayton and ", "my sister and my brother and my friends and "):
+            assert_linear(self, lambda size, piece=piece: checks.tie_warnings((piece * (size // len(piece) + 1))[:size], "", self.DAYTON, "Letter", []),
+                          200 * len(piece))
 
 
 class WhereTheJobIs(unittest.TestCase):
@@ -101,6 +196,8 @@ class WhereTheJobIs(unittest.TestCase):
         # What a later line says of "its" or "that" lab is as likely another's.
         ("I can relocate to Duluth. Northbridge Robotics builds warehouse robots, and I ran its test lab.", DULUTH),
     )
+    # Of those, the ones that claim a tie to the place, which is worth a look of its own (ATieToTheTown).
+    TIES = ("I have lived in Minnesota since 2015.", "I grew up in Duluth.", "My family lives in Duluth.")
     # Every other clause that names one says something of you, so it's held to your sources as any name is: work, a team,
     # a licence, a degree, a language, service, or anything that isn't plain (cycle 2's review).
     CLAIMS = (

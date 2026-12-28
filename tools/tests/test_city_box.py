@@ -97,6 +97,19 @@ class Saving(test_announce.InTheBrowser):
             with self.subTest(width):
                 self.assertEqual(self.on_cities(look, width=width), [])
 
+    def test_on_a_phone_what_a_city_matches_and_remove_are_in_reach(self):
+        def look(page):
+            page.locator(f"{self.PANEL} button", has_text="Add a city").click()
+            page.keyboard.type("Rockford, IL")
+            page.wait_for_function("() => document.querySelector('.city-seen').textContent")
+            return page.evaluate("""(panel) => { const box = document.querySelector('.city-seen').closest('.table-wrap');
+                const inside = (el) => { const at = el.getBoundingClientRect(); return at.width > 0 && at.left >= 0 && at.right <= innerWidth; };
+                return [box.scrollWidth - box.clientWidth, inside(box.querySelector('.city-seen')), inside(box.querySelector("[aria-label='Remove this city']")),
+                  document.documentElement.scrollWidth - innerWidth]; }""")
+        for width in (390, 400, 640):
+            with self.subTest(width):
+                self.assertEqual(self.on_cities(look, width=width), [0, True, True, 0])
+
     def test_a_city_says_it_is_not_saved_until_it_is_and_enter_saves_it(self):
         def look(page):
             page.locator(f"{self.PANEL} button", has_text="Add a city").click()

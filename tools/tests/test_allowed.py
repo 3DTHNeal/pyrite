@@ -12,8 +12,8 @@ from pyrite import allowed, checks, confirm, drafts, notify, pipeline, profile, 
 from test_confirm_line import Dashboard
 from test_job_panel import Panel
 
-COUNT = "- Sent weekly updates on the bench to 3 managers and the wider test team."
-DASH = "- Cut motion-controller boot time from 42 s to 9 s \u2014 on every board."
+COUNT = "- Sent updates on the hardware-in-the-loop bench and its automated tests to 3 managers and the wider test team."
+DASH = "- Software lead on 3 robot launches \u2014 the first to the last."
 TERM = "- Tuned motion controllers with Kubernetes reviews."
 LINE = "- Software lead on 3 robot launches."
 REASON = "I sent 3 managers project updates."

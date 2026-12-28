@@ -94,6 +94,22 @@ def writes(folder: Path, found: dict[str, str] | None = None) -> None:
         _write(folder, {**record, "wrote": {**wrote, **{name: [*wrote.get(name, []), digest] for name, digest in now.items()}}})
 
 
+def new_posting(conn, folder: Path, job) -> None:
+    """Save the posting as it is now, for the whole draft about to be written from it (#764). The draft is held to what posting.md
+    said too, until one passes (checks.POSTING_BEFORE), and the file itself is set aside, since it may hold a line you wrote."""
+    path = folder / checks.POSTING_FILE
+    data, saved = _bytes(path), checks.saved_posting(folder)
+    if data and saved.split() != (job["description"] or "").split():
+        before = checks.posting_before(folder)
+        if saved and saved not in before:
+            util.write_atomic(folder / checks.POSTING_BEFORE, f"{before}\n\n{saved}\n".lstrip())
+        if _aside(folder, path.name, data):
+            store.log_event(conn, job["id"], "posting_changed", "The draft is written from the posting as it is now. The copy of the posting in "
+                                                                f"the job's folder, posting.md, said something else, so it's in {SET_ASIDE}/ there.")
+            conn.commit()
+    pipeline.write_posting(folder, job)
+
+
 def tried(folder: Path, report: dict[str, Any]) -> None:
     """Note the check of a run's latest try, whose block is kept off a ready draft while the run goes on
     (pipeline.finish_job's `undecided`), for a run that's killed and leaves that try in place."""
@@ -374,14 +390,16 @@ def _yours(folder: Path, record: dict[str, Any], names: list[str]) -> bool:
     return False
 
 
-def _aside(folder: Path, name: str, data: bytes) -> None:
+def _aside(folder: Path, name: str, data: bytes) -> bool:
+    """Keep a copy of a file about to be written over. Whether it wasn't there already."""
     place, stem = folder / SET_ASIDE, Path(name).stem
     target, number = place / f"{stem}.previous.md", 2
     while target.exists():
         if target.read_bytes() == data:
-            return
+            return False
         target, number = place / f"{stem} ({number}).previous.md", number + 1
     util.write_bytes_atomic(target, data)
+    return True
 
 
 def _passes_now(folder: Path, verdict: str) -> bool:

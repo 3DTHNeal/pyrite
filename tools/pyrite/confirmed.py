@@ -189,6 +189,9 @@ WHERE = re.compile(r"[ \t]*<!--[ \t]*where:[ \t]*(?P<where>[^\n]*?)[ \t]*-->[ \t
 # a line with a control character, and placed() makes a place single-spaced words.
 PLACED = "\x1f"
 DOCUMENTS = {"resume": "resume", "letter": "cover letter", "answer": "an answer"}
+# How the place of a line confirmed in a generic resume starts (#839), before the resume's own place, such as "generic
+# resume, Experience › Northbridge Robotics". No job's draft has a place like it, so it covers nothing in one.
+GENERIC = "generic "
 HEADING_LEVELS = (2, 3, 4)  # A section, then an employer, then a role, as the master resume heads them.
 MAX_WHERE = 300
 
@@ -232,6 +235,12 @@ def placed(place: str, line_key: str) -> str:
 def covers(confirmed: frozenset[str] | set[str], line_key: str, place: str) -> bool:
     """Whether a line, by its key, standing at `place`, is one you confirmed: there, or with no place, anywhere."""
     return bool(line_key) and (line_key in confirmed or placed(place, line_key) in confirmed)
+
+
+def in_generic(confirmed: frozenset[str] | set[str]) -> set[str]:
+    """What a set of confirmations covers in a generic resume: all it covers in a job's, and the lines confirmed in a
+    generic one, each where it sat there."""
+    return set(confirmed) | {found[len(GENERIC):] for found in confirmed if PLACED in found and found.startswith(f"{GENERIC}{DOCUMENTS['resume']}")}
 
 
 def lines(confirmed: frozenset[str] | set[str]) -> set[str]:

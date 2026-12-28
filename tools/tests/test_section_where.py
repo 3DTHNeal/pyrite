@@ -11,7 +11,7 @@ from typing import Any
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import market, profile, steps, store
+from pyrite import market, profile, steps, store, tomledit
 from pyrite.sections import where as where_section
 
 EXAMPLE_PROFILE = store.EXAMPLE_ROOT / "profile"
@@ -188,6 +188,64 @@ class Where(unittest.TestCase):
         self.assertEqual(tested["after"], "elsewhere")
         self.assertIn("“Milwaukee, WI”, a city you'd move to", tested["why"])
         self.assertIn("scores at least 50", tested["why"])
+
+    def test_a_tested_place_is_answered_from_every_rule_and_names_the_one_that_decided(self):
+        # #760: a preferred city could keep, and a dealbreaker refuse, a place this said the other of.
+        config = profile.read("config").replace('{ name = "Eagleton", points = 5 }', '{ name = "Milwaukee, WI", points = 5 }')
+        for taken in ("'wisconsin', ", r"', WI\b', "):
+            self.assertIn(taken, config)
+            config = config.replace(taken, "", 1)
+        here, cities, refused = "Where you'll work", "Settings › Cities and industries", "Settings › Dealbreakers"
+        avoid = {"places": ["Madison, WI", "Gary, IN", "Milwaukee, WI"]}
+        far = {"flags": ["Outside your area"]}
+        for added, changes, place, kind, said, setting, why in (
+                ({}, {}, "Madison, WI", "local", "Kept, as a job in your area", here, ""),
+                ({}, {}, "Remote - US", "remote", "Kept, as a remote role", here, "open to you"),
+                ({}, {}, "Remote - Germany", "out", "Left out: it's remote only somewhere else", here, ""),
+                ({}, {"accept_remote": False}, "Remote - US", "out", "Left out: you don't take remote roles", here, ""),
+                ({}, {}, "Gary, IN", "out", "Left out: it isn't in your area", here, "you won't relocate"),
+                ({}, {}, "", None, "", "", ""),
+                ({}, {"accept_relocation": True}, "Gary, IN", "elsewhere", "Kept, as a job you'd relocate for", here, "you'll relocate"),
+                ({}, {"accept_relocation": True, "accept_remote": False}, "Remote - US", "unknown", "Kept, as a job you'd relocate for", here, ""),
+                ({}, {}, "Hybrid", "unknown", "Kept, as a place Pyrite isn't sure of", here, "names no place"),
+                ({}, {}, "Milwaukee, WI", "elsewhere", "Kept, as a job you'd relocate for, in a city you prefer", cities, "gets +5 Priority for “Milwaukee, WI”"),
+                ({}, {"accept_relocation": True}, "Milwaukee, WI", "elsewhere", "Kept, as a job you'd relocate for", here, "gets +5 Priority"),
+                ({}, {"places": ["Milwaukee, WI"]}, "Milwaukee, WI", "local", "Kept, as a job in your area", here, "gets +5 Priority"),
+                ({}, {}, "Sunnydale", "out", "Left out: it isn't in your area", here, "with no state it could be any city of that name"),
+                (avoid, {}, "Madison, WI", "local", "Left out: you refuse this place", refused, "stays under Prospects, marked Dealbreaker"),
+                (avoid, {}, "Milwaukee, Wisconsin", "elsewhere", "Left out: you refuse this place", refused, "Place you avoid: Milwaukee, WI."),
+                (avoid, {}, "Madison, WI | Remote", "local", "Kept, as a job in your area", here, ""),
+                (avoid, {}, "Gary, IN", "out", "Left out: it isn't in your area", here, "Settings › Dealbreakers refuses it too."),
+                (far, {}, "Milwaukee, WI", "elsewhere", "Left out: you refuse jobs outside your area", refused, "Flagged: Outside your area."),
+                (far, {}, "Madison, WI", "local", "Kept, as a job in your area", here, "")):
+            with self.subTest(place=place, changes=changes, added=added):
+                now = config
+                for key, value in added.items():
+                    now = tomledit.set_value(now, "dealbreakers", key, value)
+                (self.root / "profile" / "search.toml").write_text(now, encoding="utf-8", newline="")
+                self.load()
+                tested = self.where(**changes, test=place)["preview"]["test"]
+                if kind is None:
+                    self.assertIsNone(tested)
+                    continue
+                self.assertEqual((tested["after"], tested["said"], tested["setting"]), (kind, said, setting))
+                self.assertIn(why, tested["why"])
+                self.assertEqual(tested["tab"], {here: "", cities: "settings/ranking", refused: "settings/dealbreakers"}[setting])
+
+    def test_an_industry_kept_anywhere_is_named_for_a_place_left_out(self):
+        config = profile.read("config").replace("\r\n", "\n")
+        self.assertIn("[[promote.industry]]\n", config)
+        (self.root / "profile" / "search.toml").write_text(config.replace("[[promote.industry]]\n", "[[promote.industry]]\nanywhere = true\n", 1),
+                                                          encoding="utf-8", newline="")
+        self.load()
+        self.assertIn("is kept all the same, as Settings › Cities and industries keeps that industry anywhere.",
+                      self.where(test="Gary, IN")["preview"]["test"]["why"])
+        self.assertNotIn("kept all the same", self.where(test="Hamburg, Germany")["preview"]["test"]["why"])
+
+    def test_no_screen_says_a_preferred_city_changes_only_the_order(self):
+        why = next(step["why"] for step in profile.STEPS if step["id"] == "priorities")
+        self.assertNotIn("not what's kept", why)
+        self.assertIn("keeps the onsite jobs there", why)
 
     # ---- A city's area ----
 

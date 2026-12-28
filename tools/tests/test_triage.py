@@ -822,7 +822,9 @@ class Triage(Base):
             self.act(sent, action="unpass")
         withdrawn_then_passed = self.add(source_id="c")
         self.act(withdrawn_then_passed, action="status", status="applied")
-        self.act(withdrawn_then_passed, action="status", status="passed")
+        with self.assertRaisesRegex(ValueError, "was sent on .* so it can't be passed"):
+            self.act(withdrawn_then_passed, action="status", status="passed")
+        store.set_status(self.conn, withdrawn_then_passed, "passed")  # As one passed before that was refused.
         self.assertFalse(server.job_detail(self.conn, withdrawn_then_passed, CFG)["can_unpass"])
 
 

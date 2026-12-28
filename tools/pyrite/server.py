@@ -80,6 +80,7 @@ from . import (
     prep,
     profile,
     recheck,
+    recorded_twice,
     refresh,
     relocate,
     resumeimport,
@@ -155,7 +156,6 @@ from .store import (
     get_job,
     job_dict,
     load_config,
-    local_day,
     log_event,
     possible_replies,
     quiet_days_since,
@@ -163,6 +163,7 @@ from .store import (
     set_status,
     shorten,
 )
+from .util import employer_key
 
 STATIC = Path(__file__).parent / "static"
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
@@ -305,7 +306,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     """One job as the page shows it. `context` is what judging pay and rarity needs to know about the other jobs:
     without it, those two are left out."""
     job = job_dict(row, include_description)
-    job["days_since_applied"] = quiet_days_since(job["applied_at"])
+    job["days_since_applied"] = quiet_days_since(job["applied_at"] and (job["applied_day"] or job["applied_at"]))
     job["days_in_status"] = quiet_days_since(job["status_changed_at"])
     job["follow_up_due"] = bool(job["next_action_date"] and job["next_action_date"] <= today)
     job["url"] = safe_url(job["url"])
@@ -356,6 +357,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # Miles from home to the nearest place it names, once home is set and the Census list is here. None for a remote
     # role, which names no place to measure, and for a place the list doesn't have.
     job["miles"] = scoring.miles(job["location"], job["location_kind"], cfg)
+    job["near_place"] = scoring.near_place(job["location"], job["location_kind"], cfg)
     # The places it lists and the states they're in, for Hide places on Prospects.
     if job["status"] == "new":
         job["places"] = nearby.places_named(job["location"] or "")
@@ -365,6 +367,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     if job["no_posting"] in ("posting", "changed"):  # The last check may have been of another text than it has now.
         job["check_result"] = {**job["check_result"], "errors": [no_posting_said(job["no_posting"], job["check_result"])]}
     job["no_text"] = not (row["description"] or "").strip()
+    # What the notes say of a minimum the posting states and you don't meet, for a draft's line on Ready to send (#944).
+    job["unmet_minimum"] = gaps.unmet_in(ROOT / job["app_folder"]) if job["status"] == "ready" and job["app_folder"] else ""
     job["flags"] = scoring.flags_now(job["flags"], row["title"], row["description"], cfg)
     # The posting's own sentence behind each flag, which the page isn't sent the posting to find.
     job["flag_quotes"] = scoring.flag_quotes(job["flags"], row["title"], row["description"], cfg)
@@ -410,7 +414,7 @@ def _title_key(title: str) -> str:
 def _applied_by_company(conn) -> dict[str, list[dict[str, Any]]]:
     """Every application sent so far, grouped by employer, oldest first."""
     history: dict[str, list[dict[str, Any]]] = {}
-    for row in conn.execute("SELECT id, company, title, applied_at FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at"):
+    for row in conn.execute(f"SELECT id, company, title, applied_at, applied_day FROM jobs WHERE {store.SENT} ORDER BY applied_at"):
         history.setdefault(outcomes.company_key(row["company"]), []).append(dict(row))
     return history
 
@@ -426,7 +430,7 @@ def _attach_history(job: dict[str, Any], history: dict[str, Any], limit: int, ke
     if not job["applied_at"]:
         title = _title_key(job["title"])
         same = next((a for a in reversed(sent) if SequenceMatcher(None, _title_key(a["title"]), title).ratio() >= SAME_TITLE), None)
-    job["same_title_applied"] = {"id": same["id"], "title": same["title"], "applied_at": same["applied_at"]} if same else None
+    job["same_title_applied"] = {key: same[key] for key in ("id", "title", "applied_at", "applied_day")} if same else None
 
 
 def _status_before_pass(conn, job_id: int) -> str | None:
@@ -462,7 +466,7 @@ def _deadline_text(job: dict[str, Any]) -> str:
     if days is None:
         return ""
     label = deadline.label(job["deadline"])
-    if days < 0 and not job.get("deadline_firm", True):
+    if days < 0 and not job.get("deadline_firm", True) and not job.get("deadline_gone"):
         return f"It took applications at least until {label}, so it may close any day."
     if days < 0:
         return f"Its stated deadline, {label}, has passed: check the posting is still open."
@@ -480,7 +484,7 @@ def _deadline_text(job: dict[str, Any]) -> str:
 def _history_text(job: dict[str, Any]) -> str:
     same = job.get("same_title_applied")
     if same:
-        sent = local_day(same["applied_at"])
+        sent = store.day_applied(same)
         return f"You applied for {same['title']} here on {sent:%b} {sent.day}: this may be another listing of it."
     if job.get("over_limit"):
         return f"You've already applied here {job['applied_here']} times."
@@ -545,7 +549,7 @@ def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     for mail_ in sorted(emails.values(), key=lambda one: (bool(one["kind"]) or one["jobs"][0]["interviewed"], store.reply_date(one["detail"])), reverse=True):
         jobs, looks = mail_["jobs"], REPLY_LOOKS.get(mail_["kind"], "")
         one = jobs[0] if len(jobs) == 1 else None
-        at = list({job["company"].strip().lower(): job["company"] for job in jobs}.values())
+        at = list({employer_key(job["company"]): job["company"] for job in jobs}.values())
         who = f"{', '.join(at[:-1])} or {at[-1]}" if 1 < len(at) < 4 else at[0] if len(at) == 1 else f"{len(at)} employers"
         orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": one["id"] if one else None, "drawer": "overview",
                        "text": f"{one['company']}: {one['title']}" if one else f"{who}: may be about {len(jobs)} jobs",
@@ -775,7 +779,15 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), _history_text(job), said),
                        "detail": joined(_deadline_text(job), _history_text(job), said or decide)})
         listed.add(job["id"])
-    for job in sorted((j for j in jobs if j.get("judge_said") and j["id"] not in listed), key=lambda j: -j["rank"]):
+    yours = sorted((j for j in jobs if j.get("judge_said") and j["id"] not in listed), key=lambda j: -j["rank"])
+    blank = {job["id"] for job in yours if job["judge_skip"] == "text"}
+    if len(blank) > 1:  # What to do is the same for each, so they're one item, which opens the list of them (#851).
+        listed |= blank
+        # It counts what that list shows: any whose own item is above, since it closes soon, too.
+        many = sum(bool(job.get("judge_said")) and job["judge_skip"] == "text" for job in jobs)
+        orders.append({"rank": TODO_JUDGE, "kind": "Your call", "job_id": None, "tab": "radar", "show": "no-text",
+                       "text": f"{many} postings have no text to judge", "detail": "Paste each one in with Edit, under More, or pass."})
+    for job in (job for job in yours if job["id"] not in listed):
         orders.append({"rank": TODO_JUDGE, "kind": "Your call", "job_id": job["id"], "text": f"{job['company']}: {job['title']}",
                        "detail": job["judge_said"]})
         listed.add(job["id"])
@@ -821,7 +833,7 @@ def _draft_closed_orders(conn) -> list[dict[str, Any]]:
 # What every item of a kind has in common, said once over the group when there's more than one. Each item in a group
 # then shows its `own` words, where it has them, so the shared sentence isn't read again on every line.
 INBOX_CAUSES = {
-    "Finish setup": "What this workspace still needs before Pyrite can do its work. Each opens the section that fixes it.",
+    "Finish setup": "What Pyrite needs before it can find jobs and write your resumes. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
     "Possible reply": "Mail that may answer an application of yours, each email once. Open the job it's about to log what it says, or dismiss it.",
     "Act now": "Interviews today, interviews and offers with a next step that's due, and anything that stops Pyrite working.",
@@ -829,6 +841,7 @@ INBOX_CAUSES = {
     "Set a day": "They're in touch, and nothing is dated next. Give each a day, so it comes up here before then.",
     "How it went": "Interviews that are over. Note what was asked and how it went while you remember: the next prep brief for that employer reads it.",
     "Wrap up": "What's still open after the offer you took.",
+    "Recorded twice": "Applications on record as two jobs, so every count has two. Say which it was, and it isn't asked again.",
     "Follow up": "Applications due a follow-up note.",
     "Send": "Drafts that passed the assay. Read each through, then send it.",
     "Check again": ("What the assay read changed after it passed them, a draft, your fact bank or the assay itself after an "
@@ -993,8 +1006,9 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
              "tab": "profile/where" if most == "location" else "profile/roles"}]
 
 
-# What Run Claude now sends, in the words its question says it in, with where the whole of it is (sends.py, #542, #574).
-JUDGE_SENDS = f"{sends.LEAD}{sends.BRIEF[tasks.CLAUDE]}. Help › {sends.TITLE} has the full list."
+def judge_sends() -> str:
+    """What Run Claude now sends, in the words its question says it in, with where the whole of it is (sends.py, #542, #574)."""
+    return f"{sends.LEAD.format(sends.goes_to(ROOT))}{sends.BRIEF[tasks.CLAUDE]}. Help › {sends.TITLE} has the full list."
 
 
 def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
@@ -1011,7 +1025,7 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
     last = runs.get(tasks.CLAUDE) or {}
     after = "What it writes shows under Send when it's done, and the field report says what it did."
     if last.get("state") == "running":
-        doing = (last.get("detail") or "").strip().rstrip(".")
+        doing = (last.get("stopping") or last.get("detail") or "").strip().rstrip(".")
         started = datetime.fromisoformat(last["started_at"]).astimezone() if last.get("started_at") else None
         clock = f", started {started.strftime('%I:%M %p').lstrip('0')}" if started else ""
         return [{"rank": TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar", "busy": True,
@@ -1043,7 +1057,7 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         room = (estimate or {}).get("room")
         stops = f", which your limit stops at {room}" if room and estimate and estimate["high"] > room else ""
         size = f": about {estimate['low']} to {estimate['high']} calls" if estimate and estimate["high"] else ","
-        detail = f"Claude judges {them} and drafts the best{size} on your plan{stops}.{first} {JUDGE_SENDS}"
+        detail = f"Claude judges {them} and drafts the best{size} on your plan{stops}.{first} {judge_sends()}"
     capped = bool(not IS_EXAMPLE and not why and estimate and estimate.get("room") == 0)
     if capped:
         # Your own limit on the week's calls is reached, so a run would make none, and the item offers none (#562).
@@ -1077,7 +1091,7 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
     (#547). A report from before it kept what it named says only `since`."""
     moved_on = conn.execute(
         """SELECT e.kind, e.job_id FROM events e JOIN jobs j ON j.id = e.job_id
-           WHERE e.ts > ? AND (e.kind = 'applied' OR (e.kind = 'passed' AND j.status = 'passed'))""", (briefing["ts"],)).fetchall()
+           WHERE e.ts > ? AND j.joined_to IS NULL AND (e.kind = 'applied' OR (e.kind = 'passed' AND j.status = 'passed'))""", (briefing["ts"],)).fetchall()
     since: dict[str, set[int]] = {}
     for kind, job_id in moved_on:
         since.setdefault(kind, set()).add(job_id)
@@ -1183,7 +1197,7 @@ def _short_row(row, closing: dict[int, str]) -> dict[str, Any]:
 @nearby.one_look()
 def build_state(conn, cfg) -> dict[str, Any]:
     today = date.today().isoformat()
-    rows = conn.execute("SELECT * FROM jobs ORDER BY score DESC, first_seen DESC").fetchall()
+    rows = conn.execute("SELECT * FROM jobs WHERE joined_to IS NULL ORDER BY score DESC, first_seen DESC").fetchall()
     last_run = last_full_sweep(conn)
     swept_at = last_run["started_at"] if last_run else None
     context = signals.context(conn, cfg, date.fromisoformat(today))
@@ -1220,6 +1234,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["round_step"] = job["id"] in stepped
         # Whether the round that set its step is over, by the hour, as To do asks how it went.
         job["step_over"] = job["round_step"] and rounds.get(job["id"], ("ahead",))[0] != "ahead"
+        job["answer_day"] = answer.isoformat() if (answer := offers.answer_day(job)) else None
         if job["id"] in ghosted_on:
             job["ghosting"] = {**ghosted_on[job["id"]], "unread": unread}
         _attach_runs(job, replies, refreshes, preps, tries, scams)
@@ -1255,7 +1270,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     talked = interviews.interviewed(conn, booked=True)
     heard = [j for j in applied if j["response_at"] or j["id"] in talked]
     # A rejection is hearing back, but it isn't progress, so replies and rejections are counted apart.
-    answered = {r[0] for r in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')")}
+    answered = store.replied(conn)
     replied = [j for j in heard if j["id"] in answered or j["id"] in talked]
     rejected = [j for j in applied if j["status"] == "rejected" and j not in replied]
     days_to_reply = [
@@ -1263,7 +1278,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         max((datetime.fromisoformat(j["response_at"]) - datetime.fromisoformat(j["applied_at"])).days, 0)
         for j in replied if interviews.reply_known(j)
     ]
-    this_week = [j for j in applied if (quiet_days_since(j["applied_at"]) or 0) < 7]
+    this_week = [j for j in applied if (j["days_since_applied"] or 0) < 7]
     radar = [j for j in jobs if j["status"] == "new"]
 
     sendable = [j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"]]
@@ -1376,7 +1391,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
                                    calllimit.judge_said(conn, cfg))
                     + _orders(live, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
                     + _unread_order(cfg) + (_gaps_order(gaps.view(conn, ROOT)) if _facts_now() is not None else [])
-                    + worksearch.reminders(conn, cfg) + interviews.orders(conn)
+                    + worksearch.reminders(conn, cfg) + recorded_twice.orders(conn) + interviews.orders(conn)
                     + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
@@ -1400,6 +1415,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # The company it's listed under on Companies, and whether that has lately shown it's interested.
         job["company_key"] = companies.listed_as(job["company"])
         job["they_want"] = job["company_key"] in context.keen
+        # What the board changed in the posting after a draft to send was written, and whether writing it again loses your edits (#764).
+        if job["status"] == "ready" and (changed := discover.changed_since_drafted(conn, job)):
+            job["posting_changed"], job["hand_edited"] = changed, drafts.hand_edited(conn, job["id"])
     return {
         "jobs": jobs,
         # Every employer with a job here or an interest logged, with what's new and what's been done (companies.py).
@@ -1415,6 +1433,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "places": _places(),
         "alerts": alerts,
         "sources": source_rows,
+        # What was left out for its wording, for Sources to list with Keep it (#775).
+        "left_out_for_wording": [{**each, "url": safe_url(each["url"])} for each in discover.left_out_for_wording(conn, cfg)],
         "manual_check": cfg.get("manual_check", []),
         "last_run": last_run,
         "briefing": briefing,
@@ -1439,7 +1459,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "usage": claude_code.usage(conn),
         # What each Claude button would spend, said in its question, and Settings › Daily run's worst case (spend.py).
         "spend": spent,
-        # What each Claude button's run sends to Anthropic, said in its question or beside it (sends.py, #542).
+        # What each Claude button's run sends and to whom, said in its question or beside it (sends.py, #542).
         "sends": sends.view(cfg, ROOT),
         # The same in short for the daily run and Tailor these now, as their questions say it, after the estimate (#574).
         "sends_brief": sends.brief(cfg, ROOT),
@@ -1554,9 +1574,10 @@ class SharedState:
 def _state_now() -> dict[str, Any]:
     with closing(connect()) as conn:
         cfg = load_config()
-        # What a killed run left of a draft is settled first, or To do would list it as it isn't. The page never goes without
-        # its state for either: a draft stays as it is until it's opened, or marked for Check all.
-        for settles in (lambda: keepdraft.mend_all(conn), lambda: recheck.by_itself(conn, cfg)):
+        # What a killed run left of a draft is settled first, or To do would list it as it isn't, and so is a next step whose
+        # round is over. The page never goes without its state for any: a draft stays as it is until it's opened, or marked
+        # for Check all.
+        for settles in (lambda: keepdraft.mend_all(conn), lambda: recheck.by_itself(conn, cfg), lambda: offers.move_steps_on(conn)):
             try:
                 settles()
             except Exception as err:
@@ -1604,6 +1625,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # A ready draft that passed after blocked tries says what the first was blocked for, beside its pass (#524).
     job["passed_after"] = store.passed_after(conn, job_id) if job["status"] == "ready" else None
     job["reached_out"] = job_id in store.outreach(conn)
+    # For a second record of an application, the job that is the application (recorded_twice.py).
+    job["application"] = store.application_of(conn, job_id) if job["joined_to"] else None
     job["applied_on"] = _as_shown(get_job(conn, job_id), tracking.APPLIED_ON)
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE
     # What Edit, Remove and Back a stage offer (tracking.py).
@@ -1628,6 +1651,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_edit"] = drafts.refusal(conn, job) is None
     # Why a rewrite waits, for a ready draft a run is still writing, which the page can't tell for itself (#616).
     job["rewrite_waits"] = refresh.run_writing(conn, job_id, "Rewrite it") or ""
+    job["posting_changed"] = discover.changed_since_drafted(conn, job) if job["status"] == "ready" else None
     # Edited on the dashboard since Claude last wrote it, so a rewrite would throw the edit away (#569).
     job["hand_edited"] = drafts.hand_edited(conn, job_id)
     # Which line each number and term the verdict lists is on, in the documents as they are now (#531).
@@ -1679,7 +1703,10 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # What became of each email is store's to say, not the page's to work out: a reply logged from one is dated when it
     # was sent (#909), so by their times it comes before the line of the email it answered.
     became = store.mail_by_job(conn).get(job_id, {})
+    twice = recorded_twice.asides(conn, job_id)
     for event in job["events"]:
+        if event["kind"] == store.RECORDED_TWICE:
+            event["opens"] = twice.get(event["id"])
         if event["kind"] == store.REPLY_DETECTED:
             event["mail_text"] = texts.get(event["detail"]) or ""
             event["settled"] = became.get(event["detail"], store.WAITING) > store.WAITING
@@ -1838,10 +1865,15 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     note = _text(body, "note", "The note", MAX_NOTE)
     follow_up = cfg["run"]["follow_up_days"]
     job = get_job(conn, job_id)
+    if action not in ("acknowledge_changes", "keep_sent"):  # A second record still keeps its own sent copy.
+        store.not_joined(conn, job)
 
     if action == "status":
         if body.get("status") not in USER_STATUSES:
             raise ValueError("That status can't be set from the dashboard. A draft becomes ready only by passing the assay.")
+        sent = tracking.sent_not_passed(job) if body["status"] == "passed" else None
+        if sent:
+            raise ValueError(f"This one {sent} Withdraw takes it out of the running.")
         # One already there is left alone, as `pyrite status` leaves it, so a stale second tab doesn't log it again.
         if job["status"] != body["status"]:
             on = tracking.day_sent(job, _text(body, "date", "The day you applied", 40), body.get("anyway")) if body["status"] == "applied" else None
@@ -1956,6 +1988,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     elif action == "tailor_next":
         if no_posting(job) == "text":
             raise ValueError(NO_TEXT_SAID)  # Nothing to tailor to, so a run would write a draft you can't send.
+        if job["applied_at"]:
+            raise ValueError(f"This one was sent on {store.day_applied(job)}, so it can't be tailored again. A second application is a new job.")
         conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick or _next_pick(conn, job_id), job_id))
         # Also the marker that gives a draft the daily run gave up on a fresh set of tries.
         log_event(conn, job_id, TAILOR_REQUESTED, "You asked for this one next")
@@ -1997,8 +2031,6 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         prep.start(conn, job_id)
     elif action == "reopen":
         set_status(conn, job_id, _reopen_target(conn, job, cfg), store.REOPENED, follow_up)
-        # An offer reopened gets its answer-by step back.
-        offers.follow_answer(conn, job_id)
     elif action == "unpass":
         before = _status_before_pass(conn, job_id) if job["status"] == "passed" else None
         if before is None:
@@ -2040,6 +2072,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
                        "The next step changed after you opened it")
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (text, when, job_id))
         log_event(conn, job_id, "next_action", f"{text} {when or ''}".strip())
+        if not text and not when:
+            offers.step_again(conn, job_id)
     else:
         raise ValueError(f"Unknown action {action!r}")
     return None
@@ -2071,7 +2105,7 @@ def _as_shown(row: sqlite3.Row, key: str) -> str:
     """A field Edit offers as the page has it: the link as `_enrich` makes it safe, the day applied as a day here, the
     rest as stored."""
     if key == tracking.APPLIED_ON:
-        return local_day(row["applied_at"]).isoformat() if row["applied_at"] else ""
+        return store.day_applied(row).isoformat() if row["applied_at"] else ""
     return (safe_url(row[key]) if key == "url" else row[key]) or ""
 
 
@@ -2399,7 +2433,7 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(connect()) as conn:
                     run = tasks.latest(conn).get(tasks.GENERIC)
                     why = tasks.refusal(conn, tasks.GENERIC)
-                return self._json({"leanings": generic.leanings(), "made": generic.listing(), "run": run,
+                return self._json({"leanings": generic.leanings(), **_generic_made(generic), "run": run,
                                    "not_ready": tasks.not_ready(tasks.GENERIC), "refusal": why})
             if path == "/api/ai-usage":
                 # Profile › AI usage review: the review, where it stands, and the latest run of the kind.
@@ -2522,6 +2556,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._restart() if path == "/api/restart" else self._update(load_config(), body.get("switch") is True)
             except ValueError as err:
                 return self._json({"error": str(err)}, 400)
+        if path == "/api/run/stop":
+            # Before search.toml is read, which may be broken, and with nothing written to the database, which the run may hold.
+            try:
+                with closing(connect()) as conn:
+                    tasks.stop(conn, body.get("id"))
+                return self._json({"ok": True}, 202)
+            except ValueError as err:
+                return self._json({"error": str(err)}, 400)
         conn = connect()
         cfg = load_config()
         try:
@@ -2602,6 +2644,20 @@ class Handler(BaseHTTPRequestHandler):
                 worksearch.remove(conn, body.get("id"), undo=body.get("undo") is True)
                 conn.commit()
                 return self._json({"ok": True})
+            if path == "/api/recorded-twice":
+                # Whether two jobs for one posting were one application, or Undo of either answer.
+                if IS_EXAMPLE:
+                    raise ValueError("This is the demo, so nothing is changed.")
+                jobs, one = body.get("jobs"), body.get("one")
+                if body.get("undo") is True:
+                    recorded_twice.undo(conn, jobs)
+                    settled: dict[str, Any] = {}
+                elif isinstance(one, bool):
+                    settled = recorded_twice.answer(conn, cfg, jobs, one)
+                else:
+                    raise ValueError("Say whether it was one application or two.")
+                conn.commit()
+                return self._json({"ok": True, **settled})
             if path == "/api/work-search/research":
                 worksearch.start(str(body.get("state") or ""))
                 return self._json({"ok": True}, 202)
@@ -2614,6 +2670,11 @@ class Handler(BaseHTTPRequestHandler):
                 answer = companies.act(conn, body)
                 conn.commit()
                 return self._json(answer)
+            if path == "/api/left-out/keep":
+                # Keep it, on a posting left out for what it says (#775). Undo is the job's own.
+                kept = discover.keep_anyway(conn, cfg, _text(body, "source_key", "The board", MAX_LINK), _text(body, "source_id", "The posting", MAX_LINK))
+                conn.commit()
+                return self._json(kept)
             if path == "/api/jobs/bulk":
                 done = bulk_action(conn, body, cfg)
                 conn.commit()
@@ -2818,14 +2879,16 @@ def update_state(cfg: dict[str, Any], fresh: bool = False) -> dict[str, Any]:
     GitHub is asked at most once an hour, or now with `fresh`, as when you look again after an update that didn't work.
 
     `moved` says the code folder has changed since this dashboard started, which only a restart picks up, with why
-    that can't be done from here, if it can't. It reads only the folder, so it's there with check_updates = false too."""
+    that can't be done from here, if it can't. It reads only the folder, so it's there with check_updates = false too, and so
+    is `lacks`, when the last update went on without a package it couldn't install."""
     since = update.moved()
     moved = {**since, "why_not": RESTART_DEMO if IS_EXAMPLE else None} if since else None
     if IS_EXAMPLE:
         return {"available": False, "demo": True, "moved": moved}
+    lacks = {"lacks": True} if update.lacks() else {}
     if not updates_on(cfg):
-        return {"available": False, "off": True, "moved": moved}
-    found = {**update.check(fresh=fresh), "moved": moved}
+        return {"available": False, "off": True, "moved": moved, **lacks}
+    found = {**update.check(fresh=fresh), "moved": moved, **lacks}
     if found.get("available") and not found.get("why_not"):
         running = _going()
         if running:
@@ -3203,12 +3266,16 @@ def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
     theirs = doctor.other_name(found.text, ours)
     text = resumeimport.with_name(found.text, ours) if theirs else found.text
     problems = doctor.master_problems(text, "resume", ours)
+    # Where each is put right once it's saved. Master resume and letter takes no headings and no contact line.
+    lacks = "; ".join(problems)
+    todo = ["After saving, fill in Name and contact, which writes the line."] if "contact" in lacks else []
+    rows = ["your employers"] * ("Experience" in lacks or "Employer" in lacks) + ["an Education line"] * ("Education" in lacks)
+    todo += [f"After saving, add {' and '.join(rows)} under Work history, which writes the headings."] if rows else []
 
     def review(name: str = "") -> dict[str, Any]:
         made = steps.import_review(text, body.get("based_on"), name)
         if problems:
-            made["notes"].append(f"It still has {doctor._and(problems)}, which the assay needs. Add "
-                                 f"{'them' if len(problems) > 1 else 'it'} in Master resume and letter after saving.")
+            made["notes"].append(f"It still has {doctor._and(problems)}, which the assay needs. " + " ".join(todo))
         return made
 
     names = []
@@ -3282,6 +3349,12 @@ def _second_copy(body: dict[str, Any]) -> dict[str, Any]:
     """Copy the newest backup to the second folder."""
     secondcopy.send(store.ROOT, secondcopy.config())
     return _workspace_page()
+
+
+def _meant_to_be_gone(body: dict[str, Any]) -> dict[str, Any]:
+    """What you sent for a job isn't to be missed in the second folder's zip again, then the copy there made afresh."""
+    secondcopy.meant_to_be_gone(store.ROOT, body.get("job"), body.get("folder"))
+    return _second_copy(body)
 
 
 def _tidy_page(done: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -3359,6 +3432,8 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so no line can be confirmed. In your own workspace, this adds the line to "
                          "your fact bank as one you confirmed is honest.")
+    if "generic" in body:
+        return _confirm_generic_line(body)
     job_id, kind, line, based_on = body.get("job"), body.get("kind"), body.get("line"), body.get("based_on")
     if not isinstance(job_id, int) or isinstance(job_id, bool) or kind not in drafts.FILES or not isinstance(line, str):
         raise ValueError("Say which job, which document and which line to confirm.")
@@ -3373,17 +3448,8 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
             job = get_job(conn, job_id)
         except store.JobNotFound as err:
             raise ValueError(str(err)) from None
-        offered = drafts.confirmable(job, cfg).get(kind, [])
-        # The same words may stand at two places, each its own line to confirm (#433): the one asked for, by its place
-        # when the request names one.
-        where = body.get("where")
-        entry = next((found for found in offered if found["text"] == line.strip()
-                      and (not isinstance(where, str) or found.get("where") == where)), None)
-        if entry is None:
-            raise ValueError(f"That line isn't blocked for a title, a role or a win in {drafts.FILES[kind]} now, so there's "
-                             "nothing to confirm. Reload the job to see where its draft stands.")
-        if entry.get("refused"):
-            raise ValueError(entry["refused"])
+        entry = _line_offered(drafts.confirmable(job, cfg).get(kind, []), line, body.get("where"), drafts.FILES[kind],
+                              "Reload the job to see where its draft stands.")
         # Tied to where it sits: the same words under another role are another claim (#433).
         updated = confirmed.add(current, entry["text"], entry.get("where"))
         confirm.require({"facts": updated}, {"facts": current}, based_on, body.get("request_id"), body.get("code"))
@@ -3395,6 +3461,59 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
         conn.commit()
         check = _checked_after(conn, cfg, job_id, job["status"])
     return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts")), "check": check}
+
+
+def _line_offered(offered: list[dict[str, Any]], line: str, where: Any, name: str, look: str) -> dict[str, Any]:
+    """The line asked for, of the ones offered to confirm. The same words may stand at two places, each its own line to
+    confirm (#433): the one asked for, by its place when the request names one."""
+    entry = next((found for found in offered if found["text"] == line.strip()
+                  and (not isinstance(where, str) or found.get("where") == where)), None)
+    if entry is None:
+        raise ValueError(f"That line isn't blocked for a title, a role or a win in {name} now, so there's nothing to confirm. {look}")
+    if entry.get("refused"):
+        raise ValueError(entry["refused"])
+    return entry
+
+
+def _confirm_generic_line(body: dict[str, Any]) -> dict[str, Any]:
+    """The same for a line of a generic resume (#839), which has no job. It's confirmed as a generic resume's, so it clears
+    no job's draft. Then the resume is checked again, and built if it passes."""
+    from . import generic
+
+    rel, line, based_on = body.get("generic"), body.get("line"), body.get("based_on")
+    if not isinstance(rel, str) or body.get("kind") != "resume" or not isinstance(line, str) or not isinstance(based_on, dict):
+        raise ValueError("Say which generic resume and which line to confirm.")
+    current = profile.read("facts")
+    profile.refuse_stale({"facts": current}, based_on)
+    cfg = load_config()
+    if rel not in [made["folder"] for made in generic.listing(cfg)]:
+        raise ValueError("That generic resume isn't there now. Reload the page to see the ones there are.")
+    entry = _line_offered(generic.confirmable(rel, cfg), line, body.get("where"), "resume.md", "Reload the page to see where it stands.")
+    updated = confirmed.add(current, entry["text"], entry["where"])
+    confirm.require({"facts": updated}, {"facts": current}, based_on, body.get("request_id"), body.get("code"))
+    with closing(connect()) as conn:
+        tasks.note_generic_confirmed(conn, entry["stored"])
+        profile.write({"facts": updated}, based_on, "Confirmed a line of a generic resume as honest")
+        conn.commit()
+    report = generic.finish(cfg, rel)
+    return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts")),
+            "check": {"ok": report["ok"], "errors": report["errors"]}}
+
+
+def _generic_made(generic) -> dict[str, Any]:
+    """The generic resumes made, each blocked one with the lines of it you could confirm as honest, and what asking
+    about one needs, as a job's panel has them (#839)."""
+    cfg: dict[str, Any] | None = None
+    try:
+        cfg = load_config()
+    except (OSError, ValueError):  # They're still listed, with no line offered: none can be checked.
+        pass
+    made = generic.listing(cfg)
+    for item in made:
+        item["confirmable"] = generic.confirmable(item["folder"], cfg) if cfg and item["verdict"] == "blocked" else []
+    any_line = any(item["confirmable"] for item in made)
+    return {"made": made, "facts_version": profile.version(profile.read("facts")) if any_line else "",
+            "record_titles": list(profile.known_titles(cfg)) if cfg and any_line else [], "confirm_needs_code": confirm.asks()}
 
 
 def _found_job(conn, job_id) -> dict[str, Any]:
@@ -3563,6 +3682,7 @@ PROFILE_WRITES = {
     "/api/profile/backup": _back_up,
     "/api/profile/backup/folder": _second_folder,
     "/api/profile/backup/second": _second_copy,
+    "/api/profile/backup/gone": _meant_to_be_gone,
     "/api/profile/backup/there": lambda body: {"copies": secondcopy.there(secondcopy.config())},
     "/api/profile/rescore": _rescore_now,
     "/api/profile/tidy": _tidy,

@@ -21,6 +21,15 @@ profileStep("companies", {
       memo.pasteName = "";
     }
     const form = memo.form;
+    // One you came to watch: its name, and the addresses of its postings still to try as its board. Nothing is added until
+    // you add it, or kept until you save.
+    if (profileToWatch) {
+      const [first = "", ...urls] = profileToWatch.urls;
+      memo.wanted = { name: profileToWatch.name, urls, trying: first };
+      memo.pasteName = profileToWatch.name;
+      form.paste = first;
+      profileToWatch = null;
+    }
     const off = !ctx.editable;
     const known = Object.fromEntries(data.boards.map((b) => [b.was, b]));
     const review = h("div", { class: "profile-review" }, profileReview(null));
@@ -30,7 +39,15 @@ profileStep("companies", {
       profileShowReview(review, result, err);
       if (result) {
         const now = result.preview.pasted || null;
-        if (now && now.ok && (!lastPasted || lastPasted.key !== now.key || lastPasted.kind !== now.kind)) memo.pasteName = now.name;
+        const wanted = memo.wanted;
+        if (wanted && now && !now.ok && wanted.trying && form.paste === wanted.trying) {  // Not on a board Pyrite reads.
+          form.paste = wanted.trying = wanted.urls.shift() || "";
+          pasteField.value = form.paste;
+          lastPasted = null;
+          if (form.paste) return void changed(true);
+          return void showPasted();
+        }
+        if (now && now.ok && (!lastPasted || lastPasted.key !== now.key || lastPasted.kind !== now.kind || lastPasted.site !== now.site)) memo.pasteName = wanted ? wanted.name : now.name;
         lastPasted = now;
         showPasted();
       }
@@ -81,15 +98,20 @@ profileStep("companies", {
     function showPasted() {
       const found = form.paste.trim() ? lastPasted : null;
       if (!found) {
-        fill(pasted, h("small", { class: "muted" }, "Paste the address of a company's job board, or of one job on it. Pyrite works out which board it is."));
+        const wanted = memo.wanted && !form.paste.trim() ? memo.wanted : null;
+        const name = wanted && h("input", { type: "text", value: wanted.name, "aria-label": "The company's name" });
+        if (name) name.addEventListener("input", () => { wanted.name = name.value; });
+        fill(pasted, h("small", { class: "muted" }, `Paste the address of ${wanted ? `${wanted.name}'s` : "a company's"} job board, or of one job on it. Pyrite works out which board it is.`),
+          name && profileField("Company name", name));
         return;
       }
       if (!found.ok) {
         fill(pasted, h("div", { class: "callout info" }, h("p", {}, found.error),
           /\.[a-z]{2,}/i.test(found.url) ? h("div", { class: "row" }, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => {
-            form.manual.push({ at: null, name: "", url: found.url, why: "" });
+            form.manual.push({ at: null, name: memo.wanted ? memo.wanted.name : "", url: found.url, why: "" });
             form.paste = "";
             pasteField.value = "";
+            memo.wanted = null;
             focusManual = form.manual[form.manual.length - 1];
             drawManual();
             changed(true);
@@ -97,7 +119,9 @@ profileStep("companies", {
         return;
       }
       const board = { kind: found.kind, key: found.key, wd: found.wd || "", site: found.site || "", eu: Boolean(found.eu), name: memo.pasteName };
-      const already = form.boards.find((b) => !b.going && b.kind === board.kind && b.key === board.key);
+      // A company can have several Workday sites, each a board of its own.
+      const already = form.boards.find((b) => !b.going && b.kind === board.kind && b.key === board.key
+        && (b.kind !== "workday" || b.site.toLowerCase() === board.site.toLowerCase()));
       const name = h("input", { type: "text", value: memo.pasteName, "aria-label": "The company's name" });
       name.addEventListener("input", () => { memo.pasteName = name.value; board.name = name.value.trim(); });
       const result = h("div");
@@ -109,6 +133,7 @@ profileStep("companies", {
         form.paste = "";
         pasteField.value = "";
         lastPasted = null;
+        memo.wanted = null;
         draw();
         showPasted();
         changed(true);
@@ -159,7 +184,8 @@ profileStep("companies", {
           eu.addEventListener("change", () => { b.eu = eu.checked; changed(true); redraw(); });
           keyInputs.push(h("label", { class: "profile-choice", title: "On Lever's EU site, jobs.eu.lever.co" }, eu, "EU site"));
         }
-        const label = b.going ? `Keep ${b.name || b.key}` : `Stop watching ${b.name || b.key}`;
+        const which = `${b.name || b.key}${b.kind === "workday" && b.site ? `, ${b.site}` : ""}`;  // One company can have several sites.
+        const label = b.going ? `Keep ${which}` : `Stop watching ${which}`;
         fill(row,
           h("span", { class: "profile-board-kind" }, kinds[b.kind]),
           input(b.name, "Company name", (v) => { b.name = v; }, { placeholder: "Company name", disabled: off || b.going }),
@@ -237,7 +263,7 @@ profileStep("companies", {
     drawQueries();
     showPasted();
     changed(true);
-    profilePartway(() => !off && Boolean(form.paste.trim()), "The company you pasted", () => pasteField.focus());
+    profilePartway(() => !off && Boolean(form.paste.trim()) && !(memo.wanted && form.paste === memo.wanted.trying), "The company you pasted", () => pasteField.focus());
     return {
       main: h("div", { class: "stack profile-form" },
         h("section", { class: "panel stack", "aria-label": "Add a company" },
