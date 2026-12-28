@@ -440,6 +440,17 @@ class CommandLine185(Command):
                 self.assertEqual(store.get_job(self.conn, other)["status"], "applied", "none moves when one can't")
                 self.assertIn(why, str(code))
 
+    def test_a_reply_dated_before_the_rejection_of_a_reopened_job_is_the_reply_on_record(self):
+        # It said "Recorded on" the day given, and the reply on record stayed the day of the rejection.
+        ago = lambda days: date.today() - timedelta(days=days)
+        job = self.add(status="applied", first_seen=support.local_noon(ago(40)), applied_at=support.local_noon(ago(38)), applied_day=ago(38).isoformat())
+        self.conn.commit()
+        for status, day, reply in (("rejected", 10, 10), ("applied", None, 10), ("responded", 12, 12), ("interviewing", 8, 12), ("rejected", 5, 12)):
+            code, _, err = self.command("status", str(job), status, *(["--on", ago(day).isoformat()] if day else []))
+            self.assertIn(code, (0, None), err)
+            self.assertEqual(store.local_day(store.get_job(self.conn, job)["response_at"]), ago(reply), status)
+        self.assertEqual(store.local_day(store.get_job(self.conn, job)["interview_at"]), ago(8))
+
     def test_a_close_isnt_dated_before_an_interview_that_happened(self):
         ago = lambda days: date.today() - timedelta(days=days)
         for number, (written, why) in enumerate(((ago(8), "is before the interview on record"), (ago(30), ""))):
