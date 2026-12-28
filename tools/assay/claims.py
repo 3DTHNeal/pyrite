@@ -64,6 +64,15 @@ SENTENCE = re.compile(r"(?<=[.!?])\s+|\n")
 PERCENT = re.compile(r"(?<=[\w+)])(?P<gap>[^\S\n]*(?:[-\u2010\u2011\n][^\S\n]*)?)(?:%(?![\w%])|(?:percent|per[^\S\n]?cent|per-cent|pct)\b)", re.I)
 # Every way it's written, each of which a pattern may have been.
 PERCENT_WRITTEN = ("%", " %", " percent", "-percent", "percent", " per cent", "-per-cent", " per-cent", "-per cent", " pct", "-pct", "pct")
+# What says a pattern looks for a percentage at all.
+_NAMES_PERCENT = re.compile(r"%|per|pct", re.I)
+# An exception a pattern makes: what mustn't stand before or after a place, and a bracket of characters that mustn't
+# stand there. One that a percentage's sign or word could fall under may let a figure by that another spelling of it doesn't.
+_REFUSES = re.compile(r"\(\?<?!")
+_REFUSED = re.compile(r"\[\^\]?(?:\\.|[^\]\\])*\]", re.S)
+# But one character that mustn't stand before a number or after its sign, `(?<!\d)35%(?!\w)`, is the same in every spelling.
+_ONE = r"(?:\\[dw]|\[\^?\]?(?:\\.|[^\]\\])*\])"
+_ALIKE = re.compile(rf"\(\?<!{_ONE}\)(?=(?:\d|\\d)(?![*?{{]))|(?<=%)\(\?!{_ONE}\)", re.S)
 
 
 @dataclass(frozen=True)
@@ -88,91 +97,31 @@ class Mention:
         return self.text[self.at[0]:self.at[1]]
 
 
-# An exception a pattern makes: a lookahead or lookbehind that mustn't match, or a bracket of characters that mustn't stand
-# there. One that names a percentage says which figure the pattern lets by.
-_NAMES_PERCENT = re.compile(r"%|per[^)|]{0,8}cent|pct", re.I)
-
-
-def _without_exceptions(pattern: re.Pattern[str]) -> re.Pattern[str] | None:
-    r"""A pattern with every exception it makes for a percentage let through, or None if it makes none. `uptime by
-    (?!12%)\d+%` gives one that finds "uptime by 12%" too, so where only this one finds something, the pattern refused it."""
-    said = pattern.pattern
-    if not any(begins in said for begins in ("(?!", "(?<!", "[^")):
-        return None
-    pieces: list[str] = []
-    opened: list[int | None] = []  # For each bracket still open, the piece an exception began at, or None for any other.
-    at, changed = 0, False
-    while at < len(said):
-        if said[at] == "\\":
-            pieces.append(said[at:at + 2])
-            at += 2
-        elif said[at] == "[":
-            # A "]" straight after the bracket, or after its "^", is one of its characters.
-            close = at + (2 if said[at + 1:at + 2] == "^" else 1)
-            close += said[close:close + 1] == "]"
-            while close < len(said) and said[close] != "]":
-                close += 2 if said[close] == "\\" else 1
-            chars = said[at:close + 1]
-            refuses = chars.startswith("[^") and "%" in chars
-            changed |= refuses
-            pieces.append(f"(?:{chars}|%)" if refuses else chars)
-            at = close + 1
-        elif said[at] == "(":
-            begins = said.startswith(("(?!", "(?<!"), at)
-            opened.append(len(pieces) if begins else None)
-            size = said.index("!", at) + 1 - at if begins else 1
-            pieces.append(said[at:at + size])
-            at += size
-        elif said[at] == ")" and opened:
-            began = opened.pop()
-            pieces.append(")")
-            if began is not None and _NAMES_PERCENT.search("".join(pieces[began:])):
-                # Looked for the other way round, or not at all, so it always holds and its groups keep their numbers.
-                pieces[began] = "(?:" + pieces[began].replace("!", "=")
-                pieces.append("|)")
-                changed = True
-            at += 1
-        else:
-            pieces.append(said[at])
-            at += 1
-    if not changed:
-        return None
-    try:
-        return re.compile("".join(pieces), pattern.flags)
-    except re.error:  # Such as a group that only its exception opened. The pattern is read as making none.
-        return None
+def _makes_exceptions(pattern: re.Pattern[str]) -> bool:
+    """Whether a pattern says what mustn't be there in a way that how a percentage is written may turn on."""
+    said = _ALIKE.sub("", pattern.pattern)
+    letters = sorted(set("".join(PERCENT_WRITTEN)))
+    return bool(_REFUSES.search(said)) or any(not re.match(refused, letter, pattern.flags) for refused in _REFUSED.findall(said) for letter in letters)
 
 
 def mentions(pattern: str | re.Pattern[str], text: str) -> list[Mention]:
     """Each place a text says what a pattern looks for, in the order they stand. A pattern given as text is read in any
     case, and a compiled one with its own flags.
 
-    What `re.finditer` finds in the text as written is always among them. A text with a percentage is also read with it
-    written every other way (`PERCENT_WRITTEN`), so a pattern with `35%` finds "35 percent" and "35-percent", and one
-    with `35 percent` finds "35%". What's found so counts only if it takes in a percentage, so a pattern for 12 that
-    mustn't be 12% finds nothing in "12 percent", and only if it isn't within what was found already. Nor does it count
-    where the pattern makes an exception that refuses the same place written another way: `uptime by (?!12%)\\d+` lets
-    12% by however it's written. A mention is always a stretch of the text given and never of a copy, so the text can be
-    cut or marked by it."""
+    What `re.finditer` finds in the text as written is always among them. For a pattern that names a percentage, the text
+    is also read with its percentages written every other way (`PERCENT_WRITTEN`), so `35%` finds "35 percent" and
+    "35-percent", and `35 percent` finds "35%". What's found so counts only if it takes in a percentage and shares no word
+    with what was found already. A pattern that makes an exception, as `by (?!12\\b)\\d+%` does, is read against the text
+    as written and no other way, so what a person let by stays let by. A mention is always a stretch of the text given and
+    never of a copy, so the text can be cut or marked by it."""
     looked_for = re.compile(pattern, re.I) if isinstance(pattern, str) else pattern
     found = [match.span() for match in looked_for.finditer(text)]
-    percents = list(PERCENT.finditer(text))
+    percents = list(PERCENT.finditer(text)) if _NAMES_PERCENT.search(looked_for.pattern) and not _makes_exceptions(looked_for) else []
     if percents:
-        respelled = [_found_written(looked_for, text, percents, written) for written in PERCENT_WRITTEN]
-        refused: set[int] = set()  # Where the pattern would start but for its exception.
-        if any(respelled) and (lenient := _without_exceptions(looked_for)) is not None:
-            for written, spans in zip(PERCENT_WRITTEN, respelled, strict=True):
-                stands = [False] * len(text)
-                for start, end in spans:
-                    stands[start:end] = [True] * (end - start)
-                for start, end in _found_written(lenient, text, percents, written):
-                    if not any(stands[start:end]):
-                        refused.add(start)
-        known = set(found)
         taken = {at for start, end in found for at in range(start, end)}
-        for start, end in (span for spans in respelled for span in spans):
-            if (start, end) not in known and start not in refused and not all(at in taken for at in range(start, end)):
-                known.add((start, end))
+        respelled = {span for written in PERCENT_WRITTEN for span in _found_written(looked_for, text, percents, written)}
+        for start, end in sorted(respelled, key=lambda span: (span[0], -span[1])):
+            if taken.isdisjoint(range(start, end)):
                 found.append((start, end))
                 taken.update(range(start, end))
     return [Mention(text, span) for span in sorted(found)]
@@ -280,13 +229,4 @@ def explain(sentence: str, forbidden: list[str], patterns: list[str], disclaimer
                              "pattern": pattern})
         at += len(part)
     hits.sort(key=lambda hit: (hit["start"], -hit["end"]))
-    # A mention within another of the same pattern is the same claim, found in another spelling, unless one of them is denied.
-    ends: dict[tuple[str, str], int] = {}
-    marked = []
-    for hit in hits:
-        same = (hit["kind"], hit["pattern"])
-        if hit["end"] > ends.get(same, -1):
-            marked.append(hit)
-            ends[same] = hit["end"]
-    hits = marked
     return {"text": text, "hits": hits, "blocked": any(hit["kind"] != "denied" for hit in hits)}
