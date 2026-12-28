@@ -1047,6 +1047,18 @@ class Columns(Tmp):
                 self.assertNotIn("two columns", " ".join(found.notes))
                 self.assertNotIn("Scheduling", "".join(self.under(found, "Quillmesh")))
 
+    def test_a_page_that_starts_in_a_list_set_in_two_is_still_one_column(self):
+        # The second half of the list starts right under the dates of the job below it, after the bar before them.
+        moved = "\n".join(f"• Moved load {n} to a new door." for n in range(20))
+        for mark in " |", " ·", ",":
+            job = f"Dock Lead{mark} Kestrel Foods{mark} Bismarck, ND{mark} Mar 2012 – Jul 2015"
+            two = [f"{'• ' + one:<{job.index('Mar')}}• {other}" for one, other in zip(self.LONG[::2], self.LONG[1::2], strict=True)]
+            page = "\n".join([*two[:2], job, *two, "", "EDUCATION", "B.S., Business, 2008"])
+            with self.subTest(mark=mark):
+                found = self.read("", f"{self.ONE.format('• Ran the dock', moved)}\f{page}\n\f".encode())
+                self.assertEqual(self.heads(found)[:4], self.JOBS[:4])
+                self.assertIn("### Kestrel Foods\n#### Dock Lead | Bismarck, ND | Mar 2012 – Jul 2015\n", found.text)
+
     def test_a_short_second_page_with_a_list_in_two_leaves_the_first_in_order(self):
         # Taken by itself, the second page is in two. The file isn't, and its own order would part each title from its dates.
         page = "SKILLS\n" + "\n".join(f"{one:<46}{other}" for one, other in [*zip(self.LONG[::2], self.LONG[1::2], strict=True)] * 2)
@@ -1103,9 +1115,46 @@ class Columns(Tmp):
         found = self.read("", "\n".join(rows).encode())
         self.assertEqual([row for row in self.heads(found) if row.startswith("### ")], ["### Contoso | Aug 2015 – Present"])
         self.assertIn("Safety and records\n- Ran the dock\n", found.text)
+        self.assertIn("Read 'Safety and records' as part of 'Operations Manager' at 'Contoso'. If it's another employer, this job is under the wrong one.", found.notes)
         # An employer and its town is one, though another is named above it.
         found = self.read("", "\n".join(rows).replace("Safety and records", "Quillmesh | Duluth, MN").encode())
         self.assertIn("### Quillmesh\n", found.text)
+
+    def test_a_title_the_import_doesnt_know_isnt_over_the_jobs_around_it(self):
+        # It's read as an employer with dates of its own, and none of the other jobs' dates fall within those.
+        known = [("Office Manager", "Contoso Prints"), ("Receptionist", "Ternbase Foods"), ("Shift Supervisor", "Brightwater Motion")]
+        unknown = [("Phlebotomist", "Quillmesh Studio"), ("Paralegal", "Kestrel Law"), ("Surveyor", "Osprey Land")]
+        orders = {"one first": [unknown[0], *known], "three first": [*unknown, *known], "one in the middle": [known[0], unknown[0], *known[1:]],
+                  "two in the middle": [known[0], *unknown[:2], *known[1:]], "every other one": [job for both in zip(unknown, known, strict=True) for job in both]}
+        spans = {"years": lambda n: f"{2018 - 2 * n} – {'Present' if not n else 2020 - 2 * n}",
+                 "months of one year": lambda n: f"{resumeimport.MONTHS[10 - 2 * n]} 2020 – {'Present' if not n else f'{resumeimport.MONTHS[11 - 2 * n]} 2020'}",
+                 "figures": lambda n: f"{11 - n:02}/2020 – {'Present' if not n else f'{12 - n:02}/2020'}"}
+        for (order, jobs), (written, span) in itertools.product(orders.items(), spans.items()):
+            rows = [row for n, (title, employer) in enumerate(jobs) for row in (f"{title}          {span(n)}", employer, f"• Did thing {n}")]
+            with self.subTest(order=order, written=written):
+                found = self.read("", "\n".join([*self.TOP.splitlines(), "EXPERIENCE", *rows]).encode())
+                for n, job in enumerate(jobs):
+                    if job in known:
+                        self.assertRegex(found.text, rf"### {job[1]}\n#### {job[0]} \| \| .+\n- Did thing {n}\n")
+
+    def test_an_employer_isnt_over_a_job_from_before_it(self):
+        rows = [*self.TOP.splitlines(), "EXPERIENCE", "Contoso          2018 – Present", "Office Manager", "• Ran the desk", "Receptionist          2014 – 2018",
+                "Quillmesh Labs", "• Took calls"]
+        self.assertIn("### Quillmesh Labs\n#### Receptionist | | 2014 – 2018\n", self.read("", "\n".join(rows).encode()).text)
+
+    def test_a_line_left_in_a_job_that_could_be_its_employer_is_named(self):
+        said = "Read {!r} as part of {!r} at {!r}. If it's another employer, this job is under the wrong one."
+        # Two jobs at once, the first with a title the import doesn't know: the second's dates fall within the first's.
+        rows = [*self.TOP.splitlines(), "EXPERIENCE", "Phlebotomist          2010 – Present", "Quillmesh Labs", "• Drew blood", "Office Manager          2014 – 2018",
+                "Contoso Prints", "• Ran the desk"]
+        found = self.read("", "\n".join(rows).encode())
+        self.assertIn("Contoso Prints\n- Ran the desk\n", found.text)
+        self.assertIn(said.format("Contoso Prints", "Office Manager", "Phlebotomist"), found.notes)
+        # A bullet, a sentence or the next job's title couldn't be.
+        for under in ("• Ran the desk", "Ran the desk and the mail room for both of the shops.", "Shift Supervisor          2012 – 2014"):
+            with self.subTest(under=under):
+                found = self.read("", "\n".join([*rows[:-2], under, "• Took calls"]).encode())
+                self.assertEqual([note for note in found.notes if " as part of " in note], [])
 
     def test_a_towns_area_is_a_place(self):
         found = self.read("", self.ONE.format("• Ran the dock", "• Counted stock").replace("Duluth, MN", "Duluth, MN area").encode())

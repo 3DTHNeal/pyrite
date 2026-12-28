@@ -630,6 +630,8 @@ def _parted(rows: list[str], at: int) -> Page | None:
     # The words of a line across the page can part right there by chance, so few of them may.
     if len(whole) < len(cuts) or sum(1 for cut in whole if cut[2]) > len(edge) // 4:
         return None
+    if any(cut[2] and cut[0].endswith(("|", "·", "•", ",")) and DATES.match(cut[1]) for cut in whole):
+        return None  # A job on a line of its own across the page, whose dates start there by chance.
     first = start
     while first and len(rows[first - 1]) < at:
         first -= 1
@@ -1182,6 +1184,19 @@ def _dates(text: str) -> tuple[str, str]:
     return f"{_when(found['start'])}{DATE_SEP}{_when(found['end'])}", rest
 
 
+def _within(dates: str, others: str) -> bool:
+    """Whether one job's dates, as _dates writes them, fall within another's. By their years alone where one has no month."""
+    def ends(said: str) -> list[tuple[int, int]]:
+        years = [(re.search(r"\d{4}", end), end[:3]) for end in said.split(DATE_SEP)]
+        return [(int(year[0]) if year else 9999, MONTHS.index(month) + 1 if month in MONTHS else 0) for year, month in years]
+
+    def in_order(first: tuple[int, int], second: tuple[int, int]) -> bool:
+        return first <= second if first[1] and second[1] else first[0] <= second[0]
+
+    (start, end), (first, last) = ends(dates), ends(others)
+    return in_order(first, start) and in_order(end, last)
+
+
 def _trim(part: str) -> str:
     """A field without the separators around it, and without a bracket left over from one, but with a bracket that
     closes one inside it: "Software Engineer (Test Systems)" keeps its ")" (round 3's QA)."""
@@ -1452,8 +1467,9 @@ class _Experience:
                 self.employers[-1].headed = False  # The next heading's first job isn't at this one's last employer.
         return self.finish()
 
-    def _employer_next(self) -> list[str] | None:
-        """The next line's fields if it names an employer: "Title, dates" then "Employer | City" is a common order."""
+    def _employer_next(self, take: bool = True) -> list[str] | None:
+        """The next line's fields if it names an employer: "Title, dates" then "Employer | City" is a common order. The line
+        is read as that, unless not to `take` it."""
         if self.at + 1 >= len(self.lines):
             return None
         nxt = self.lines[self.at + 1]
@@ -1465,7 +1481,7 @@ class _Experience:
             if unsure is None:
                 return None
             parts[unsure] = Employed(parts[unsure])  # "Sales Associate, dates" over "Thomas Cook | Toledo, OH"
-        self.at += 1
+        self.at += take
         return parts
 
     def _placed_next(self) -> bool:
@@ -1575,9 +1591,16 @@ class _Experience:
                 self.notes.append(f"Guessed {parts[at]!r} is an employer, and the title is on the line below. ({source})")
         if ((not pending or self._employer_under()) and not any(_kind(p) == "org" for p in parts + before)
                 and any(_kind(p) == "title" for p in parts + before)):
-            # An employer with dates of its own is over its titles, so a line under one of those is a part of that job.
-            over = self.employers and self.employers[-1].headed and self.employers[-1].dates
-            parts += [] if over and not self._placed_next() else self._employer_next() or []
+            # An employer with dates of its own is over the titles whose dates fall within them, so a line under one of those is
+            # a part of that job. A title that isn't known for one reads as such an employer, and the jobs around it aren't its.
+            over = self.employers[-1] if self.employers else None
+            if over and over.headed and over.dates and _within(dates, over.dates) and not self._placed_next():
+                if self._employer_next(take=False):
+                    title = next(p for p in parts + before if _kind(p) == "title")
+                    self.notes.append(f"Read {self.lines[self.at + 1].text!r} as part of {title!r} at {over.name!r}. If it's another "
+                                      "employer, this job is under the wrong one.")
+            else:
+                parts += self._employer_next() or []
         place = next((p for p in parts + before if _kind(p) == "place"), "")
         here = [p for p in parts if p != place]
         earlier = [p for p in before if p != place]

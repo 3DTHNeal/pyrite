@@ -9,5 +9,5 @@
 - A PDF whose columns go on over a second page is read, or refused where its pages can't be matched up. Before, a job on the second page could go under the wrong employer.
 - A PDF's bullets that are drawn as shapes, with no mark in its text, are read as bullets where they're set in alike, and a sentence is never read as an employer.
 - An employer or a title set in under a job's dates is read as one, not as a bullet, and so is an employer that ends in "Inc." with no town. Bullets with no mark and no full stop stay apart.
-- A subheading under a title is no longer read as its employer, and lines between a title and its first bullet are kept. Before, some were left out without a word.
+- A subheading under a title is no longer read as its employer where one with its own dates is above them both, and it's named, in case it is one. Lines between a title and its first bullet are kept. Before, some were left out without a word.
 - A town given as an area, such as "Duluth, MN area", is read as the job's place.
