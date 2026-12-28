@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 import support
 from support import CFG, OnThePage
 
-from pyrite import inbox, interviews, mail, server, store, tracking, worksearch
+from pyrite import inbox, interviews, mail, postings, server, store, tracking, worksearch
 from test_sent_record import Record
 
 
@@ -268,6 +268,118 @@ class OnThePageItself(OnThePage, Days):
             return still, len(dialogs), page.evaluate("() => document.activeElement.textContent")
         self.assertEqual(self.on_page(look, f"#job-{self.job}", accept=False), (True, 1, "I applied"))
         self.assertNothingSent()
+
+
+def label(day: date) -> str:
+    """A day as the page shows it, in the browser's own English."""
+    return f"{day:%b} {day.day}" + (f", {day.year}" if day.year != date.today().year else "")
+
+
+class AsSoonAsItsRecorded(OnThePage, Days):
+    def test_the_page_has_the_day_given_before_its_next_state(self):
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            held = support.Held(page, "**/api/state*")
+            support.i_applied(page, answer=None)
+            page.fill("dialog.applied-question input[type=date]", ago(3))
+            page.click("dialog.applied-question button:text-is('Record it')")
+            page.wait_for_function("(id) => state.jobs.find((j) => j.id === id).status === 'applied'", arg=self.job)
+            job = page.evaluate("(id) => { const j = state.jobs.find((one) => one.id === id); return [appliedDay(j), j.days_since_applied, j.next_action_date]; }", self.job)
+            held.go()
+            return job
+        self.assertEqual(self.on_page(look, f"#job-{self.job}"), [ago(3), 3, ago(3 - CFG["run"]["follow_up_days"])])
+
+
+class AddedAgain(Days):
+    def test_a_posting_already_tracked_answers_with_the_day_it_was_sent(self):
+        self.conn.execute("UPDATE jobs SET url = 'https://contoso.example/jobs/1' WHERE id = ?", (self.job,))
+        self.conn.commit()
+        self.press(date=ago(4))
+        job = self.row()
+        answer = postings.add_posting(self.conn, CFG, {"company": job["company"], "title": job["title"], "url": job["url"], "applied_on": ago(2)})
+        self.assertEqual((answer["application"], answer["applied_day"], answer["applied_at"]), ("kept", ago(4), job["applied_at"]))
+
+
+class OnATrip(OnThePage, Days):
+    """The page read in another time zone than you applied in shows the day you applied, as the work search record has it,
+    and not the day the stamp falls on there (#951)."""
+
+    SENT = date.today() - timedelta(days=20)
+    # Sent from Chicago late in the evening and read in Tokyo, and sent from Tokyo in the morning and read in Los Angeles.
+    TRIPS = (("Asia/Tokyo", f"{SENT + timedelta(days=1)}T04:30:00+00:00", SENT + timedelta(days=1)),
+             ("America/Los_Angeles", f"{SENT - timedelta(days=1)}T23:00:00+00:00", SENT - timedelta(days=1)))
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("DELETE FROM events")
+        self.conn.execute("DELETE FROM jobs")
+        heard = support.local_noon(ago(6))
+        self.sent = {}
+        for number, (status, more) in enumerate({
+                "applied": {}, "responded": {"response_at": heard}, "interviewing": {"response_at": heard, "interview_at": heard},
+                "offer": {"response_at": heard, "interview_at": heard, "offer_at": heard},
+                "rejected": {"response_at": heard, "closed_out_at": heard}}.items(), 10):
+            self.sent[status] = self.add(source_id=str(number), company="Contoso", title=f"Data Engineer {number}", status=status,
+                                         first_seen=support.local_noon(ago(40)), status_changed_at=heard, applied_day=self.SENT.isoformat(), **more)
+            store.log_event(self.conn, self.sent[status], "applied")
+        # Two the page tells apart by the day each was sent, and a draft of a third listing of theirs.
+        self.conn.execute("UPDATE jobs SET title = 'Data Engineer' WHERE id IN (?, ?)", (self.sent["applied"], self.sent["responded"]))
+        store.log_event(self.conn, self.sent["applied"], "reply_detected", 'a@contoso.example: "Your application"')
+        store.log_event(self.conn, self.sent["responded"], "reply_detected", 'a@contoso.example: "Your application"')
+        self.draft = self.add(source_id="30", company="Contoso", title="Data Engineer", status="ready", first_seen=support.local_noon(ago(5)))
+        self.new = self.add(source_id="31", company="Contoso", title="Data Engineer", first_seen=support.local_noon(ago(5)))
+
+    def read(self, places, zone):
+        """What the page at each place says, its tooltips too, in a browser in that time zone."""
+        def look(page, dialogs):
+            away = page.context.browser.new_context(timezone_id=zone, locale="en-US", viewport={"width": 1400, "height": 1000})
+            there = away.new_page()
+            there.add_init_script(support.COUNT_ASKS)
+            there.set_default_timeout(10000)
+            said = {}
+            for name, (where, ready) in places.items():
+                there.goto("about:blank")
+                there.goto(page.url.split("#")[0] + where)
+                there.wait_for_function("() => typeof state !== 'undefined' && state && state.jobs")
+                there.wait_for_selector(ready)
+                support.settled(there)
+                if name in ("overview", "documents", "activity"):  # The panel's parts.
+                    there.click(f"#drawer [role=tab][data-tab={name}]")
+                said[name] = there.evaluate("""() => [document.body.innerText, ...[...document.querySelectorAll('[title]')]
+                    .filter((el) => el.offsetParent).map((el) => el.title)].join('\\n').replace(/\\s+/g, ' ')""")
+            away.close()
+            return said
+        return self.on_page(look)
+
+    def test_every_page_has_the_day_the_record_has(self):
+        panel = (f"#job-{self.sent['applied']}", "#drawer .job-number")
+        right = label(self.SENT)
+        places = {
+            "Companies": ("#companies/contoso", ".company-detail"), "Closed": ("#archive", "#archive tbody tr[data-id]"),
+            "Waiting": ("#pipeline/waiting", ".waiting-row"), "Replied": ("#pipeline/replied", ".replied-card .replied-entry"),
+            "Interviewing": ("#pipeline/interviewing", ".interviewing-story"), "Offer": ("#pipeline/offer", ".offer-steps"),
+            "Ready": ("#pipeline/ready", ".ready-desk"), "overview": panel, "documents": panel, "activity": panel,
+            "prospect": (f"#job-{self.new}", "#drawer .job-number"),
+        }
+        words = {"Companies": f"applied {right}", "Closed": right, "Waiting": f"Applied {right}", "Replied": f"{right} You applied",
+                 "Interviewing": f"{right} Applied", "Offer": f"Applied {right}", "Ready": f"here on {right}",
+                 "overview": f"Applied {right} (", "documents": f"You applied on {right}", "activity": f"{right}Applied", "prospect": f"here on {right}"}
+        for zone, stamp, wrong in self.TRIPS:
+            self.conn.execute("UPDATE jobs SET applied_at = ? WHERE applied_day IS NOT NULL", (stamp,))
+            self.conn.execute("UPDATE events SET ts = ? WHERE kind = 'applied'", (stamp,))
+            for name, said in self.read(places, zone).items():
+                with self.subTest(name, zone=zone):
+                    self.assertIn(words[name], said)
+                    self.assertNotRegex(said, rf"{label(wrong)}\b")
+
+    def test_one_from_before_the_day_was_kept_goes_by_its_stamp(self):
+        zone, stamp, read = self.TRIPS[0]
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = NULL WHERE applied_day IS NOT NULL", (stamp,))
+        said = self.read({"Companies": ("#companies/contoso", ".company-detail"), "Waiting": ("#pipeline/waiting", ".waiting-row"),
+                          "Closed": ("#archive", "#archive tbody tr[data-id]")}, zone)
+        self.assertIn(f"applied {label(read)}", said["Companies"])
+        self.assertIn(f"Applied {label(read)}", said["Waiting"])
+        self.assertIn(label(read), said["Closed"])
 
 
 if __name__ == "__main__":

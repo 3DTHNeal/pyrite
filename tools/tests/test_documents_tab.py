@@ -53,7 +53,7 @@ class Documents(Panel):
             for suffix in suffixes:
                 (self.folder / f"{name}{suffix}").write_bytes(b"built")
         store.set_status(self.conn, self.job, "applied", "", 7)
-        self.conn.execute("UPDATE jobs SET applied_at = '2026-01-22T18:00:00+00:00' WHERE id = ?", (self.job,))
+        self.conn.execute("UPDATE jobs SET applied_at = '2026-01-22T18:00:00+00:00', applied_day = '2026-01-22' WHERE id = ?", (self.job,))
         self.conn.commit()
 
 

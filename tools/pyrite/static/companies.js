@@ -351,8 +351,8 @@ function renderCompany(c) {
       shortPlace(job.location, job.near_place), job.age_days === null || job.age_days === undefined ? "" : `posted ${daysAgo(job.age_days)}`], "Nothing open that you haven't acted on."),
     companyWatched(c),
     companyPart(c, "play", "In play", parts.play, (job) => [job.status === "needs_fix" ? "Blocked by the fact check" : statusName(job.status),
-      job.applied_at ? `applied ${shortDate(job.applied_at)}` : "", job.next_action ? clip(`next: ${job.next_action}${job.next_action_date ? `, ${shortDate(job.next_action_date)}` : ""}`, TABLE_REASON) : ""]),
-    companyPart(c, "before", "Applied before", parts.before, (job) => [h("span", { class: "company-outcome" }, jobOutcome(job)), `applied ${shortDate(job.applied_at)}`,
+      job.applied_at ? `applied ${shortDate(appliedDay(job))}` : "", job.next_action ? clip(`next: ${job.next_action}${job.next_action_date ? `, ${shortDate(job.next_action_date)}` : ""}`, TABLE_REASON) : ""]),
+    companyPart(c, "before", "Applied before", parts.before, (job) => [h("span", { class: "company-outcome" }, jobOutcome(job)), `applied ${shortDate(appliedDay(job))}`,
       job.interview_at ? "interviewed" : "", job.closed_out_at && closedOn(job) ? `closed ${closedOn(job)}` : "", clip(closingNote(job), TABLE_REASON)]),
     parts.gone.length ? gone : null));
   markOpenJob();

@@ -347,10 +347,10 @@ function interviewingNotes(job, detail) {
 function interviewingStory(job, detail) {
   const today = localToday();
   const items = [];
-  const together = job.response_at && job.interview_at && shortDate(job.response_at) === shortDate(job.interview_at);
-  if (job.applied_at) items.push({ at: job.applied_at, text: "Applied" });
-  if (job.response_at && !together) items.push({ at: job.response_at, text: "Heard back" });
-  if (job.interview_at) items.push({ at: job.interview_at, text: "Asked to interview" });
+  const together = job.response_at && job.interview_at && shortDate(jobDay(job, job.response_at)) === shortDate(jobDay(job, job.interview_at));
+  if (job.applied_at) items.push({ at: appliedDay(job), text: "Applied" });
+  if (job.response_at && !together) items.push({ at: jobDay(job, job.response_at), text: "Heard back" });
+  if (job.interview_at) items.push({ at: jobDay(job, job.interview_at), text: "Asked to interview" });
   // Each step you set before this one, on the day it was for. A step set again keeps only its latest date.
   const seen = new Set([job.next_action || ""]);
   for (const event of detail ? detail.events : []) {

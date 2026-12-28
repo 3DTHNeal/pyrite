@@ -63,6 +63,12 @@ function agoWords(iso) {
 
 const shortDate = (iso) => (iso ? toDate(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: toDate(iso).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }) : "");
 
+// The day you applied, as it was where you sent it (store.day_applied): the stamp is in UTC, and falls on another day read
+// in another time zone. One from before the day was kept goes by its stamp. Jobs are still put in order by the stamp.
+const appliedDay = (job) => job.applied_day || job.applied_at;
+// The day of something else dated by the application, such as its line in the timeline or an earlier application's outcome.
+const jobDay = (job, stamp) => (stamp && job.applied_at && Math.abs(toDate(stamp) - toDate(job.applied_at)) <= 5000 ? appliedDay(job) : stamp);
+
 function daysAgo(days) {
   if (days === null || days === undefined) return "";
   if (days <= 0) return "today";
@@ -468,7 +474,7 @@ async function jobAction(id, body) {
   const job = state && state.jobs.find((j) => j.id === id);
   const status = job ? movesTo(job, body) : "";
   const answer = await sendAction(id, body);
-  if (status) moveNow(id, status);
+  if (status) moveNow(id, status, body.date || (body.action === "status" && job.kept_on) || "");
   else settleNow(id, body);
   return answer;
 }
@@ -557,7 +563,8 @@ const wholeRows = new Map();
 // A job at a new status on the page, with what store.set_status changes with it: the dates it stamps and the follow-up
 // it sets or clears. It leaves the to-do list, whose items were for where it was, and is counted at its new stage. An
 // offer you take is the one the Offer page wraps up after. The next state brings the rest.
-function moveNow(id, status) {
+// `day` is the one given for an application, which is today's otherwise.
+function moveNow(id, status, day = "") {
   const job = state && state.jobs.find((j) => j.id === id);
   if (!job || job.status === status) return;
   // The state has a closed job never sent as a short row, which no other view can draw (#801). Undo puts back the row it
@@ -571,8 +578,9 @@ function moveNow(id, status) {
   const heard = ["responded", "interviewing", "offer", "accepted"].includes(status);
   const open = ACTIVE.includes(status);
   if (status === "applied") {
-    Object.assign(job, { applied_at: job.applied_at || now, next_action: "Follow up", next_action_date: localToday((state.run && state.run.follow_up_days) || 7) });
-    if (job.days_since_applied === null || job.days_since_applied === undefined) job.days_since_applied = 0;
+    const on = (!job.applied_at && day) || localToday();
+    if (!job.applied_at) Object.assign(job, { applied_at: on === localToday() ? now : `${on}T12:00:00+00:00`, applied_day: on, days_since_applied: -daysUntil(on) });
+    Object.assign(job, { next_action: "Follow up", next_action_date: localToday(((state.run && state.run.follow_up_days) || 7) + daysUntil(on)) });
   }
   if (heard || (status === "rejected" && job.applied_at)) job.response_at = job.response_at || now;
   if ((heard && job.next_action === "Follow up") || !open) Object.assign(job, { next_action: "", next_action_date: null });
@@ -1481,7 +1489,7 @@ function historyPills(job) {
   if (job.applied_at) return [];
   const pills = [];
   const same = job.same_title_applied;
-  if (same) pills.push(pill("bad", "Same title sent", `You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of it.`));
+  if (same) pills.push(pill("bad", "Same title sent", `You applied for ${same.title} here on ${shortDate(appliedDay(same))}. This may be another listing of it.`));
   if (job.applied_here) {
     pills.push(pill(job.over_limit ? "warn" : "muted", `${job.applied_here} sent here`,
       `Applications already sent to ${job.company}. ${sentLimit(job)}`));
@@ -2202,7 +2210,7 @@ function renderArchive() {
       return h("tr", { "data-id": j.id, onclick: () => openJob(j.id, ids) },
         h("td", { class: "nowrap" }, jobOutcome(j)), h("td", {}, clamped(j.company)),
         h("td", {}, h("button", { class: "linkish clamp", type: "button" }, j.title)),
-        h("td", { class: "nowrap" }, j.applied_at ? shortDate(j.applied_at) : "No"),
+        h("td", { class: "nowrap" }, j.applied_at ? shortDate(appliedDay(j)) : "No"),
         h("td", { class: "nowrap" }, closedOn(j) || "Not known"),
         h("td", { title: note.length > TABLE_REASON ? note : null }, clip(note, TABLE_REASON)));
     })
@@ -4598,7 +4606,7 @@ function frozenBlock(job) {
   const gotIt = changed.length ? h("button", { class: "btn", type: "button",
     title: "Stop showing this for the files as they are now. It shows again if they change.",
     onclick: () => tryAct(job.id, { action: "acknowledge_changes" }, "Couldn't save that") }, "Got it") : null;
-  const on = shortDate(job.applied_at);
+  const on = shortDate(appliedDay(job));
   const title = changed.length ? "Changed after sending" : files.length ? `What you sent on ${on}` : `You applied on ${on}`;
   const shown = [resume, letter].filter(Boolean);
   // Two copies of one kind, as an application sent twice may have, are told apart by their names.
@@ -5222,7 +5230,7 @@ function beforeApplyBlock(job) {
       + (days < 0 && job.deadline_unsure ? "" : laterDay(job)));
   }
   const same = job.same_title_applied;
-  if (same) lines.push(`You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`);
+  if (same) lines.push(`You applied for ${same.title} here on ${shortDate(appliedDay(same))}. This may be another listing of the same job.`);
   if (job.over_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
   const blockers = job.blockers || [];
   // The ones that are dealbreakers come first when they're what holds it back, ahead of the deadline too.
@@ -5538,7 +5546,7 @@ function replyJobs(line, jobs, lead, list) {
   const at = (job) => job.company.trim().toLowerCase();
   const across = jobs.some((job) => at(job) !== at(jobs[0]));
   const title = (job) => (across ? `${job.company}: ${job.title}` : job.title);
-  const dated = (job) => (job.applied_at ? `${title(job)}, applied ${shortDate(job.applied_at)}` : title(job));
+  const dated = (job) => (job.applied_at ? `${title(job)}, applied ${shortDate(appliedDay(job))}` : title(job));
   const alone = (name) => (job) => jobs.filter((other) => name(other) === name(job)).length === 1;
   const name = (job) => (alone(title)(job) ? title(job) : alone(dated)(job) ? dated(job) : `${dated(job)}, job ${job.id}`);
   return h("div", { class: "reply-jobs" }, lead ? h("span", { class: "muted" }, lead) : null, h("ul", {}, jobs.map((job) => h("li", {},
@@ -6914,12 +6922,13 @@ async function openJob(id, list, advance = false, still = () => true) {
     ["Listed for", !job.first_posted_at || job.first_posted_at === job.posted_at ? (job.age_days === null ? "" : job.age_days === 0 ? "Posted today" : plural(job.age_days, "day")) : ""],
     ["Reposted", job.reposts ? `${job.reposts} time${job.reposts > 1 ? "s" : ""}${job.last_reposted_at ? `, last ${shortDate(job.last_reposted_at)}` : ""}` : ""],
     ["Re-dated", job.redates ? `${job.redates} time${job.redates > 1 ? "s" : ""}` : ""],
-    ["Applied", job.applied_at ? `${shortDate(job.applied_day || job.applied_at)} (${daysAgo(job.days_since_applied)})` : ""],
-    ["Heard back", job.response_at ? shortDate(job.response_at) : ""],
-    ["Offer", job.offer_at ? shortDate(job.offer_at) : ""]].filter(([, value]) => value);
+    ["Applied", job.applied_at ? `${shortDate(appliedDay(job))} (${daysAgo(job.days_since_applied)})` : ""],
+    ["Heard back", job.response_at ? shortDate(jobDay(job, job.response_at)) : ""],
+    ["Offer", job.offer_at ? shortDate(jobDay(job, job.offer_at)) : ""]].filter(([, value]) => value);
 
   const dayCounts = new Map();
-  job.events.forEach((e) => dayCounts.set(shortDate(e.ts), (dayCounts.get(shortDate(e.ts)) || 0) + 1));
+  const eventDay = (e) => shortDate(jobDay(job, e.ts));
+  job.events.forEach((e) => dayCounts.set(eventDay(e), (dayCounts.get(eventDay(e)) || 0) + 1));
   const blocks = {
     // What's happening with it now and what you'd do next. In the order you apply: what could stop you, then the posting
     // and the files to upload, then where it stands.
@@ -6986,7 +6995,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
+        h("time", {}, eventWhen(e, eventDay(e), dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
         e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };
@@ -7080,7 +7089,7 @@ async function removeRound(job, r) {
 // What to ask before a round goes on a day before the one you applied, or "". In January the old year is an easy slip, so
 // both days are said with theirs. It asks and doesn't refuse, since some employers talk to you before you apply.
 function beforeApplied(job, day, ask) {
-  const applied = job.applied_day || job.applied_at;
+  const applied = appliedDay(job);
   const year = (iso) => toDate(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   return !applied || toDate(day) >= new Date(toDate(applied).getFullYear(), toDate(applied).getMonth(), toDate(applied).getDate()) ? ""
     : `That round is on ${year(day)}, before the day you applied, ${year(applied)}. Check the year. ${ask}`;
@@ -7420,9 +7429,9 @@ const jobStatus = (job) => (job.left_out ? LEFT_OUT : statusName(job.status));
 // When an entry of the timeline was: its day, and its time where that day has others, so a run's tries aren't read as part
 // of a later rewrite (#611). An application recorded for a day given without a time is stamped noon UTC (tracking.py).
 const DAY_ONLY = /T12:00:00\+00:00$/;
-function eventWhen(e, dayCounts) {
-  const day = shortDate(e.ts);
-  if (DAY_ONLY.test(e.ts) || dayCounts.get(day) < 2) return day;
+// A time read here says nothing on a day that's another one here, as the day you applied can be on a trip.
+function eventWhen(e, day, dayCounts) {
+  if (DAY_ONLY.test(e.ts) || day !== shortDate(e.ts) || dayCounts.get(day) < 2) return day;
   return `${day}, ${toDate(e.ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
 }
 
@@ -8006,10 +8015,12 @@ $("add-form").addEventListener("submit", async (e) => {
   $("add-error").textContent = "";
   try {
     const applied = $("add-applied").checked;
-    const { id, existing, status, same, application, was, applied_at: sent } = await api("/api/jobs", {
+    const added = await api("/api/jobs", {
       company: field("company"), title: field("title"), url: field("url"), location: field("location"), description: field("description"),
       anyway: addAnyway, applied_on: applied ? field("applied-on") : "", outcome: applied ? field("outcome") : "",
     });
+    const { id, existing, status, same, application, was } = added;
+    const sent = appliedDay(added);
     if (same) {
       askSameRole(same);
       return;
