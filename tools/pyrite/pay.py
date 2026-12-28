@@ -104,6 +104,14 @@ _SAID_TWICE = re.compile(
     rf"(?:\s?(?P<code>{_CODES})\b)?(?i:\s*(?:/|\b(?:per|an?)\b)\s*(?P<unit>{_UNIT})\b\.?|\s+(?P<ly>hourly|daily|weekly|monthly|yearly|annually)\b)?"
     rf"(?P<to>\s*(?:-|–|—|�|to|(?P<and>and))\s*)(?P<lead>(?:[A-Z]{{1,3}})?[$€£]\s?)?(?P<last>{_PLAIN})"
     r"(?=(?(code)\s?(?P=code)\b)(?(unit)(?i:\s*(?:/|\b(?:per|an?)\b)\s*(?P=unit)\b))(?(ly)(?i:\s+(?P=ly)\b)))")
+# What says such a range is money beside the pay, right after its last figure or right before its first: "$1,000 per month to
+# $2,000 per month housing stipend". Not "$45 per hour - $60 per hour plus bonus", which is the pay.
+_BESIDE_PAY = r"(?:stipends?|allowances?|per[- ]diems?|reimburse\w*|bonus(?:es)?|commissions?|subsid(?:y|ies)|differentials?|relocation|credits?)"
+_BESIDE_AFTER = re.compile(rf"[^\S\n]*(?:(?:{_CODES})\b[^\S\n]*)?(?i:(?:(?:/|\b(?:per|an?)\b)[^\S\n]*{_UNIT}|hourly|daily|weekly|monthly|yearly|annually)\b)?"
+                           rf"(?:\.(?=[^\S\n]+[a-z]))?[^\S\n]*\(?(?i:(?:(?!(?:plus|and|with|or|base|salary|pay)\b)[\w'’-]+[^\S\n]+){{0,4}}{_BESIDE_PAY}\b)"
+                           r"(?!(?i:[\s-]*(?:eligible|eligibility)))")
+_BESIDE_BEFORE = re.compile(rf"(?<!plus )(?<!and )(?<!\+ )\b{_BESIDE_PAY}\b(?:\s*(?:\([^()\n]{{0,30}}\)|:|–|—|-)"
+                            r"|\s+(?:of|is|are|from|between|range|ranges|ranging|up|to|for|housing|travel|meals)\b)*\W{0,4}$", re.I)
 _BETWEEN = re.compile(r"\bbetween\s+\S{0,4}$", re.I)
 _DOT_THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?")
 # A code anywhere in the text, as a dollar range's currency, as it has always been read.
@@ -179,6 +187,8 @@ def said_once(text: str) -> str:
         words = text[found.end("first"):found.start("to")]
         if not words.strip() or re.fullmatch(r"\s*/\s*\w+", words):
             return found.group(0)
+        if _BESIDE_AFTER.match(text, found.end()) or _BESIDE_BEFORE.search(text[max(0, found.start() - 60):found.start()]):
+            return found.group(0)  # A stipend or an allowance isn't the pay, and its two figures were never read as a range.
         if found["and"] and not _BETWEEN.search(text[max(0, found.start() - 20):found.start()]):
             return found.group(0)  # "$25 per hour and $30 per hour on Sundays" is two rates.
         # "Between 120,000 USD and 150,000 USD" has no sign to say it's a range, so a dash does.
