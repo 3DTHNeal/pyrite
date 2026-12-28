@@ -73,9 +73,9 @@ SENDS: dict[str, str] = {
     "worksearch": f"your state's name, and nothing else about you. {WEB}",
     # The board check's mail step, with Gmail as the source: a Claude Code run with the Gmail connector (mail.py).
     "mail": ("the names of the companies you've applied to, and of any you listed with their mail domains, the domains "
-             "of employers and hiring systems whose mail it may read, and the day to search back to. It then reads your "
-             "recent mail through your Gmail connector, so the sender, subject, date and text of the mail it reads go to "
-             "Anthropic too"),
+             "of employers and hiring systems whose mail it may read, the day to search back to, and Gmail's ids of the long "
+             "threads it read or missed before. It then reads your recent mail through your Gmail connector, so the sender, "
+             "subject, date and text of the mail it reads go to Anthropic too"),
 }
 # What a question says a run sends, in one short sentence, where the whole of it is long (#574). The estimate is what
 # you decide on every time, so it comes first, and these follow it; Help's page and test_sends keep the full list above,

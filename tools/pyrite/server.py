@@ -1204,8 +1204,8 @@ def _run_settings(cfg) -> dict[str, Any]:
 
 # What the page shows of a closed job you never sent: on Closed, in Go to and at its company, and its place and track in the
 # lists of those. The rest of it is a request away, in its panel. `left_out` is why a board check would now leave it out.
-SHORT_ROW = ("id", "company", "title", "status", "status_changed_at", "closed_out_at", "applied_at", "ready_at", "posting_closed_at",
-             "location", "track", "source_key", "left_out")
+SHORT_ROW = ("id", "company", "title", "status", "status_changed_at", "closed_out_at", "closed_out_day", "applied_at", "ready_at",
+             "posting_closed_at", "location", "track", "source_key", "left_out")
 
 
 def _is_short(row, whole: set[int]) -> bool:

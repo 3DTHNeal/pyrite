@@ -420,6 +420,15 @@ class OnATrip(OnThePage, Days):
         self.conn.execute("UPDATE jobs SET closed_out_day = ? WHERE id = ?", ((day - timedelta(days=30)).isoformat(), self.sent["rejected"]))
         self.assertIn(f"closed {label(wrong)}", self.read({"Companies": places["Companies"]}, zone)["Companies"])
 
+    def test_one_passed_on_a_trip_and_never_sent_is_on_the_day_you_passed_there(self):
+        day = date.today() - timedelta(days=9)
+        stamp = f"{day + timedelta(days=1)}T04:30:00+00:00"
+        self.conn.execute("UPDATE jobs SET status = 'passed', status_changed_at = ?, closed_out_at = ?, closed_out_day = ? WHERE id = ?",
+                          (stamp, stamp, day.isoformat(), self.new))
+        said = self.read({"Closed": ("#archive", "#archive tbody tr[data-id]")}, "Asia/Tokyo")["Closed"]
+        self.assertIn(label(day), said)
+        self.assertNotRegex(said, rf"{label(day + timedelta(days=1))}\b")
+
     def test_one_from_before_the_day_was_kept_goes_by_its_stamp(self):
         zone, stamp, read = self.TRIPS[0]
         self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = NULL WHERE applied_day IS NOT NULL", (stamp,))
