@@ -25,7 +25,7 @@ Each kind of run gets a different, fixed set of powers:
 | Gaps to answer, Work with my agent | [`gapchat.py`](../tools/pyrite/gapchat.py) | none | an empty temporary folder | a message and JSON proposals, each vetted against your own messages, shown and never saved |
 | AI usage review | [`aiusage_review.py`](../tools/pyrite/aiusage_review.py) | none | an empty temporary folder | the review in the closing message, each line checked against the evidence before it's kept |
 | Skill ages, employer research, outlooks and other web research | `ask_web()` in [`outlook.py`](../tools/pyrite/outlook.py) | WebSearch, WebFetch | an empty temporary folder | an answer whose sources are checked against the pages it came across |
-| Checking mail | [`mail.py`](../tools/pyrite/mail.py) | ToolSearch, allowed only two Gmail reading tools | the workspace | a JSON list of messages ([How mail checking works](inside-mail.md)) |
+| Checking mail | [`mail.py`](../tools/pyrite/mail.py) | ToolSearch, allowed only three Gmail reading tools | the workspace | a JSON list of messages ([How mail checking works](inside-mail.md)) |
 
 A run that can touch files has no web access, and a run with web access touches no files and starts somewhere that holds nothing of yours.
 

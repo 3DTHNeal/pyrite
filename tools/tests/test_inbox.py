@@ -2980,7 +2980,7 @@ class MailScan(MailBase):
         order = server.build_state(self.conn, CFG)["orders"][0]
         self.assertEqual((order["kind"], order["job_id"]), ("Possible scam", None))
 
-    def test_claude_gets_two_reading_tools_nothing_that_writes_and_the_companies(self):
+    def test_claude_gets_three_reading_tools_nothing_that_writes_and_the_companies(self):
         self.applied("Contoso")
         self.add(company="Hooli Autonomy", source_id="h1")
         self.scan()
@@ -2988,7 +2988,7 @@ class MailScan(MailBase):
         self.assertIn("--permission-mode", cmd)
         self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "dontAsk")
         allowed = cmd[cmd.index("--allowedTools") + 1].split(",")
-        self.assertEqual(allowed, ["mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Gmail__get_message"])
+        self.assertEqual(allowed, ["mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Gmail__get_message", "mcp__claude_ai_Gmail__get_thread"])
         self.assertEqual(cmd[cmd.index("--tools") + 1], "ToolSearch")
         self.assertEqual(cmd[cmd.index("--model") + 1], "claude-sonnet-5-5")
         for tool in ("Write", "Edit", "Bash", "Read", "WebFetch"):
@@ -3382,8 +3382,8 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class GmailsOwnResults(MailBase):
-    """What Gmail returned decides which messages there are and what their headers say, not Claude's copy (#755)."""
+class GmailRun(MailBase):
+    """A run of Claude Code whose Gmail calls and results are all there to read."""
 
     @staticmethod
     def found(number, sender="sam@contoso.com", subject="Your application", date="2026-11-06T16:30:00Z", snippet="", **kw):
@@ -3391,12 +3391,13 @@ class GmailsOwnResults(MailBase):
         return {"id": number, "sender": sender, "addressDisplayNames": {"sam@contoso.com": "Sam Lee"}, "date": date, "labelIds": ["INBOX"],
                 "subject": subject, "snippet": snippet, **kw}
 
-    def check(self, pages, listed=(), reads=(), cfg=GMAIL_CFG):
-        """A run that asked for these pages, each what it asked and what came back, and read these messages, each an id
-        and what came back. What came back is text for a result that isn't JSON, and an Exception's for one that failed."""
+    def check(self, pages, listed=(), reads=(), cfg=GMAIL_CFG, threads=(), tools=(*mailcheck.GMAIL_TOOLS, "mcp__claude_ai_Gmail__get_thread")):
+        """A run that asked for these pages, each what it asked and what came back, and read these messages and threads, each
+        an id and what came back. What came back is text for a result that isn't JSON, and an Exception's for one that failed."""
         used = [(mailcheck.GMAIL_TOOLS[0], asked, back) for asked, back in pages]
         used += [(mailcheck.GMAIL_TOOLS[1], {"messageId": number}, back) for number, back in reads]
-        events: list[dict] = [{"type": "system", "subtype": "init", "tools": list(mailcheck.GMAIL_TOOLS), "mcp_servers": []}]
+        used += [("mcp__claude_ai_Gmail__get_thread", {"threadId": number, "messageFormat": "MINIMAL"}, back) for number, back in threads]
+        events: list[dict] = [{"type": "system", "subtype": "init", "tools": list(tools), "mcp_servers": []}]
         for n, (name, asked, back) in enumerate(used):
             events += [
                 {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"u{n}", "name": name, "input": asked}]}},
@@ -3424,6 +3425,10 @@ class GmailsOwnResults(MailBase):
         return [row["kind"] for row in self.conn.execute("SELECT kind FROM reply_mail ORDER BY rowid")]
 
     INVITED = "We'd like to schedule an interview with you."
+
+
+class GmailsOwnResults(GmailRun):
+    """What Gmail returned decides which messages there are and what their headers say, not Claude's copy (#755)."""
 
     def test_a_message_claude_left_out_is_recorded_as_gmail_gave_it_with_no_label(self):
         job = self.applied()
@@ -3757,3 +3762,109 @@ class OtherProviders(InboxBase):
                 cli.main(["--help"])
         line = next(line for line in out.getvalue().splitlines() if line.strip().startswith("inbox"))
         self.assertNotIn("in Gmail", line)
+
+
+class LongThreads(GmailRun):
+    """#909: a search lists only some messages of a long thread, and the newest, the reply itself, may not be one."""
+    COULDNT = "A long email thread had messages Pyrite couldn't read."
+
+    def long(self, *numbers, count=7, listed=None):
+        """A page of long threads, by id, each with one message listed: an old one of the employer's unless `listed` says."""
+        return [({}, {"threads": [{"id": number, "messageCount": count, "messages": [
+            listed or self.found(f"{number}-old", "news@paper.example", "Hello")]} for number in numbers]})]
+
+    def thread(self, number, *messages):
+        return number, {"id": number, "messages": list(messages)}
+
+    def newest(self, number="t1", **kw):
+        return self.found(f"{number}-new", **{"snippet": self.INVITED, **kw})
+
+    def note(self):
+        return mailcheck.unread_note(self.conn)
+
+    def test_its_missing_message_is_judged_like_any_other(self):
+        job = self.applied()
+        result = self.check(self.long("t1"), [exported(id="t1-new", snippet=self.INVITED)], [("t1-new", {"id": "t1-new", "plaintextBody": self.INVITED})],
+                            threads=[self.thread("t1", self.found("t1-old", "news@paper.example", "Hello"), self.newest())])
+        self.assertEqual((result["state"], result["left_out"], len(self.replies(job)), self.kinds()), ("ok", 0, 1, ["response"]))
+        self.assertEqual(self.note(), "")
+
+    def test_one_claude_left_out_of_its_list_still_shows(self):
+        job = self.applied()
+        self.check(self.long("t1"), threads=[self.thread("t1", self.newest())])
+        self.assertEqual((len(self.replies(job)), self.kinds()), (1, [""]))
+
+    def test_what_the_search_leaves_out_stays_out(self):
+        """Your own mail, a job board's, what you threw away and what's older than the search, which could read as scams too."""
+        job = self.applied()
+        out = [self.newest("a", labelIds=["SENT"], sender="jordan" + "@gmail.com", subject="Re: Interview with Contoso"),
+               self.newest("b", labelIds=["TRASH"]), self.newest("c", sender="alerts@linkedin.com", subject="Interview with Contoso on WhatsApp"),
+               self.newest("d", date="2019-11-06T16:30:00Z", sender="hr" + "@gmail.com", subject="Interview with Contoso", snippet="Add me on WhatsApp"),
+               self.newest("e", labelIds=["CATEGORY_PROMOTIONS"])]
+        cfg = {**GMAIL_CFG, "inbox": {**GMAIL_CFG["inbox"], "lookback_days": 365}}
+        copied = [exported("jordan" + "@gmail.com", "Re: Interview with Contoso", id="a-new")]
+        result = self.check(self.long("t1"), copied, cfg=cfg, threads=[self.thread("t1", *out)])
+        self.assertEqual((result["state"], result["left_out"], self.replies(job), self.alerts()), ("ok", 0, [], []))
+
+    def test_a_scam_in_one_warns(self):
+        self.applied()
+        self.check(self.long("t1"), threads=[self.thread("t1", self.newest(sender="hr" + "@gmail.com", subject="Interview with Contoso"))])
+        self.assertEqual(len(self.alerts()), 1)
+
+    def test_one_that_cant_be_read_fails_the_check_once_and_then_is_only_said(self):
+        self.applied()
+        for name, threads in {"never asked for": [], "refused": [("t1", RuntimeError("Internal error"))], "too large": [("t1", "Full output saved to: /tmp/x.txt")],
+                              "another thread's": [("t1", {"id": "t9", "messages": [self.newest("t9")]})], "empty": [("t1", {"id": "t1"})]}.items():
+            with self.subTest(name):
+                self.conn.execute("DELETE FROM meta")
+                self.conn.execute("DELETE FROM source_status")
+                result = self.check(self.long("t1"), threads=threads)
+                self.assertEqual((result["state"], self.last_ok(), self.note()), ("error", (None, self.COULDNT), ""))
+                result = self.check(self.long("t1"), threads=threads)
+                self.assertEqual((result["state"], self.last_ok()[1], self.note()), ("ok", "", self.COULDNT))
+                self.check(self.long("t2"), threads=[self.thread("t2", self.newest("t2"))])
+                self.assertEqual((self.last_ok()[1], self.note()), ("", ""))
+
+    def test_sources_says_so(self):
+        self.applied()
+        with mock.patch.object(server, "load_config", return_value=GMAIL_CFG):
+            for shown in ((self.COULDNT, None), ("", self.COULDNT)):
+                self.check(self.long("t1"))
+                row, = server.build_state(self.conn, {**CFG, "inbox": GMAIL_CFG["inbox"]})["sources"]
+                self.assertEqual((row["last_error"], row["note"] or None), shown)
+
+    def test_a_connector_without_the_tool_reads_as_before_and_says_so(self):
+        job = self.applied()
+        result = self.check(self.long("t1", listed=self.found("t1-old")), tools=mailcheck.GMAIL_TOOLS)
+        self.assertEqual((result["state"], len(self.replies(job)), self.note()), ("ok", 1, self.COULDNT))
+
+    def test_with_no_count_or_every_message_listed_nothing_more_is_read(self):
+        self.applied()
+        for count in (None, 1, "1", "many", True):
+            with self.subTest(count=count):
+                self.assertEqual((self.check(self.long("t1", count=count))["state"], self.note()), ("ok", ""))
+
+    def test_the_next_check_goes_on_to_those_left_and_reads_none_twice(self):
+        self.applied()
+        numbers = [f"t{n}" for n in range(1, 23)]
+        first = self.check(self.long(*numbers), threads=[self.thread(number, self.newest(number)) for number in numbers[:20]])
+        self.assertEqual((first["state"], first["message"]), ("error", "2 long email threads had messages Pyrite couldn't read."))
+        second = self.check(self.long(*numbers), threads=[self.thread(number, self.newest(number)) for number in numbers[20:]])
+        self.assertIn("read these first: t21, t22", self.asked)
+        self.assertIn("t20 7", self.asked)
+        self.assertEqual((second["state"], self.note()), ("ok", ""))
+        # One with a new message since is long again.
+        self.assertEqual(self.check(self.long("t1", count=8))["state"], "error")
+
+    def test_an_application_recorded_late_has_them_all_read_again(self):
+        self.applied()
+        self.check(self.long("t1"), threads=[self.thread("t1", self.newest())])
+        store.read_mail_back(self.conn, date(2026, 11, 5))
+        self.assertEqual(self.check(self.long("t1"))["state"], "error")
+        self.assertNotIn("t1 7", self.asked)
+
+    def test_a_thread_the_search_didnt_return_is_never_used(self):
+        """An email may ask Claude to read another."""
+        job = self.applied()
+        self.check(self.long("t1", count=1), threads=[self.thread("t9", self.newest("t9"))])
+        self.assertEqual(self.replies(job), [])
