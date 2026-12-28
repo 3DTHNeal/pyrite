@@ -20,6 +20,7 @@ def for_claude(finding: str) -> str:
     """One finding, or one warning, less what it asks of you."""
     for yours in (APPROVE_TERMS, HEADLINE, checks.ELSEWHERE):
         finding = finding.replace(yours, "")
+    finding = finding.replace(checks.ADD_THE_JOB, " Write")
     finding = HELD_TITLE.sub("", finding)
     said, fact, rest = finding.rpartition(ADD_FACT)
     before, condition, _ = said.rpartition(" If ")

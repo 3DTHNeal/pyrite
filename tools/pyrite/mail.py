@@ -192,8 +192,8 @@ URGENT = re.compile(r"\b(within (?:12|24|48) hours|urgent(?:ly)?|immediately|act
 class Item(Message):
     """One exported message. Its `text` is the snippet and, where Claude read it, the start of the body."""
     message_id: str = ""
-    reply_domain: str = ""
-    one_reply_to: bool = False  # Whether that's from the only address it gives to reply to.
+    reply_domains: tuple[str, ...] = ()  # Of each address it gives to reply to, once each.
+    one_reply_to: bool = False  # Whether that's the only address it gives.
     links: tuple[str, ...] = ()
     # Whether Claude left it out of its list, or Gmail didn't give its text. It's then shown without saying what kind it is.
     unread: bool = False
@@ -254,6 +254,18 @@ def _domain_of(address: str) -> str:
     return _ascii_domain(domain) if local else ""
 
 
+# Who a list of addresses has written before each one, "Dana Okafor <", which can be anything, someone else's address included.
+NAME_IN_QUOTES = re.compile(r'"[^"]*"')
+IN_BRACKETS = re.compile(r"[^,;<>]*<([^<>]*)>")
+
+
+def _domains_of(addresses: str) -> tuple[str, ...]:
+    """The domain of each address in a list, in brackets after a name or not, once each and in its order."""
+    text = NAME_IN_QUOTES.sub(" ", addresses)
+    found = re.split(r"[\s,;<>()]+", IN_BRACKETS.sub(r", \1, ", text))
+    return tuple(dict.fromkeys(domain for address in found if (domain := _domain_of(address))))
+
+
 def _foreign_letters(domain: str) -> bool:
     return any(label.startswith("xn--") for label in domain.split("."))
 
@@ -283,7 +295,7 @@ def _item(entry) -> Item | None:
         bulk="CATEGORY_PROMOTIONS" in _strings(entry.get("labels")),  # Only in an export made by hand: the run skips Promotions.
         snippet=inbox._clean(html.unescape(snippet[:2000]), 1000) if isinstance(snippet, str) else "",
         body=mailtext.body_text(body[:MAX_TEXT * 4], limit=MAX_TEXT) if isinstance(body, str) else "",
-        message_id=_field(entry, "id", 64), reply_domain=_domain_of(_field(entry, "reply_to", 200)),
+        message_id=_field(entry, "id", 64), reply_domains=_domains_of(_field(entry, "reply_to", 2000)),
         one_reply_to=str(entry.get("reply_to") or "").count("@") == 1,
         links=tuple(links),
     )
@@ -780,20 +792,19 @@ def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
 def _answers_to_employer(item: Item, companies: dict[str, set[str]]) -> bool:
     """Whether a reply would go to a company the mail names, at an address of its own, or stay with a service or hiring
     system. Mail that gives no address to reply to goes back to its sender."""
-    if not item.reply_domain or inbox._within(item.reply_domain, hosts.SERVICES + hosts.TRUSTED):
-        return True
-    site = registrable(item.reply_domain)
-    return any(_own_domain(site, core, known) for core, known in companies.items()
-               if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core))
+    return all(inbox._within(domain, hosts.SERVICES + hosts.TRUSTED) or
+               any(_own_domain(registrable(domain), core, known) for core, known in companies.items()
+                   if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core)) for domain in item.reply_domains)
 
 
 def _through_a_service(item: Item, named: list[str], companies: dict[str, set[str]]) -> bool:
     """Whether a signing or scheduling service sent this with the answers going to an employer it names, and to no one
     else, at a domain on record as that employer's: how such a service writes for anyone. One that only has the employer's
     plain name isn't enough, since whoever has an account there picks where the answers go."""
-    if not item.one_reply_to or not inbox._within(item.domain, hosts.SIGNING + hosts.SCHEDULING) or free_mail(item.reply_domain):
+    if not item.one_reply_to or len(item.reply_domains) != 1 or not inbox._within(item.domain, hosts.SIGNING + hosts.SCHEDULING) \
+            or free_mail(item.reply_domains[0]):
         return False
-    site = registrable(item.reply_domain)
+    site = registrable(item.reply_domains[0])
     return not _cheap(site) and any(site in companies[core] for core in named)
 
 
@@ -858,9 +869,10 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
             strong.append(f"Signs for {core} but was sent from a personal {site} address")
         elif padded := _padded_name(site, core):
             weak.append(f"Signs for {core} but was sent from {site}, {padded}")
-    reply_site = registrable(item.reply_domain) if item.reply_domain else ""
-    if reply_site and reply_site != registrable(item.domain) and not inbox._within(item.reply_domain, hosts.TRUSTED) and not for_employer:
-        (strong if free_mail(item.reply_domain) else weak).append(f"Replies would go to {item.reply_domain}, not {site}")
+    elsewhere = sorted((domain for domain in item.reply_domains if registrable(domain) != registrable(item.domain)
+                        and not inbox._within(domain, hosts.TRUSTED)), key=free_mail, reverse=True)  # A personal one is named first.
+    if elsewhere and not for_employer:
+        (strong if any(map(free_mail, elsewhere)) else weak).append(f"Replies would go to {claude_code.some(elsewhere, 3)}, not {site}")
     if hiring and not named and (free or foreign):
         weak.append(f"Hiring mail from a personal {site} address" if free else f"Hiring mail from {item.domain}, a domain in another alphabet")
     if hiring and not trusted and not free and not any(_own_domain(site, core, domains) for core, domains in companies.items()):

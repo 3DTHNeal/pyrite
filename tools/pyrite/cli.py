@@ -261,9 +261,8 @@ def cmd_folder(args, conn):
     folder = ROOT / job["app_folder"]
     if not (folder / "resume.md").exists() and discover.posting_is_old(conn, job):
         pipeline.write_posting(folder, job)  # Nothing is written from the posting as it was (#764).
-    masters = {"resume.md": load_config()["guard"]["heading_source"], "cover-letter.md": "profile/cover-letter.md"}
     copied = []
-    for name, rel in masters.items():
+    for name, rel in store.masters(load_config()).items():
         if (ROOT / rel).is_file() and not (folder / name).exists():
             shutil.copyfile(ROOT / rel, folder / name)
             copied.append(name)

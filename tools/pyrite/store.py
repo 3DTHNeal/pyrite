@@ -881,6 +881,7 @@ def source_text(path: Path) -> str:
 
 
 FACTS = "profile/facts.md"
+BLANK_PROFILE = Path(__file__).parent / "blank"  # The profile files `pyrite init --blank` writes.
 CONFIG = "profile/search.toml"
 # What every draft is judged by under [guard], and how a new workspace writes each. The patterns are any or none of them.
 GUARD_RULES = {"approved_sources": "['profile/facts.md', 'profile/approved-terms.txt', 'profile/resume.md', 'profile/cover-letter.md']",
@@ -942,6 +943,13 @@ def _name_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
         return [GuardProblem(f"name under [candidate] in {CONFIG} is {_as_text(held['name'])}, which needs to be your name in quotes.",
                              'Write it as name = "Your Name".')]
     return []
+
+
+def masters(cfg: dict[str, Any]) -> dict[str, str]:
+    """Your master resume and letter, by the name a draft made from each has: the resume every draft's headings are held to,
+    which [guard] names, and the letter Master resume and letter keeps."""
+    held = _table(cfg, "guard").get("heading_source")
+    return {"resume.md": held if isinstance(held, str) and held else "profile/resume.md", "cover-letter.md": "profile/cover-letter.md"}
 
 
 def guard_read(guard: dict[str, Any]) -> dict[str, Any]:
@@ -1447,9 +1455,10 @@ CHOICES_AND_LISTINGS = {
     # posting is asked for: compared with what it says now, never with the job, which has the posting's own words (#764).
     # NULL means no list's word was kept yet, which isn't a change. "" means the list gave none. `listed_text` is a print of
     # the posting's text as it was last read, with the list or apart (discover._print). A change to how a board's text is
-    # read has to empty it, or every posting would seem edited.
+    # read has to empty it, or every posting would seem edited. `said` is a print of each version of the posting the timeline
+    # has a line for, so one a board shows by turns is said once.
     "listings": (("listed_title", "TEXT"), ("listed_location", "TEXT"), ("listed_workplace", "TEXT"), ("listed_date", "TEXT"),
-                 ("listed_comp", "TEXT"), ("listed_text", "TEXT")),
+                 ("listed_comp", "TEXT"), ("listed_text", "TEXT"), ("said", "TEXT")),
     # A posting left out for its wording, as jobs has one, so it can be shown, judged again and kept (#775): its text,
     # link, pay and posted date, when a check first met it, and `sentence`, the words of the text that left it out. `ts` is
     # when it was last judged, and `listed` when a board last had it.

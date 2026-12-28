@@ -2313,7 +2313,7 @@ class MailExport(MailBase):
                                                         labels=["CATEGORY_PROMOTIONS"], body="B" * 10000)]))
         item = items[0]
         self.assertEqual((item.name, item.address, item.subject), ("Sam Lee", "sam@contoso.com", "Your application"))
-        self.assertEqual(item.reply_domain, "gmx.com")
+        self.assertEqual(item.reply_domains, ("gmx.com",))
         self.assertEqual(item.links, ("wa.me",))
         self.assertTrue(item.bulk)
         self.assertLessEqual(len(item.text), mailcheck.MAX_TEXT)
@@ -2462,6 +2462,8 @@ class ScamRules(unittest.TestCase):
                 ("a stranger's", {"reply_to": "dana@agency.example"}, there),
                 ("a stranger's and the employer's", {"reply_to": "pay@agency.example, dana@contoso.com"}, there),
                 ("a stranger's under the employer's name", {"reply_to": '"dana@contoso.com" <pay@agency.example>'}, there),
+                ("both, each in brackets", {"reply_to": "Dana <dana@contoso.com>, <pay@agency.example>"}, "to contoso.com and agency.example"),
+                ("the employer's twice", {"reply_to": "Dana <dana@contoso.com>, Sam <sam@contoso.com>"}, there),
                 # Who sent it.
                 ("a service that isn't one", {"from_address": "dse@docusign-mail.example"}, there),
                 ("a service's name in front of another domain", {"from_address": "dse@docusign.net.sign-now.example"}, there),
@@ -2486,6 +2488,27 @@ class ScamRules(unittest.TestCase):
             with self.subTest(what):
                 reasons = self.through(**kw)
                 self.assertTrue(any(sign in reason for reason in reasons), reasons)
+
+    def test_every_address_to_reply_to_is_read_however_the_list_is_written(self):
+        """A list with its addresses in brackets was read as none, so it gave no sign."""
+        personal = "pay@" + "gmx.com"
+        away = lambda reply_to: [reason for reason in self.reasons(from_address="dana@contoso.com", from_name="Dana Okafor", subject="Contoso: offer letter",
+                                                                  body="Pay the onboarding fee to accept.", reply_to=reply_to) if "Replies would" in reason]
+        for reply_to, named in (
+                ("Dana <dana@contoso.com>, <pay@agency.example>", "agency.example"), ("<pay@agency.example>, Dana <dana@contoso.com>", "agency.example"),
+                ("dana@contoso.com, pay@agency.example", "agency.example"), ("pay@agency.example, dana@contoso.com", "agency.example"),
+                ("dana@contoso.com; Pay <pay@agency.example>", "agency.example"), ("dana@contoso.com pay@agency.example", "agency.example"),
+                ('"Okafor, Dana" <dana@contoso.com>, "Pay" <pay@agency.example>', "agency.example"), ("dana@contoso.com <pay@agency.example>", "agency.example"),
+                (f"<a@agency.example>, <{personal}>", "gmx.com and agency.example"), ("<pay@agency.example", "agency.example"),
+                (", ".join(f"Dana <dana{n}@contoso.com>" for n in range(20)) + ", <pay@agency.example>", "agency.example")):
+            with self.subTest(reply_to):
+                self.assertEqual(away(reply_to), [f"Replies would go to {named}, not contoso.com"])
+        for reply_to in ("", "Dana <dana@contoso.com>, Sam <sam@contoso.com>", "dana@contoso.com (Dana Okafor)", '"Okafor, Dana" <dana@contoso.com>',
+                         "Dana <dana@contoso.com>, <reply+1@greenhouse.io>", '"pay@agency.example" <dana@contoso.com>', "Dana Okafor", "<>, <>"):
+            with self.subTest(reply_to):
+                self.assertEqual(away(reply_to), [])
+        # A personal one among them is a sign by itself, as it is alone.
+        self.assertTrue(self.reasons(from_address="dana@contoso.com", subject="Contoso interview", reply_to=f"Dana <dana@contoso.com>, <{personal}>"))
 
     def test_an_employer_the_sender_only_signs_for_isnt_the_one_answered(self):
         # Two known employers, one named and one only signed for in the text: the answers go to the second.

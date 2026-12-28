@@ -430,6 +430,8 @@ def _with_section(text: str, name: str, rows: list[str], before: str = "") -> st
 
 def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdoc.Employer]) -> tuple[str, list[str]]:
     """profile/resume.md with its headings changed to match the Timeline: renamed, re-dated, added and removed."""
+    from ..resumeimport import _role_line  # Here, since resumeimport reads this module's patterns.
+
     doc = factsdoc.Doc(text)
     heads = _heads(doc)
     sep = next((h["dates"]["sep"] for h in heads if h["dates"]), " – ")
@@ -453,7 +455,10 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
         return named[0] if len(named) == 1 else None
 
     def new_role_head(role: dict[str, Any]) -> str:
-        return "#### " + " | ".join(p for p in (role["title"], role["place"], f"{role['start'][1]}{sep}{role['end'][1]}") if p)
+        return _role_line(role["title"], role["place"], f"{role['start'][1]}{sep}{role['end'][1]}")
+
+    def fields(head: str) -> list[str]:
+        return [part.strip() for part in head.split("|") if part.strip()]
 
     # Each employer's own heading. One worked at twice has two of the same name, told apart by their dates and roles.
     # Those in the Timeline already take theirs first, and one new to it may have what's left.
@@ -518,7 +523,8 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
                     if found is None:
                         plan.insert(_block_end(doc, mine["line"], top), [new_role_head(role)])
                     # An empty field, as in "Title | | dates", is how a heading with no place may be written.
-                    elif " | ".join(part for part in found["parts"] if part) != new_role_head(role)[5:]:
+                    # So is one an earlier version wrote, "Title | dates", which drafts may hold as it is.
+                    elif fields(" | ".join(found["parts"])) != fields(new_role_head(role)[5:]):
                         plan.set(found["line"], found["prefix"] + new_role_head(role)[5:])
                 continue
             start, end = _span_text([r["new"] for r in roles])
@@ -576,12 +582,12 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
                 parts[0] = new_title
             if new_place is not None:
                 if len(parts) >= 3:
-                    parts[1:2] = [new_place] if new_place else []
+                    parts[1] = new_place
                 elif new_place:
                     parts.insert(1, new_place)
             if found["dates"] and (new_start is not None or new_end is not None):
                 parts[-1] = _dates_part(found, new_start, new_end)
-            plan.set(found["line"], found["prefix"] + " | ".join(parts))
+            plan.set(found["line"], found["prefix"] + " | ".join(parts).replace("|  |", "| |"))
     plan.apply(doc)
     return doc.render(), notes
 

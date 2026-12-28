@@ -11,7 +11,7 @@ Source syntax (one element per line):
     ## Section                     heading with a rule (a real Word heading, so parsers and screen readers see it)
     ### Company | dates            the employer of the roles below it; prints nothing of its own
     #### Role | place | dates      a block of two lines: bold role with the dates right-aligned, then "Company | place"
-                                   (a role without dates takes the company's)
+                                   (a role without dates takes the company's; one without a place is Role | dates)
     ~ Label                        italic group label inside a role
     - bullet text                  bullet; **bold** is supported ("* " and "+ " work too)
     <!-- note -->                   left out of the documents, on one line or several
@@ -58,7 +58,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
-from pyrite.checks import DRAFTER_VERSION, _pages
+from pyrite.checks import DRAFTER_VERSION, _pages, heading_fields
 from pyrite.office import find_soffice
 from pyrite.util import replace
 
@@ -172,12 +172,12 @@ def _employer(line: str) -> tuple[str, str]:
 def _role(line: str, company_dates: str) -> tuple[str, str, str]:
     """Role, place and dates from a `#### Role | place | dates` line; a role without dates takes the company's.
 
-    The place may be left out, as in `#### Role`. A fourth field is a mistake rather than something to drop quietly.
+    The place may be left out, as in `#### Role | dates` or `#### Role`. A fourth field is a mistake rather than something to drop quietly.
     """
     parts = _split(line, "#### ")
     if len(parts) > 3:
         raise ValueError(f"A role line has at most three parts, role | place | dates, and this has {len(parts)}: {line.strip()!r}")
-    role, place, dates = (parts + ["", ""])[:3]
+    role, place, dates = heading_fields(parts)
     return role, place, dates or company_dates
 
 

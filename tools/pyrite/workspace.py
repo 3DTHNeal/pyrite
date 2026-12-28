@@ -46,7 +46,7 @@ SETUP_DONE_DAYS = 14
 
 # `pyrite init --blank` writes these profile files, with headings and comments on what goes where and nothing of the
 # fictional candidate's. Their `# Your Name` lines get the name. search.toml is made from the example's, below.
-BLANK = Path(__file__).parent / "blank"
+BLANK = store.BLANK_PROFILE
 BLANK_NAME = "Your Name"
 # Settings in the example's search.toml that describe the fictional candidate, emptied in a blank one. The rest are
 # how Pyrite works, such as how much a run does each morning, and are kept as they are.
