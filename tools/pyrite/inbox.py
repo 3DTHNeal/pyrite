@@ -174,6 +174,23 @@ MEANT_FOR_ONE = re.compile(
     r"|interview\w*|screen|calls?|talk|speak|chat|meet|meeting|conversation|schedul\w+|manager|panel|asked"
     r"|need(?:s|ed)?|requir(?:e|ed|es)|must|missing|incomplete|unable|assessment|tests?(?! (?-i:[A-Z]))|deadline|due|expires?|final|last"
     r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|reply|respond|thanks?)\b", re.I)
+# A time, a day of a month or a phone number, which no mailing here needs and an interview's details are made of (#951). A pay
+# range, a requisition's number and "24/7" are none of them.
+_GAP = "[ \\t\u00a0\u202f./\u2010-\u2015-]"
+_ALONE = r"(?<![\w$-])(?<!\d[.,])"  # Not the end of a pay figure or a requisition's number.
+_MONTH = (r"(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
+          r"|JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|SEPT?(?:EMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)")
+WHEN_OR_NUMBER = re.compile(
+    rf"\b(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)|\b\d{{1,2}}(?:[:.][0-5]\d)?\s?[ap]\.?m\b"
+    rf"|\b{_MONTH}\b\.?\s?(?:[0-2]?\d|3[01])(?!\d)|\b(?:[0-2]?\d|3[01])(?:st|nd|rd|th)?\s(?:of\s)?{_MONTH}\b"
+    r"|\b(?:19|20)\d\d[./-]\d{1,2}[./-]\d{1,2}\b|\b\d{1,2}(?P<mark>[./-])\d{1,2}(?P=mark)(?:20)?\d\d\b"
+    r"|(?<![\w/.,$-])(?!24/7)(?:[0-2]?\d|3[01])/(?:[0-2]?\d|3[01])(?![\w/%])"
+    # A number to ring: one with its area code, one without, and those of other countries.
+    rf"|{_ALONE}(?:\+?1{_GAP}?)?(?:\(\d{{3}}\){_GAP}?|\d{{3}}{_GAP}{{1,3}})\d{{3}}{_GAP}{{0,3}}\d{{4}}(?!\w)"
+    rf"|{_ALONE}\+?1?[2-9]\d{{2}}[2-9]\d{{6}}(?!\w)|{_ALONE}\d{{3}}[.\u2010\u2011-]\d{{4}}(?![\w-])"
+    rf"|\+\d(?:[()]|{_GAP}|\d){{6,20}}\d|{_ALONE}0[1-9](?:{_GAP}?\d){{7,10}}(?!\w)", re.I)
+# What a job is numbered by, which can have as many digits as a phone number written without gaps.
+JOB_NUMBER = re.compile(r"\b(?:job|req|requisition|reference|ref|posting|position)\b\.?(?: (?:id|number|no\.?))?[ \t]?[:#]?[ \t]?#?[a-z]{0,4}-?\d{5,}\b", re.I)
 # The first part of an address that no one person writes from. Mail from any other, such as dana@, may be someone's own.
 SENDS_TO_ALL = re.compile(
     r"career|job|talent|recruit|hiring|reply|alert|notif|news|update|market|candidate|staffing|employment|(?<![a-z])(?:hr|info|team|mail|people|apply|hello)(?![a-z])")
@@ -826,8 +843,8 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
 # What tells a receipt apart, as a mark that changes when any of it does. One left out by older rules is then judged again.
 RECEIPT_RULES = hashlib.sha256("\n".join([Path(mailtext.__file__).read_text(encoding="utf-8"), SHOP_SUBJECT.pattern, HIRING_SUBJECT.pattern,
                                           A_MAILING.pattern, WRITTEN_BACK.pattern, SAID_TO_ALL.pattern, STOCK_LINES.pattern, STOCK_WORDS.pattern,
-                                          NOT_A_NAME.pattern, GREETING.pattern, MEANT_FOR_ONE.pattern, SENDS_TO_ALL.pattern, str(WHOLE_PREVIEW),
-                                          str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
+                                          NOT_A_NAME.pattern, GREETING.pattern, MEANT_FOR_ONE.pattern, WHEN_OR_NUMBER.pattern, JOB_NUMBER.pattern,
+                                          SENDS_TO_ALL.pattern, str(WHOLE_PREVIEW), str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
 
 
 def is_receipt(message: Message, applied: Iterable[datetime]) -> bool:
@@ -848,14 +865,21 @@ def is_mailing(message: Message, about: Sequence[sqlite3.Row]) -> bool:
     """Whether this is plainly mail an employer sends everyone on its list. When it isn't plain, it's no mailing and shows: an
     employer asks you to complete your profile when your application waits on it, too. So its subject has to be a mailing's
     (A_MAILING) without the titles of the jobs it may be `about`, its address one that writes to many, and its whole text at
-    hand and all of it a mailing's (`_said_to_all`), with no job of yours by its title."""
+    hand and all of it a mailing's (`_said_to_all`), with no job of yours by its title, and no time, day or phone number."""
     subjects = [_rest_of(message.subject, job) for job in about]
     if WRITTEN_BACK.match(message.subject) or not all(map(A_MAILING.search, subjects)) or not _writes_to_many(message, about):
         return False
     if not message.body and len(message.snippet) >= WHOLE_PREVIEW:
         return False
+    if any(map(_says_when_or_number, [*subjects, message.whole])):
+        return False
     return (not any(MEANT_FOR_ONE.search(subject) or _unlike_a_mailing(A_MAILING.sub(" ", subject)) for subject in subjects)
             and _said_to_all(message.whole) and not _named_in(message.whole, list(about)))
+
+
+def _says_when_or_number(text: str) -> bool:
+    """Whether a text gives a time, a day of a month or a phone number: an interview's details may be nothing else."""
+    return WHEN_OR_NUMBER.search(JOB_NUMBER.sub(" ", text)) is not None
 
 
 def _said_to_all(text: str) -> bool:

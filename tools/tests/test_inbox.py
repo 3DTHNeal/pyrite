@@ -624,6 +624,10 @@ MAILINGS = (
     ("Your job alert", "4 new jobs match your saved search. Edit your alert settings or unsubscribe at any time."),
     ("Complete your profile", "Join the Contoso talent community and hear about new jobs first."),
     ("Complete your profile", "Add your skills so recruiters can find you."), ("Finish your profile", "Finish your profile and get job alerts. Visit our careers site."),
+    # Numbers that are no time, day or phone number.
+    *(("5 more jobs for you", f"Buyer, Fargo\n{line}\nView all jobs") for line in (
+        "$60,000 - $80,000", "$25.50 - $31.00", "USD 120 000 - 140 000", "24/7", "Requisition 2026-10234", "Job ID: 1002345678", "Job ID: 6085550142",
+        "R0012345678", "JR-100234", "Fargo, ND 58102", "Fargo, ND 58102-1234", "January 2027", "2026 - 2027", "100%")),
 )
 # The same words from someone answering you, and others near them.
 NOT_MAILINGS = (
@@ -669,6 +673,14 @@ TO_YOU_ALONE = (
     ("Complete your profile", "Sam wants your profile finished on our careers site."), ("More jobs for you", "See details\nDana Lee\nRecruiter"),
     ("Update your profile", "Add your certifications on our careers site so the lab lead can sign off."),
     ("More roles for you", "The first role went elsewhere, so see our open roles."), ("Job alert", "Hi Jordan we want you back! See all jobs."),
+    # A time, a day or a number to ring, which a line of names and numbers can hold.
+    ("Update your candidate profile", "Location: Fargo, ND\nTime: 10:00\nJan 6\nSee our careers page."),
+    ("More roles for you", "Dana Lee, 608 555 0142\nSee our careers page."),
+    *(("Update your candidate profile", f"Fargo, ND\n{line}\nSee our careers page.") for line in (
+        "10:00", "9:30 AM", "2 PM", "2 P.M.", "14:00 - 15:00", "January 6", "JAN 6", "Jan. 6", "6 January", "6 Jan 2027", "Sept 14, 2027",
+        "May 5", "1/6", "01/06/2027", "6.1.2027", "2027-01-06", "(608) 555-0142", "608.555.0142", "6085550142", "+1 608 555 0142",
+        "+1(608)555-0142", "Dana,608 555 0142", "Tel.608 555-0142", "555-0142", "+1 (608) 555 0142", "+45 555 014", "020 7946 0018", "01 23 45 67 89")),
+    ("Update your candidate profile, Jan 6", PLAIN), ("Job alert: 10:00", PLAIN),
 )
 
 
@@ -743,9 +755,15 @@ class EmployersMailings(InboxBase):
                 for table in ("events", "reply_mail", "jobs", "meta"):
                     self.conn.execute(f"DELETE FROM {table}")
 
+    def test_a_number_with_hyphens_that_dont_break_or_dashes_is_one(self):
+        for number in ("608\u2011555\u20110142", "608\u2013555\u20130142", "608\u00a0555\u00a00142"):
+            self.assertTrue(inbox._says_when_or_number(f"Dana Lee, {number}"), number)
+
     def test_a_long_one_takes_no_longer_a_word(self):
         for piece in ("View all jobs. ", "Buyer in Fargo ", "welcome to Contoso ", "hi Jordan "):
             assert_linear(self, lambda size, piece=piece: inbox._said_to_all(piece * (size // len(piece)) + "View all jobs."), 20_000)
+        for piece in ("608 555 ", "0 1 2-", "+4 ", "Jan ", "1/", "12", "Job ID "):
+            assert_linear(self, lambda size, piece=piece: inbox._says_when_or_number(piece * (size // len(piece))), 20_000)
 
     def test_a_jobs_own_title_doesnt_make_it_one(self):
         self.assertIsNotNone(self.shown("Sam Lee <sam@contoso.com>", "Job Alerts Engineer", PLAIN, title="Job Alerts Engineer"))
