@@ -8,6 +8,8 @@ let keptAt = null;
 let openJobId = null;
 // The address before a job's panel took it over, as #job-56, which closing the panel puts back.
 let hashBeforeJob = "";
+// The address the page is at, as it last followed or wrote it. One that says something else is a move still to be followed.
+let addressAt = "";
 let refreshWatch = null;
 // The longest text each box takes, as server.py refuses longer: a note with an update, your notes and the next step.
 const LIMITS = { note: 2000, notes: 5000, nextStep: 300, bonus: 120, equity: 160 };
@@ -6858,7 +6860,7 @@ async function openJob(id, list, advance = false, still = () => true) {
   if (job.status === "new" && !job.seen && !state.demo) markSeen(id);
   openJobId = id;
   // The address names the job while its panel is open, so it can be bookmarked or linked from a note.
-  if (location.hash !== `#job-${id}`) history.replaceState(null, "", `#job-${id}`);
+  addressPut(`#job-${id}`);
   clearTimeout(refreshWatch);
   if (working(job)) refreshWatch = setTimeout(() => watchRefresh(id), 5000);
   const noteEl = h("input", { placeholder: "Add a note to this update (optional)", "aria-label": "Note for this update", style: "width:100%",
@@ -7513,7 +7515,7 @@ function closeDrawer() {
   placeDrawer();
   markOpenJob();
   // Back to the tab's own address, as it was before the panel opened.
-  if (/^#job-\d+$/.test(location.hash)) history.replaceState(null, "", hashBeforeJob || location.pathname + location.search);
+  if (/^#job-\d+$/.test(location.hash)) addressPut(hashBeforeJob);
   hashBeforeJob = "";
   // Back to what opened it, or to the job where it is now (focus.js).
   focusKeep();
@@ -7667,10 +7669,15 @@ function addressMatch(word, places) {
 // called, so a reload or a bookmark comes back to it.
 function addressSettle(tab, section) {
   if (openJobId || !tabs.some((t) => t.dataset.tab === tab && t.getAttribute("aria-current") === "page")) return;
-  // An address already on another view is a move the page hasn't followed yet, which this would undo.
-  if (location.hash.slice(1).split("/")[0] !== tab) return;
-  const hash = `#${tab}${section ? `/${section}` : ""}`;
-  if (location.hash !== hash) history.replaceState(null, "", hash);
+  // An address already on another view or section is a move the page hasn't followed yet, which this would undo.
+  if (location.hash.slice(1).split("/")[0] !== tab || location.hash !== addressAt) return;
+  addressPut(`#${tab}${section ? `/${section}` : ""}`);
+}
+
+// Puts `hash` in the address, or none, in place of what's there.
+function addressPut(hash) {
+  if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
+  addressAt = location.hash;
 }
 
 // An address that named something the page doesn't have says so, rather than showing something else without a word.
@@ -7718,7 +7725,7 @@ function showTab(name, focus = false) {
   const hash = tab === tabs[0] ? "" : `#${tab.dataset.tab}${section ? `/${section}` : ""}`;
   // While a job's panel is open the address is the job's, and the tab's waits for the panel to close.
   if (openJobId) hashBeforeJob = hash;
-  else if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
+  else addressPut(hash);
   // Settings loads when you come to it, not on each move between its sections, and never over edits you haven't saved.
   if (tab.dataset.tab === "settings" && !dirtyParts.size && (arriving || !settings)) loadSettings();
   renderTitle();
