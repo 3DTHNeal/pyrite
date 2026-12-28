@@ -30,8 +30,10 @@ DATE_SEP = " – "
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 # A month by its name, cut short or misspelt as it often is ("Febuary", "Septemeber"), and never a word that only starts
 # like one: the end of "Director of Marketing", "Janitor" and "Mayfield Decorators" were March, January and December. A
-# PDF can run a title into it, as "Shift SupervisorJune 2018", so a capital after a small letter starts one too.
-_MONTH = (r"(?:(?<![^\W\d_])|(?-i:(?<=[a-z])(?=[A-Z])))(?:jan(?:[aeruy]{2,7})?|feb(?:[aeruy]{2,7})?|mar(?:c?h)?|apr(?:i?l)?|may|june?|july?|aug(?:u?e?st)?|"
+# PDF can run a title or a state into it, as "Shift SupervisorJune 2018" and "Duluth, MNJune 2018", so a capital after a
+# small letter or a state's code starts one too.
+_MONTH = (r"(?:(?<![^\W\d_])|(?-i:(?<=[a-z])(?=[A-Z])|(?<=,\s[A-Z]{2})(?=[A-Z][a-z])))"
+          r"(?:jan(?:[aeruy]{2,7})?|feb(?:[aeruy]{2,7})?|mar(?:c?h)?|apr(?:i?l)?|may|june?|july?|aug(?:u?e?st)?|"
           r"sept?(?:[aebrt]{0,4}m[abemrt]{1,6})?|oct(?:[abeoru]{3,6})?|nov(?:[ae]{0,2}m[abemr]{1,6})?|"
           r"dec(?:[ae]{0,2}m[abemr]{1,6})?)\.?")
 
@@ -437,17 +439,36 @@ def _pdf_lines(path: Path, notes: list[str]) -> list[Line]:
     if not shutil.which("pdftotext"):
         raise Refused(f"Reading a PDF needs poppler's pdftotext. {doctor.PDFTOTEXT_HELP} "
                       "Or save the resume as .docx or .txt and import that.")
-    text = _pdftotext(path, "-layout")
+    text = _without_page_numbers(_pdftotext(path, "-layout").replace("\xa0", " "))
     found = _columns(text, notes)
     if found is not None:
         return found
-    if _signs_of_columns(text) >= (1 if _two_columns(text) else 2):
+    beside = any(map(_two_columns, text.split("\f")))
+    if _signs_of_columns(text) >= (1 if beside else 2):
         raise Refused(IN_COLUMNS)
-    if _two_columns(text):
-        text = _pdftotext(path)
+    text = _pdftotext(path) if beside else "\n".join(_with_drawn_bullets(text.replace("\f", "\n\f\n").splitlines(), notes))
     if not text.strip():
         raise Refused(f"{path.name} has no text to read. It may be a scanned image, which needs OCR first.")
     return _wrapped(text, notes)
+
+
+# A page's number where it can't be a year: "Page 2", "2 of 3".
+PAGE_OF = re.compile(r"page\s*\d+(?:\s*(?:of|/)\s*\d+)?|\d+\s*(?:of|/)\s*\d+", re.I)
+
+
+def _without_page_numbers(text: str) -> str:
+    """The text without the line at the head or foot of a page that numbers it, alone or beside what the first page
+    says too, such as your name."""
+    sheets = [sheet.splitlines() for sheet in text.split("\f")]
+    first = {piece.strip().casefold() for row in sheets[0] for piece in PIECE.findall(row)}
+    for rows in sheets:
+        said = [n for n, row in enumerate(rows) if row.strip()]
+        for n in {*said[:1], *said[-1:]}:
+            pieces = [piece for part in PIECE.findall(rows[n]) for piece in re.split(r"\s+[|•·–—-]\s+", part)]
+            numbers = [piece for piece in pieces if PAGE_OF.fullmatch(piece)]
+            if numbers and all(piece in numbers or piece.casefold() in first for piece in pieces):
+                rows[n] = ""
+    return "\f".join("\n".join(rows) for rows in sheets)
 
 
 def _pdftotext(path: Path, *options: str) -> str:
@@ -483,8 +504,14 @@ CONTACT_LABEL = re.compile(r"(?:e-?mail|(?:tele|cell |mobile )?phone|mobile|cell
 # A piece of text on a line laid out as on the page, up to the next wide gap.
 PIECE = re.compile(r"\S+(?: \S+)*")
 WRAPPED_DATES = re.compile(rf"(?P<dates>{_end('from_sep')}\s*[–—-](?:\s*{_MONTH})?)[ ]*\n\s*(?=(?:{_MONTH}\s+)?\d{{4}}\b|present\b)", re.I)
+# Dates at the end of a line that go on somewhere else: "Jun 2018 – Dec".
+OPEN_DATES = re.compile(rf"{_end('from_sep')}\s*[–—-](?:\s*{_MONTH})?\s*$", re.I)
+# A date, or a piece of a job's dates, out to the left of what was done there.
+DATE_FIRST = re.compile(rf"{_end('sep')}|{_MONTH}$|present\b", re.I)
 # How far in from the left a second column can start, in characters.
 NARROWEST = 12
+# How much further in a column's bullets, and what they run on to, can start than its headings do.
+INDENT = 8
 IN_COLUMNS = ("This PDF has text side by side in columns, and Pyrite can't tell which lines belong together. "
               "Import the .docx it was made from, or its text saved as .txt.")
 
@@ -504,14 +531,26 @@ def _own_experience(text: str) -> bool:
 
 def _signs_of_columns(text: str) -> int:
     """How many signs of columns the text has: a heading to the right of other text, or far to the right of another
-    heading, two jobs' dates on one line, or an address with a sentence after it."""
+    heading, two jobs' dates on one line, an address with a sentence after it, or, counted twice, a heading over your
+    contact details with something else beside it, or line after line with a phrase or a bullet beside other text."""
     found = 0
     for page in text.expandtabs().split("\f"):
         heads = [(piece.start(), n) for row in page.splitlines() for n, piece in enumerate(PIECE.finditer(row)) if _known(piece[0])]
         left = any(start <= 3 for start, _ in heads)
         found += sum(1 for start, n in heads if n or (left and start > NARROWEST))
+        beside = 0
+        for row in filter(_side_by_side, page.splitlines()):
+            first, *_, last = re.split(r" {3,}", row.strip())
+            lists = any(kind.match(first) for kind in (BULLET_MARK, DATE_FIRST, PLACE)) or _known(first)
+            marked = BULLET_MARK.match(last) is not None
+            beside += len(first.split()) > 4 < len(last.split()) or (marked and not lists)
+            beside += bool(marked and not lists and _contact_pieces(first) and not _contact_pieces(last))  # A phone number is no list.
+        found += 2 if beside > 2 else 0
         for row in filter(str.strip, page.splitlines()):
             first, last = row.split()[0], row.split()[-1]
+            said = PIECE.findall(row)
+            if len(said) > 1 and said[0].rstrip(":").lower() in CONTACT and not _contact_pieces(said[1]):
+                found += 2  # Your name, or anything else, to the right of the heading over your contact details.
             found += last.isupper() and _known(last) and re.search(r"[a-z\d] \S+$", row.rstrip()) is not None
             found += sum(1 for piece in PIECE.finditer(row) if DATES.search(piece[0])) > 1
             found += any(kind.fullmatch(first) for kind in (EMAIL, LINK)) and len(re.findall(r" [a-z]+", row)) > 3
@@ -538,11 +577,36 @@ def _cut(row: str, at: int) -> tuple[str, str, bool] | None:
     return None
 
 
+def _with_indented(rows: list[str], at: int, edge: list[int]) -> list[int]:
+    """The rows of `edge`, which have text right where the second column starts, with those that it's set in on. A job
+    that runs over to the top of the column leaves its bullets there, a little to the right of its next heading."""
+    def set_in(row: str) -> bool:
+        cut = _cut(row, at)
+        if not cut or cut[2] or not cut[1].strip():
+            return False
+        said = cut[1].strip()
+        near = len(cut[1]) - len(cut[1].lstrip()) <= INDENT
+        return near and (bool(cut[0].strip() or BULLET_MARK.match(said) or DATES.search(said) or said[0].islower()) or said.endswith("."))
+
+    found = set(edge)
+    for way, start, stop in ((-1, edge[-1], -1), (1, edge[0], len(rows))):
+        for n in range(start, stop, way):
+            if set_in(rows[n]):
+                found.add(n)
+            elif not edge[0] <= n <= edge[-1] and len(rows[n]) > at and _cut(rows[n], at) is None:
+                break  # Text across the page.
+    return sorted(found)
+
+
 def _parted(rows: list[str], at: int) -> Page | None:
     """The page's rows with a second column that starts at `at`, or None if text runs across the space before it."""
     rows = [row.rstrip() for row in rows]
     edge = [n for n, row in enumerate(rows) if row[at:at + 2].strip() and not row[at - 2:at].strip()]
-    if len(edge) < 2 or (len(edge) < 4 and not any(_known(rows[n][at:]) for n in edge)):
+    headed = any(_known(rows[n][at:]) or DATES.search(rows[n][at:]) for n in edge)
+    if len(edge) < (1 if headed else 2):
+        return None
+    edge = _with_indented(rows, at, edge)
+    if len(edge) < (2 if headed else 4):
         return None
     start, last = edge[0], edge[-1]
     cuts = [_cut(row, at) for row in rows[start:last + 1]]
@@ -578,7 +642,11 @@ def _has_jobs(rows: list[str]) -> bool:
 def _splits(rows: list[str]) -> list[tuple[int, Page]]:
     """Each way the page's rows part in two, with where the second column would start, the likeliest first."""
     starts = Counter(piece.start() for row in rows for piece in PIECE.finditer(row) if piece.start() >= NARROWEST)
-    return [(at, page) for at, count in starts.most_common(100) if count > 1 for page in [_parted(rows, at)] if page]
+    heads = {piece.start() for row in rows for piece in PIECE.finditer(row) if _known(piece[0])}
+    # Where the most text starts can be a column's bullets, with a single job at its edge, a little to the left.
+    common = [at for at, _ in starts.most_common(3)]
+    lone = {at for at in starts if any(0 < most - at <= INDENT for most in common)}
+    return [(at, page) for at, count in starts.most_common(100) if count > 1 or at in heads or at in lone for page in [_parted(rows, at)] if page]
 
 
 def _beside_headings(page: Page) -> list[str] | None:
@@ -599,23 +667,116 @@ def _beside_dates(page: Page) -> bool:
     return dated > 1 and dated * 2 >= len(left) and not any(map(_known, page.right))
 
 
+def _jobs_beside(page: Page, headed: bool) -> bool:
+    """Whether one of the page's columns has jobs and the other has no date or town, which could be set out to the right
+    of a job. The other has a heading or your contact details in it too, for `headed`."""
+    def loose(rows: list[str]) -> bool:
+        said = [row.strip() for row in rows if row.strip()]
+        return len(said) > 1 and not any(DATES.search(row) or (PLACE.match(row) and _real_place(row)) for row in said)
+
+    return any(_has_jobs(jobs) and loose(other) and (not headed or (_is_column(other) and not _beside_headings(page)))
+               for jobs, other in ((page.left, page.right), (page.right, page.left)))
+
+
+def _side_by_side(row: str) -> bool:
+    """Whether a row has text beside other text, apart from what's often set out to the right on a page in one column:
+    dates, a town, a year, a page's number or a way to reach you."""
+    said = [piece for piece in re.split(r" {3,}", row.strip()) if not LONE_MARK.match(piece)]
+    while len(said) > 1 and (DATES.search(said[-1]) or (PLACE.match(said[-1]) and _real_place(said[-1]))
+                             or _PAGE_NUMBER.match(said[-1]) or _contact_pieces(said[-1])):
+        said.pop()
+    return len(said) > 1
+
+
+def _with_drawn_bullets(rows: list[str], notes: list[str]) -> list[str]:
+    """The rows of your jobs with a mark put on each bullet that has none, as when the PDF draws its bullets as shapes,
+    which aren't text. They're known by being set in, all by much the same on a page, from the lines with your jobs' dates.
+    A page where that doesn't hold stays as it is, and so do they all where any bullet has a mark. A "\f" starts a page."""
+    jobs: list[list[int]] = [[]]
+    within = False
+    for n, row in enumerate(rows):
+        if "\f" in row:
+            jobs.append([])
+        if _known(row) or _own_experience(row):
+            within = _own_experience(row) or _section(row) == "Experience"
+        elif within and row.strip():
+            jobs[-1].append(n)
+    if any(BULLET_MARK.match(rows[n].strip()) for page in jobs for n in page):
+        return rows
+    far = [len(row) - len(row.lstrip()) for row in (row.replace("\f", "") for row in rows)]
+    said = [row.strip() for row in rows]
+    out = list(rows)
+    for page in jobs:
+        dated = {n for n in page if DATES.search(rows[n])}
+        level = min((far[n] for n in dated), default=0)
+        inner = [n for n in page if dated and far[n] > level + 1]
+        among = set(inner)
+        under: list[list[int]] = [[]]  # How far each line is set in, a job at a time.
+        for n in page:
+            if n in dated:
+                under.append([])
+            elif n in among:
+                under[-1].append(far[n])
+        uneven = any(set_in and max(set_in) - min(set_in) > 1 for set_in in under)
+        if (not inner or uneven or max(far[n] for n in inner) - min(far[n] for n in inner) > 3 or any(n in dated or _placed(said[n]) for n in inner)
+                or any(DATES.match(said[n]) and "   " in said[n] for n in dated)):
+            continue
+        widest = max(len(rows[n].rstrip()) for n in inner)
+        for n in inner:
+            above = said[n - 1] if n - 1 in among else ""
+            full = len(rows[n - 1].rstrip()) + 1 + len(said[n].split()[0]) > FULL_LINE * widest
+            if not above or above.endswith(SENTENCE_END) or not (said[n][0].islower() or GOES_ON.search(above) or full):
+                out[n] = rows[n].replace(said[n], f"• {said[n]}", 1)
+    if out != rows:
+        notes.append("Your jobs' bullets have no mark in this PDF's text, so each line set in under a job was read as one. Check where each starts.")
+    return out
+
+
+def _closed_up(page: Page) -> Page:
+    """The page without the rows one column has only because the other has text there, which aren't gaps between lines."""
+    both = list(zip(page.left, page.right, strict=True))
+    return Page(page.top, [left for left, right in both if left.strip() or not right.strip()],
+                [right for left, right in both if right.strip() or not left.strip()], page.below)
+
+
+def _after_other_things(before: list[str], rows: list[str]) -> bool:
+    """Whether `rows` start with a job, and no heading, where what's `before` them ends in a section that has none."""
+    heads = [KNOWN.get(" ".join(row.strip().rstrip(":").lower().replace("&", "and").split())) for row in before if _known(row)]
+    return bool(heads) and heads[-1] not in (None, "Experience") and _has_jobs(list(itertools.takewhile(lambda row: not _known(row), rows)))
+
+
+def _far_in(row: str) -> bool:
+    """Whether a row starts far enough in to be in a second column, with what isn't set out to the right or centred."""
+    said = row.strip()
+    return row[:NARROWEST].isspace() and not (DATES.search(said) or PLACE.match(said) or _PAGE_NUMBER.match(said) or _section(said))
+
+
+def _whose(rows: list[str], aside: list[str]) -> bool:
+    """Whether a page in one column, after one in two, goes on with your jobs. One that starts with no heading could go on
+    with either column, but for a line too long for the narrow one, `aside`."""
+    said = [row.strip() for row in itertools.takewhile(lambda row: not _known(row) and not _section(row), rows) if row.strip()]
+    return not said or not aside or max(map(len, said)) > 1.2 * max(len(row.strip()) for row in aside)
+
+
 def _columns(text: str, notes: list[str]) -> list[Line] | None:
     """The lines of a resume laid out in two columns, each column's together, or None for any other. Refused when they
     can't be told apart.
 
     Your name and contact details go first, then the column with your jobs, then the other. With jobs in both, or in
     neither, the left one is read before the right."""
-    sheets = [sheet.splitlines() for sheet in text.replace("\xa0", " ").expandtabs().split("\f")]
+    sheets = [sheet.splitlines() for sheet in text.expandtabs().split("\f")]
     pages: list[Page | list[str]] = []
     at, one = 0, False
     for rows in sheets:
         splits = _splits(rows)
         found = next(((start, page) for start, page in splits if (_is_column(page.left) and _is_column(page.right))
-                      or (_has_jobs(page.left) and _has_jobs(page.right)) or abs(start - at) < 3), None)
+                      or (_has_jobs(page.left) and _has_jobs(page.right)) or _jobs_beside(page, headed=not at or abs(start - at) > INDENT)), None)
         if found:
             at = found[0]
-            pages.append(found[1])
+            pages.append(_closed_up(found[1]))
             continue
+        if at and (any(map(_side_by_side, rows)) or any(map(_far_in, rows))):
+            raise Refused(IN_COLUMNS)  # The columns of the page before go on here, and don't part.
         headed = next((beside for _, page in splits for beside in [_beside_headings(page)] if beside), None)
         one = one or headed is not None or any(_beside_dates(page) for _, page in splits)
         pages.append(headed or rows)
@@ -637,6 +798,9 @@ def _columns(text: str, notes: list[str]) -> list[Line] | None:
             if right:
                 raise Refused(IN_COLUMNS)
             right = True
+    if left != right and any(_has_jobs(theirs) and not _has_jobs(yours) for page in parted
+                             for yours, theirs in [(page.left, page.right) if left else (page.right, page.left)]):
+        raise Refused(IN_COLUMNS)  # The columns change places from one page to the next.
     top: list[str] = []
     main: list[str] = []
     aside: list[str] = []
@@ -644,14 +808,18 @@ def _columns(text: str, notes: list[str]) -> list[Line] | None:
     for page in pages:
         flow = below or main
         if isinstance(page, list):
-            (flow if main else top).extend([*page, ""])
+            if main and not below and left != right and not _whose(page, aside):
+                raise Refused(IN_COLUMNS)
+            (flow if main else top).extend([*page, "\f"])
             continue
         (flow if main else top).extend(page.top)
         flow = below or main
-        if left == right:
-            flow += [*page.left, "", *page.right, ""]
-        else:
-            flow += [*(page.left if left else page.right), ""]
+        yours = [page.left, page.right] if left == right else [page.left if left else page.right]
+        if any(_after_other_things([*flow, *itertools.chain(*yours[:n])], rows) for n, rows in enumerate(yours)):
+            raise Refused(IN_COLUMNS)
+        for rows in yours:
+            flow += [*rows, "\f"]
+        if left != right:
             aside += [*(page.right if left else page.left), ""]
         below += page.below
     if any(_signs_of_columns("\n".join(rows)) for rows in (top, main, aside, below)):
@@ -660,6 +828,11 @@ def _columns(text: str, notes: list[str]) -> list[Line] | None:
 
     sections: list[list[Line]] = []
 
+    if top and any(_section(row) == "Experience" for row in top):
+        whole = _with_drawn_bullets([*top, "\f", *main], notes)
+        top, main = whole[:len(top)], whole[len(top) + 1:]
+    else:
+        main = _with_drawn_bullets(main, notes)
     # A narrow column can part a job's dates.
     top, main, aside, below = (WRAPPED_DATES.sub(r"\g<dates> ", "\n".join(rows)).split("\n") for rows in (top, main, aside, below))
 
@@ -769,6 +942,16 @@ def _placed(text: str) -> bool:
     return len(parts) > 1 and _kind(parts[-1]) == "place" and _real_place(parts[-1])
 
 
+def _ends_a_sentence(text: str) -> bool:
+    return text.endswith((".", "!", "?")) and not COMPANY_ENDINGS.match(text.split()[-1])
+
+
+def _sentence(text: str) -> bool:
+    """Whether a line is a sentence, and so not an employer or a title: three words or more, not all with a capital."""
+    words = text.split()
+    return len(words) > 2 and _ends_a_sentence(text) and any(word[0].islower() and word not in SMALL_WORDS for word in words)
+
+
 def _over_a_job(text: str, after: list[str]) -> bool:
     """Whether a line reads as an employer's or a title's own line: a short name, with the dates on one of the two lines
     under it, `after`."""
@@ -777,7 +960,7 @@ def _over_a_job(text: str, after: list[str]) -> bool:
             or not (_placed(text) or all(word[:1].isupper() or word in SMALL_WORDS for word in words))):
         return False
     for under in after:
-        dated = DATES.search(under)
+        dated = DATES.search(under) or OPEN_DATES.search(under)
         if under[:1].islower() or _section(under) or (BULLET_MARK.match(under) and not DATES.match(under)):
             return False
         if dated:
@@ -809,9 +992,10 @@ def _wrapped(text: str, notes: list[str] | None = None) -> list[Line]:
         line = Line(first.text, first.bullet or after_mark, first.heading)
         after_mark = False
         # A PDF laid out with space after each paragraph can put a blank line inside a wrapped bullet, before its tail:
-        # a bullet that hasn't ended its sentence, then a line that starts in lower case or with a number, is still that bullet.
+        # a bullet that hasn't ended its sentence, then a line that starts in lower case or with a number, or that ends the
+        # sentence, is still that bullet.
         if (len(out) >= 2 and not out[-1].text and out[-2].bullet and not line.bullet
-                and (line.text[:1].islower() or line.text[:1].isdigit())
+                and (line.text[:1].islower() or line.text[:1].isdigit() or _ends_a_sentence(line.text))
                 and not out[-2].text.endswith(SENTENCE_END)):
             out.pop()
         prev = out[-1] if out else None
@@ -836,7 +1020,7 @@ def _wrapped(text: str, notes: list[str] | None = None) -> list[Line]:
 
 def _continues(prev: Line, line: Line) -> bool:
     """Whether `line` is the rest of `prev`, wrapped."""
-    if line.bullet or _section(line.text) or DATES.search(line.text) or DATES.search(prev.text):
+    if line.bullet or _section(line.text) or any(dates.search(text) for dates in (DATES, OPEN_DATES) for text in (line.text, prev.text)):
         return False
     if _section(prev.text) or (not prev.bullet and len(prev.text) < 60):
         return False  # A short line on its own is a heading, a name or a field, not a wrapped sentence.
@@ -1092,6 +1276,14 @@ def _kind(part: str) -> str:
     return "title" if _titled(part) else "org"
 
 
+def reads_as_a_job(rows: list[str]) -> bool:
+    """Whether a heading, the first of `rows`, has a title and dates, as a job's does, on its own line or on the ones right
+    under it, before any bullet or sentence."""
+    under = itertools.takewhile(lambda row: not BULLET_MARK.match(row) and not _sentence(row), (row.strip() for row in rows[1:3]))
+    said = [_dates(row) for row in (rows[0].strip(), *under)]
+    return any(dates for dates, _ in said) and any(_kind(part) == "title" for _, rest in said for part in _split_title(_fields(rest)))
+
+
 def _with_employer(parts: list[str], first: bool) -> list[str]:
     """The fields, with one that could be either a title or an employer's name taken for the name when they hold a title
     besides it and no employer: the first such, or the last where one of them is plainly a title."""
@@ -1199,7 +1391,7 @@ class _Experience:
         if self.at + 1 >= len(self.lines):
             return None
         nxt = self.lines[self.at + 1]
-        if nxt.bullet or DATES.search(nxt.text) or len(nxt.text) > 70 or nxt.text.rstrip().endswith("."):
+        if nxt.bullet or DATES.search(nxt.text) or len(" ".join(nxt.text.split())) > 70 or nxt.text.rstrip().endswith("."):
             return None
         parts = _fields(nxt.text)
         if not any(_kind(p) == "org" for p in parts):
@@ -1210,10 +1402,16 @@ class _Experience:
         self.at += 1
         return parts
 
+    def _employer_under(self) -> bool:
+        """Whether the next line is an employer and its place, with what was done there right under it: the job of the
+        title above, whose dates came between them."""
+        below, under = (self.lines[at] if at < len(self.lines) else None for at in (self.at + 1, self.at + 2))
+        return bool(below and not below.bullet and _placed(below.text) and under and (under.bullet or _sentence(under.text)))
+
     def _roles_next(self) -> bool:
         """Whether the next line is a title with no employer on it, as one under an employer's own line is."""
         nxt = self.lines[self.at + 1] if self.at + 1 < len(self.lines) else None
-        if not nxt or nxt.bullet or len(nxt.text) > 70 or nxt.text.rstrip().endswith("."):
+        if not nxt or nxt.bullet or len(" ".join(nxt.text.split())) > 70 or nxt.text.rstrip().endswith("."):
             return False
         kinds = [_kind(p) for p in _split_title(_fields(_dates(nxt.text)[1]))]
         return "title" in kinds and "org" not in kinds
@@ -1235,6 +1433,8 @@ class _Experience:
             return
         dates, rest = _dates(line.text)
         if not dates:
+            if OPEN_DATES.search(line.text):
+                self.notes.append(f"{line.text!r} has dates that stop short, so if it's a job, it wasn't read as one.")
             self.pending.append(line.text)  # The next line settles what it is: an employer, a title or a paragraph.
             return
         if not self._whole_title(dates, rest):
@@ -1277,6 +1477,12 @@ class _Experience:
 
     def _dated(self, dates: str, parts: list[str], source: str) -> None:
         pending, self.pending = self.pending, []
+        told = max((n for n, text in enumerate(pending, 1) if _sentence(text)), default=0)
+        if told:  # What was done in the job above: a paragraph, or bullets whose marks aren't in the file's text.
+            self.pending, pending = pending[:told], pending[told:]
+            if self.role:
+                self.notes.append(f"Kept as written under {self.role.title!r}, since it reads as a sentence: {self.pending[0]!r}")
+            self._flush_pending()
         before = _split_title([p for text in pending for p in _fields(text)])
         if any(_kind(p) == "title" for p in parts) and not any(_kind(p) == "org" for p in before):
             at = next((at for at, p in enumerate(before) if _kind(p) == "title" and not _sure_title(p)), None)
@@ -1290,7 +1496,8 @@ class _Experience:
             if not _sure_title(parts[at]):
                 parts[at] = Employed(parts[at])  # "Coach, dates" over "Store Manager"
                 self.notes.append(f"Guessed {parts[at]!r} is an employer, and the title is on the line below. ({source})")
-        if not pending and not any(_kind(p) == "org" for p in parts) and any(_kind(p) == "title" for p in parts):
+        if ((not pending or self._employer_under()) and not any(_kind(p) == "org" for p in parts + before)
+                and any(_kind(p) == "title" for p in parts + before)):
             parts += self._employer_next() or []
         place = next((p for p in parts + before if _kind(p) == "place"), "")
         here = [p for p in parts if p != place]
@@ -1426,6 +1633,10 @@ def convert(lines: list[Line], name: str = "") -> Draft:
         if i == named:
             first, *rest = [p for p in re.split(r"\s*(?:\||\t+| {3,})\s*", line.text) if p] or [""]
             first = first.strip()
+            whole = " ".join([first, *rest])
+            if rest and (whole.casefold() == " ".join(name.split()).casefold() or all(re.fullmatch(r"[^\W\d_][\w'’.-]*", p) and not TITLE_WORD.search(p)
+                                                                                      for p in (first, *rest))):
+                first, rest = whole, []  # Large letters can leave a wide gap between the words of a name.
             if name and " ".join(first.split()).casefold() == " ".join(name.split()).casefold():
                 first = name  # The name as search.toml spells it, which the assay looks for.
             elif first.isupper():
@@ -1442,9 +1653,11 @@ def convert(lines: list[Line], name: str = "") -> Draft:
                     extra.append(piece)
             continue
         pieces = _contact_pieces(line.text)
-        if pieces:
+        if contact and contact[-1].endswith("-") and LINK.fullmatch(contact[-1]) and re.fullmatch(r"[a-z0-9/_-]+", line.text):
+            contact[-1] += line.text  # An address that ran over to the next line.
+        elif pieces:
             contact += pieces
-        elif not headline and i > named:
+        elif not headline and i > named and _could_be_headline(line):
             headline = line.text
         else:
             extra.append(line.text)
@@ -1489,8 +1702,23 @@ def convert(lines: list[Line], name: str = "") -> Draft:
                     dates, remainder = _dates(entry)
                     entry = ", ".join([*_entry_fields(remainder), *([dates] if dates else [])])
                 out.append(f"- {entry}")
+    for row in out:
+        broken = SPACED_OUT.search(row) if row.startswith(("# ", "### ", "#### ")) else None
+        if broken:
+            notes.append(f"{broken[0]!r} may be one word that the file's text has a space in. If so, take the space out of {row!r}.")
     text = "\n".join(out).strip() + "\n"
     return Draft(text, notes, doctor.master_problems(text, "resume", name))
+
+
+def _could_be_headline(line: Line) -> bool:
+    """Whether a line under your name can be your headline: not a bullet, a job's dates, or a section's heading with its
+    words after it on the same line, as in "SKILLS Scheduling, inventory"."""
+    first, _, rest = line.text.partition(" ")
+    return not (line.bullet or DATES.search(line.text) or (first.isupper() and _known(first) and rest and not rest.isupper()))
+
+
+# A word some PDFs' text has a space in, by the letter left standing alone: "T ernbase", "Shif t".
+SPACED_OUT = re.compile(r"(?<!\S)(?:[B-HJ-Z] [a-z]{2,}|[^\W\d_]+ [b-df-hj-np-xz](?= |$))")
 
 
 # Words a resume may open with that are nobody's name.

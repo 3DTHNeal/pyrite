@@ -96,13 +96,20 @@ profileStep("history", {
       const words = h("div", {});
       const show = () => {
         const going = form.taken.includes(head);
-        fill(words, h(going ? "s" : "span", {}, head.text), h("small", { class: "muted" }, head.file === "resume" ? " in your master resume" : " in your facts"));
+        fill(words, h(going ? "s" : "span", {}, head.text), where(head));
         fill(button, going ? "Keep it" : "Take it off");
         button.setAttribute("aria-label", `${going ? "Keep it" : "Take it off"}: ${head.text}`);
       };
       show();
       return h("div", { class: "row profile-jobless" }, words, h("span", { class: "spacer" }), button);
     };
+    const where = (head) => h("small", { class: "muted" }, head.file === "resume" ? " in your master resume" : " in your facts");
+    // One with a title and dates is likely a job, so it's named, and nothing here takes it off.
+    const unlisted = data.unlisted.length
+      ? h("div", { class: "callout info" }, h("b", {}, "Not in your Timeline"),
+        h("p", {}, "If it was a job, add it above."),
+        h("ul", {}, data.unlisted.map((head) => h("li", {}, head.text, where(head)))))
+      : null;
     const joblessList = data.jobless.length
       ? [h("h3", { class: "profile-sub" }, "Headings with no job under them"),
         h("p", { class: "muted" }, "Such as a career break. Taking one off takes the lines under it too, and the file as it was stays in History."),
@@ -132,7 +139,7 @@ profileStep("history", {
       main: h("div", { class: "stack profile-form" },
         source,
         h("p", { class: "muted" }, "Newest first. Dates as Jan 2023, 1/2023 or 2023; leave To empty for a role you're in now. A note after the dates in facts.md stays as it is."),
-        h("div", {}, addEmployer), list, joblessList, unread,
+        h("div", {}, addEmployer), list, unlisted, joblessList, unread,
         h("h3", { class: "profile-sub" }, "Education, certifications and other lines"),
         others,
         h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => {

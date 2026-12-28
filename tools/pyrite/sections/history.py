@@ -99,7 +99,7 @@ def _history(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) 
     last_employer_end = max((items[e.line].end for e in employers), default=None)
     labeled_end = max((items[entry.line].end for entry in labeled), default=None)
     end_of_section = _section_end(doc, section) if section else len(doc.lines)
-    taken = _taken(edits.get("taken"), _jobless(texts, cfg)) if edits.get("taken") else []
+    taken = _taken(edits.get("taken"), [head for head in _jobless(texts, cfg) if not head["job"]]) if edits.get("taken") else []
     count += len(taken)
 
     parsed: list[dict[str, Any]] = []
@@ -372,8 +372,9 @@ def _gaps(employers: list[factsdoc.Employer]) -> list[str]:
 def _jobless(texts: dict[str, Any], cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """The ### headings with no job under them, such as a career break's, each by its file, its line and its words, with
     the `rows` it goes with. In the master resume, one among the jobs that has no #### heading under it and names no
-    employer or title of the Timeline's. In the Timeline, one with no employer and no labeled line under it."""
-    from ..resumeimport import KNOWN  # Here, since resumeimport reads this module's patterns.
+    employer or title of the Timeline's. In the Timeline, one with no employer and no labeled line under it. `job` says
+    whether it reads as a job all the same, with a title and dates, which only the Timeline lacks."""
+    from ..resumeimport import KNOWN, reads_as_a_job  # Here, since resumeimport reads this module's patterns.
 
     facts, resume = factsdoc.Doc(texts["facts"]), factsdoc.Doc(texts["resume"])
     employers, labeled, _ = facts.timeline(profile.known_titles(cfg, texts))
@@ -382,7 +383,8 @@ def _jobless(texts: dict[str, Any], cfg: dict[str, Any]) -> list[dict[str, Any]]
     def add(key: str, doc: factsdoc.Doc, row: factsdoc.Row, rows: list[factsdoc.Row]) -> None:
         heading = factsdoc.HEADING.match(row.text)
         assert heading is not None  # Only a heading's row is given.
-        found.append({"file": key, "line": row.at(heading.start(1))[0], "text": heading[2].strip(), "rows": rows})
+        found.append({"file": key, "line": row.at(heading.start(1))[0], "text": heading[2].strip(), "rows": rows,
+                      "job": reads_as_a_job([heading[2], *(below.text for below in rows[1:] if below.text.strip())])})
 
     known = {name.casefold() for name in (*(e.name for e in employers), *(r.title for e in employers for r in e.roles))}
     over = _over_the_jobs(texts["resume"], {e.name for e in employers})
@@ -700,11 +702,12 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
 
 @view_part("history")
 def _history_view(texts: dict[str, str], cfg: dict[str, Any]) -> dict[str, Any]:
-    """Where the resume's headings are checked from, the lines every resume should include, and the headings with no job
-    under them."""
+    """Where the resume's headings are checked from, the lines every resume should include, the headings with no job
+    under them, and those that read as a job the Timeline lacks."""
     guard = cfg.get("guard", {})
     heading = str(guard.get("heading_source", "") or "")
+    heads = [(head["job"], {part: head[part] for part in ("file", "line", "text")}) for head in _jobless(texts, cfg)]
     return {"heading_source": {"path": heading, "written": _written(heading)},
             "expected": [{"text": str(item.get("text", "")), "label": str(item.get("label", ""))}
                          for item in guard.get("expected_on_resume", []) if isinstance(item, dict)],
-            "jobless": [{"file": head["file"], "line": head["line"], "text": head["text"]} for head in _jobless(texts, cfg)]}
+            "jobless": [head for job, head in heads if not job], "unlisted": [head for job, head in heads if job]}
