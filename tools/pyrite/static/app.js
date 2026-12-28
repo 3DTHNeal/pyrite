@@ -66,8 +66,15 @@ const shortDate = (iso) => (iso ? toDate(iso).toLocaleDateString(undefined, { mo
 // The day you applied, as it was where you sent it (store.day_applied): the stamp is in UTC, and falls on another day read
 // in another time zone. One from before the day was kept goes by its stamp. Jobs are still put in order by the stamp.
 const appliedDay = (job) => job.applied_day || job.applied_at;
-// The day of something else dated by the application, such as its line in the timeline or an earlier application's outcome.
-const jobDay = (job, stamp) => (stamp && job.applied_at && Math.abs(toDate(stamp) - toDate(job.applied_at)) <= 5000 ? appliedDay(job) : stamp);
+// The day of anything else stamped on a job, such as a line in its timeline: the one kept for the application or the closing
+// (store.DAY_OF) where it was made with either, and otherwise its own. A board check closes a job without keeping the day, so
+// one further off than time zones are was an earlier closing's. The spreadsheet's is companies.day_came().
+function jobDay(job, stamp) {
+  const madeWith = (at) => stamp && at && Math.abs(toDate(stamp) - toDate(at)) <= 5000;
+  if (madeWith(job.applied_at)) return appliedDay(job);
+  const kept = madeWith(job.closed_out_at) && job.closed_out_day;
+  return kept && Math.abs(Date.parse(kept) - Date.parse(job.closed_out_at.slice(0, 10))) <= 86400000 ? kept : stamp;
+}
 
 function daysAgo(days) {
   if (days === null || days === undefined) return "";
@@ -586,7 +593,7 @@ function moveNow(id, status, day = "") {
   if ((heard && job.next_action === "Follow up") || !open) Object.assign(job, { next_action: "", next_action_date: null });
   if (status === "interviewing") job.interview_at = job.interview_at || now;
   if (status === "offer" || status === "accepted") job.offer_at = job.offer_at || now;
-  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now, chase: "",
+  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now, closed_out_day: open ? null : localToday(), chase: "",
     step_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
   if (status === "accepted") state.taken = id;
   else if (state.taken === id) state.taken = null;
@@ -2191,7 +2198,7 @@ const closingNote = (job) => job.closing_note || (job.status === "passed" ? job.
 
 // The day a job closed. An earlier application added with its outcome has only the day it was sent on record, and its
 // closing is stamped with that, so then it isn't known (interviews.closing_known).
-const closedOn = (job) => (job.closed_out_at && job.closed_out_at === job.applied_at ? "" : shortDate(job.closed_out_at || job.status_changed_at));
+const closedOn = (job) => (job.closed_out_at && job.closed_out_at === job.applied_at ? "" : shortDate(jobDay(job, job.closed_out_at || job.status_changed_at)));
 
 function renderArchive() {
   const all = state.jobs.filter((j) => CLOSED_LABELS[j.status]);

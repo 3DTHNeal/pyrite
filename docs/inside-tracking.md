@@ -10,7 +10,7 @@ Everything lives in the workspace's `data/pyrite.db`, a SQLite file, and in each
 
 | Where | What it holds |
 |---|---|
-| `jobs` | One row per job: the posting as the board gave it, the score, the status, a date stamp for each milestone (`ready_at`, `applied_at`, `response_at`, `interview_at`, `offer_at`, `closed_out_at`), the day you applied and the day it closed as they were where you were (`applied_day`, `closed_out_day`), the next step and its date, your notes, a closing date you set (`closes_on`), the offer's terms (`offer_terms`) and the fingerprints of what was sent (`sent_files`) |
+| `jobs` | One row per job: the posting as the board gave it, the score, the status, a date stamp for each milestone (`ready_at`, `applied_at`, `response_at`, `interview_at`, `offer_at`, `closed_out_at`), the day you applied and the day it closed as they were where you were (`applied_day`, `closed_out_day`), which the page and the spreadsheet show for anything stamped with either, such as a reply recorded as the application was (`jobDay()` in `app.js`, `companies.day_came()`), the next step and its date, your notes, a closing date you set (`closes_on`), the offer's terms (`offer_terms`) and the fingerprints of what was sent (`sent_files`) |
 | `events` | The timeline: one line per thing that happened, with its time, a kind and a detail |
 | `rounds`, `people` | Interview rounds and the people on a job ([`interviews.py`](../tools/pyrite/interviews.py)) |
 | `work_search`, `work_search_off` | Work search activities you logged, and the ones Pyrite counted that you took off the record |

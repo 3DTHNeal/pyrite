@@ -390,8 +390,8 @@ function repliedOutreach(ctx, job) {
 // ---- The page ----
 
 function repliedHead(job) {
-  const heard = repliedHeard(job);
-  const took = job.applied_at && heard ? repliedDaysBetween(appliedDay(job), jobDay(job, heard)) : null;
+  const heard = jobDay(job, repliedHeard(job));
+  const took = job.applied_at && heard ? repliedDaysBetween(appliedDay(job), heard) : null;
   const after = took === null ? "" : took <= 0 ? ", the day you applied" : `, ${plural(took, "day")} after you applied`;
   const pills = [
     job.possible_reply ? pill("warn", "New mail", "Mail matched to this job since you logged the reply. It's below.") : null,
