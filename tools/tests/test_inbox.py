@@ -3901,6 +3901,7 @@ class LongThreads(GmailRun):
         first = self.check(self.long(*numbers), threads=[self.thread(number, self.newest(number)) for number in numbers[:20]])
         self.assertEqual((first["state"], first["message"]), ("error", "2 long email threads had messages Pyrite couldn't read."))
         second = self.check(self.long(*numbers), threads=[self.thread(number, self.newest(number)) for number in numbers[20:]])
+        self.assertIn(f"Read at most {mailcheck.MAX_THREADS} threads this way", self.asked)
         self.assertIn("read these first: t21, t22", self.asked)
         self.assertIn("t20 7", self.asked)
         self.assertEqual((second["state"], self.note()), ("ok", ""))
