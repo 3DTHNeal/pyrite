@@ -152,9 +152,9 @@ The line is drawn by what each run can touch, not only by what it's asked. [`dai
 | `drillcore.sessions` | Reading the prompts typed in Claude Code's transcripts, which the [AI usage review](inside-ai-usage.md#counting-the-evidence) counts |
 | `drillcore.codedocs`, `drillcore.codefacts` | `check_docs` in [`pyrite mcp`](agents.md#the-tools), which holds documentation to Python code |
 
-The rules are Pyrite's. [`checks.py`](../tools/pyrite/checks.py) calls the assay's functions, adds what's particular to a resume (titles, roles, employers, dates, wins, page limits and a letter's requisition number), and decides what blocks and what warns.
+The rules are Pyrite's. [`checks.py`](../tools/pyrite/checks.py) calls the assay's functions, adds what's particular to a resume (titles, roles, employers, dates, wins, page limits and a letter's requisition number), and decides what blocks and what warns. [`titles.py`](../tools/pyrite/titles.py) reads the titles and roles for it.
 
-**What it doesn't use.** `assay.titles`, since `checks.py` has a stricter check of its own, and the rest of `tools/drillcore`, which is there because the package is copied whole. So Pyrite never runs Drillcore's commands: nothing fetches a source or checks your fact bank against one. Drillcore has no part in ranking postings or flagging ghost jobs either.
+**What it doesn't use.** `assay.titles`, since `checks.py` and `titles.py` have a stricter check of their own, and the rest of `tools/drillcore`, which is there because the package is copied whole. So Pyrite never runs Drillcore's commands: nothing fetches a source or checks your fact bank against one. Drillcore has no part in ranking postings or flagging ghost jobs either.
 
 **How a copy changes.** The assay began in Pyrite and moved to Drillcore in November 2026, when that needed it too. A change to either package is made there, and a script there copies both here from one commit, to go in by a pull request. A copy can be behind Drillcore until then. `tools/assay/mirror.txt` and `tools/drillcore/mirror.txt` give the version and digest of each, and a test fails on any edit made here. Drillcore's rule, which no test holds, is to raise the assay's version when a verdict could change. A draft passed under another version is then marked as one the assay may judge differently now.
 

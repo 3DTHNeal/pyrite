@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from . import checks
+from . import checks, titles
 
 APPROVE_TERMS = ", or add them to profile/approved-terms.txt if they're true"
 HEADLINE = ", or add it to headline_titles under [guard] in profile/search.toml"
@@ -20,7 +20,7 @@ def for_claude(finding: str) -> str:
     """One finding, or one warning, less what it asks of you."""
     for yours in (APPROVE_TERMS, HEADLINE, checks.ELSEWHERE):
         finding = finding.replace(yours, "")
-    finding = finding.replace(checks.ADD_THE_JOB, " Write")
+    finding = finding.replace(titles.ADD_THE_JOB, " Write")
     finding = HELD_TITLE.sub("", finding)
     said, fact, rest = finding.rpartition(ADD_FACT)
     before, condition, _ = said.rpartition(" If ")
