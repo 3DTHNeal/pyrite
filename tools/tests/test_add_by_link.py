@@ -96,6 +96,7 @@ class OneLinkForSeveral(Browsing):
             page.press("#add-title", "Enter")
             page.wait_for_selector("#add-same:not([hidden])")
             said = page.text_content("#add-same p")
+            seen = page.evaluate("$('add-same').getBoundingClientRect().bottom <= $('add-dialog').getBoundingClientRect().bottom")
             page.fill("#add-url", f"{careers}?team=test")
             gone = page.is_hidden("#add-same")
             page.fill("#add-url", careers)
@@ -104,13 +105,14 @@ class OneLinkForSeveral(Browsing):
             count = self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
             page.keyboard.press("Enter")
             page.wait_for_selector("#drawer:not([hidden]) .job-number")
-            return said, gone, count, page.text_content("#drawer .job-number")
+            return said, seen, gone, count, page.text_content("#drawer .job-number")
 
         before = self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
         with mock.patch.object(server.link, "read", side_effect=server.link.Unreadable("Nothing there.")):
-            said, gone, count, number = self.browse(look)
+            said, seen, gone, count, number = self.browse(look)
         self.assertEqual(said, f"You already have Brightwater Motion: Firmware Engineer at this link, as job {job} (Prospect). "
                          "This may be the same job under another name, or another opening on the same page.")
+        self.assertTrue(seen, "the question is in sight on a phone")
         self.assertTrue(gone, "another link is another question")
         self.assertEqual(count, before)
         self.assertEqual(server.store.get_job(self.conn, int(number.split()[-1]))["title"], "Test Technician")

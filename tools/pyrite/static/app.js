@@ -8005,6 +8005,7 @@ function askSameRole(same) {
       h("button", { class: "btn primary", type: "button", onclick: () => { addAnyway = true; $("add-form").requestSubmit(); } },
         "Add it anyway")));
   box.hidden = false;
+  box.scrollIntoView({ block: "nearest" }); // On a phone it opens under the foot of the form.
 }
 
 function forgetSameRole() {
