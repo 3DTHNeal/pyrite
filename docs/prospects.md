@@ -112,6 +112,8 @@ A board check gives a job you haven't sent what its posting says now: a new titl
 
 Greenhouse, SmartRecruiters, Oracle and Workday list postings without their text, so Pyrite reads one again only when its title, place or date in the list has changed. An edit of the text or pay alone on those four can't be seen, so look at the posting itself before you apply.
 
+A posting your filters left out is judged again the same way: once its board gives it another title, place or workplace, the next check takes it as a new one.
+
 ### Postings that aren't openings
 
 Some postings aren't openings at all, and a board check drops them as it drops a title or place you don't want: a "General Application", "Expression of Interest" or "Talent Community", or a posting that says it has no open position right now. So does a posting with a scam's tells. A rescore leaves out ones already on your list that you haven't acted on. These checks were tried against about 9,000 postings from real boards, and ordinary phrases that share a word, such as "evergreen content", "building a talent pipeline" or "applications are reviewed on a rolling basis", don't count.

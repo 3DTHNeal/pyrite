@@ -612,9 +612,10 @@ def fetch_ashby(board: str, company: str) -> list[Posting]:
             place.get("location", "") for place in job.get("secondaryLocations") or []
         ]
         address = ((job.get("address") or {}).get("postalAddress") or {}).get("addressCountry", "")
+        # The address is the first office's, so its country goes with that and says nothing of the others.
+        if address and address not in (places[0] or ""):
+            places[0] = f"{places[0]} ({address})" if places[0] else address
         location = " | ".join(filter(None, places))
-        if address and address not in location:
-            location = f"{location} ({address})"
         # isRemote is also true on hybrid roles, so workplaceType decides when it's present.
         workplace = job.get("workplaceType") or ("remote" if job.get("isRemote") else "")
         description = html_to_text(job.get("descriptionHtml", "")) or plain_text(job.get("descriptionPlain", ""))
@@ -627,6 +628,18 @@ def fetch_ashby(board: str, company: str) -> list[Posting]:
             job.get("jobUrl", ""), description, comp, job.get("publishedAt"),
         ))
     return postings
+
+
+_FIRST_COUNTRY = re.compile(r"([^|]*?) \(([^()|]+)\)((?: \| [^|]+)+)")
+
+
+def ashby_place_was(location: str) -> str:
+    """An Ashby job's place as older versions wrote it, with the first office's country after the last one, as "London |
+    Madison (United Kingdom)", unless another named it, or "" for one they wrote the same."""
+    found = _FIRST_COUNTRY.fullmatch(location)
+    if not found:
+        return ""
+    return f"{found[1]}{found[3]}" + ("" if found[2] in found[1] + found[3] else f" ({found[2]})")
 
 
 def workday_tenant(ident: str) -> str:
