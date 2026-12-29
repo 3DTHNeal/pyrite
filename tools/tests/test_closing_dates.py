@@ -830,6 +830,13 @@ class GoesOnPastIt(unittest.TestCase):
                 self.assertIsNone(deadline.for_job(text, None, date(2027, 1, 2))["deadline"])
                 self.assertEqual(deadline.for_job("Closing: March 15, 2027", None, date(2027, 1, 2))["deadline"], "2027-03-15")
 
+    def test_closing_the_books_is_the_jobs_work(self):
+        for said, day in (("You will close the books by January 5, 2027.", None), ("The team will close out orders by January 5, 2027.", None),
+                          ("You will close deals by January 5, 2027.", None), ("We will close the posting January 5, 2027.", "2027-01-05"),
+                          ("This position will close January 5, 2027.", "2027-01-05"), ("The application window will close on January 5, 2027.", "2027-01-05")):
+            with self.subTest(said):
+                self.assertEqual(deadline.for_job(said, None, date(2027, 1, 2))["deadline"], day)
+
 
 class LongText(unittest.TestCase):
     def test_a_long_run_of_closing_words_is_read_in_time(self):

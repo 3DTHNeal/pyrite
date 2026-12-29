@@ -303,7 +303,9 @@ _DATE_NEXT = (r"(?=[\s:]+(?:(?:at least|at|on|the|end of|close of|business|by|be
 # Only these can leave a job out or pass on it, so a wording is added here only where its date can be no other. Any other
 # goes in _SHOWN_CUE.
 _CUE = re.compile(
-    r"accepted (?:at least )?until|(?:expected|anticipated|scheduled|planned) to close|will close|clos(?:es?|ing) on"
+    r"accepted (?:at least )?until|(?:expected|anticipated|scheduled|planned) to close|clos(?:es?|ing) on"
+    # "You will close the books by November 15" is the job's work.
+    r"|will close(?!\s+(?:out|deals|sales|(?:the|our|your|all|an?)\s+(?:books?|deals?|sales?|accounts?|loans?|tickets?|registers?|year|month|quarter))\b)"
     r"|closing date|application deadline|deadline (?:to apply|for (?:applications?|applying|submissions?))|(?P<loose>\bthe deadline (?:is|will be)\b)"
     r"|apply (?:by|before)|applications? (?:will )?closes?\b|last (?:date|day) (?:to apply|(?:of|for) (?:applications?|applying))"
     r"|(?:vacancy|vacancies|posting|advert|role|position|job) (?:will )?closes?\b"

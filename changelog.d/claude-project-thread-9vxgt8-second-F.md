@@ -7,4 +7,4 @@
 
 - A posting that asks you for money, your bank details or a picture of your ID before there's a job is now marked **Possible scam**, from a watched board as well as pasted in, however it words it. Direct deposit, a background check or an I-9 for new hires isn't one. In a posting you paste in, a lone word that may be a scam's, such as Zelle, earns a mark that says "may" and that stops no run from tailoring it.
 - An employer's postings with the same scam sentence, such as a fraud notice on every one, are one item on To do.
-- A closing date no longer counts as firm where the next sentence says hiring goes on after it, or where it's the day to have a sign-on bonus by. A bare "Closing:" date is shown and passes on no job, and beside a show's opening night or performances it isn't read as one.
+- A closing date no longer counts as firm where the next sentence says hiring goes on after it, or where it's the day to have a sign-on bonus by. A bare "Closing:" date is shown and passes on no job, and beside a show's opening night or performances it isn't read as one. "You will close the books by November 15" is the job's work, not a closing date.
