@@ -2763,11 +2763,14 @@ function localTaxPanel() {
   const search = h("input", { type: "search", placeholder: "A city, county or state", "aria-label": "Search Pyrite's local taxes" });
   const place = h("input", { type: "text", placeholder: "Town or county, ST", "aria-label": "Where you live, for the lookup", autocomplete: "off" });
 
+  const save = async (named, own) => {
+    view = await api("/api/settings/local-taxes", { version: view.version, home_local_taxes: named, own_local_taxes: own });
+    draw();
+  };
   const send = async (named, own) => {
     error.textContent = "";
     try {
-      view = await api("/api/settings/local-taxes", { version: view.version, home_local_taxes: named, own_local_taxes: own });
-      draw();
+      await save(named, own);
     } catch (err) {
       error.textContent = err.message;
     }
@@ -2802,6 +2805,7 @@ function localTaxPanel() {
   };
   search.addEventListener("input", () => view && drawResults());
 
+  // Made once for the panel, and what's in it is kept as every unsaved box's is, so nothing drawn round it empties it.
   const ownForm = () => {
     const name = h("input", { type: "text", placeholder: "Transit district tax", maxlength: "100" });
     const rate = h("input", { type: "number", min: "0", max: String(view.max_rate), step: "0.01", placeholder: "1.5" });
@@ -2809,29 +2813,41 @@ function localTaxPanel() {
     const married = h("input", { type: "number", min: "0", step: "1", placeholder: "Same as single" });
     const base = h("select", {}, Object.entries(view.bases).map(([value, label]) => h("option", { value }, `Charged on ${label}`)));
     const number = (input) => (input.value === "" ? null : Number(input.value));
+    const boxes = { name, rate, over, married, base };
+    Object.entries(boxes).forEach(([field, el]) => keepDraft("local-tax", field, el, field === "base" ? el.value : ""));
+    const add = async () => {
+      error.textContent = "";
+      try {
+        await saveDrafts("local-tax", Object.keys(boxes), () => save(named(), [...own(),
+          { name: name.value, rate: number(rate), over: number(over), over_married: number(married), base: base.value }]));
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    };
     return h("div", {},
       h("div", { class: "option-fields" },
         h("label", {}, "Name", name), h("label", {}, "Rate, percent", rate),
         h("label", {}, "Over, in dollars", over, h("span", { class: "muted hint" }, "Where it starts, for a single filer. 0 for the first dollar.")),
         h("label", {}, "Over, married", married), h("label", {}, "On", base)),
-      h("div", { class: "part-actions" }, button("Add my own", () => send(named(), [...own(),
-        { name: name.value, rate: number(rate), over: number(over), over_married: number(married), base: base.value }]))),
+      h("div", { class: "part-actions" }, button("Add my own", add)),
       h("p", { class: "muted hint" }, "A tax with two rates is two entries: the second is what it adds over its own threshold."));
   };
 
+  const start = h("button", { class: "btn small", type: "button", onclick: async () => {
+    error.textContent = "";
+    try {
+      view = await api("/api/settings/local-taxes/research", { place: place.value });
+      draw();
+    } catch (err) {
+      error.textContent = err.message;
+    }
+  } });
   const research = () => {
     const r = view.research || {};
     const report = r.report;
     const running = r.state === "running";
-    const start = button(running ? "Looking…" : "Look up with Claude", async () => {
-      error.textContent = "";
-      try {
-        view = await api("/api/settings/local-taxes/research", { place: place.value });
-        draw();
-      } catch (err) {
-        error.textContent = err.message;
-      }
-    }, { disabled: !view.editable || running });
+    start.textContent = running ? "Looking…" : "Look up with Claude";
+    start.disabled = !view.editable || running;
     const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
     const cite = (n) => {
       const source = sources.get(n);
@@ -2845,7 +2861,7 @@ function localTaxPanel() {
     else if (r.state === "failed") line = h("span", { class: "alert" }, `The last lookup didn't finish: ${r.detail}`);
     else if (report) line = `Looked up for ${report.place} ${ago(report.generated_at)}. Open each source before you add one.`;
     return h("div", {},
-      h("div", { class: "part-actions" }, place, start), h("p", { class: "muted hint" }, line),
+      h("p", { class: "muted hint" }, line),
       report && report.none_found ? h("p", {}, `Claude found no local tax on wages or income in ${report.place}.`) : null,
       report && report.taxes.length ? h("ul", { class: "local-list" }, report.taxes.map((tax) => h("li", {},
         h("strong", {}, tax.name), ` · ${tax.said}${tax.year ? ` (${tax.year})` : ""}`,
@@ -2859,15 +2875,22 @@ function localTaxPanel() {
           safeHref(s.url) ? h("a", { href: safeHref(s.url), target: "_blank", rel: "noopener noreferrer" }, s.title) : s.title)))) : null);
   };
 
+  // The boxes stay where they are while the lists round them are drawn again, so typing goes on in them.
+  const home = h("div", {});
+  const lookup = h("div", {});
   const draw = () => {
     clearTimeout(watch);
-    fill(box,
-      view.editable ? null : h("p", { class: "muted" }, "This is the demo, so local taxes can't be saved or looked up here."),
-      h("h3", {}, "Where you live"), homeList(),
-      h("h3", {}, "Search Pyrite's table"), search, results,
-      h("h3", {}, "Add your own"), ownForm(),
-      h("h3", {}, "Look up where you live"), research(),
-      error);
+    if (!box.contains(home)) {
+      fill(box,
+        view.editable ? null : h("p", { class: "muted" }, "This is the demo, so local taxes can't be saved or looked up here."),
+        h("h3", {}, "Where you live"), home,
+        h("h3", {}, "Search Pyrite's table"), search, results,
+        h("h3", {}, "Add your own"), ownForm(),
+        h("h3", {}, "Look up where you live"), h("div", { class: "part-actions" }, place, start), lookup,
+        error);
+    }
+    fill(home, homeList());
+    fill(lookup, research());
     drawResults();
     // A lookup in progress is checked on until it's done, while this panel is still on the page.
     if (view.research && view.research.state === "running") watch = setTimeout(() => box.isConnected && load(), 5000);
@@ -4026,7 +4049,9 @@ let pageCode = null;
 // Whether anything typed and not saved would go with the page: closing the tab asks, and a restart waits for it (#783).
 // Text in Work search's forms waits for it to be turned on again, and holds nothing up while no page shows it.
 const draftsOnShow = () => [...drafts.keys()].some((id) => !(state && state.work_search_on === false && String(id).startsWith("work-")));
-const unsavedWork = () => Boolean(dirtyParts.size || draftsOnShow() || profileTextOpen() || profilePending || profileTyping() || profileAnswersHeld());
+// A posting typed or pasted into Add a posting counts while its dialog is closed too, since it's there when you open it again.
+const addTyped = () => ["url", "company", "title", "location", "description"].some((name) => $(`add-${name}`).value.trim());
+const unsavedWork = () => Boolean(dirtyParts.size || draftsOnShow() || addTyped() || profileTextOpen() || profilePending || profileTyping() || profileAnswersHeld());
 
 // Whether the page is reloading onto a restarted dashboard. Not while you have changes you haven't saved or a dialog
 // open, which a reload would lose: the next refresh tries again. Nor while the page follows a restart of its own.
@@ -4224,7 +4249,7 @@ const savesLanded = new Map(); // How many of each job's have.
 
 // Boxes for something to log or to ask for, which are empty again once it's sent. The rest hold what's on file.
 const SENT_BOXES = /^(update|acceptNote|rewriteAsk|outreach\w+|person\w+|round(Day|Time|Kind|Who))$/;
-const SENT_FORMS = /^(work-log$|company-add$|company:)/;
+const SENT_FORMS = /^(work-log$|company-add$|company:|local-tax$)/;
 
 // Does `send`, which stores what's in the boxes of `fields`, and drops what it stored from what's unsaved. A second save
 // of the same box waits for the first, so they land in the order you pressed them and neither is taken for a clash.
