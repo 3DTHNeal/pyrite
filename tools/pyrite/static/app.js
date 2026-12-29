@@ -2636,7 +2636,7 @@ async function loadSettingsStatus(fresh = false) {
 // Asked of Task Scheduler, launchd or systemd when Daily run is drawn, since asking takes a second or two. Each change is confirmed here
 // first: it adds or takes away a task on this computer, though it changes no file and lets no draft say more.
 
-function scheduleRun(run, redraw, where) {
+function scheduleRun(run, redraw, where, byClaude) {
   const time = h("input", { type: "time", value: run.time || run.default, "aria-label": `Time for ${run.label.toLowerCase()}` });
   const error = h("p", { class: "error", role: "alert" });
   const send = async (action, button) => {
@@ -2675,7 +2675,7 @@ function scheduleRun(run, redraw, where) {
     : "Doesn't start by itself.";
   return h("div", { class: "schedule-run" },
     h("p", { class: "what" }, state, h("span", {}, run.label), h("span", { class: "muted" }, said)),
-    h("p", { class: "muted hint" }, run.does),
+    h("p", { class: "muted hint" }, run.id === "pan" ? `${run.does} ${sweepUses(byClaude)}` : run.does),
     run.other_copy ? h("p", { class: "muted hint" }, "It runs another copy of Pyrite. Change time sets it up for this one.") : null,
     run.elsewhere.map((task) => h("p", { class: "fix muted" },
       `${task.name === "crontab" ? "Your crontab also has a line" : `${where} also has “${task.name}”`}${task.time ? ` at ${task.time}` : ""}, which does the same and wasn't set up `
@@ -2691,7 +2691,7 @@ function schedulePanel() {
   const draw = (found) => {
     fill(box,
       found.why_not ? h("p", { class: found.error ? "error" : "fix muted" }, withCode(found.why_not)) : null,
-      found.available ? found.runs.map((run) => scheduleRun(run, draw, found.scheduler || "the scheduler")) : null,
+      found.available ? found.runs.map((run) => scheduleRun(run, draw, found.scheduler || "the scheduler", found.mail_by_claude)) : null,
       found.available ? h("p", { class: "muted hint" }, withDocs(`${found.note} docs/schedule.md says more.`)) : null,
       again());
   };
@@ -3442,10 +3442,12 @@ const RUNS = {
 };
 const RUN_RESULT_SHOWN_FOR = 30 * 60e3;
 const mailSends = () => Boolean(state && state.sends && state.sends.mail);
-const SWEEP_GMAIL_TITLE = "Read the job boards and check mail now. Reading the boards uses no AI; the mail check is a Claude Code run with your Gmail connector, which uses your Claude plan.";
+// What a board check uses, by the way mail is read now.
+const sweepUses = (byClaude = mailSends()) => (byClaude ? "Reading the boards uses no AI; the mail check is a Claude Code run with your Gmail connector, which uses your Claude plan."
+  : "It uses no AI.");
 const SWEEP_TITLE = $("run-sweep").title;
 // What every button that starts a board check says of it, since with Gmail it's a Claude run too.
-const sweepTitle = () => (mailSends() ? SWEEP_GMAIL_TITLE : SWEEP_TITLE);
+const sweepTitle = () => (mailSends() ? `Read the job boards and check mail now. ${sweepUses()}` : SWEEP_TITLE);
 let runWatch = null;
 let runError = "";
 // Why the last Run Claude now couldn't start, such as Claude Code signed out, which To do's Judge item says too.
@@ -4408,14 +4410,14 @@ function panelRefused(what, why, id = openJobId) {
   if (refusedElsewhere(id, why)) return;
   if (why.startsWith(NO_ANSWER)) what = "No answer";  // It may have gone through.
   fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, why)));
-  $("refresh-error").scrollIntoView({ block: "nearest" });
-  announce(`${what}. ${why}`);
   // The menu the button was in would hang over the reason.
   const more = $("drawer").querySelector(".job-actions details.more[open]");
   if (more) {
     if (more.contains(document.activeElement)) more.querySelector("summary").focus();
     more.open = false;
   }
+  $("refresh-error").scrollIntoView({ block: "nearest" });
+  announce(`${what}. ${why}`);
 }
 
 // A button that fails says so in the panel. Otherwise a refused or timed-out action looks like nothing happened.

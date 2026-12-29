@@ -1099,6 +1099,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["round_step"] = job["id"] in stepped
         # Whether the round that set its step is over, by the hour, as To do asks how it went.
         job["step_over"] = job["round_step"] and rounds.get(job["id"], ("ahead",))[0] != "ahead"
+        # Interviewing, with no job at it, names those with a round to come at an earlier stage.
+        job["round_ahead"] = job["id"] in rounds and rounds[job["id"]][0] == "ahead"
         job["answer_day"] = answer.isoformat() if (answer := offers.answer_day(job)) else None
         if job["id"] in ghosted_on:
             job["ghosting"] = {**ghosted_on[job["id"]], "unread": unread}

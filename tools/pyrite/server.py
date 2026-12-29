@@ -1134,7 +1134,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 return self._json(_settings_page())
             if path == "/api/settings/schedule":
-                return self._json(schedule.view())
+                return self._json(_schedule_page(schedule.view()))
             if path == "/api/settings/local-taxes":
                 return self._json(options.local_taxes_view())
             if path == "/api/settings/status":
@@ -1797,8 +1797,13 @@ def _pause(body: dict[str, Any]) -> dict[str, Any]:
 
 def _change_schedule(body: dict[str, Any]) -> dict[str, Any]:
     """Set up, move or remove one of the daily runs in Task Scheduler. It changes no file, and no run can say more
+def _schedule_page(found: dict[str, Any]) -> dict[str, Any]:
+    """The daily runs, with whether mail is read by Claude now, which decides what the board check uses."""
+    return {**found, "mail_by_claude": load_config().get("inbox", {}).get("source") == "gmail"}
+
+
     than it could, so it needs no code: the page asks you to confirm before it sends."""
-    return schedule.change(body)
+    return _schedule_page(schedule.change(body))
 
 
 def _save_facts(body: dict[str, Any]) -> dict[str, Any]:
