@@ -4,3 +4,4 @@
 - A closing date a posting gives only to internal applicants, current employees, an internship it isn't, or a referral bonus no longer closes the job.
 - A posting your filters left out is judged again once the employer changes its title, place or workplace. The first check after the update may bring in more prospects than usual for it.
 - A job on an Ashby board that's open in an office abroad and in your town is no longer left out as abroad.
+- A posting in several towns is kept when one of them is yours, also when a comma, a slash or "and" is between them. So is one in "US/Canada", "North America" or "US - Home Office".
