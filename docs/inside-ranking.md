@@ -100,6 +100,7 @@ The mark itself costs nothing, though age and reposts already have. In the READM
 
 - A top more than `MAX_SPREAD` (5) times the bottom isn't read, since one end is a typo.
 - A range with no currency, or one not in `CODES`, isn't read: "unread is better than taken for dollars".
+- Where each range names a state or a country, as "$70,000 - $80,000 in Texas; $95,000 - $115,000 in Wisconsin" does, the one for the posting's own place is read, or else the lowest to the highest (`_for_place()`). A band for a level is read as one, whatever places it names.
 - A year's pay of `MOST_PAY` (a million) or more in a dollar-sized currency is revenue or funding (#321), and `find_comp()` prefers a range named by words for pay over one about project values or cloud spend (#361).
 
 **Comparing.** The yardstick is the position, not you. `judge()` compares the range's middle with the median middle of other postings like it (`_yardstick()`): same role type and level, then the whole role type, then every role type, taking the narrowest with `MIN_PEERS` (5). The posting is left out of its own group. Pay's `level()` reads "manager" in a Product or Program Manager's title as the role, not a rung, and compares entry-level titles only with each other, "since senior pay says nothing about what a junior role should pay". The peers come from every job in the database, in the `[pay]` currency.

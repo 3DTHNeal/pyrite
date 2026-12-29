@@ -9,3 +9,4 @@
 - A job on two sites of one Workday company that moves its posted date once is counted as re-dated once, not marked as a possible ghost.
 - An employer's notice about recruitment fraud, such as "If anyone claiming to be from Contoso asks you to pay a processing fee, please report it", no longer leaves its postings out as a scam. Ones left out for it come back at the next board check.
 - A role type's plain job title takes its plural, and the other way round: `registered nurse` takes "Registered Nurses - ICU". Titles you never want are still matched as written.
+- Where a posting gives a pay range for each place, the one for its own place is read, or else the lowest to the highest. The first was, so **Pay at least** could hide a job that pays enough where you are.

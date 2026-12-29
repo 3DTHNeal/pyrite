@@ -1377,7 +1377,7 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
             changed["board_text"] = posting.description
     # Pay read from a text nobody changed is a rule of Pyrite's that did, which is no news of the posting.
     was_pay = (job["comp"] or "") if (alone or reworded) and not wrote["Pay"] else listing["listed_comp"]
-    if (was_pay != posting.comp and (reworded or posting.comp != sources.find_comp(posting.description, posting.title))
+    if (was_pay != posting.comp and (reworded or posting.comp != sources.find_comp(posting.description, posting.title, posting.location))
             and take("comp", was_pay, posting.comp, wrote["Pay"])):
         news.append(f"pay is now {posting.comp}" if posting.comp else "it no longer gives its pay")
         what.append("pay")
