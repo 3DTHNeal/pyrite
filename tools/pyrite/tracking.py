@@ -112,9 +112,9 @@ def _came_first(conn, job, status: str, day: date) -> list[tuple[str, date]]:
 
 def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) -> str | None:
     """Put the day an application was sent right. What was dated by it alone goes with it: its timeline line, its
-    follow-up, and for an earlier application, whose outcome has no day of its own, the day that came. Undo puts it all
+    follow-up, its being off the work search record, and for an earlier application, whose outcome has no day of its own, the day that came. Undo puts it all
     back. Answers the timeline line, or None when that's the day already on record."""
-    from . import recorded_twice  # which imports modules that import this one
+    from . import recorded_twice, worksearch  # which import modules that import this one
     was = job["applied_at"]
     if not was:
         raise ValueError("This one hasn't been sent, so it has no day to change.")
@@ -145,6 +145,7 @@ def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) 
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?", (*changes.values(), job["id"]))
     conn.executemany("UPDATE events SET ts = ? WHERE id = ?", [(ts, number) for number, _ in moved])
     store.read_mail_back(conn, day)
+    worksearch.redated(conn, job["id"], old, day)
     line = f"Applied on: {old} → {day}"
     keep_undo(conn, job["id"], {**before, "moved": moved, "undone": f"Applied on: {day} → {old}, undone"})
     return line
@@ -579,6 +580,9 @@ def undo(conn, job_id: int) -> str:
         _drop_rounds(conn, job_id, kept)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in UNDO_FIELDS)}, undo = NULL WHERE id = ?",
                  (*fields.values(), job_id))
+    if job["applied_at"] and fields["applied_at"]:
+        from . import worksearch  # Here, since it's built on modules that read this one.
+        worksearch.redated(conn, job_id, store.day_applied(job), store.day_applied(get_job(conn, job_id)))
     if "down" in kept:
         conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (kept["down"]["job"], job_id))
         conn.executemany("UPDATE listings SET closed_at = ?, gone_by = ? WHERE source_key = ? AND source_id = ? AND job_id = ?",

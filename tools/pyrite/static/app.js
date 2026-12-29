@@ -441,6 +441,8 @@ async function api(path, body) {
   if (body) changesMade += 1;
   // A save that changed facts.md can change what's ready to send, so the state is read again now, not at the next poll.
   if (body && data && data.facts_changed) factsSaved(path, data.rechecked);
+  // What was just recorded on a job may be what you logged by hand under Work search, which would count it twice.
+  if (body && data && data.logged_too) toastWithNext(data.logged_too);
   return data;
 }
 
@@ -4053,6 +4055,7 @@ async function refresh(byItself = false) {
   try {
     render(byItself);
     keepState();
+    workFollow();
   } catch (err) {
     // The server answered, so it isn't what's wrong (#850).
     console.error(err);
@@ -5072,9 +5075,11 @@ function toastClear() {
 function toast(text, undo, heard = true) {
   if ($("key-needed")) return;  // It would name a job, and Undo could do nothing.
   const box = $("toast");
+  const and = !box.hidden && toastKept && toastKept.after === changesMade ? ` ${toastKept.text}` : "";
+  toastKept = null;
   box.setAttribute("aria-live", heard ? "polite" : "off");
   const before = document.activeElement;
-  fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
+  fill(box, h("span", {}, text + and), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
     box.hidden = true;
     let back;
     try {
@@ -5100,6 +5105,14 @@ function toast(text, undo, heard = true) {
   requestAnimationFrame(toastClear);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(toastDone, 10000);
+}
+
+// A message that comes with what a press saved, said at once, and again with what the press itself says a moment later,
+// which would take its place.
+let toastKept = null;
+function toastWithNext(text) {
+  toast(text);
+  toastKept = { text, after: changesMade };
 }
 
 // What a run said when it ended while a message with Undo was on show, in order.
@@ -6772,8 +6785,11 @@ async function watchRefresh(id) {
 function localToday(plus = 0) {
   const now = new Date();
   now.setDate(now.getDate() + plus);
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return localDay(now);
 }
+
+// The day a moment falls on here, the same way.
+const localDay = (at) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
 
 // A box for the day something was done, which takes none to come. With `starts`, it starts on today. A page is often left
 // open past midnight, so both are looked at again each minute and as you press anything: what you did goes under the day

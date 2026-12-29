@@ -260,7 +260,10 @@ def undo(conn, jobs: Any) -> None:
     _give_back(conn, kept, changed.get("taken", {}), max(changed.get("events", []), default=0))
     _take_ahead_back(conn, aside, kept, changed.get("ahead", {}))
     conn.executemany("DELETE FROM events WHERE id = ?", [(number,) for number in changed.get("events", [])])
-    conn.executemany(f"INSERT OR IGNORE INTO {worksearch.TAKEN_OFF_TABLE} (activity, day, removed_at) VALUES (?, ?, ?)", changed.get("off", []))
+    if off := changed.get("off"):
+        # Off the record again, on the day it has now, which may have been put right since.
+        conn.execute(f"INSERT OR IGNORE INTO {worksearch.TAKEN_OFF_TABLE} (activity, day, removed_at) VALUES (?, ?, ?)",
+                     (off[0][0], store.day_applied(store.get_job(conn, kept)).isoformat(), max(at for _, _, at in off)))
     # Only where nothing has given the job another change to undo since.
     conn.executemany("UPDATE jobs SET undo = ? WHERE id = ? AND undo IS NULL", [(before, int(job)) for job, before in changed.get("undo", {}).items()])
     conn.execute("DELETE FROM meta WHERE key = ?", (f"{store.JOINED}{aside}",))

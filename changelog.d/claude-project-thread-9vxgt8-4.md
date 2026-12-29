@@ -1,0 +1,9 @@
+### Fixed
+
+- **Work search**, left open, reads the record again when a job changes and when the day turns, so an interview you've just dated, or a new week, shows without leaving the tab. While you're in one of its forms, that waits.
+- With a first day of your claim that's still to come, **Work search** calls no week short or met and keeps what you've done in sight, and the rail has no count against the rule.
+- An application you took off the work search record stays off when you change the day you applied. It came back on the new day without a word.
+- Recording an application, changing its day or logging **Reached out** says when you also logged the same under **Work search** that day, since both count. It was said only when you logged the one by hand second, and never for a contact.
+- An interview you logged by hand under **Work search**, on any day since you applied, settles the notice that it has no day on record.
+- A company's last contact is the day you reached out, not the day you logged it.
+- **Use this rule**, pressed after a lookup in the evening, records the day here and not the day in UTC, which may be tomorrow's.

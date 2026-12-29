@@ -1230,7 +1230,8 @@ def _status_said(conn, status: str, job, uncovered: str = "", on: str | None = N
         said += f" Recorded on {on}."
     if status == "applied" and after["next_action"] == "Follow up" and after["next_action_date"]:
         said += f" Follow up on {after['next_action_date']}."
-    return said
+    twice = worksearch.logged_too(conn, load_config(), job["id"]) if status == "applied" and not job["applied_at"] else ""
+    return said + (f" {words.plain(twice)}" if twice else "")
 
 
 @_with_db
@@ -1244,7 +1245,8 @@ def cmd_outreach(args, conn):
     conn.commit()
     reminder = get_job(conn, args.id)
     when = f" Follow up on {reminder['next_action_date']}." if reminder["next_action"] == "Follow up" and reminder["next_action_date"] else ""
-    print(f"{args.id} {job['company']} - {job['title']}: reached out.{when}")
+    twice = worksearch.logged_too(conn, load_config(), args.id, "contact")
+    print(f"{args.id} {job['company']} - {job['title']}: reached out.{when}" + (f" {words.plain(twice)}" if twice else ""))
 
 
 def _week_text(week: dict[str, Any], rule: dict[str, Any]) -> list[str]:
@@ -1339,7 +1341,8 @@ def cmd_worksearch(args, conn):
         mix = worksearch.rule_mix(rule["employer_contacts"], rule["other_activities"])
         state = f" in {rule['state']}" if rule["state"] else ""
         print(f"The rule{state}: {rule['per_week']} activities a week{mix}, weeks starting "
-              f"{rule['week_starts'].capitalize()}." + ("" if rule["claim_start"] else " Set claim_start under [work_search] to count from your claim."))
+              f"{rule['week_starts'].capitalize()}." + (" Set claim_start under [work_search] to count from your claim." if not rule["claim_start"]
+                                                        else "" if found["claim_began"] else f" No week is held to it before your claim begins, on {rule['claim_start']}."))
         if found["found_else"]:
             print(words.plain(found["found_else"]))
     for week in found["weeks"][:args.weeks]:
