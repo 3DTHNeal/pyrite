@@ -196,6 +196,7 @@ from pyrite import (  # noqa: E402
     market,
     nearby,
     outreach,
+    pagestate,
     pipeline,
     prep,
     prices,
@@ -527,8 +528,8 @@ class ClaudeRun(Base):
         shutil.copytree(MODEL, self.root / "applications" / MODEL.name)
         self.job = self.add(status="ready", app_folder=self.rel, description="A posting.")
         self.conn.commit()
-        for target, name in ((refresh, "ROOT"), (prep, "ROOT"), (cli, "ROOT"), (server, "ROOT"), (store, "ROOT"), (daily, "ROOT"),
-                             (drafts, "ROOT"), (answers, "ROOT"), (outreach, "ROOT")):
+        for target, name in ((refresh, "ROOT"), (prep, "ROOT"), (cli, "ROOT"), (server, "ROOT"), (pagestate, "ROOT"), (store, "ROOT"),
+                             (daily, "ROOT"), (drafts, "ROOT"), (answers, "ROOT"), (outreach, "ROOT")):
             patcher = mock.patch.object(target, name, self.root)
             patcher.start()
             self.addCleanup(patcher.stop)

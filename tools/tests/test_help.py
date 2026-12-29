@@ -16,7 +16,7 @@ from pathlib import Path
 
 from support import CFG, Base, answered
 
-from pyrite import __version__, demo, guide, server, store, update
+from pyrite import __version__, demo, guide, pagestate, server, store, update
 
 GUIDE = guide.DOCS  # The guide itself, where these tests otherwise read a small one of their own.
 
@@ -412,7 +412,7 @@ class InTheBrowser(Folder, Base):
                 self.assertEqual(found[typed][:1], ["Words Pyrite uses"])
         self.assertIn("Unemployment benefits", found["unemployment"])
         # The places come from the server and the panels are drawn by the page, so a panel added to one and not the other fails here.
-        named = {f"{place['tab']} {place['label']}" for place in server._places() if place.get("panel")}
+        named = {f"{place['tab']} {place['label']}" for place in pagestate._places() if place.get("panel")}
         self.assertEqual({panel for panel in panels if not panel.endswith((" Connection", " Claude usage"))}, named)
         self.assertGreater(len(titles), 20)
         self.assertLessEqual(set(titles), set(labels))

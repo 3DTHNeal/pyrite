@@ -13,7 +13,7 @@ from datetime import datetime
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, ClaudeRun, OnThePage
 
-from pyrite import claude_code, cli, daily, health, launch, server, store, tasks, whyfailed
+from pyrite import claude_code, cli, daily, health, launch, pagestate, server, store, tasks, whyfailed
 
 SEVEN = datetime(2026, 11, 3, 7, 0)
 SIGNED_OUT = "Not logged in · Please run /login"
@@ -126,7 +126,7 @@ class FailedRun(ClaudeRun):
                 claude_code.ask(self.conn, self.job, "refresh", ["claude"], "Hi", self.root, 600, 10)
 
     def state(self):
-        with mock.patch.object(tasks, "not_ready", return_value=None), mock.patch.object(server, "IS_EXAMPLE", False):
+        with mock.patch.object(tasks, "not_ready", return_value=None), mock.patch.object(pagestate, "IS_EXAMPLE", False):
             return server.build_state(self.conn, CFG)
 
 

@@ -20,7 +20,7 @@ from pathlib import Path
 import support
 from support import CFG, MODEL, Base, page_code
 
-from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pay, pipeline, postings, refresh, server, store, words
+from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pagestate, pay, pipeline, postings, refresh, server, store, words
 from pyrite import score as scoring
 
 # The example watches no company, since its own are made up (#447), so tests of a board's line watch a fictional one.
@@ -150,7 +150,7 @@ class Dashboard(Base):
         listed = [row["source_key"] for row in server.build_state(self.conn, WATCHING)["sources"]]
         self.assertEqual(sorted(listed), ["greenhouse:sunnydale", "inbox:gmail"])
         # The demo's boards are made up, so the example's search.toml doesn't watch them, and the demo lists them all.
-        with mock.patch.object(server, "IS_EXAMPLE", True):
+        with mock.patch.object(pagestate, "IS_EXAMPLE", True):
             listed = [row["source_key"] for row in server.build_state(self.conn, WATCHING)["sources"]]
         self.assertEqual(sorted(listed), ["greenhouse:sunnydale", "inbox:gmail", "workday:dropped"])
 
@@ -209,7 +209,7 @@ class Dashboard(Base):
         self.add(source_key="manual", source_id="mine")
         self.assertIn("keeps none", first(self.checked({"title": 220}))["text"])
         # The demo is the example on purpose, and a check from before these were counted has nothing to say.
-        with mock.patch.object(server, "IS_EXAMPLE", True):
+        with mock.patch.object(pagestate, "IS_EXAMPLE", True):
             self.assertNotIn("keeps none", first(self.checked({"title": 220})).get("text", ""))
         self.assertNotIn("keeps none", first(self.checked(None)).get("text", ""))
         # Once a board's posting has been kept, a check that finds nothing new is an ordinary one.
@@ -243,7 +243,7 @@ class Dashboard(Base):
         job = self.add(status="ready", fit="stretch", fit_reason=reason)
         send = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send")
         self.assertTrue(send["detail"].endswith("…"))
-        self.assertLessEqual(len(send["detail"]), server.ORDER_REASON + 1)
+        self.assertLessEqual(len(send["detail"]), pagestate.ORDER_REASON + 1)
         self.assertEqual(server.job_detail(self.conn, job, CFG)["fit_reason"], reason)
 
     def test_adding_a_link_already_tracked_opens_that_job_instead(self):
@@ -342,7 +342,7 @@ class Inbox(Base):
         groups = {group["kind"]: group for group in state["inbox"]}
         fresh = groups["New listing"]
         self.assertEqual([o["text"] for o in fresh["orders"]], ["Acme: First", "Acme: Second"])
-        self.assertEqual(fresh["cause"], server.INBOX_CAUSES["New listing"])
+        self.assertEqual(fresh["cause"], pagestate.INBOX_CAUSES["New listing"])
         self.assertEqual([o["detail"] for o in fresh["orders"]], ["Posted yesterday. Score 80.", "Posted yesterday. Score 70."])
         self.assertEqual(len(groups["Send"]["orders"]), 1)
         # Every item is in exactly one group, in the list's own order of urgency.
@@ -351,9 +351,9 @@ class Inbox(Base):
 
     def test_a_group_takes_an_action_only_when_every_item_shares_it(self):
         recheck = {"rank": 1, "kind": "Check again", "action": "recheck", "job_id": 1, "text": "Acme: A", "detail": ""}
-        groups = server._inbox([recheck, {**recheck, "job_id": 2}, {"rank": 2, "kind": "Send", "job_id": 3, "text": "Acme: C", "detail": ""}])
+        groups = pagestate._inbox([recheck, {**recheck, "job_id": 2}, {"rank": 2, "kind": "Send", "job_id": 3, "text": "Acme: C", "detail": ""}])
         self.assertEqual([(g["kind"], len(g["orders"]), g["action"]) for g in groups], [("Check again", 2, "recheck"), ("Send", 1, None)])
-        mixed = server._inbox([recheck, {**recheck, "action": None, "job_id": 2}])
+        mixed = pagestate._inbox([recheck, {**recheck, "action": None, "job_id": 2}])
         self.assertIsNone(mixed[0]["action"])
 
     def test_go_to_names_every_profile_and_settings_section(self):
@@ -1264,7 +1264,7 @@ class Demo(Base):
 
     def test_each_closed_job_says_why_it_closed(self):
         demo.load(self.conn, CFG)
-        closed = {job["company"]: job for job in server.build_state(self.conn, CFG)["jobs"] if job["status"] in server.CLOSED_STATUSES}
+        closed = {job["company"]: job for job in server.build_state(self.conn, CFG)["jobs"] if job["status"] in pagestate.CLOSED_STATUSES}
         self.assertIn("safety certification", closed["Soylent Labs"]["closing_note"])
         self.assertNotEqual(closed["Soylent Labs"]["closing_note"], closed["Soylent Labs"]["fit_reason"])
         self.assertTrue(closed["Aperture Science"]["closing_note"])

@@ -88,6 +88,13 @@ class Layers(unittest.TestCase):
                  if name not in ("server.py", "cli.py", "launch.py", *ENTRY_POINTS) and "server" in imports_of(path, name)]
         self.assertEqual(users, [])
 
+    def test_the_pages_state_is_worked_out_below_the_server_and_for_it_alone(self):
+        # #239: it was most of server.py. The server answers with it, and nothing it's worked out from reaches back up.
+        users = [name for name, path in modules() if "pagestate" in imports_of(path, name)]
+        self.assertEqual(users, ["server.py"])
+        self.assertLessEqual({"store", "pipeline"}, imports_of(PACKAGE / "pagestate.py", "pagestate.py"))
+        self.assertTrue({"server", "cli"}.isdisjoint(imports_of(PACKAGE / "pagestate.py", "pagestate.py")))
+
     def test_a_module_gives_a_name_one_meaning(self):
         # A second constant of the same name takes over from the first in every function above it, without a word: one for
         # #595 turned honest denials into claims, a thousand lines away.

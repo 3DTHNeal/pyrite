@@ -12,7 +12,7 @@ from unittest import mock
 import support
 from support import CFG, CONFIDENTIAL, LETTER, RESUME, WORKSPACE, Base
 
-from pyrite import daily, options, pipeline, server, signals, store
+from pyrite import daily, options, pagestate, pipeline, server, signals, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -112,7 +112,7 @@ class WarnedDrafts(Browser):
     def test_the_words_for_who_has_something_worth_a_look(self):
         for warned, of, said in ((1, 1, "It has"), (2, 2, "Both have"), (3, 3, "All 3 have"), (1, 4, "1 of them has"),
                                  (2, 4, "2 of them have")):
-            self.assertEqual(server._warned_words(warned, of), said)
+            self.assertEqual(pagestate._warned_words(warned, of), said)
 
     def test_to_do_pipeline_the_header_and_the_panel_mark_it(self):
         def look(page, dialogs):

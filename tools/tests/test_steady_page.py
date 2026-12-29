@@ -13,7 +13,7 @@ import support  # Points PYRITE_HOME at a copy of the example before Pyrite load
 from support import CFG
 
 import test_announce
-from pyrite import backup, gaps, recheck, server, store
+from pyrite import backup, gaps, pagestate, recheck, server, store
 
 assert support
 
@@ -293,7 +293,7 @@ class WhatYouOpenedStays(Steady):
         order = {"rank": 0, "kind": "Possible scam", "job_id": None, "alert_id": 7, "text": "careers@example.net: Your offer", "detail": "Asks for money.",
                  "mail_text": "Send a deposit for your laptop.\n" * 6, "badge": "now"}
         state["orders"].insert(0, order)
-        state["inbox"] = server._inbox(state["orders"])
+        state["inbox"] = pagestate._inbox(state["orders"])
         with mock.patch.object(server, "build_state", return_value=state):
             self.browse(lambda page: (self.up(page), self.through(page, "#orders .mail-fold")), "#todo")
 

@@ -10,7 +10,7 @@ import unittest.mock as mock
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG
 
-from pyrite import profile, resumeimport, server, store, tasks, workspace
+from pyrite import pagestate, profile, resumeimport, server, store, tasks, workspace
 from test_resume_import import MESSY, Tmp
 
 
@@ -20,7 +20,7 @@ class Offer(Tmp):
         self.root = self.dir / "ws"
         workspace._make_blank(self.root / "profile", "Jordan Lee")
         for patcher in (mock.patch.object(store, "ROOT", self.root), mock.patch.object(store, "IS_EXAMPLE", False),
-                        mock.patch.object(server, "IS_EXAMPLE", False)):
+                        mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(pagestate, "IS_EXAMPLE", False)):
             patcher.start()
             self.addCleanup(patcher.stop)
 

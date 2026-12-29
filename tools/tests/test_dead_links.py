@@ -10,7 +10,7 @@ from datetime import timedelta
 import support
 from support import CFG, Base, Clock, stub_feed
 
-from pyrite import discover, link, net, server, sources, store, tracking, words
+from pyrite import discover, link, net, pagestate, server, sources, store, tracking, words
 from test_detail_pane import Browsing
 
 assert support  # imported first, for the throwaway workspace
@@ -626,7 +626,7 @@ class ReadyDrafts(Checked):
         self.check(self.other())
         drafts = [order for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Draft closed"]
         self.assertEqual([(order["job_id"], order["own"]) for order in drafts], [(job, "Its posting is gone.")])
-        self.assertIn("Draft closed", server.INBOX_CAUSES)
+        self.assertIn("Draft closed", pagestate.INBOX_CAUSES)
         self.conn.execute("UPDATE jobs SET closed_out_at = '2020-01-01T00:00:00+00:00' WHERE id = ?", (job,))
         self.assertNotIn("Draft closed", [order["kind"] for order in server.build_state(self.conn, CFG)["orders"]])
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import doctor, factsuggest, postings, profile, score, server, steps, store, tomledit, update, workspace
+from pyrite import doctor, factsuggest, pagestate, postings, profile, score, server, steps, store, tomledit, update, workspace
 from pyrite.sections import companies
 
 # A resume headed with another form of the workspace's name, and a role with no place.
@@ -47,6 +47,7 @@ class FirstRun(unittest.TestCase):
         workspace._start_setup(self.root)
         for patcher in (mock.patch.object(store, "ROOT", self.root), mock.patch.object(store, "IS_EXAMPLE", False),
                         mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "ROOT", self.root),
+                        mock.patch.object(pagestate, "IS_EXAMPLE", False), mock.patch.object(pagestate, "ROOT", self.root),
                         mock.patch.object(store, "CONFIG_PATH", self.root / "profile" / "search.toml"),
                         mock.patch.object(store, "DB_PATH", self.root / "data" / "pyrite.db"),
                         mock.patch.object(doctor, "mail_check", return_value={"ok": None, "what": "Reply detection isn't set up", "fix": ""}),
@@ -351,7 +352,7 @@ class FirstRun(unittest.TestCase):
             path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
         need = next(n for n in profile.view()["needs"] if "run notes" in n["title"])
         self.assertEqual((need["severity"], need["tab"]), ("info", "profile/roles"))
-        self.assertFalse([o for o in server._setup_orders(store.load_config()) if "run notes" in o["text"]])
+        self.assertFalse([o for o in pagestate._setup_orders(store.load_config()) if "run notes" in o["text"]])
 
     def imported(self):
         found = server._import_resume({"name": "cv.txt", "data": base64.b64encode(CV.encode()).decode(), "based_on": profile.versions()})
@@ -443,7 +444,7 @@ class FirstRun(unittest.TestCase):
 
         def both():
             needs = [n for n in profile.view()["needs"] if n["severity"] != "info"]
-            orders = server._setup_orders(store.load_config())
+            orders = pagestate._setup_orders(store.load_config())
             self.assertEqual([o["text"] for o in orders], [n["title"] for n in needs])
             return [o["text"] for o in orders]
 
@@ -545,7 +546,7 @@ class FirstRun(unittest.TestCase):
         self.assertIn("where", profile.view()["guide"]["left"])
         said = [n for n in profile.view()["needs"] if n["step"] == "where"]
         self.assertEqual(len(said), 1)
-        self.assertIn(said[0]["title"], [order["text"] for order in server._setup_orders(store.load_config())])
+        self.assertIn(said[0]["title"], [order["text"] for order in pagestate._setup_orders(store.load_config())])
         # Changing something else there isn't an answer.
         config = tomledit.set_value(profile.read("config"), "market", "state", "Illinois")
         server._save_profile({"changes": {"config": config}, "based_on": profile.versions(), "step": "where"})
@@ -676,6 +677,7 @@ class FirstRun(unittest.TestCase):
             return page.is_visible("#update-open"), page.evaluate("() => helpUpdates().textContent")
 
         with mock.patch.object(server, "update_state", UPDATE_STATE), mock.patch.object(server, "IS_EXAMPLE", True), \
+                mock.patch.object(pagestate, "IS_EXAMPLE", True), \
                 mock.patch.object(store, "IS_EXAMPLE", True), mock.patch.object(store, "NEEDS_SETUP", True), \
                 mock.patch.object(store, "nothing_named", return_value=True), \
                 mock.patch.object(update, "moved", return_value=None), \
@@ -713,6 +715,7 @@ class FirstRun(unittest.TestCase):
             return before, focused, other, page.inner_text("#setup-error")
 
         with mock.patch.object(server, "update_state", UPDATE_STATE), mock.patch.object(server, "IS_EXAMPLE", True), \
+                mock.patch.object(pagestate, "IS_EXAMPLE", True), \
                 mock.patch.object(store, "IS_EXAMPLE", True), mock.patch.object(store, "NEEDS_SETUP", True), \
                 mock.patch.object(store, "nothing_named", return_value=True):
             self.assertEqual(self.browse(look), (False, "setup-use", False, ""))
@@ -801,7 +804,7 @@ class FirstRun(unittest.TestCase):
             return page.inner_text("#orders")
 
         # A new workspace has setup items, so To do isn't empty; with none, it says what comes next.
-        with mock.patch.object(server, "_setup_orders", return_value=[]):
+        with mock.patch.object(pagestate, "_setup_orders", return_value=[]):
             shown = self.browse(look)
         self.assertIn("The boards haven't been checked", shown)
         self.assertIn("Check the boards now reads every company you watch", shown)
@@ -829,7 +832,7 @@ class FirstRun(unittest.TestCase):
                 return [draw(null), draw({ active: true })];
             }""", leftover)
 
-        with mock.patch.object(server, "_setup_orders", return_value=[]):
+        with mock.patch.object(pagestate, "_setup_orders", return_value=[]):
             shown, during = self.browse(look)
         self.assertIn("Your run notes are still empty.", shown)
         self.assertIn("Check the boards now", shown)
