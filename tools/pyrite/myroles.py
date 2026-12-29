@@ -239,8 +239,9 @@ def type_now(track: str | None, cfg: dict[str, Any] | None) -> str:
     found = (cfg or {}).get("track")
     types = [each for each in found if isinstance(each, dict) and each.get("name")] if isinstance(found, list) else []
     name = (track or "").lower()
-    if not name or any(str(each["name"]).lower() == name for each in types):
-        return track or ""
+    own = [str(each["name"]) for each in types if str(each["name"]).lower() == name]
+    if not name or own:
+        return track if track and track in own else own[0] if name else ""
     had = []
     for each in types:
         was = each.get("renamed_from") or []
@@ -296,8 +297,12 @@ def told(job, root: Path, cfg: dict[str, Any] | None = None) -> tuple[str, str]:
     notes = _file(root, "profile/run-notes.md")
     track = job["track"] if "track" in job.keys() else None  # noqa: SIM118
     chosen = role_for(job["title"], track, read(notes), cfg)
-    kind = chosen["name"] if chosen else type_now(track, cfg)
-    emphasis = next((name for name, said in runnotes.emphasis_tracks(notes) if said and name.lower() == kind.lower()), "")
+    # Its role type's line is under the name that has now, which My roles shows, or else the one the job is filed under.
+    kinds = [type_now(track, cfg), track or ""]
+    if chosen:
+        kinds = [chosen["name"], *(kinds if chosen["name"].lower() in (kind.lower() for kind in kinds) else [])]
+    lines = [name for name, said in runnotes.emphasis_tracks(notes) if said]
+    emphasis = next((line for kind in kinds for line in runnotes.lines_for([kind], lines).values()), "")
     by_track = f"Under Emphasis by track in `profile/run-notes.md`, the line for “{emphasis}” is this job's.\n" if emphasis else ""
     if chosen is None:
         return f"\n{PROMPT_HEADING}\n\n{by_track}" if by_track else "", ""
@@ -359,14 +364,19 @@ def edited(conn, job_id: int, before: bytes | None, now: bytes | None) -> None:
         wrote(conn, job_id, _written(conn, job_id).get(_digest(before), ""), before, now)
 
 
-def written_with(conn, job) -> str:
+def written_with(conn, job, cfg: dict[str, Any] | None = None) -> str:
     """The My roles entry a job's resume, as it is now, was written with, or "" for none and where it isn't known: one
-    written before this was kept, by you, or changed outside the dashboard."""
+    written before this was kept, by you, or changed outside the dashboard. One that has gone with its role type's rename
+    since is named as it is now too."""
     kept = _written(conn, job["id"])
     try:
-        return kept.get(_digest((store.ROOT / job["app_folder"] / "resume.md").read_bytes()), "") if kept and job["app_folder"] else ""
+        name = kept.get(_digest((store.ROOT / job["app_folder"] / "resume.md").read_bytes()), "") if kept and job["app_folder"] else ""
     except OSError:
         return ""
+    now = type_now(name, cfg)
+    if now.lower() == name.lower() or any(one["name"].lower() == name.lower() for one in read(_file(store.ROOT, "profile/run-notes.md"))):
+        return name
+    return f"{name}, now {now}"
 
 
 # ---------- the section's form ----------

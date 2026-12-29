@@ -140,9 +140,9 @@ Search your background and press **Lead with** or **Also use**. A draft puts wha
 
 The picks are kept under **My roles** in `run-notes.md`. A line of your own under a role there is kept, and a draft for that role is told it. A run that doesn't write a draft isn't given the section. Renaming a role type under Roles you want renames its picks too, and a job already drafted under the old name still gets them.
 
-**What drafts lead with**, on each role type's card, is the same in your own words: its line under **Emphasis by track** in `run-notes.md`, which the daily run and a [generic resume](#generic-resume) read. This is the only section that edits it. It follows a rename of the role type and goes when the role type does. A line there for a role of your own shows on its card, and is changed in the file.
+**What drafts lead with**, on each role type's card, is the same in your own words: its line under **Emphasis by track** in `run-notes.md`, which the daily run and a [generic resume](#generic-resume) read. This is the only section that edits it. In whatever case its name is written there, it follows a rename of the role type and goes when the role type does. A rename to a name that has a line there already is refused, since one of the two would go unread. A line there for a role of your own shows on its card, and is changed in the file.
 
-A job's panel says **Resume written with** and the role's name when a run wrote its resume with that role's picks or your note on it. It goes by the resume's own text, so an edit you save on the dashboard keeps it. It says nothing of a resume written before Pyrite kept this, written with no role here, or changed in another program.
+A job's panel says **Resume written with** and the role's name when a run wrote its resume with that role's picks or your note on it, and the new name too once its role type has been renamed. It goes by the resume's own text, so an edit you save on the dashboard keeps it. It says nothing of a resume written before Pyrite kept this, written with no role here, or changed in another program.
 
 ![My roles, with what a product management role leads with and what Claude suggests adding](screenshots/profile-my-roles.png)
 

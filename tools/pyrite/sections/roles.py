@@ -5,7 +5,7 @@ from contextlib import closing
 from typing import Any
 
 from .. import dealbreakers, discover, factsdoc, myroles, phrases, runnotes, score, store, tomledit, workspace
-from ..steps import MAX_PATTERN, Draft, Plan, _config, _list, _one_line, drafter, view_part
+from ..steps import MAX_PATTERN, Draft, _config, _list, _one_line, _set_emphasis, drafter, view_part
 
 # The "**Roles so far:**" bullet in run-notes.md, prose about the kinds of role you've gone for.
 ROLES_SO_FAR = re.compile(r"(?P<head>(?P<indent>[ \t]*)[-*][ \t]+\*\*Roles so far:?\*\*:?)(?P<text>.*)")
@@ -111,51 +111,6 @@ def _points(raw, what: str, least: int = 0) -> int:
     if not number.is_integer() or not least <= number <= MAX_POINTS:
         raise ValueError(f"{what} should be a whole number from {least} to {MAX_POINTS}.")
     return int(number)
-
-
-def _set_emphasis(text: str, kept: list[tuple[str | None, str, str | None]], removed: list[str]) -> tuple[str, int]:
-    """run-notes.md with each track's line under Emphasis by track renamed, changed, added or taken out to match.
-    `kept` is each track's old name (None for a new one), its name now, and its emphasis, or None to leave it as is."""
-    found = runnotes.emphasis(text)
-    lines = found["tracks"]
-    doc = factsdoc.Doc(text)
-    plan = Plan()
-    adds: list[str] = []
-    count = 0
-    for old, new, said in kept:
-        at = lines.get(old) if old is not None else None
-        if at is None:
-            if said:
-                adds.append(f"*{new}:* {said}")
-                count += 1
-            continue
-        line, was = at
-        want = was if said is None else said
-        item = found["items"].get(old)
-        if not want:
-            plan.delete(line, item.end if item else line + 1)
-            count += 1
-        elif new != old or want != was:
-            match = runnotes.LINE.fullmatch(doc.bare(line))
-            assert match is not None  # It was found by this pattern.
-            if item:
-                plan.change(doc.said(item, f"*{new}:* {want}"))
-            else:
-                plan.set(line, f"{match['lead']}*{new}:* {want}")
-            count += 1
-    for old in removed:
-        if old in lines:
-            item = found["items"].get(old)
-            plan.delete(lines[old][0], item.end if item else lines[old][0] + 1)
-            count += 1
-    if adds and found["line"] is not None:
-        plan.insert(found["end"], [found["lead"] + line for line in adds])
-    plan.apply(doc)
-    if adds and found["line"] is None:
-        if not text.strip():
-            return "# Run notes\n\n- **Emphasis by track:**\n" + "".join(f"  - {line}\n" for line in adds), count
-        runnotes.append(doc, ["- **Emphasis by track:**", *(f"  - {line}" for line in adds)])
-    return doc.render(), count
 
 
 def _roles_so_far(text: str) -> dict[str, Any]:
@@ -569,6 +524,23 @@ def _dealbreakers_follow(text: str, cfg: dict[str, Any], was: list[Any], now: li
                   "Dealbreakers has the flags you can tick." for flag in called if flag in had - have]
 
 
+def _emphasis_follows(text: str, names: list[str], renames: dict[str, str], removed: list[str]) -> tuple[str, int]:
+    """run-notes.md with the line under Emphasis by track of each role type in `names` following its rename, or taken out
+    with it. What it says is My roles' to edit. A line that's there under the new name would hide the one renamed onto it,
+    so that's refused."""
+    lines = [name for name, _ in runnotes.emphasis_tracks(text)]
+    under = runnotes.lines_for([*(name for name in names if name not in removed), *removed], lines)
+    moves = {line: renames[name] for name, line in under.items() if name in renames}
+    gone = [line for name, line in under.items() if name in removed]
+    for line, new in moves.items():
+        taken = next((each for each in lines if each not in moves and each not in gone and each.lower() == new.lower()
+                      and (each == new or new.lower() != line.lower())), None)
+        if taken:
+            raise ValueError(f"run-notes.md has a line for “{taken}” under Emphasis by track already, beside the one for “{line}”. "
+                             "Take one out in the file first, or use another name.")
+    return _set_emphasis(text, [(line, new, None) for line, new in moves.items()], gone)
+
+
 @drafter("roles")
 def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -> Draft:
     out = dict(texts)
@@ -580,11 +552,9 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     if "tracks" in edits:
         config, count, wanted, removed = _write_tracks(config, cfg, edits["tracks"])
         old_names = {i: str(t.get("name", "")) for i, t in enumerate(_tracks(cfg)) if isinstance(t, dict)}
-        # Each role type's line under Emphasis by track follows its name. What it says is My roles' to edit.
-        moves: list[tuple[str | None, str, str | None]] = [
-            (old_names.get(w["index"]) if w["index"] is not None else None, w["name"], None) for w in wanted]
-        out["run_notes"], said = _set_emphasis(texts["run_notes"], moves, removed)
-        out["run_notes"], clash = myroles.renamed(out["run_notes"], {old: new for old, new, _ in moves if old and old != new})
+        renames = {old_names[w["index"]]: w["name"] for w in wanted if w["index"] is not None and old_names[w["index"]] not in ("", w["name"])}
+        out["run_notes"], said = _emphasis_follows(texts["run_notes"], list(old_names.values()), renames, removed)
+        out["run_notes"], clash = myroles.renamed(out["run_notes"], renames)
         notes += clash
         count += said
     if "roles_so_far" in edits:

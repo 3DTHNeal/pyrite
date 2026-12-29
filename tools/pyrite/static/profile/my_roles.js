@@ -34,6 +34,11 @@ profileStep("my_roles", {
     let jobs = data.jobs;
     const typeOf = (role) => data.track_names.find((n) => same(n, role.name));
     const isTrack = (role) => Boolean(typeOf(role));
+    // The card a role type's line is typed on: its own, or with none, as once that's renamed, the first with its name.
+    const lineCard = (type) => {
+      const named = form.filter((r) => !r.removed && typeOf(r) === type);
+      return named.find((r) => same(r.was === null ? r.name : r.was, type)) || named[0];
+    };
     const review = h("div", { class: "profile-review" }, profileReview(null));
     const cards = new Map();
     const send = profileDrafter(ctx, (result, err) => {
@@ -91,7 +96,7 @@ profileStep("my_roles", {
       };
 
       const name = h("input", { type: "text", value: role.name, disabled: off, "aria-label": "Role name", maxlength: 80, placeholder: "Such as Product management" });
-      name.addEventListener("input", () => { role.name = name.value; myRolesOpen = role.name.trim(); if (role.asked) role.asked.name = role.name; tell(); hint(); drawLeads(); changed(); });
+      name.addEventListener("input", () => { role.name = name.value; myRolesOpen = role.name.trim(); if (role.asked) role.asked.name = role.name; tell(); hint(); cards.forEach((each) => each.drawLeads()); changed(); });
 
       const chips = h("div", { class: "profile-chips" });
       const drawTitles = () => fill(chips, role.titles.map((words) => h("span", { class: "profile-chip" }, h("span", {}, words),
@@ -109,6 +114,7 @@ profileStep("my_roles", {
       const ownWords = h("div", {});
       const drawLeads = () => {
         const type = typeOf(role);
+        if (type && lineCard(type) !== role) { fill(ownWords); return; }
         const box = type ? h("input", { type: "text", value: leads[type], disabled: off, "aria-label": `What drafts lead with for ${type}`,
           placeholder: "Such as: the evaluation harness and the pilot results lead" }) : null;
         if (box) box.addEventListener("input", () => { leads[type] = box.value; changed(); });
@@ -241,7 +247,7 @@ profileStep("my_roles", {
         const buttons = row ? [...row.querySelectorAll("button:not(:disabled)")] : [];
         (buttons.find((b) => b.textContent === text) || buttons[0] || query).focus();
       };
-      Object.assign(card, { tell, ask, drawOffered, offered, heard, name, box, redraw, focusPick });
+      Object.assign(card, { tell, ask, drawLeads, drawOffered, offered, heard, name, box, redraw, focusPick });
       drawTitles();
       hint();
       drawLeads();

@@ -205,7 +205,7 @@ def _clean_markup(line: str) -> str:
 
 # A draft cites the fact behind a number as [#id], an id the fact bank gives that fact as {#id} at the end of its line.
 # The builder drops citations from the documents (tools/build_resume.py keeps the same pattern), and every check but
-# the binding below reads the draft without them.
+# the binding in checks.py reads the draft without them.
 CITATION = re.compile(r"[ \t]*\[#([a-z0-9][a-z0-9-]{0,40})\]")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 # A full stop that ends a word like these doesn't end the sentence: "the U.S. and Canada", "i.e. one per requirement".

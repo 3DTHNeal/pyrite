@@ -3,8 +3,7 @@ run-notes.md."""
 from typing import Any
 
 from .. import myroles, runnotes
-from ..steps import Draft, _one_line, drafter, view_part
-from .roles import _set_emphasis
+from ..steps import Draft, _one_line, _set_emphasis, drafter, view_part
 
 # Open jobs named under each role. The count covers every one.
 JOBS_NAMED = 3
@@ -35,8 +34,9 @@ def _leads(run_notes: str, cfg: dict[str, Any]) -> dict[str, tuple[str, str]]:
     """Each role type's line under Emphasis by track, what its drafts lead with in your own words: the name it's under
     there, which a draft is matched to in any case, and what it says."""
     said = dict(runnotes.emphasis_tracks(run_notes))
-    return {name: next(((each, said[each]) for each in sorted(said, key=lambda each: each != name) if each.lower() == name.lower()), (name, ""))
-            for name in _track_names(cfg)}
+    names = _track_names(cfg)
+    under = runnotes.lines_for(names, list(said))
+    return {name: (under.get(name, name), said.get(under.get(name, name), "")) for name in names}
 
 
 def _set_leads(run_notes: str, cfg: dict[str, Any], raws: Any) -> tuple[str, int]:
