@@ -16,6 +16,11 @@ def left(text: str) -> list[str]:
     return read(text).listed.left
 
 
+def named_at_all(text: str) -> list[str]:
+    found = read(text).listed
+    return found.left + found.other
+
+
 class Quiet(unittest.TestCase):
     """What's ordinary on a resume read right isn't named, or the lines that matter would be lost among it."""
 
@@ -27,12 +32,13 @@ class Quiet(unittest.TestCase):
                "Led the change to ISO 22000:2018", "Hired 6 people between 2016 and 2019", "Answered 555-010-2019 for orders", "Promoted to lead after one year, 2016",
                "Supervised the night manager and two leads who ran the line from 2017 to 2019", "Cooked for up to 1,900 people at the 2018 county fair",
                "Prepared diploma ceremonies for 300", "Scored 98% in the May 2017 audit", "Reported to the General Manager", "Handled Q3 2018 stock counts",
+               "Received Cook of the Quarter, Fall 2018", "Precepted 6 students from State University in 2019",
                "Called 555.010.2019 for orders", "Cut waste in 6 months", "Kept the till, the floor and, for 2 years, the books")
 
     def test_a_bullet_with_a_date_of_its_own(self):
         for bullet in self.BULLETS:
             with self.subTest(bullet):
-                self.assertEqual(left(TOP + JOBS.format(f"- {bullet}")), [])
+                self.assertEqual(named_at_all(TOP + JOBS.format(f"- {bullet}")), [])
 
     def test_a_jobs_own_paragraph(self):
         for row in ("Hired as a dishwasher in 2015 and promoted twice", "A 90-seat diner open since 1962, with a crew of 14", "Reported to the owner."):
@@ -75,10 +81,29 @@ class Named(unittest.TestCase):
         for heading in ("Where life took me", "KITCHENS", "", "Languages\nSpanish", "Certifications\nCPR, 2021", "Training", "Volunteer", "Education\nState University, 2010"):
             for dates in self.DATES:
                 with self.subTest(heading=heading, dates=dates):
-                    named = left(f"{TOP}{heading}\n\nHost, Fabrikam Grill     {dates}\n- Seated guests.\n")
+                    found = read(f"{TOP}{heading}\n\nHost, Fabrikam Grill     {dates}\n- Seated guests.\n").listed
+                    named = found.other if heading == "Volunteer" else found.left
                     if heading == "Volunteer" and dates in ("2012", "Summer 2012", "summers 2011 and 2012", "since 2012"):  # A year is ordinary there.
                         continue
                     self.assertTrue(any("Host, Fabrikam Grill" in one for one in named), named)
+
+    OTHERS = ("LICENSES & CREDENTIALS\nServSafe Manager, March 2019\nCDL Class B, State of Ohio, 2012 - Present", "Licensure\n\nRegistered Dietitian, State of Ohio, 2015 - 2025",
+              "VOLUNTEER & COMMUNITY\nCoach, Little League, 2016 - 2019", "Volunteer\nFree Clinic of Dayton, 2015 - 2018", "PROJECTS\nMenu Mapper (2020 - 2022)",
+              "Selected Projects\nCookbook app, Lead Developer, Jan 2019 - Mar 2019", "MEMBERSHIPS\nAmerican Culinary Federation, 2017 - present",
+              "Awards\nContoso Fellowship, State University, 2016 - 2017", "PROFESSIONAL DEVELOPMENT\nKnife Skills, State University Extension, 2018 - 2019",
+              "TALKS\nGrilling at Scale, Midwest Food Conference, June 2019 - July 2019")
+
+    def test_volunteer_work_a_licence_an_award_or_a_project_is_named_apart(self):
+        for over in ("", "Education\nB.S. Biology, State University, 2014\n\n", "Certifications\nCPR, 2021\n\n"):
+            for section in self.OTHERS:
+                if not over and not section.partition("\n")[0].isupper():
+                    continue  # Right after the jobs, only capitals or a file's own heading tell one from an employer.
+                with self.subTest(section, over=over):
+                    found = read(f"{TOP}{JOBS.format('- Cooked.')}\n{over}{section}\n").listed
+                    self.assertEqual((len(found.jobs), found.left, len(found.other)), (1, [], section.strip().count("\n") - section.count("\n\n")))
+                    self.assertEqual(found.schools, ["B.S. Biology, State University, 2014"] if "Education" in over else [])
+        named = read(f"{TOP}{JOBS.format('- Cooked.')}\nCertifications\nCPR, 2021\nHost, Fabrikam Grill, 2012 - 2014\nMBA, State University, 2010\n").listed.left
+        self.assertEqual(named, ["Host, Fabrikam Grill, 2012 - 2014 (under Certifications)", "MBA, State University, 2010 (under Certifications)"])
 
     def test_a_job_with_only_how_long_it_lasted(self):
         for row in ("Fabrikam Grill (6 years)", "Fabrikam Grill, 18 months, night porter", "Fabrikam Grill - 2.5 yrs", "Fabrikam Grill | two years"):
@@ -111,11 +136,50 @@ class Named(unittest.TestCase):
                 with self.subTest(row=row, heading=heading):
                     if row == "MBA" and not heading:
                         continue  # That's a headline.
-                    named = left(f"{TOP}{JOBS.format('- Cooked.')}\n{heading}\n{row}\n" if heading else f"{TOP}Cook\n{row}\n")
+                    named = named_at_all(f"{TOP}{JOBS.format('- Cooked.')}\n{heading}\n{row}\n" if heading else f"{TOP}Cook\n{row}\n")
                     self.assertTrue(any(row in one for one in named), named)
 
 
 class Read(unittest.TestCase):
+    ENDS = ("From: June 2019 To: May 2021", "From: 06/2019\nTo: 05/2021", "Start Date: June 2019   End Date: May 2021", "from: June 2019, to: May 2021", "Dates: June 2019 to May 2021",
+            "Dates of employment: June 2019 - May 2021", "Start: June 2019 End: May 2021", "June 2019 - May 2021 · 1 yr 11 mos", "June 2019 - May 2021 (2 years)")
+    ORDERS = ("{title}\n{employer}, Dayton, OH\n{dates}\n- Cooked.\n", "{employer}, Dayton, OH\n{dates}\n{title}\n- Cooked.\n",
+              "Employer: {employer}\nPosition: {title}\n{dates}\nDuties: Cooked.\n")
+
+    def test_a_forms_dates_and_a_length_beside_them(self):
+        for dates in self.ENDS:
+            for order in self.ORDERS[:3 if dates.lower().startswith(("from", "start")) else 2]:
+                with self.subTest(dates, order=order):
+                    text = (f"{TOP}EXPERIENCE\n\n{order.format(title='Line Cook', employer='Contoso Diner', dates=dates)}\n"
+                            f"{order.format(title='Host', employer='Fabrikam Grill', dates=dates.replace('2021', '2019').replace('June 2019', 'May 2017').replace('06/2019', '05/2017'))}")
+                    found = read(text).listed
+                    self.assertEqual(found, resumelist.Listed(["Line Cook · Contoso Diner · Jun 2019 – May 2021", "Host · Fabrikam Grill · May 2017 – May 2019"]))
+
+    def test_a_job_read_isnt_left_over_too(self):
+        for job in ("Line Cook (Full-time)\nContoso Diner · Dayton, OH\nJune 2019 – May 2021 · 1 yr 11 mos\n", "Contoso Diner (2 years)\nLine Cook, June 2019 – May 2021\n",
+                    "Line Cook\nContoso Diner\nDayton, OH\nJune 2019 – May 2021, on call\n"):
+            with self.subTest(job):
+                found = read(f"{TOP}EXPERIENCE\n\n{job}- Cooked.\n").listed
+                self.assertEqual((len(found.jobs), found.left, found.other), (1, [], []))
+
+    def test_what_a_line_says_of_the_job_over_it_stays_there(self):
+        for said in ("Supervisor: Dana Lee", "Manager: Dana Lee, 555-010-0100", "Reported to: the General Manager", "Reason for leaving: store closed"):
+            for gap in ("", "\n"):
+                for employer in ("Fabrikam Grill, Dayton, OH\nHost, 2012 - 2014", "Host, Fabrikam Grill, 2012 - 2014"):
+                    with self.subTest(said, gap=gap, employer=employer):
+                        found = read(f"{TOP}EXPERIENCE\n\nContoso Diner, Dayton, OH\nLine Cook, 2015 - 2019\n- Cooked.\n{gap}{said}\n{gap}{employer}\n- Seated guests.\n")
+                        self.assertIn(f"- Cooked.\n{said}\n### Fabrikam Grill\n#### Host", found.text)
+                        self.assertFalse([note for note in found.notes if said in note])
+
+    def test_a_part_of_a_job_in_capitals_ends_no_jobs(self):
+        found = read(f"{TOP}EXPERIENCE\n\nLine Cook, Contoso Diner, 2015 - 2019\n- Cooked.\nKEY AWARDS & RECOGNITION\n- Cook of the Year\n\n"
+                     "Host, Fabrikam Grill, 2012 - 2014\n- Seated guests.\n").listed
+        self.assertEqual((len(found.jobs), found.left, found.other), (2, [], []))
+
+    def test_a_grade_under_a_degree_is_no_degree(self):
+        self.assertEqual(read(f"{TOP}Education\nState University\nB.S. Biology, May 2014\nGPA 3.8, Dean's List 2010-2012\n").listed.schools,
+                         ["State University, B.S. Biology, May 2014, GPA 3.8, Dean's List 2010-2012"])
+
     def test_each_job_and_degree_as_read(self):
         found = read(f"{TOP}{JOBS.format('- Cooked.')}\nHost\nFabrikam Grill, Dayton, OH\n2012 - 2014\n- Seated guests.\n\n"
                      "Education\nState University\nB.S. Biology, May 2014\n\nDayton High School\nDiploma, 2010\n").listed
@@ -136,8 +200,9 @@ class Read(unittest.TestCase):
                                                        "Cook\n" * times), 200)
 
     def test_the_command_prints_it(self):
-        told = resumelist.said(resumelist.Listed(["Host · Fabrikam Grill · 2012 – 2014"], [], ["Cook, 2010 (at the top)"]))
+        told = resumelist.said(resumelist.Listed(["Host · Fabrikam Grill · 2012 – 2014"], [], ["Cook, 2010 (at the top)"], ["CPR, 2010 - 2012 (under Certifications)"]))
         self.assertEqual(told, ["Read 1 job:", "  Host · Fabrikam Grill · 2012 – 2014", "Read no degrees or schools.",
+                                "In sections of volunteer work, certificates, projects and the like, which aren't read as jobs:", "  CPR, 2010 - 2012 (under Certifications)",
                                 "In none of those, though it has a date, a length of time, a school or a degree. Check whether it's a job or a degree that was missed:",
                                 "  Cook, 2010 (at the top)"])
 
@@ -159,7 +224,7 @@ class OwnHeadings(unittest.TestCase):
             with self.subTest(heading):
                 found = read(f"{TOP}{heading}\nHost     2012 – 2014\n- Seated guests.\n").listed
                 self.assertEqual(found.jobs, [])
-                self.assertEqual(len(found.left), 1)
+                self.assertEqual(len(found.left + found.other), 1)
 
     def test_none_is_taken_where_there_is_an_experience_section(self):
         self.assertNotIn("your Experience section", " ".join(read(f"{TOP}{JOBS.format('- Cooked.')}\nKitchen work\nHost, Fabrikam Grill     2012 – 2014\n").notes))

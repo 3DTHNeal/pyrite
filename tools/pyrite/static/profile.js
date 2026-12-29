@@ -1574,12 +1574,13 @@ function profilePickResume() {
 }
 
 // What was read, to hold against the resume: each job, each degree, and each line with a date or a school that's in neither.
-function profileListed({ jobs, schools, left }) {
+function profileListed({ jobs, schools, left, other }) {
   const list = (rows) => h("ul", {}, rows.map((row) => h("li", {}, row)));
   return h("div", { class: "profile-import-listed" },
     h("div", {},
       h("b", {}, jobs.length ? `${profileCount(jobs.length, "job")} read` : "No jobs read"), list(jobs),
-      h("b", {}, schools.length ? "Education read" : "No education read"), list(schools)),
+      h("b", {}, schools.length ? "Education read" : "No education read"), list(schools),
+      other.length ? [h("b", {}, "In other sections, not read as jobs"), list(other)] : null),
     left.length ? h("div", { class: "callout warn" }, h("b", {}, "Not read as a job or a degree"),
       h("p", {}, "Each has a date, a length of time, a school or a degree. If one is a job or a degree that was missed, add it under Work history after saving."), list(left)) : null);
 }

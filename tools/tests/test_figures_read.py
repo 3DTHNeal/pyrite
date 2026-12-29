@@ -64,6 +64,13 @@ FIGURES = [
     ("Ran 4O test benches.", "4O, or 40", ("Ran 40 test benches",)),
     ("Ran 1OO test benches.", "1OO, or 100", ("Ran 100 test benches",)),
     ("Cut the build time 4O%.", "4O, or 40", ("Cut the build time 40%",)),
+    # A share in a word, of what came of the work, yours or others'.
+    ("Most of the assemblers I hired had been promoted within a year.", "most of, or over half",
+     ("Promoted 5 of 7 assemblers within a year", "Promoted 71% of the assemblers I hired", "Every assembler I hired was promoted")),
+    ("Nearly all of our patients said in surveys they'd come back.", "nearly all of, or close to all", ("96% of patients said in surveys they'd come back",)),
+    ("By June almost all of my students had graduated.", "almost all of, or close to all", ("22 of 24 students graduated by June",)),
+    ("Resolved most of the open tickets.", "most of, or over half", ("Resolved most of the open tickets in a month", "Resolved 9 of 12 open tickets")),
+    ("The vast majority of our customers renewed.", "the vast majority of, or over half", ("Renewed 80% of customers",)),
 ]
 
 # The same shapes, saying something else.
@@ -77,6 +84,12 @@ SOMETHING_ELSE = [
     "Led more than half the team.", "Ran the bench three times a week.", "Expanded to a third site.", "Worked with a third party.", "Expanded to a third.",
     "Cut the cost to a third party.", "Moved the line to a third shift.", "Cut the crew down to a third shift.", "Beat the plan for three quarters running.",
     "Cut the start by about half an hour.", "Moved the date by nearly half a day.", "Served three times as chair.", "Won it three times the year I joined.",
+    # What most of them were or did all day, most of a time, or most of one thing.
+    "Most of my patients were elderly.", "I know most of the tools in your posting.", "I spent most of my days on the phone.", "Most of the calls came before nine.",
+    "Most of my career has been at a front desk.", "I did most of the wiring myself.", "Most of the trucks came in before dawn.", "Most of the crew spoke two languages.",
+    "I learned most of what I know from the night crew.", "Most of my students walked to school.", "Almost all of my mornings began with a song.",
+    "Most of all, I like the people.", "I stayed calm most of the time.", "Most people never call twice.", "Most of the bugs were typos.",
+    "Most of the nurses who trained me said the same thing: slow down.", "I wrote most of the tests.",
     "Moved up to half-time work.", "Turned manifold data into maps.", "Released v1.200.300.", "Launched the third quarter's plan.", "Ran it 8 times.", "Kept I2C and O2 lines.",
 ]
 
@@ -246,7 +259,14 @@ class Figures(unittest.TestCase):
     def test_the_same_shapes_saying_something_else_have_none(self):
         for line in SOMETHING_ELSE:
             with self.subTest(line):
-                self.assertEqual([warning for warning in warned(line) if SAYS in warning], [])
+                self.assertEqual([warning for kind in ("resume", "letter", "answer") for warning in warned(line, kind=kind) if SAYS in warning], [])
+
+    def test_a_share_in_a_word_is_held_to_its_own_side_and_its_own_subject(self):
+        hired, back = "Most of the assemblers I hired had been promoted within a year.", "Nearly all of our patients said in surveys they'd come back."
+        for line, fact in ((hired, "Promoted 20% of the assemblers I hired"), (hired, "Cut scrap 71%"), (back, "60% of patients said in surveys they'd come back"),
+                           ("Cut the build time by three quarters.", "Most of the build time was tests")):
+            with self.subTest(line, fact=fact):
+                self.assertEqual(len([warning for warning in warned(line, [fact]) if SAYS in warning]), 1)
 
     def test_a_true_line_is_asked_about_once_at_most(self):
         for line, fact in TRUE:
@@ -271,7 +291,7 @@ class Figures(unittest.TestCase):
                     self.assertEqual(checks.check_text(f"{RESUME}\n- {line}\n", "resume", CFG, SOURCES, "Acme", "Principal Engineer")[0], clean)
 
     def test_a_long_line_is_read_in_linear_time(self):
-        for piece in ("three quarters of ", "2/3 ", "9.000.000", "4O ", "1O", "x8 ", "from 4 to 2 "):
+        for piece in ("three quarters of ", "2/3 ", "9.000.000", "4O ", "1O", "x8 ", "from 4 to 2 ", "most of the people ", "nearly all ", "I resolved most of "):
             with self.subTest(piece):
                 assert_linear(self, lambda size, piece=piece: figures.unread(piece * size), 400)
                 assert_linear(self, lambda size, piece=piece: figures.given(piece * size), 400)

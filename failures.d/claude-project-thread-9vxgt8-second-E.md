@@ -15,3 +15,9 @@
 - **Symptom:** a sentence with a citizenship and a home town in it warned beside a source that gives the citizenship, seen on drafts the change wasn't written from.
 - **Cause:** the countries were looked for in a window around the status, not in the words that belong to it.
 - **Rule:** Phrase family, not phrase. The table has the look-alikes now.
+
+### 2026-12-29 A warning on half of what's true in a letter
+
+- **Symptom:** the warning for a sentence no line of your sources is like came up on 24 of 50 ordinary true letter lines, read by hand from three invented people's records.
+- **Cause:** it was measured on drafts that retell a record, and a letter also says what's true and on no record.
+- **Rule:** Measure a filter before keeping it: data the change wasn't designed from includes the ordinary true text it should leave alone, not only the drafts at hand.

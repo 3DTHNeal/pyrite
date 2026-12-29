@@ -20,6 +20,7 @@ class Listed:
     jobs: list[str] = field(default_factory=list)
     schools: list[str] = field(default_factory=list)
     left: list[str] = field(default_factory=list)  # named one by one, each with where it is now
+    other: list[str] = field(default_factory=list)  # the same of a section that's no job's: volunteer work, certificates, projects
 
 
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]{0,7}\.?"
@@ -48,6 +49,17 @@ _CERTIFIED = re.compile(r"certif|licen[sc]|regist|award|of the (?:year|month|qua
 _YEARLY = frozenset(("volunteer", "volunteering", "awards", "honors", "publications", "patents", "patent", "presentations", "speaking"))
 _LEARNING = frozenset(("training", "courses", "coursework"))
 LONGEST = 160
+# What a section is of when it's no job's and no degree's, and the words that go with those in its heading.
+_NO_JOBS = frozenset([
+    "volunteer", "volunteering", "community", "projects", "memberships", "membership", "affiliations", "associations", "activities", "interests"])
+_ASIDE = _NO_JOBS | _YEARLY | _LEARNING | frozenset([
+    "license", "licenses", "licence", "licences", "licensure", "certification", "certifications", "certificates", "credentials", "award", "recognition",
+    "achievements", "accomplishments", "talks", "conferences", "development", "involvement"])
+_NAMES_TOO = frozenset(["community", "development", "activities", "associations", "involvement"])
+_BESIDE = frozenset([
+    "professional", "selected", "key", "other", "additional", "my", "and", "work", "service", "experience", "history", "personal", "relevant", "industry",
+    "continuing", "education", "special", "open", "source"])
+_AND_OF_IT = re.compile(r"\b(?:gpa|dean['’]?s?|honou?rs|cum\s+laude|coursework|minor|activities)\b", re.I)
 
 
 @dataclass
@@ -110,12 +122,14 @@ class _Reader:
 
     def in_a_job(self, row: str) -> bool:
         """Whether a line that's no bullet is one a job's own lines were read from."""
-        from .resumeimport import _dates  # Here, since resumeimport imports this module.
+        from .resumeimport import _a_name, _dates  # Here, since resumeimport imports this module.
 
+        row = _LASTED.sub(" ", row)  # How long it was is no part of its name: "Contoso (6 years)".
         dates, rest = _dates(row)
         words, left = _words(row), _words(rest)
+        bare = not _a_name(re.sub(r"^\W+|\W+$", "", rest)) and not titled(rest)
         for job in self.jobs:
-            its = words <= job.words or left <= job.words or left & _words(f"{job.employer} {job.title}")
+            its = words <= job.words or left <= job.words or left & _words(f"{job.employer} {job.title}") or bare
             if words <= job.words or (dates in (job.dates, job.over) and dates and its):
                 return True
         return False
@@ -133,7 +147,7 @@ class _Reader:
             return bool(_a_name(re.sub(r"^\W+|\W+$", "", re.split(r"[,;|(]|\s[-–—]\s", row)[0])))
         if not (span or one or said) or line.label and not (span or one) or not (span or one or degree or len(row.split()) > 1):
             return False
-        told = _describes(row)
+        told = _describes(row) or line.bullet and not titled(row) and bool(re.match(r"\W*[A-Z][a-z]+ed\b", row))
         named = _a_name(re.sub(r"^\W+|\W+$", "", ONE.sub("", SPAN.sub("", row))))
         if title == "Experience":
             job = self.within.get(line.text)
@@ -146,9 +160,9 @@ class _Reader:
                     return bool(span) and not (told and inside) or not told and (named or titled(row) or not inside)
                 return not told and (degree or named)
             if span:
-                return not (inside and (told or not (titled(row) or named)))
+                return not (told and line.bullet and not _describes(row)) and not (inside and (told or not (titled(row) or named)))
             if one:
-                return not told and (degree or school or titled(row) or not inside)
+                return not told and not _CERTIFIED.search(row) and (degree or school or titled(row) or not inside)
             return degree and school
         if title == "Skills":
             return bool(span) or degree and not told and bool(school or one)  # And not "Office 2016" or "SQL Server 2019".
@@ -209,7 +223,8 @@ def _schools(reader: _Reader, lines: Sequence["Line"]) -> tuple[list[str], list[
         said = education.read(line.text)
         kinds = {kind for kind, there in (("degree", said and said.degrees), ("school", education._SCHOOL.search(line.text)),
                                           ("date", SPAN.search(line.text) or ONE.search(line.text))) if there}
-        if not entries or line.gap or has & kinds:
+        more = entries and not kinds & {"degree", "school"} and _AND_OF_IT.search(line.text)
+        if not entries or not more and (line.gap or has & kinds):
             entries.append([])
             has = set()
         entries[-1].append(_short(line.text))
@@ -222,6 +237,8 @@ def said(found: Listed) -> list[str]:
     rows = [f"Read {_many(len(found.jobs), 'job')}{':' if found.jobs else ', so add yours under Work history.'}", *(f"  {job}" for job in found.jobs)]
     rows += [f"Read {_many(len(found.schools), 'degree or school', 'degrees or schools')}{':' if found.schools else '.'}"]
     rows += [f"  {school}" for school in found.schools]
+    if found.other:
+        rows += ["In sections of volunteer work, certificates, projects and the like, which aren't read as jobs:", *(f"  {row}" for row in found.other)]
     if found.left:
         rows += ["In none of those, though it has a date, a length of time, a school or a degree. Check whether it's a job or a degree that was missed:",
                  *(f"  {row}" for row in found.left)]
@@ -244,9 +261,13 @@ def _around(rows: list[tuple[str, "Line"]], n: int) -> list[str]:
         return [rows[n][0]]
     said = [rows[n][0]]
     at = n
+    while at and not rows[at - 1][0] and not rows[at][1].gap:
+        at -= 1
     while at and len(said) < 3 and not (rows[at][1].gap and len(said) > 1) and plain(at - 1):
         at -= 1
         said.insert(0, rows[at][0])
+        while at and not rows[at - 1][0] and not rows[at][1].gap:
+            at -= 1  # A town at the top, taken for part of your address.
     # What's under it is the next job's where that has a date right under it.
     alone = len(said) == 1 and not _WORD.search(SPAN.sub("", said[0]))
     theirs = n + 2 < len(rows) and (SPAN.search(rows[n + 2][0]) or ONE.search(rows[n + 2][0]))
@@ -255,11 +276,38 @@ def _around(rows: list[tuple[str, "Line"]], n: int) -> list[str]:
     return said
 
 
+def set_aside(title: str) -> bool:
+    """Whether a heading is over what's no job and no degree: "Licenses & Credentials", "Volunteer work"."""
+    words = set(re.findall(r"[a-z]+", title.lower()))
+    # A word that a team or an employer goes by as well says it only with another.
+    return bool(words & _ASIDE) and (len(words) > 1 or not words & _NAMES_TOO) and words <= _ASIDE | _BESIDE and not re.search(r"\d", title)
+
+
+def _parted(sections: Iterable[tuple[str, Sequence["Line"]]]) -> Iterable[tuple[str, str, list["Line"]]]:
+    """Each section's title and lines, with what's under such a heading that Pyrite took for a line of the section over it by itself, and the title
+    of the section it's in."""
+    for title, lines in sections:
+        under, part, capitals = title, list["Line"](), False
+        for line in lines:
+            a_heading = not (line.bullet or line.label or line.rows) and len(line.text.split()) <= 5
+            opens = a_heading and set_aside(line.text)
+            if opens or under != title and a_heading and capitals and line.text.isupper() and not re.search(r"\d", line.text):
+                yield title, under, part
+                under, part, capitals = line.text.strip(" :").capitalize() if opens else title, [], line.text.isupper()
+                if opens:
+                    continue
+            part.append(line)
+        yield title, under, part
+
+
 def listed(text: str, sections: Iterable[tuple[str, Sequence["Line"]]]) -> Listed:
     """What was read, from the Markdown the import wrote and the resume's own lines under each heading, "" for those over the first."""
     reader = _Reader(text)
     found = Listed([job.said() for job in reader.jobs])
-    for title, lines in sections:
+    for within, under, lines in _parted(sections):
+        # A part of the jobs' section is held to the jobs, and of any other by its own heading.
+        title = within if within == "Experience" else "Certifications" if under != within else under
+        aside = title == "Certifications" or set_aside(under)
         theirs: list[int] | None = None
         if title == "Education":
             schools, theirs = _schools(reader, lines)
@@ -270,8 +318,14 @@ def listed(text: str, sections: Iterable[tuple[str, Sequence["Line"]]]) -> Liste
             if not (whose[n] in theirs if theirs is not None else reader.missed(row, title, line)):
                 continue
             job = reader.within.get(line.text) if title == "Experience" else None
-            where = ("at the top" if not title else f"in what you did as {job.title}" if job and job.title else "" if title == "Experience"
-                     else f"under {title}")
-            found.left.append(_short(" / ".join(_around(rows, n))) + (f" ({where})" if where else ""))
-    found.left = list(dict.fromkeys(found.left))
+            where = ("at the top" if not title else f"in what you did as {job.title}" if job and job.title else "" if title == under == "Experience"
+                     else f"under {under}")
+            # A job or a degree run on under "Certifications" is still named as one.
+            degree = (said := education.read(row)) and any(level != "certificate" for level, _kind in said.degrees)
+            told = whose[n] + 1 < len(lines) and lines[whose[n] + 1].bullet
+            nobody_pays = set(re.findall(r"[a-z]+", under.lower())) & _NO_JOBS
+            a_job = degree or titled(row) and (told or SPAN.search(row)) and not _CERTIFIED.search(row) and not nobody_pays
+            into = found.other if aside and not a_job else found.left
+            into.append(_short(" / ".join(_around(rows, n))) + (f" ({where})" if where else ""))
+    found.left, found.other = list(dict.fromkeys(found.left)), list(dict.fromkeys(found.other))
     return found

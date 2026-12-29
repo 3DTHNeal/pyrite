@@ -303,16 +303,19 @@ class Standing(NamedTuple):
 _A_THING = (r"(?!\s+(?:applica\w+|programs?|process\w*|services?|cases?|petitions?|paperwork|holders|forms?|track\w*|portals?|systems?|software|"
             r"tools?|polic\w+|requirements?|questions?|matters?|teams?|of|between|for|from|sales?|items?)\b)")
 _COUNTRY = r"(?:(?:U\.?\s?S\.?(?:\s?A\.?)?|United\s+States|American|(?-i:[A-Z][a-z]+(?:an|ese|ish|ch|sh|i)?)|EU|UK|dual|naturali[sz]ed|natural-born)\s+)"
+_NAMED_ONE = r"(?:the\s+)?(?-i:[A-Z])[\w.]*(?:\s+(?-i:[A-Z])\w+)*"
+_NAMED_ONES = rf"{_NAMED_ONE}(?:\s*(?:/|&|\band\b)\s*{_NAMED_ONE})*"
 STANDING = {
     "citizen": Standing("you're a citizen", "you're not a citizen", re.compile(
-        rf"\b(?P<what>{_COUNTRY}(?:citizen|national)\b(?!\s+(?:data|develop\w+|scien\w+|service\w*))|citizen\s+of\s+(?:the\s+)?(?-i:[A-Z])[\w.]*(?:\s+(?-i:[A-Z])\w+)*|"
+        rf"\b(?P<what>{_COUNTRY}(?:citizen|national)\b(?!\s+(?:data|develop\w+|scien\w+|service\w*))|(?:citizen\s+of|citizenship\s*:)\s+{_NAMED_ONES}|"
         rf"{_COUNTRY}citizenship)\b{_A_THING}", re.I), ("authorized", "sponsorship")),
     "resident": Standing("you're a permanent resident", "you're not a permanent resident", re.compile(rf"\bpermanent\s+residen(?:t|cy|ce)\b{_A_THING}", re.I),
                          ("green card", "authorized", "sponsorship")),
     "green card": Standing("you have a green card", "you have no green card",
                            re.compile(rf"\bgreen\s+card\b{_A_THING}", re.I), ("resident", "authorized", "sponsorship")),
     "visa": Standing("you're on a visa or need one", "you need no visa", re.compile(
-        rf"\b(?:(?:H-?1B|H-?4|L-?1|O-?1|TN|E-?3|F-?1|J-?1|work)\s+(?:visa|status|permit)|(?-i:visa)|(?-i:OPT|CPT|EAD))\b(?!\s+sponsorship){_A_THING}", re.I)),
+        rf"\b(?:visa(?:\s+(?:status|type))?\s*:\s*(?:H-?1B|H-?4|L-?1|O-?1|TN|E-?3|F-?1|J-?1)\b|(?:H-?1B|H-?4|L-?1|O-?1|TN|E-?3|F-?1|J-?1|"
+        rf"work)\s+(?:visa|status|permit)|(?-i:visa)|(?-i:OPT|CPT|EAD))\b(?!\s+sponsorship){_A_THING}", re.I)),
     "sponsorship": Standing("you need sponsorship", "you don't need sponsorship", re.compile(
         rf"\b(?:(?:need|require|seek)\w*\b[^.;:]{{0,40}}?\b(?:sponsorship|to\s+be\s+sponsored)\b|(?:no|without)\s+(?:[\w-]+\s+){{0,2}}sponsorship\b|"
         rf"sponsorship\s+(?:is\s+|is\s+not\s+|not\s+)?(?:need|requir)\w+){_A_THING}", re.I)),
@@ -398,15 +401,17 @@ def _said_of_you(sentence: str) -> Iterator[Said]:
             if name == "clearance" and re.search(r"\b(?:eligible|able|willing|happy|obtain|welcome|seek|pursue|hope|want)\b", near, re.I):
                 continue  # Not one you hold.
             if name == "visa" and (billing or not denied and not re.search(
-                    r"\b(?:have|hold|on|with|need|require|under|current|valid)\b", before, re.I)):
+                    r"\b(?:have|hold|on|with|need|require|under|current|valid)\b", before, re.I) and ":" not in m[0]
+                    and not re.match(r"\s+holder\b", sentence[m.end():]) and sentence[:m.start()].strip(" -*•") + sentence[m.end():].strip(" .")):
                 continue
             # The countries are the ones beside it, never where you live: "a US citizen and moved to Astoria", "to work in the US, from Salem".
             after = "" if name in ("citizen", "resident", "green card") and not re.match(r"\s+of\b", sentence[m.end():]) else re.split(
                 r"[;,.](?:\s|$)", re.sub(r"\bU\.\s?S\.(?:\s?A\.)?", "US", sentence[m.end():m.end() + 60]))[0]
             beside = _FIRST_NAMED.match(after)
             by = _JUST_BEFORE.search(before)
+            named = re.sub(r"^citizenship\W+", "citizen of ", m[0], flags=re.I)
             of = (frozenset([level for level, pattern in _LEVELS if pattern.search(m[0])][:1]) if name == "clearance"
-                  else _places(f"{by[0] if by else ''}{m[0]} {beside[0] if beside else ''}"))
+                  else _places(f"{by[0] if by else ''}{named} {beside[0] if beside else ''}"))
             yield Said(name, denied, of, over, " ".join((m.groupdict().get("what") or "").split()))
 
 
