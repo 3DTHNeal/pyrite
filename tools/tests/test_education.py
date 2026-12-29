@@ -238,6 +238,13 @@ class Standing(unittest.TestCase):
                 ("Secret clearance, lapsed in 2019", "I hold an active Top Secret clearance.", 1), ("Secret clearance, lapsed in 2019", "I hold an active Secret clearance.", 1),
                 ("Secret clearance", "I hold a Top Secret clearance.", 1), ("Top Secret clearance", "I hold a TS/SCI clearance.", 1),
                 ("Work permit expired in 2019", "I have a work permit.", 1), ("CPT and ICD-10 coding", "I have a work visa.", 1),
+                ("Citizenship: Canada", "I am a US citizen.", 1), ("Dual citizen of Canada and France", "I am a U.S. citizen.", 1),
+                ("US citizen", "I am a citizen of the US and Canada.", 1), ("Helped each H-1B visa holder with forms", "I am on an H-1B visa.", 1),
+                # A label or a noun that says it.
+                ("Citizenship: United States", "I am a US citizen.", 0), ("Citizenship: Canadian", "I am a Canadian citizen.", 0),
+                ("Citizenship: U.S. and Canada", "I am a US citizen.", 0), ("Dual citizen of Canada and the United States", "I am a U.S. citizen.", 0),
+                ("Dual citizen of the United States and Canada", "I am a Canadian citizen.", 0), ("H-1B visa holder", "I am on an H-1B visa.", 0),
+                ("Visa status: H-1B", "I am on an H-1B visa.", 0), ("H-1B visa", "I am on an H-1B visa.", 0),
                 # The same thing in other words, less of it, or with a part neither side gives.
                 ("Canadian citizen", "I am a citizen of Canada.", 0), ("Canadian citizen", "I am authorized to work in Canada.", 0),
                 ("United States citizen", "I'm a US citizen and can work in the United States without sponsorship.", 0),
