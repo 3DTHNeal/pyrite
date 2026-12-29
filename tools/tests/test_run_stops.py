@@ -119,7 +119,7 @@ class WhatStopsARun(Runs):
         self.edit("search.toml", lambda text: text.replace("approved_sources = [", "approved_sources = [\n  'extra.md',\n  'profile/gone.md',"))
         cfg = store.read_config(self.root / "profile" / "search.toml")
         with checks.judged_in(self.root):
-            sealed = set(checks.source_fingerprints(cfg)) - {checks.GUARD_KEY, checks.CHECKER_KEY}
+            sealed = set(checks.source_fingerprints(cfg)) - {checks.GUARD_KEY, *checks.OF_THE_CHECK}
         self.assertLess({"extra.md", "profile/gone.md"}, sealed)
         before = claude_code.profile_snapshot(self.root)
         self.assertLessEqual(sealed, set(before))

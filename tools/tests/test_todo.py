@@ -133,6 +133,8 @@ class SendOrder(Base):
                               (["resume.md"], f"resume.md changed after the assay passed it. {ask}"),
                               (["resume.md", "profile/facts.md"], f"resume.md and profile/facts.md changed after the assay passed it. {ask}"),
                               (["a.md", "b.md", "c.md"], f"a.md, b.md and c.md changed after the assay passed it. {ask}"),
+                              (["the month"], f"The assay passed this in an earlier month. {ask}"),
+                              (["the assay", "the month"], f"{assay} {ask}"),
                               (["profile/facts.md", "the assay"], f"{assay} profile/facts.md changed after that pass. {ask}")):
             with self.subTest(changed=changed):
                 self.conn.execute("DELETE FROM jobs")

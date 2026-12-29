@@ -321,9 +321,10 @@ def load(folder: Path) -> dict[str, Any]:
 
 
 def stale(data: dict[str, Any], cfg: dict[str, Any] | None = None) -> list[str]:
-    """The sources or rules that changed since the answers were checked, so a pass no longer vouches for them."""
+    """The sources or rules that changed since the answers were checked, so a pass no longer vouches for them. A month gone by isn't
+    among them: an answer isn't checked again by itself, only drafted again."""
     from .store import load_config
-    return checks.sources_changed(cfg or load_config(), data.get("checked_sources"))
+    return [name for name in checks.sources_changed(cfg or load_config(), data.get("checked_sources")) if name != checks.MONTH_KEY]
 
 
 def passing(folder: Path, cfg: dict[str, Any] | None = None, job: Any = None) -> dict[str, str]:

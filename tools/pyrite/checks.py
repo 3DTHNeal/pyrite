@@ -40,7 +40,7 @@ from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_as
 
 from . import aiusage, education, employer_forms, figures, nearby, score, ties, toolnames, units
 from . import confirmed as confirmations
-from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_guard, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
+from .store import IS_EXAMPLE, ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_guard, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
 from .titles import (
     _DIFFER,
     _IN_PARTS,
@@ -253,6 +253,11 @@ CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
 CHECKER_KEY = "the assay"
+# The month a pass was given in, kept with them: which jobs are over, what's still ahead and how long you've done a thing are all judged by the
+# day, so a true draft goes out of date with nothing edited. It reads the same way there: "the month changed after it passed".
+MONTH_KEY = "the month"
+# What takes a pass back by itself, with nothing of yours changed, and is settled by checking again.
+OF_THE_CHECK = frozenset({CHECKER_KEY, MONTH_KEY})
 # Wording that recruiters and screening tools now read as machine-written or empty. Warned, never blocked.
 CLICHE = re.compile(
     r"\b(?:spearhead(?:ed|ing|s)?|leverag(?:ed|ing|es)?|orchestrat(?:ed|ing|es)?|honed|streamlin(?:ed|ing|es)?|"
@@ -505,7 +510,7 @@ def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None,
     heading = raw[guard["heading_source"]]
     prints = {rel: seal.digest(data) if data is not None else "missing" for rel, data in raw.items()}
     prints[GUARD_KEY] = seal.value_digest(guard)
-    prints[CHECKER_KEY] = CHECKER_VERSION
+    prints[CHECKER_KEY], prints[MONTH_KEY] = CHECKER_VERSION, this_month()
     if ai:
         items = aiusage.fact_items(cfg, ROOT)
         if items:
@@ -6735,16 +6740,23 @@ def source_fingerprints(cfg: dict[str, Any]) -> dict[str, str]:
     for rel in dict.fromkeys([*guard["approved_sources"], guard["heading_source"]]):
         prints[rel] = seal.file_digest(ROOT / rel) or "missing"
     prints[GUARD_KEY] = seal.value_digest(guard)
-    prints[CHECKER_KEY] = CHECKER_VERSION
+    prints[CHECKER_KEY], prints[MONTH_KEY] = CHECKER_VERSION, this_month()
     return prints
+
+
+def this_month() -> str:
+    return date.today().strftime("%Y-%m")
 
 
 def sources_changed(cfg: dict[str, Any], recorded: dict[str, Any] | None) -> list[str]:
     """Which sources or rules changed after a pass, with CHECKER_KEY when an older checker gave it, or one from before
-    the checker was recorded. A pass from before any of these were recorded has nothing to compare."""
+    the checker was recorded, and MONTH_KEY when it was given in another month. A pass from before any of these were
+    recorded has nothing to compare. The demo's are left as they are, since nothing checks them again."""
     if not recorded:
         return []
-    now = source_fingerprints(cfg)
+    now: dict[str, Any] = source_fingerprints(cfg)
+    if IS_EXAMPLE:
+        now[MONTH_KEY] = recorded.get(MONTH_KEY)
     if AI_REVIEW_KEY in recorded:
         # Judged with the AI usage review's fact lines, so it vouches only while they're the same: none hidden since, the
         # review not written again, and still sealed. A pass judged without them never needed them.
@@ -6899,6 +6911,9 @@ def not_covered(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | str 
     if CHECKER_KEY in sources:
         sources.remove(CHECKER_KEY)
         reasons.append("The assay was updated after it passed the draft, and may judge it differently now.")
+    if MONTH_KEY in sources:
+        sources.remove(MONTH_KEY)
+        reasons.append("The assay passed the draft in an earlier month, and what it says of now may be out of date.")
     if AI_REVIEW_KEY in sources:
         # Its lines are recorded by their hash, not the file's: a hidden line changes them and leaves review.md as it is.
         sources.remove(AI_REVIEW_KEY)
