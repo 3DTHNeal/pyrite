@@ -142,7 +142,7 @@ class AMachinesReceipt(BothWays):
             self.assertEqual(len(shown), 1)
 
     def test_its_time_grows_with_its_length(self):
-        for said in ("your application ", "please and we ", "how we ", "the team - ", "monday to ", "1/4 "):
+        for said in ("your application ", "  ", " \t", "please and we ", "how we ", "the team - ", "monday to ", "1/4 "):
             assert_linear(self, lambda n, said=said: self.left_out("Your application", f"Your application has been received. {said * n}"), 500)
 
 

@@ -590,8 +590,8 @@ _EVERYONES = re.compile(
     r"|^(?:- ?)?(?:your |the |our )?(?:[\w-]+ ){0,4}(?:team|crew|department|resources)[.!]*$"
     r"|\b(?:job|requisition|req|position|date|location|department|name|candidate|title|id|number|submitted|received|applied|company|type)(?: \w+)?\s?:", re.I)
 # Where one sentence says two things: "We got your application and would like to see you".
-_TWO_THINGS = re.compile(r"[,;]?\s+(?:and|but|so|yet)\s+(?=(?:we|you|would|are|our|the|your|it|they|i|need|want|please|can|have|had|is|was)\b)"
-                         r"|\s+[-\u2013\u2014]\s+", re.I)
+_TWO_THINGS = re.compile(r"[,;]?(?<!\s)\s+(?:and|but|so|yet)\s+(?=(?:we|you|would|are|our|the|your|it|they|i|need|want|please|can|have|had|is|was)\b)"
+                         r"|(?<!\s)\s+[-\u2013\u2014]\s+", re.I)
 # What asks nothing for all its words: a survey's, what every applicant is told, and how to stop.
 _NOTHING_ASKED = re.compile(
     r"\b(?:let us know (?:what you think|how (?:we|it))|tell us (?:about|how) (?:your experience|we)|your (?:feedback|opinion)|how did we do"

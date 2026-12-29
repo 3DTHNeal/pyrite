@@ -293,6 +293,8 @@ class OnToDo(BothWays):
 
     def test_many_count_as_one_and_what_says_a_day_soon_goes_first(self):
         self.imap(LISTED[1], LISTED[2], LISTED[3])
+        group, = (group for group in server.build_state(self.conn, CFG)["inbox"] if group["kind"] == "Other mail")
+        self.assertIsNone(group["open_up_to"])
         orders = self.listed()
         self.assertEqual((len(orders), [order["badge"] for order in orders]), (4, ["now", None, None, None]))
         now = datetime.now(UTC)
@@ -300,6 +302,8 @@ class OnToDo(BothWays):
         orders = self.listed()
         self.assertEqual([(order["rank"], order["badge"]) for order in orders[:2]], [(store.TODO_URGENT, "now"), (store.TODO_LATER, None)])
         self.assertIn("Tomorrow at 9", orders[0]["detail"])
+        group, = (group for group in server.build_state(self.conn, CFG)["inbox"] if group["kind"] == "Other mail")
+        self.assertEqual((len(group["orders"]), group["open_up_to"]), (5, 10))
 
     def test_it_is_no_reply_and_a_status_or_two_weeks_end_it(self):
         self.assertEqual(store.open_replies(self.conn), {})
