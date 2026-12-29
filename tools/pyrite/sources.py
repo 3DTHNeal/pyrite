@@ -458,9 +458,10 @@ def find_comp(text: str, title: str = "", place: str = "", by_place: bool = True
     plain = [(words, label, match) for words, label, match in kept if labelled(match, label) or not in_prose(label)]
     # One that only goes on from it, as in "$70,000 - $80,000 in Texas, and $95,000 - $115,000 in Iowa", is pay too.
     at = {match: i for i, match in enumerate(found)}
+    named = {at[match] for _words, _label, match in plain}
     placed: list[tuple[str, str, re.Match[str]]] = []
     for one in kept:
-        if one in plain or (placed and at[one[2]] == at[placed[-1][2]] + 1 and _GOES_ON.search(one[1])):
+        if at[one[2]] in named or (placed and at[one[2]] == at[placed[-1][2]] + 1 and _GOES_ON.search(one[1])):
             placed.append(one)
     kept = plain or kept
     if not kept:
