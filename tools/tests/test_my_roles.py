@@ -13,6 +13,7 @@ from support import CFG, Base, ClaudeRun, lf
 
 from assay.factbank import claimable
 from pyrite import claude_code, daily, drafts, generic, myroles, profile, refresh, runnotes, server, store, tomledit
+from pyrite.sections import roles as roles_section
 from pyrite.sections.achievements import _add_wording
 
 FACTS = """# Fact bank
@@ -700,6 +701,19 @@ class ARenamedRoleType(support.ProfileSection):
         said, name = myroles.told({"title": "Staff Engineer", "track": "AI systems"}, self.root, cfg)
         self.assertIn("the line for “Agents” is this job's", said)
         self.assertEqual(name, "", "no picks and no note of yours, so no entry of My roles led it")
+
+    def test_two_role_types_of_one_name_share_a_line_while_one_of_them_stays(self):
+        # Only a hand writes two. Taking one off, or renaming it, took the line the other still showed.
+        twice = "".join(f'[[track]]\nname = "{name}"\ntitles = ["{title}"]\nneeds_level = false\n\n'
+                        for name, title in (("Tools", "toolmaker"), ("AI systems", "ai engineer"), ("AI systems", "ml lead")))
+        line = "  - *Ai systems:* the pilot results lead"
+        notes = f"- **Emphasis by track:**\n{line}\n"
+        cfg = tomllib.loads(twice)
+        form = roles_section._roles_view(cfg, {"run_notes": notes, "facts": ""})["tracks"]
+        for left in (form[:-1], [*form[:-1], {**form[-1], "name": "Agents"}]):
+            with self.subTest([one["name"] for one in left]):
+                texts = roles_section._roles({"run_notes": notes, "facts": "", "config": twice}, cfg, {"tracks": left}).texts
+                self.assertIn(line, texts["run_notes"])
 
     def test_a_name_used_again_means_the_role_type_that_has_it_now(self):
         cfg = self.rename(AI_systems="Agents")

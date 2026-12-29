@@ -553,7 +553,11 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         config, count, wanted, removed = _write_tracks(config, cfg, edits["tracks"])
         old_names = {i: str(t.get("name", "")) for i, t in enumerate(_tracks(cfg)) if isinstance(t, dict)}
         renames = {old_names[w["index"]]: w["name"] for w in wanted if w["index"] is not None and old_names[w["index"]] not in ("", w["name"])}
-        out["run_notes"], said = _emphasis_follows(texts["run_notes"], list(old_names.values()), renames, removed)
+        # Two role types of one name, as only a hand can write, share a line, so it stays while one of them does.
+        staying = {old_names[w["index"]] for w in wanted if w["index"] is not None and old_names[w["index"]] == w["name"]}
+        moves = {old: new for old, new in renames.items() if old not in staying}
+        out["run_notes"], said = _emphasis_follows(texts["run_notes"], list(dict.fromkeys(old_names.values())), moves,
+                                                   [name for name in removed if name not in staying])
         out["run_notes"], clash = myroles.renamed(out["run_notes"], renames)
         notes += clash
         count += said
