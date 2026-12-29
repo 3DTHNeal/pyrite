@@ -2866,25 +2866,22 @@ LEGAL_SUFFIXES = (("corporation", "corp"), ("incorporated", "inc"), ("limited", 
                   ("llc", "l.l.c"), ("llp",), ("plc",), ("gmbh",), ("ag",))
 LEGAL_SUFFIX = re.compile(r"[\s,]+(" + "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
                           + r")\.?$", re.I)
-# All that may follow an employer's name written without its legal suffix, or with its own suffix shortened, for it to
-# be that employer (#508). A list of what's allowed, not of what isn't, since anything else could make another legal
-# entity or a longer name: another suffix in any spelling ("NB Robotics, Ltd."), brackets ("NB Robotics (UK)"), a
-# dash of any width, an odd space, a domain ("NB Robotics.ai"), a possessive ("NB Robotics' parent"), or more words
-# ("NB Robotics and Partners", "NB Robotics labs", "NB Robotics; Labs", "NB Robotics, spinout Kraken"). What's
-# allowed, after plain spaces only:
-# - the end of the line;
-# - a full stop, "!" or "?" before the end, or before a new sentence: a clause (below) or a capitalized word and a
-#   word in lowercase ("NB Robotics. Led the team"), unless the first is a word that could go on a name;
-# - a comma, semicolon or colon before a clause, that's a year ending a phrase or opening a range, a month and such a
-#   year, or "I" or "we" opening one, or before a phrase of two words in lowercase that a word that could go on a
-#   name doesn't open ("NB Robotics, building motor control");
-# - a closing bracket that ends the clause or comes before a year;
-# - after one space: a year opening a range ("NB Robotics 2016 – 2020"), a month and a year, or "I" or "we" opening a
-#   clause ("At NB Robotics I was"), though not a year alone, which could be part of the name; a dash or bar and a
-#   year; a word starting a phrase about the job before a word in lowercase, a count or a clause ("at NB Robotics since
-#   2016"); a word saying what was done there ("at NB Robotics leading a team"); or "as" before anything ("I joined NB
-#   Robotics as Principal Firmware Engineer");
-# - "and", "then" or "later" before a word in lowercase that goes on with the sentence (_GOES_ON, #899).
+# What, after an employer's name written without its legal suffix or with that suffix shortened, makes it a longer name or
+# another legal entity, and so not that employer (#508, #860, #899). It says what goes on with a name, not what may
+# follow one: a sentence can go on in any words, and a name goes on in few. A longer name is:
+# - a capitalized word, a digit or a word for a company, a part of one or a place ("labs", "ltd", "the parent company"),
+#   straight after the name or after a comma, colon, semicolon, dash, bar or bracket: "NB Robotics Europe", "NB Robotics,
+#   Western Division", "NB Robotics - Freight", "NB Robotics (UK)". A pronoun and a date in a range aren't, nor, after a
+#   mark, a year, a count, a title, or a town with its state;
+# - anything run on with no space, as "NB Robotics-Labs" or "NB Robotics.ai", but for a clause after a long dash;
+# - "&", "plus" or "of" and any word, "by" unless it goes on to say what was done, and "and", "or", "then" or "later"
+#   before a capitalized word, a word for a company or a word that ends there: "NB Robotics and Storage", "and partners";
+# - "for" or "on" before a capitalized word that ends there, as in "NB Robotics for Healthcare". After any other word
+#   that opens a phrase or a clause, a capital is that phrase's: "in C++", "across QA", ", where I";
+# - a word in "-ing" that doesn't say what was done there (_DOING), or a lowercase noun that ends there or comes soon
+#   before a word for a company: "NB Robotics labs", "NB Robotics freight services";
+# - the name as the owner of anything but a place worked at: "NB Robotics' parent", not "NB Robotics' Madison site".
+# After a full stop it's a new sentence, unless that's all a name: "NB Robotics. Labs Inc.".
 # The pattern is read in the line itself, never in a name already cut from it, so what follows is always seen.
 _LEGAL_WORDS = "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
 # Words that could go on a name, or open a phrase that renames it: other countries' legal forms ("NB Robotics, s.a.
@@ -2899,7 +2896,6 @@ _ON_A_NAME = rf"(?i:{_LEGAL_WORDS}|{_ENTITY_WORDS})(?!\w)"
 _YEAR_ENDS = r"(?:19|20)\d\d(?=[ ]*(?:$|[,.;:!?)\]]|[-–—]|to[ ]))"
 _YEAR_OPENS = r"(?:19|20)\d\d(?=[ ]*(?:[-–—]|to[ ]))"
 _PRONOUN = r"(?:I|we|We)[ ](?=[a-z])|(?:I|we|We)['’][a-z]"
-_CLAUSE_AFTER = rf"(?:{_YEAR_ENDS}|{_MONTH}[ ]{_YEAR_ENDS}|{_PRONOUN})"
 # Words that open a phrase about the job after an employer's name, before a word in lowercase or a count: "at NB Robotics
 # across two product lines", "... for 9 years" (#860). "By" isn't one, since "NB Robotics by zento" is another name.
 _ABOUT_THE_JOB = ("from|since|in|until|till|through|between|where|when|during|before|after|then|while|to|at|with|for|on|across"
@@ -2917,26 +2913,55 @@ _TRADES = ("engineering|manufacturing|consulting|marketing|trading|testing|train
            "|logging|housing|nursing|holding|evening|morning")
 # A word that closes a company's name where the clause ends on it: "NB Robotics building systems." may be all a name,
 # "NB Robotics building systems for conveyors" isn't.
-_NAME_CLOSES = r"(?i:technolog(?:y|ies)|systems|solutions|services?|supply|supplies|materials|industries|works|global|international)[ ]*(?:$|[^\w ])"
+_CLOSING = r"(?i:technolog(?:y|ies)|systems|solutions|services?|supply|supplies|materials|industries|works|global|international)(?!\w)"
+_NAME_CLOSES = rf"{_CLOSING}[ ]*(?:$|[^\w ])"
 _DOING = (rf"(?:(?!(?:{_TRADES})[ ,])[a-z]{{0,20}}?[aeiouy][a-z]{{0,20}}ing"
           rf"(?:[ ](?:(?:the|an?)[ ]\w|(?!(?:\w{{1,30}}[ ]){{0,3}}(?i:{_LEGAL_WORDS}|{_COMPANY_WORDS})(?!\w)|{_NAME_CLOSES})\w)"
           rf"|,[ ][a-z]{{1,30}}ing[ ,])"
           rf"|(?:{_TRADES})[ ](?:(?:the|an?)[ ][a-z]|(?!{_ON_A_NAME}|{_NAME_CLOSES}|(?:{_ABOUT_THE_JOB}|as|by|full|part|services?|firm|agency|arm"
           r"|business|studios?|works|industries|enterprises?|house|shop|practice|boutique|outfit|startup|corporate"
           r"|abroad|overseas|offshore|onshore|onsite|today|alone|there|here|nationwide|[a-z]+ly)(?!\w))[a-z]+(?![\w'’-])))")
-# Or the sentence goes on at a comma, or at "and", "then" or "later", to a word in lowercase: "at NB Robotics, and wrote
-# firmware", "at NB Robotics, then firmware", "at NB Robotics and later firmware" (#899). After "and" alone it has to say
-# what was done or go on past one word, since "NB Robotics and controls" may be all a name.
+# Words that open a phrase or a clause: a capital after one is that phrase's, as in "in C++", "across QA" and ", where I".
+_OPENS = (rf"(?:{_ABOUT_THE_JOB}|as|but|because|so|if|whose|whom|though|although|whereas|once|there|here|not|never|both"
+          r"|using|including)(?!\w)")
+# Words that may stand alone after the name, as in "at NB Robotics, remote" and "at NB Robotics today".
+_BY_ITSELF = (r"(?:(?!(?:fami|supp|assemb)ly)[a-z]+ly|remote|contract|today|again|too|myself|alone|twice|once|there|here"
+              r"|overseas|abroad|full[- ]time|part[- ]time)(?!\w)")
+_STOPS = r"[ ]*(?:$|[^\w ])"
+_A_COMPANY = rf"(?i:{_LEGAL_WORDS}|{_COMPANY_WORDS}|parent|division|subsidiary|affiliate|unit|branch|part)(?!\w)"
+# "The robot maker", which describes the employer, not "the parent company", which is another.
+_ARTICLE = (rf"(?:(?:my|our)[ ]|(?:the|an?|its|their)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?{_A_COMPANY}))"
+            r"(?:[a-z0-9]|[A-Z][\w+#]*[ ][a-z])")
+# After "and", "or", "then" or "later" the sentence goes on with a word that isn't a company's. After "and" alone it has to
+# say what was done or go on past one word, since "NB Robotics and controls" may be all a name (#899).
 _THEN_WORD = rf"(?!(?:{_TRADES})(?!\w)|{_ON_A_NAME}|{_NAME_CLOSES})"
-_GOES_ON = (rf"(?:,?[ ](?:and[ ])?(?:then|later)[ ](?:a[ ][a-z]|{_THEN_WORD}[a-z])"
-            rf"|,?[ ]and[ ]{_THEN_WORD}(?:[a-z]+(?:ed|ote|uilt|an)(?!\w)|[a-z]+[ ]+(?!{_ON_A_NAME})[a-z])"
-            r"|,[ ]from[ ]\w)")
-_SAME_NAME = (rf"(?=[ ]*$|{_GOES_ON}"
-              rf"|[.!?](?:[ ]*$|[ ]+(?:{_CLAUSE_AFTER}|(?!{_ON_A_NAME})[A-Z][a-z]+[ ]+[a-z]))"
-              rf"|[,;:][ ](?:{_CLAUSE_AFTER}|{_DOING}|(?!{_ON_A_NAME})[a-z]+[ ]+[a-z])"
-              rf"|[)\]](?:$|[ ]*[,.;:!?]|[ ](?:[-–—|][ ])?{_YEAR_ENDS})"
-              rf"|[ ](?:{_YEAR_OPENS}|{_MONTH}[ ]{_YEAR_ENDS}|{_PRONOUN})|[ ][-–—|][ ]{_YEAR_ENDS}|[ ]as[ ]+\w"
-              rf"|[ ](?:{_ABOUT_THE_JOB})[ ](?:[a-z]|\d[\d,.]*\+?[ ][a-z]|{_CLAUSE_AFTER})|[ ](?:by[ ])?{_DOING})")
+_AND_SO = rf"{_PRONOUN}|(?:the|an?|my|our|its)[ ][a-z]|{_YEAR_OPENS}|(?!then[ ]){_OPENS}|{_DOING}|{_BY_ITSELF}"
+_GOES_ON = rf"{_AND_SO}|{_THEN_WORD}(?:[a-z]+(?:ed|ote|uilt|an)(?!\w)|[a-z]+[ ]+(?!{_ON_A_NAME})[a-z])"
+# Capitals and digits that are no part of the name before them: a date that opens or ends a range and, after a mark, a
+# year, a count, a title, or a town with its state.
+_DATED = rf"{_YEAR_OPENS}|{_MONTH}[ ]{_YEAR_ENDS}"
+_AFTER_A_MARK = (rf"{_YEAR_ENDS}|\d[\d,.]*\+?[ ][a-z]|(?:[A-Z][\w&'’-]*[ ]+){{0,3}}(?i:{'|'.join(sorted(ROLE_NOUNS))})(?!\w)"
+                 rf"|(?!(?:[\w.'’-]+[ ]){{0,2}}?{_ON_A_NAME})[A-Z][\w.'’-]*(?:[ ][A-Z][\w.'’-]*){{0,2}},[ ](?!UK|US|EU|AI)[A-Z]{{2}}(?!\w)")
+# What goes on with a name after a space or a mark, in a bracket, where a phrase in lowercase says what the employer does,
+# and straight after the name in lowercase, as nouns.
+_ON_WITH_IT = (rf"(?!{_PRONOUN}|{_DOING}|{_BY_ITSELF}|{_ARTICLE}|{_DATED})(?:[A-Z0-9]|(?:&|\+|plus|of)(?!\w)"
+               rf"|by[ ](?!{_DOING}|{_ARTICLE}|{_YEAR_ENDS}|{_MONTH}[ ])"
+               rf"|(?:and[ ](?!then[ ]|later[ ])|or[ ])(?!{_GOES_ON})|(?:and[ ])?(?:then|later)[ ](?!{_GOES_ON}|{_THEN_WORD}[a-z])"
+               rf"|(?:for|on)[ ][A-Z][a-z]+(?!\w)(?:{_STOPS}|[ ](?:[A-Z]|(?:{_ABOUT_THE_JOB}|and|or)(?!\w)))"
+               rf"|(?!(?:and|or|then|later|by)[ ]|{_OPENS})(?:{_ON_A_NAME}|[a-z]+ing(?!\w)|[a-z][\w'’-]*{_STOPS}))")
+_NOUNS_ON = rf"(?!{_OPENS}|{_AND_SO}|and[ ]|or[ ])(?:[a-z][\w'’-]*[ ]){{1,3}}(?:{_A_COMPANY}|{_CLOSING})"
+_IN_A_BRACKET = rf"(?!{_PRONOUN}|{_ARTICLE}|{_DATED}|{_BY_ITSELF}|{_OPENS})(?:[A-Z0-9&+]|{_ON_A_NAME})"
+_WORKPLACE = (r"(?:sites?|plants?|offices?|labs?|laboratory|warehouses?|factory|facility|campus|shops?|stores?|branch|wards?"
+              r"|clinics?|teams?|department|floor|yard|depot|cent(?:er|re)|headquarters)(?!\w)")
+_LONGER_NAME = (
+    rf"[-‐‑/&+@_.,;:]\w|[–—](?!{_PRONOUN}|{_OPENS})\w"  # Run on, with no space.
+    rf"|['’]s?[ ](?!(?:(?!{_ON_A_NAME})[\w'’-]+[ ]){{0,3}}?{_WORKPLACE})\w"
+    rf"|\s+(?:{_ON_WITH_IT}|{_NOUNS_ON})"
+    rf"|[ ]*(?:[,;:]|[-‐‑–—|/]|[,;:]?[ ][-‐‑–—|/]|[)\]\"”])[ ]+(?!{_AFTER_A_MARK}){_ON_WITH_IT}"
+    rf"|[,;:]?[ ]*[(\[][ ]*(?!{_AFTER_A_MARK}){_IN_A_BRACKET}"
+    rf"|[.!?][\"”’)\]]*[ ]+(?!{_PRONOUN}|(?i:{_OPENS}|(?:the|an?|its|their|now|later|then|and)(?!\w))|{_AFTER_A_MARK})"
+    rf"(?:{_ON_A_NAME}|[A-Z][\w&'’-]*(?:[ ][A-Z][\w&'’-]*){{0,3}}{_STOPS})")
+_SAME_NAME = rf"(?!{_LONGER_NAME})"
 
 
 def _legal_core(employer: str) -> str:

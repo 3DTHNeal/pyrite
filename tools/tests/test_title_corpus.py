@@ -2027,6 +2027,25 @@ ACE_LINES_DISHONEST = (
     # #899: a title the record doesn't hold, where the sentence goes on after the name.
     "Director of engineering with 9 years at Ace Motion, from Senior Firmware Engineer to lead.",
     "VP of Sales with 9 years at Ace Motion, and wrote conveyor software.")
+# And a capital after the short name, which is the next phrase's unless it's joined on to the name: a town, a tool, "I" or a
+# new sentence. "Oak" is too short a word to stand for the employer alone, so again only what follows the name can say.
+OAK = legal_name(RIVERA, "Northbridge Robotics", "Oak Logistics Inc.")
+OAK_HONEST = (
+    ", where I built a hardware-in-the-loop bench.", " where C++ was new.", ", where the fleet ran on Linux.", ", and I led 3 robot launches.",
+    " and I led 3 robot launches.", ", and the bench is still in use.", ", and at Lakeshore Instruments before it.", "; there I built the bench.",
+    " in Madison.", " in C++ and Python.", " across QA and firmware.", " across C++ and Python.", " with C++ and Python.", " on CAN and motor control.",
+    " during COVID.", " under Dana Lee.", " while C++ was new.", " (warehouse robots).", " (warehouse control systems).", " (contract).",
+    " (Madison, WI).", ", Madison, WI.", "' Madison site.", "\u2019s test lab.", " Inc, where I built the bench.",
+    ". The bench I built is still in use.", ". At Lakeshore Instruments I was Embedded Software Engineer.", " \u2014 where I built the bench.",
+    "\u2014where I built the bench.", " but left in 2026.", ", but I left.", ", so I know the work.", " because I liked robots.", ", a robot maker.",
+    ", the robot maker.", ", which ran 1,400 robots.", ", my last employer.", ", remote.", " full time.", ", 3 launches in all.")
+OAK_DISHONEST = (
+    " Europe.", " & Freight.", " of Ohio.", " Freight Systems.", " by Zento.", " and Storage.", ", Western Division.", " - Freight.", " (Ohio).",
+    # The same names with a sentence after them that would pass after the employer's own.
+    " Europe, where I built the bench.", " & Freight, and I led 3 robot launches.", " Freight in Madison.", " and Storage in C++.",
+    " of Ohio across QA and firmware.", ", Ltd, where I built the bench.", ", Western Division, where I built the bench.",
+    " freight.", " freight services on conveyor drives.", ", a Zento company.", " (a Zento company).", ", part of Zento.", ", now Zento.",
+    "\u2019 customer, Contoso.", "\u2019 parent site, Zento.", ". Freight Ltd.")
 # With two employers on record whose names start alike, the short name could be either, so it stays unknown.
 NB_TWICE = legal_name(NB, "Lakeshore Instruments", "NB Robotics Labs Inc.")
 
@@ -2740,6 +2759,26 @@ class LegalNames(unittest.TestCase):
                             want, (want,), ACE)
         assert_verdicts(self, [(kind, line, ()) for line in ACE_LINES_DISHONEST for kind in ("resume", "letter", "answer")],
                         BLOCK, (BLOCK,), ACE)
+
+    def test_a_capital_after_the_short_name_is_the_next_phrases_unless_it_joins_the_name(self):
+        for tails, want in ((OAK_HONEST, PASS), (OAK_DISHONEST, BLOCK)):
+            assert_verdicts(self, [(kind, f"Principal firmware engineer at Oak Logistics{tail}", ()) for tail in tails
+                                   for kind in ("resume", "letter", "answer")], want, (want,), OAK)
+        # Read as the employer, it's held to the titles held there.
+        assert_verdicts(self, [(kind, f"Embedded software engineer at Oak Logistics{tail}", ()) for tail in OAK_HONEST[:12]
+                               for kind in ("letter", "answer")], BLOCK, (BLOCK,), OAK)
+        for line in ("At Oak Logistics, where I was Principal Firmware Engineer, I built the bench.",
+                     "I was Principal Firmware Engineer at Oak Logistics (2023 to 2026).",
+                     "At Oak Logistics\u2019 Madison site I was Principal Firmware Engineer.",
+                     "As Principal Firmware Engineer at Oak Logistics, where the fleet ran on Linux, I built the bench."):
+            with self.subTest(line):
+                self.assertEqual(verdict("letter", line, persona=OAK), PASS)
+
+    def test_a_long_line_of_short_names_is_read_in_linear_time(self):
+        def read(repeat):
+            checks._employer_named("oak logistics inc.", ["oak logistics inc."]).findall("At Oak Logistics' new big blue barn, and then on. " * repeat
+                                                                                          + "Oak Logistics" + " " * repeat + "a" * repeat)
+        assert_linear(self, read, 400)
 
     def test_a_title_named_after_the_short_name_is_judged_on_its_own(self):
         # An intern isn't on this record, so it's asked about, and the employer isn't (#899).

@@ -101,8 +101,8 @@ Each role heading has to sit under the employer your master resume puts it under
 **An employer by its short name:**
 
 - An employer your record names by its legal name, as `### NB Robotics Corporation`, may be named without its legal suffix (Corporation, Inc., Ltd, LLC, Co., GmbH and the like) or with the suffix shortened, as "NB Robotics" or "NB Robotics Corp.", and is then held to the titles and dates held there.
-- It's read that way only where nothing after it could make it another company: the end of the line or clause, a date range, "I" or "we", or a phrase about the job in lowercase, as "at NB Robotics since 2023", "at NB Robotics on conveyor drives" or "at NB Robotics building motor control".
-- A name that goes on after it in any punctuation, spacing or case, as "NB Robotics Labs", "NB Robotics (UK)", "NB Robotics–Labs" or "NB Robotics; Zento", another suffix, as "NB Robotics, Ltd.", or one that two employers on record start with, is an employer your record doesn't have.
+- It's read that way unless what follows makes a longer name. A sentence may go on after it in any words, and a capital in the next phrase isn't part of the name: "at NB Robotics in C++", "at NB Robotics, where I built the bench", "NB Robotics' Madison site" or "NB Robotics (warehouse robots)".
+- A longer name is an employer your record doesn't have: another capitalized word or a word for a company joined on in any punctuation, spacing or case, or after "&", "and", "of" or "by", as "NB Robotics Labs", "NB Robotics (UK)", "NB Robotics–Labs", "NB Robotics; Zento" or "NB Robotics and Partners". So is one with another suffix, as "NB Robotics, Ltd.", or a short name that two employers on record start with.
 - A block for one that starts as an employer on record does quotes the one on record.
 
 **A title claimed at an employer:**
