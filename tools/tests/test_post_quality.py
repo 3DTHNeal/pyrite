@@ -372,7 +372,7 @@ class OnTheDashboard(Base):
         state = server.build_state(self.conn, CFG)
         order = next(o for o in state["orders"] if o["job_id"] == job)
         self.assertEqual((order["kind"], order["rank"]), ("Possible scam", 0))
-        self.assertIn("chat app", order["detail"])
+        self.assertIn("“A training fee is required.”", order["detail"])
 
     def test_a_listing_the_last_sweep_missed_is_unconfirmed_and_not_new(self):
         missed = self.add(source_id="1", posted_at=date.today().isoformat(), last_seen="2026-01-01T00:00:00+00:00")
