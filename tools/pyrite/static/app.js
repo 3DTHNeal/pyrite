@@ -942,8 +942,12 @@ function drawBriefing() {
   if (!b) return fill($("briefing"));
   const since = b.since || {};
   const moved = [since.applied ? `applied to ${plural(since.applied, "job")}` : "", since.passed ? `passed on ${since.passed}` : ""].filter(Boolean);
+  // Pyrite's own passes, which aren't put down to you.
+  const itself = [since.expired ? `${since.expired} whose closing ${since.expired === 1 ? "date has" : "dates have"} gone by` : "",
+    since.judged ? `${since.judged} it judged a skip` : ""].filter(Boolean);
+  const done = [moved.length ? `you ${moved.join(" and ")}` : "", itself.length ? `Pyrite passed on ${itself.join(" and ")}` : ""].filter(Boolean);
   const changed = b.changed || [];
-  const parts = [moved.length ? `since then you ${moved.join(" and ")}` : "",
+  const parts = [done.length ? `since then ${done.join(", and ")}` : "",
     changed.length === 1 ? `${changed[0].name} is ${changed[0].now} now`
       : changed.length ? `${changed.length} jobs it names have moved on: ${changed.map((c) => `${c.name}, ${c.now}`).join("; ")}` : ""].filter(Boolean);
   const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.read_first ? ` ${b.pick.read_first}` : ""}${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";

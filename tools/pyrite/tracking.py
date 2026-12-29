@@ -165,6 +165,7 @@ def record_applied(conn, job_id: int, on: str, note: str, follow_up_days: int = 
     remind = (day + timedelta(days=follow_up_days)).isoformat()
     conn.execute("UPDATE jobs SET status_changed_at = ?, next_action_date = ? WHERE id = ?", (applied_at, remind, job_id))
     store.read_mail_back(conn, day)
+    store.first_sent(conn, job_id)
     # The timeline line goes on the day you applied too, so it reads in order with what came after.
     conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ? AND kind = 'applied')", (applied_at, job_id))
 

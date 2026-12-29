@@ -2311,6 +2311,7 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     if status == "applied" and (day != today or not job["applied_at"]):
         read_mail_back(conn, day)
     if status == "applied" and not job["applied_at"]:
+        first_sent(conn, job_id)
         # From here on the documents are the record of what was sent, so keep a copy and freeze the draft.
         try:
             freeze_sent(conn, job_id, keep=keep)
@@ -2321,6 +2322,31 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
             name = Path(err.filename).name if isinstance(err.filename, str) else "A document"
             raise ValueError(f"{name} couldn't be copied, so nothing was recorded. Close it if it's open in another "
                              f"program, then try again. ({err.strerror or err})") from err
+
+
+# The jobs first recorded as sent since the last field report, and which report that was. An application's line in the
+# timeline is dated the day it was sent, which may be before the report, so it can't say.
+SENT_SINCE = "sent_since_report"
+
+
+def sent_since_report(conn) -> set[int]:
+    """The jobs first recorded as sent since the last field report, whatever day each was sent. One put back at Waiting to
+    hear since, by Reopen or Back a stage, isn't among them."""
+    report = conn.execute("SELECT id, ts FROM briefings ORDER BY id DESC LIMIT 1").fetchone()
+    if report is None:
+        return set()
+    held = json.loads(get_meta(conn, SENT_SINCE) or "null")
+    if held:
+        return set(held["jobs"]) if held["report"] == report["id"] else set()
+    # Nothing recorded since this was kept: by when each was first sent.
+    return {row[0] for row in conn.execute(
+        "SELECT job_id FROM events WHERE id IN (SELECT MIN(id) FROM events WHERE kind = 'applied' GROUP BY job_id) AND ts > ?", (report["ts"],))}
+
+
+def first_sent(conn, job_id: int) -> None:
+    """Note a job as first recorded as sent just now."""
+    report = conn.execute("SELECT MAX(id) FROM briefings").fetchone()[0]
+    set_meta(conn, SENT_SINCE, json.dumps({"report": report, "jobs": sorted({*sent_since_report(conn), job_id})}))
 
 
 def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", follow_up_days: int = 7) -> None:

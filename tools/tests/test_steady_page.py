@@ -564,6 +564,28 @@ class AsSoonAsItsSaved(Steady):
         self.assertEqual(shown, after)  # What the page said by itself is what the server then says.
 
 
+class WhatTheReportSays(Steady):
+    """The line over a field report that's out of date tells what you did since from what Pyrite did."""
+
+    def test_your_moves_and_pyrites_own_are_said_apart(self):
+        self.jobs()
+        self.conn.execute("INSERT INTO briefings (ts, body) VALUES (?, 'Judged 4 postings.')", (store.now(),))
+        self.conn.commit()
+
+        def look(page):
+            self.up(page)
+            return [page.evaluate("""(since) => { state.briefing.since = since; state.briefing.changed = []; state.briefing.pick = null; renderBriefing();
+                return document.querySelector("#briefing").textContent; }""", since) for since in
+                ({"applied": 2, "passed": 1, "expired": 1}, {"expired": 1}, {"expired": 2, "judged": 1}, {"judged": 3}, {"applied": 1}, {})]
+        both, one, more, judged, yours, none = self.browse(look, "#todo")
+        self.assertIn("is out of date: since then you applied to 2 jobs and passed on 1, and Pyrite passed on 1 whose closing date has gone by.", both)
+        self.assertIn("is out of date: since then Pyrite passed on 1 whose closing date has gone by.", one)
+        self.assertIn("is out of date: since then Pyrite passed on 2 whose closing dates have gone by and 1 it judged a skip.", more)
+        self.assertIn("is out of date: since then Pyrite passed on 3 it judged a skip.", judged)
+        self.assertIn("is out of date: since then you applied to 1 job.", yours)
+        self.assertNotIn("out of date", none)
+
+
 class SelectedText(Steady):
     """The page's refresh leaves the view alone while text on it is selected, and draws it once the text is let go."""
 

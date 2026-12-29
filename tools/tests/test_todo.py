@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
 
-from pyrite import daily, demo, doctor, interviews, pagestate, pipeline, prep, server, store, tasks, tracking
+from pyrite import daily, demo, discover, doctor, interviews, pagestate, pipeline, prep, server, store, tasks, tracking
 
 
 def spelled(day: date) -> str:
@@ -892,6 +892,78 @@ class FieldReportOutOfDate(Base):
         report = self.report()
         self.assertEqual((report["since"], report["changed"], report["pick"]), ({}, [], None))
         self.assertNotIn("named", report)  # What it was written against stays on the server.
+
+    def sent_before(self, source_id, status="applied"):
+        """An application recorded before the report, and what it's come to."""
+        job = self.add(source_id=source_id, company=source_id.title(), title="Controls Engineer")
+        long_ago = (datetime.now(UTC) - timedelta(days=20)).isoformat(timespec="seconds")
+        store.set_status(self.conn, job, "applied")
+        if status != "applied":
+            store.set_status(self.conn, job, status)
+        self.conn.execute("UPDATE events SET ts = ? WHERE job_id = ?", (long_ago, job))
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ? WHERE id = ?", (long_ago, long_ago[:10], job))
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (store.SENT_SINCE,))
+        return job
+
+    def test_an_application_put_back_isnt_one_you_applied_to(self):
+        ghosted, replied, closed = self.sent_before("fenwick", "ghosted"), self.sent_before("alder"), self.sent_before("kestrel", "withdrawn")
+        server.apply_action(self.conn, ghosted, {"action": "reopen"}, CFG)
+        server.apply_action(self.conn, replied, {"action": "heard_back", "kind": "reply"}, CFG)
+        server.apply_action(self.conn, replied, {"action": "back_a_stage"}, CFG)
+        self.assertEqual(tracking.readd_applied(self.conn, closed, "", ""), "moved")
+        self.assertEqual({store.get_job(self.conn, job)["status"] for job in (ghosted, replied, closed)}, {"applied"})
+        self.assertEqual(self.report()["since"], {})
+        # And one sent since still is, beside them.
+        store.set_status(self.conn, self.bw, "applied")
+        self.assertEqual(self.report()["since"], {"applied": 1})
+
+    def test_one_recorded_since_counts_whatever_day_it_was_sent(self):
+        earlier = (date.today() - timedelta(days=3)).isoformat()
+        server.apply_action(self.conn, self.quill, {"action": "applied_without_draft", "date": earlier}, CFG)
+        self.assertEqual(self.report()["since"], {"applied": 1})
+        server.apply_action(self.conn, self.bw, {"action": "status", "status": "applied", "date": earlier, "anyway": True}, CFG)
+        self.assertEqual(self.report()["since"], {"applied": 2})
+        server.apply_action(self.conn, self.bw, {"action": "undo"}, CFG)
+        self.assertEqual(self.report()["since"], {"applied": 1})
+        # The next report has it.
+        daily.save_briefing(self.conn, "Nothing new.", {}, None)
+        self.assertEqual(self.report()["since"], {})
+
+    def test_one_sent_before_isnt_since_for_its_day_put_right(self):
+        old = self.sent_before("fenwick")
+        store.set_status(self.conn, self.bw, "applied")  # So what's recorded since is on file.
+        server.apply_action(self.conn, old, {"action": "edit", "fields": {"applied_on": date.today().isoformat()}}, CFG)
+        self.assertEqual(self.report()["since"], {"applied": 1})
+
+    def test_a_workspace_from_before_this_goes_by_when_each_was_first_sent(self):
+        self.sent_before("fenwick")
+        for job in (self.bw, self.quill):
+            store.set_status(self.conn, job, "applied")
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (store.SENT_SINCE,))
+        self.assertEqual(self.report()["since"], {"applied": 2})
+        store.set_status(self.conn, self.pem, "applied")
+        self.assertEqual(self.report()["since"], {"applied": 3})
+
+    def test_a_pass_of_pyrites_own_isnt_yours(self):
+        gone = date.today() - timedelta(days=1)
+        expired = self.add(source_id="ex", company="Tessellate", title="Controls Engineer", source_key="manual", description=f"Build test rigs. Apply by {spelled(gone)}.")
+        judged = self.add(source_id="sk", company="Alder", title="Controls Engineer")
+        self.assertEqual(discover.settle_expired(self.conn, cfg=CFG), [expired])
+        pipeline.apply_triage(self.conn, judged, "skip", "Needs a decade of people management.")
+        self.assertEqual(self.report()["since"], {"expired": 1, "judged": 1})
+        server.apply_action(self.conn, self.quill, {"action": "status", "status": "passed", "note": "Too far"}, CFG)
+        self.assertEqual(self.report()["since"], {"expired": 1, "judged": 1, "passed": 1})
+        # Put back and passed on by you, it's yours.
+        server.apply_action(self.conn, expired, {"action": "unpass"}, CFG)
+        self.assertEqual(self.report()["since"], {"judged": 1, "passed": 1})
+        server.apply_action(self.conn, expired, {"action": "status", "status": "passed"}, CFG)
+        self.assertEqual(self.report()["since"], {"judged": 1, "passed": 2})
+
+    def test_a_pass_by_wrapping_up_after_an_offer_is_yours(self):
+        taken = self.sent_before("fenwick", "offer")
+        server.apply_action(self.conn, taken, {"action": "accept"}, CFG)
+        server.apply_action(self.conn, taken, {"action": "wrap_up", "which": "drafts"}, CFG)
+        self.assertEqual(self.report()["since"], {"passed": 3})
 
     def test_a_blocked_draft_fixed_since_is_named_with_where_it_is_now(self):
         store.set_status(self.conn, self.pem, "ready")

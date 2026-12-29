@@ -59,6 +59,7 @@ from . import score as scoring
 from .discover import ghost_after_days, ghosting, last_full_sweep, waiting_on_gone
 from .pipeline import (
     JUDGE_SAID,
+    JUDGED_SKIP,
     PLACE_SAID,
     build_trouble,
     changed_said,
@@ -942,16 +943,22 @@ def _report_part(briefing: dict[str, Any], part: str) -> dict[str, Any] | None:
 
 def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], orders: list[dict[str, Any]]) -> None:
     """Say how far the field report is out of date. It names jobs as they stood when it was written, so `since` counts
-    what you've applied to and passed on since; a pass you undid or reopened doesn't count, since the job is where the
-    report left it, and applying can't be undone. `changed` names any other job it names whose state has moved, such
+    what you've applied to and passed on since, with Pyrite's own passes apart: `expired`, whose closing date has gone by,
+    and `judged`, which a run judged a skip. A pass you undid or reopened doesn't count, since the job is where the report
+    left it, nor does an application from before it that's back at Waiting to hear. `changed` names any other job it names whose state has moved, such
     as a blocked draft Refresh fixed, and `pick` the draft To do now says to send first, where it isn't the report's
     (#547). A report from before it kept what it named says only `since`."""
-    moved_on = conn.execute(
-        """SELECT e.kind, e.job_id FROM events e JOIN jobs j ON j.id = e.job_id
-           WHERE e.ts > ? AND j.joined_to IS NULL AND (e.kind = 'applied' OR (e.kind = 'passed' AND j.status = 'passed'))""", (briefing["ts"],)).fetchall()
+    # Each job's last pass, since one Pyrite made and you put back may be yours now.
+    passes = conn.execute(
+        """SELECT e.job_id, e.detail FROM events e JOIN jobs j ON j.id = e.job_id
+           WHERE e.id IN (SELECT MAX(id) FROM events WHERE kind = 'passed' GROUP BY job_id)
+             AND e.ts > ? AND j.joined_to IS NULL AND j.status = 'passed'""", (briefing["ts"],)).fetchall()
     since: dict[str, set[int]] = {}
-    for kind, job_id in moved_on:
-        since.setdefault(kind, set()).add(job_id)
+    for job_id, detail in passes:
+        by = "expired" if (detail or "").startswith(discover.AUTO_PASSED) else "judged" if (detail or "").startswith(JUDGED_SKIP) else "passed"
+        since.setdefault(by, set()).add(job_id)
+    if sent := store.sent_since_report(conn) & {row[0] for row in conn.execute("SELECT id FROM jobs WHERE applied_at IS NOT NULL AND joined_to IS NULL")}:
+        since["applied"] = sent
     briefing["since"] = {kind: len(ids) for kind, ids in since.items()}
     briefing["changed"], briefing["pick"] = [], None
     try:

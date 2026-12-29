@@ -228,7 +228,7 @@ A group of more than three starts folded, except **Send**, which lists every dra
 
 The tag colours follow the table above.
 
-The field report from the last Claude run sits at the top. It names jobs as they stood when the run ended, so it folds away under a line saying it's out of date once you've applied or passed on anything since, once a job it names has moved on, such as a blocked draft that **Refresh resume** fixed, or once **Send first** on To do is a different draft from the one it names, which that line then names, with what to read before you send it.
+The field report from the last Claude run sits at the top. It names jobs as they stood when the run ended, so it folds away under a line saying it's out of date once you've applied or passed on anything since, once a job it names has moved on, such as a blocked draft that **Refresh resume** fixed, or once **Send first** on To do is a different draft from the one it names, which that line then names, with what to read before you send it. That line counts the applications first recorded as sent since, whatever day you sent them, and the jobs you passed on. A job Pyrite passed on by itself, since its closing date has gone by or a run judged it a skip, is said apart.
 
 When a run ends while the page is open, a screen reader is told what it made, as "Claude run finished: judged 6 postings, 3 drafts ready, 1 blocked by the assay", or that it failed and why, and focus that was on the run's item or button goes to the field report.
 
