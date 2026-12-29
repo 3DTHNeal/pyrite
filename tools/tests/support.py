@@ -472,7 +472,7 @@ class ProfileSection(unittest.TestCase):
     def roles_form(self) -> dict[str, Any]:
         """Roles you want's form as the page first fills it in: everything as it is."""
         roles = self.view["roles"]
-        return {"tracks": [{key: track[key] for key in ("index", "name", "titles", "patterns", "needs_level", "local_only", "emphasis")}
+        return {"tracks": [{key: track[key] for key in ("index", "name", "titles", "patterns", "needs_level", "local_only")}
                            for track in roles["tracks"]],
                 **{key: list(roles[key]) for key in ("level_top", "level_mid", "exclude_titles")},
                 "keywords": [list(row) for row in roles["keywords"]], "flags": [list(row) for row in roles["flags"]]}

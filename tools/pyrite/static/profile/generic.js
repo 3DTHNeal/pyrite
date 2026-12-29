@@ -56,6 +56,7 @@ profileStep("generic", {
           + "and master resume, and the assay checks it as it checks every draft. It's built only if it passes."),
         profileField("Lean towards", choose, "A section of your facts or a role type from your run notes leads the top third. "
           + "The rest of your record stays, shorter."),
+        h("small", { class: "muted" }, "What a role type's drafts lead with is on ", h("a", { href: "#profile/my_roles" }, "My roles"), "."),
         shown,
         h("div", { class: "part-actions" }, go, h("span", { class: "muted" }, why || [`Uses your Claude plan. ${spendShort("generic")}`, " ", sendsLine("generic")])),
         data.run ? h("p", { class: data.run.state === "failed" ? "error" : "muted" }, data.run.detail || "") : null,

@@ -1,8 +1,9 @@
 "use strict";
 // My roles: for each kind of role, what drafts lead with from your background, and what they use too where a posting
-// gives a reason. The picks come from facts.md and go in run-notes.md. A role is one Roles you want has, or one of your
-// own that takes a job by the words in its title. Suggest picks has Claude choose from the same list, with no tools:
-// what it suggests is only shown, until you take it and save.
+// gives a reason. The picks come from facts.md and go in run-notes.md, and so does a role type's line in your own words,
+// under Emphasis by track, which is typed here and nowhere else. A role is one Roles you want has, or one of your own
+// that takes a job by the words in its title. Suggest picks has Claude choose from the same list, with no tools: what
+// it suggests is only shown, until you take it and save.
 
 // What Suggest picks was asked and answered, kept while you're elsewhere since each run costs, until the page reloads.
 // Each is one role's: its name as the card has it now and as it was saved, whether it's running, and what came back.
@@ -16,20 +17,23 @@ profileStep("my_roles", {
     const off = !ctx.editable;
     const options = new Map(data.options.map((o) => [o.ref, o]));
     const FOUND = 8;
-    const fresh = (name, emphasis, was) => ({ was, name, titles: [], lead: [], also: [], emphasis, gone: [], open: false, removed: false, asked: null });
+    const fresh = (name, was) => ({ was, name, titles: [], lead: [], also: [], emphasis: "", gone: [], open: false, removed: false, asked: null });
     const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
     if (!memo.form) {
       memo.form = [
-        ...data.roles.map((r) => ({ ...fresh(r.name, r.emphasis, r.name), titles: [...r.titles], lead: [...r.lead], also: [...r.also], gone: r.gone })),
-        ...data.tracks.map((t) => fresh(t.name, t.emphasis, null)),
+        ...data.roles.map((r) => ({ ...fresh(r.name, r.name), emphasis: r.emphasis, titles: [...r.titles], lead: [...r.lead], also: [...r.also], gone: r.gone })),
+        ...data.tracks.map((t) => fresh(t.name, null)),
       ];
+      memo.leads = { ...data.leads };
       const first = memo.form.find((r) => r.name && r.name === myRolesOpen) || (memo.form.length === 1 ? memo.form[0] : null);
       if (first) first.open = true;
       memo.form.forEach((r) => { r.asked = myRolesAsked.find((a) => same(a.name, r.name) || same(a.was, r.name)) || null; });
     }
     const form = memo.form;
+    const leads = memo.leads; // Each role type's line in your own words, by its name.
     let jobs = data.jobs;
-    const isTrack = (role) => data.track_names.some((n) => same(n, role.name));
+    const typeOf = (role) => data.track_names.find((n) => same(n, role.name));
+    const isTrack = (role) => Boolean(typeOf(role));
     const review = h("div", { class: "profile-review" }, profileReview(null));
     const cards = new Map();
     const send = profileDrafter(ctx, (result, err) => {
@@ -40,7 +44,7 @@ profileStep("my_roles", {
       }
     });
     const changed = (now) => send({ roles: form.filter((r) => !r.removed)
-      .map((r) => ({ was: r.was, name: r.name, titles: r.titles, lead: r.lead, also: r.also })) }, now);
+      .map((r) => ({ was: r.was, name: r.name, titles: r.titles, lead: r.lead, also: r.also })), leads }, now);
 
     const nameOf = (ref) => {
       const option = options.get(ref);
@@ -87,7 +91,7 @@ profileStep("my_roles", {
       };
 
       const name = h("input", { type: "text", value: role.name, disabled: off, "aria-label": "Role name", maxlength: 80, placeholder: "Such as Product management" });
-      name.addEventListener("input", () => { role.name = name.value; myRolesOpen = role.name.trim(); if (role.asked) role.asked.name = role.name; tell(); hint(); changed(); });
+      name.addEventListener("input", () => { role.name = name.value; myRolesOpen = role.name.trim(); if (role.asked) role.asked.name = role.name; tell(); hint(); drawLeads(); changed(); });
 
       const chips = h("div", { class: "profile-chips" });
       const drawTitles = () => fill(chips, role.titles.map((words) => h("span", { class: "profile-chip" }, h("span", {}, words),
@@ -100,6 +104,17 @@ profileStep("my_roles", {
       const hint = () => { how.textContent = isTrack(role)
         ? "It takes every job Pyrite files under this role type. Words here also take any job whose title has them, whatever type it's filed under."
         : "It takes any job whose title has these words, whatever type Pyrite filed it under. Add at least one."; };
+
+      // A role type's line in your own words. A role of your own has none to edit, but what the file says of it shows.
+      const ownWords = h("div", {});
+      const drawLeads = () => {
+        const type = typeOf(role);
+        const box = type ? h("input", { type: "text", value: leads[type], disabled: off, "aria-label": `What drafts lead with for ${type}`,
+          placeholder: "Such as: the evaluation harness and the pilot results lead" }) : null;
+        if (box) box.addEventListener("input", () => { leads[type] = box.value; changed(); });
+        fill(ownWords, box ? profileField("What drafts lead with", box, "Saved under Emphasis by track in run-notes.md, which the daily run reads.")
+          : role.emphasis ? h("p", { class: "muted" }, `Your run notes also say: ${role.emphasis}`) : null);
+      };
 
       const picked = h("div", { class: "stack" });
       const list = (which, label, help) => h("div", { class: "profile-field" }, h("span", {}, label), h("small", { class: "muted" }, help),
@@ -204,7 +219,7 @@ profileStep("my_roles", {
         h("summary", {}, title, " ", said),
         h("div", { class: "stack" },
           track ? null : profileField("Role name", name),
-          role.emphasis ? h("p", { class: "muted" }, `Your run notes also say: ${role.emphasis}`) : null,
+          ownWords,
           h("div", { class: "profile-field" }, h("span", {}, "Job titles"), chips,
             profileAdder(ctx, "Words in a job title", "Add", (value) => {
               if (!role.titles.some((t) => t.toLowerCase() === value.toLowerCase())) role.titles.push(value);
@@ -229,6 +244,7 @@ profileStep("my_roles", {
       Object.assign(card, { tell, ask, drawOffered, offered, heard, name, box, redraw, focusPick });
       drawTitles();
       hint();
+      drawLeads();
       redraw();
       cards.set(role, card);
       return box;
@@ -261,7 +277,7 @@ profileStep("my_roles", {
     };
     draw();
     const another = h("button", { class: "btn", type: "button", disabled: off, onclick: () => {
-      const role = form.find((r) => !r.removed && !r.name.trim() && !r.lead.length && !r.also.length && !r.titles.length) || fresh("", "", null);
+      const role = form.find((r) => !r.removed && !r.name.trim() && !r.lead.length && !r.also.length && !r.titles.length) || fresh("", null);
       form.forEach((r) => { r.open = false; });
       role.open = true;
       if (!form.includes(role)) form.push(role);
