@@ -154,6 +154,9 @@ class OneSentence(unittest.TestCase):
     # Right beside one, what only points back to it.
     POINTS_BACK = ("We ask for it only once you are hired", "Training is billed at your first shift", "At Fabrikam it is half that", "Real ones have a blue tick there", "Look for the verified badge on our channel",
                    "Dana will collect that at orientation, and take cards", "Make sure you are paying Fabrikam", "We only do so from our business line", "Tuition for our course is modest", "Get the app and look up FabrikamHR")
+    # What says less still, after a notice that neither says to report it nor that the employer never asks.
+    SPEAKS_TO_YOU = ("We do the same, but honestly", "Dana will write to you there tonight", "Send a voice note to Dana to start", "Order your starter pack from our shop first",
+                     "Dana mails hers on Mondays", "Expect to spend a little on the certificate")
     SOMETHING_ELSE = ("Our acquisition by Globex is expected to close on November 30, 2026", "Our plant in Shelbyville is scheduled to close on November 30, 2026.",
                       "The sale of our Shelbyville plant will close on November 30, 2026.", "The merger with Initech, announced in May, is expected to close on November 30, 2026.",
                       "Our office on Main Street will close on November 30, 2026.", "The warehouse at the airport closes on November 30, 2026.",
@@ -197,6 +200,16 @@ class OneSentence(unittest.TestCase):
                 for text in (f"{notice}. {own}.", f"{own}. {notice}.", f"{notice}.\nWe are a remote team.\n{own}."):
                     with self.subTest(text):
                         self.assertEqual(quality.rejection("Data Entry Clerk", text), "scam")
+
+    def test_one_that_clears_nothing_up_is_a_scams_where_the_posting_goes_on_to_you(self):
+        for notice in ("Scammers may ask you to pay a processing fee.", "Fraudulent recruiters may conduct interviews over Telegram."):
+            for then in self.SPEAKS_TO_YOU:
+                with self.subTest(notice, then=then):
+                    self.assertEqual(quality.rejection("Data Entry Clerk", f"{notice} {then}."), "scam")
+            # Where it does, the posting may go on to its own business.
+            for clears in ("Fabrikam never asks for money.", "We do not charge candidates.", "Please report it to security@fabrikam.com.", "This is a scam.", "Do not reply to them."):
+                with self.subTest(notice, clears=clears):
+                    self.assertEqual(quality.rejection("Data Entry Clerk", f"{notice} {clears} We build robots, and you'll love it here."), "")
 
     def test_the_date_beside_applying_is_the_deadline(self):
         for said, day in (("The deal closes on November 30, 2026, and applications close January 15, 2027.", "2027-01-15"),

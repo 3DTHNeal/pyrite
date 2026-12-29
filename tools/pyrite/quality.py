@@ -178,6 +178,17 @@ _BUT_ONE = re.compile(r"\b(?:any\w*|no|nobody|none|nowhere|never|not)\b[^.!?\n]{
                       r"\b(?:but (?:our|the|your|to|by|via|through|on)|except|other than|besides|apart from|unless|until)\b", re.I)
 _PAY_OR_TALK = re.compile(r"\b(?:pay|paid|money|contact|message|trust|use|text|reply)\b", re.I)
 
+# A notice with nothing beside it to say what to do about the frauds, or that the employer never asks, is let off only where
+# the sentences after it don't speak to you: "We do the same, but honestly", "Dana will ping you there", "Send a voice note".
+_CLEARS_UP = re.compile(r"\b(?:pay\w*|fees?|money|charge\w*|cost|ask|request|share|reply|respond|interview\w*|chat|contact"
+                        r"|whats ?app|telegram|signal|we ?chat|checks?|recruit\w*)\b", re.I)
+_A_SCAM = re.compile(r"^\W*(?:(?:it|this|that|they|these|those)(?: \w+)? (?:is|are) "
+                     r"(?:not (?:from |with )?(?:us|(?-i:[A-Z])\w+)|(?:an? )?(?:scams?|frauds?|fraudulent|scammers))\b)", re.I)
+_SPEAKS_TO_YOU = re.compile(
+    r"\b(?:we|us|our|you|your|yours|his|hers|theirs|mine|me|my)\b|\b(?:we|you)['’]"
+    r"|^\W*(?:just |simply |then |please )?(?:message|send|order|write|ask|call|meet|join|start|get|bring|put|hand"
+    r"|give|expect|use|add|go|take|see|have|open|follow|search|download)\b", re.I)
+
 
 @lru_cache(maxsize=20000)
 def _asks_itself(text: str) -> bool:
@@ -185,7 +196,17 @@ def _asks_itself(text: str) -> bool:
     sentences = [said for said in re.split(r"[.!?](?!\w)|\n", _COMPANY_ENDING.sub("", text)) if said.strip()]
     notices = {at for at, said in enumerate(sentences) if any(
         (tell := pattern.search(said)) and _a_notice(said[:tell.end()], tell.start(), said[tell.end():]) for _label, pattern in SCAM_TEXT)}
-    return any(_points(said, not notices.isdisjoint((at - 2, at - 1, at + 1))) for at, said in enumerate(sentences) if at not in notices)
+    if any(_points(said, not notices.isdisjoint((at - 2, at - 1, at + 1))) for at, said in enumerate(sentences) if at not in notices):
+        return True
+    return any(_SPEAKS_TO_YOU.search(sentences[after]) for at in notices if not any(map(_clears_up, sentences[max(0, at - 1):at + 3]))
+               for after in range(at + 1, min(at + 3, len(sentences))) if after not in notices)
+
+
+def _clears_up(sentence: str) -> bool:
+    """Whether a sentence tells you to report the frauds, or that the posting's employer never asks for the like."""
+    parts = _PARTS.split(sentence)
+    return bool(_A_SCAM.search(sentence)) or any(
+        _REPORT_IT.match(part.strip()) or (_RULED_OUT.search(part) and _CLEARS_UP.search(part)) for part in parts)
 
 
 def _points(sentence: str, beside: bool) -> bool:
