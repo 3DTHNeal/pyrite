@@ -99,6 +99,32 @@ class OneSentence(unittest.TestCase):
                "You will receive a check for each referral. Buy yourself something nice.", "You will get a check for travel. Our tellers deposit checks for customers.",
                "Globex Robotics will pay the registration fee.", "Initech Systems will pay the application fee.",
                "You will get a check to cover travel to the interview.", "We never ask you to pay an application fee.", "No application fee is required.")
+    # An employer's notice of recruitment fraud, which it puts on every posting: the frauds are who the sentence is about.
+    FRAUD_NOTICE = ("If anyone claiming to be from Fabrikam asks you to pay a processing fee, please report it.",
+                    "(Beware of scams.) Fraudulent recruiters may conduct interviews over Telegram.",
+                    "Beware of scams. Fraudulent recruiters may conduct interviews over Telegram.",
+                    "If someone claiming to be from Fabrikam, Inc. contacts you and asks you to pay a training fee, tell us.",
+                    "Scammers may ask you to pay an application fee.", "Scammers, posing as Fabrikam recruiters, may ask candidates to pay a registration fee.",
+                    "Please be aware that individuals impersonating our staff are asking applicants to pay a processing fee.",
+                    "We are aware that scammers are telling people that a training fee is required.", "Fraud alert: fake recruiters say you must pay a starter kit fee.",
+                    "There have been reports of fraudsters asking you to message our hiring manager on WhatsApp.",
+                    "Beware of anyone claiming to represent Fabrikam who says you will receive a check to deposit.",
+                    "Some fake job offers say we will send you a check for a home office.", "Unauthorized third-party agencies may hold online interviews via WhatsApp.",
+                    "People pretending to be Fabrikam recruiters often request that you pay the background check fee.")
+    # A scam can mention scams too. Whoever the frauds are, it's the posting that asks.
+    FRAUD_BESIDE = ("Beware of scams. You must pay a processing fee of $50 to start.", "Interviews are conducted over Telegram. Report scams to us.",
+                    "Scammers are about, so we ask you to pay a processing fee.", "Scammers are about and you must pay a processing fee to show you're real.",
+                    "Scammers target our industry and Fabrikam asks you to pay a processing fee.", "Because of scammers, you must pay a registration fee.",
+                    "To avoid fraudulent recruiters, interviews are conducted over Telegram.", "Scammers beware: interviews are conducted over Telegram.",
+                    "Unlike scammers, we ask you to pay a training fee only once.", "Fraudulent recruiters may email you, but interviews are held on Telegram.",
+                    "If anyone claiming to be from Fabrikam contacts you, message our recruiter on WhatsApp.", "If you suspect scammers, contact us on WhatsApp.",
+                    "If anyone claiming to be from Fabrikam asks, you must pay a processing fee first.", "Beware of scammers and pay a processing fee of $50 to hold your place.",
+                    "Anyone claiming to be certified must pay a processing fee.", "Report fraudulent recruiters. Please pay the application fee by bank transfer.",
+                    "Scammers may ask you to pay a training fee. Message our hiring manager on WhatsApp.",
+                    "Scammers may ask you to pay a training fee, so message our hiring manager on WhatsApp.",
+                    "Anyone posing questions may contact us on Telegram.", "We conduct interviews via Telegram to keep out scammers.",
+                    "Fake recruiters are common while our team asks you to pay a processing fee.",
+                    "Scammers may ask you to pay a processing fee, but ours is refunded.", "Scammers ask you to pay a training fee twice, not $50 once as we do.")
     SOMETHING_ELSE = ("Our acquisition by Globex is expected to close on November 30, 2026", "Our plant in Shelbyville is scheduled to close on November 30, 2026.",
                       "The sale of our Shelbyville plant will close on November 30, 2026.", "The merger with Initech, announced in May, is expected to close on November 30, 2026.",
                       "Our office on Main Street will close on November 30, 2026.", "The warehouse at the airport closes on November 30, 2026.",
@@ -118,10 +144,10 @@ class OneSentence(unittest.TestCase):
         for said in self.NO_OPENING:
             with self.subTest(said):
                 self.assertEqual(quality.rejection("Firmware Engineer", text(said)), "not_open")
-        for said in self.SCAM:
+        for said in (*self.SCAM, *self.FRAUD_BESIDE):
             with self.subTest(said):
                 self.assertEqual(quality.rejection("Firmware Engineer", text(said)), "scam")
-        for said in (*self.AN_OPENING, *self.NO_SCAM):
+        for said in (*self.AN_OPENING, *self.NO_SCAM, *self.FRAUD_NOTICE):
             with self.subTest(said):
                 self.assertEqual(quality.rejection("Firmware Engineer", text(said)), "")
         for gone, rows in (("expired", self.THE_POSTING), ("", self.SOMETHING_ELSE)):
