@@ -171,7 +171,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **New listing** | The three best postings from the last 7 days with no repost on record |
 | **Reach out** | Applications one to three days old with no note to the hiring manager logged, as one item |
 | **Gaps to answer** | A requirement has come up as a gap in three applications or more |
-| **Other mail** | Mail since you applied that may be about an application, by its sender and subject ([Reply detection](mail.md)) |
+| **Other mail** | Mail since you applied that may be about an application, by its sender and subject ([Reply detection](mail.md)). However much there is, it adds one to the number beside To do |
 
 ### Recorded twice
 

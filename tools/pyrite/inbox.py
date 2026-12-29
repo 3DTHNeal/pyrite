@@ -904,7 +904,7 @@ class _Named(NamedTuple):
     two: str  # Its first two words, where there are more.
     common: bool  # Whether that first word is anybody's.
     joined: tuple[str, ...]  # Its first two words or more, in one, as an address has them.
-    initials: str  # Of the words after the first, as summitcu.org has Credit Union's.
+    initials: str  # Of the words after the first, as harborcu.org has Credit Union's.
 
 
 @lru_cache(maxsize=4096)
@@ -922,7 +922,7 @@ def _named_by(company: str) -> _Named:
 
 def _is_the_word(label: str, by: _Named) -> bool:
     """Whether part of an address is an employer's first word, to its end or a mark, or with an ending of its own or its other
-    words' initials after it: contoso, contoso-care and contosojobs, and never the good of goodreads."""
+    words' initials after it: contoso, contoso-care and contosojobs, and never the good of goodbooks."""
     rest = label[len(by.first):]
     return bool(by.first) and label.startswith(by.first) and (rest in ("", by.initials) or not rest[0].isalnum() or OWN_ENDING.fullmatch(rest) is not None)
 

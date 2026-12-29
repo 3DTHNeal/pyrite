@@ -173,34 +173,34 @@ class WhoItMayBeAbout(BothWays):
 
 
 # Employers whose names begin with a word anybody's mail has, or that are known to everybody, each with a title.
-EVERYDAY = tuple(zip(("Good Shepherd Home", "Home Instead Care", "Express Haulers", "Madison Gas & Light", "University Clinic", "Match", "Summit Credit Union", "Block", "Box",
-                      "Target Tool", "Apple Valley Farms", "First Lutheran", "Lincoln Public Schools", "Riverside Dental", "Green Mountain Tile", "Blue Ridge Foods", "Sunrise Bakery",
-                      "Liberty Steel", "National Freight", "American Tire", "City of Franklin", "Oak Street Hospital", "Delta Pumps", "Pioneer Seed", "Lighthouse Kids", "Star Laundry",
-                      "Prime Motors", "Fresh Start Cafe", "Golden Years", "Bright Horizons Day", "Children's Harbor", "Community Table", "Family Pharmacy", "Best Roofing", "Safe Harbor",
-                      "Northwest Lumber", "Springfield Water", "Gap", "Sky", "Mercy Hospital", "Zellbrook", "Vexmont Foods", "Quillmesh", "Fabrikam", "Contoso", "Ternbase", "Tessera",
+EVERYDAY = tuple(zip(("Good Lantern Home", "Home Haven Care", "Express Haulers", "Springfield Gas & Light", "University Clinic", "Button", "Harbor Credit Union", "Porch", "Crate",
+                      "Target Tool", "Apple Crate Farms", "First Lutheran", "Lincoln Kennels", "Riverside Dental", "Green Mountain Tile", "Blue Ridge Foods", "Sunrise Bakery",
+                      "Liberty Buttons", "National Freight", "American Awning", "City of Springfield", "Oak Street Hospital", "Delta Pumps", "Pioneer Lamps", "Lighthouse Kids", "Star Laundry",
+                      "Prime Motors", "Fresh Start Cafe", "Golden Years", "Bright Harbor Day", "Children's Harbor", "Community Table", "Family Pharmacy", "Best Roofing", "Safe Lantern",
+                      "Northwest Lumber", "Riverbend Water", "Gate", "Cloud", "Mercy Laundry", "Zellbrook", "Vexmont Foods", "Quillmesh", "Fabrikam", "Contoso", "Ternbase", "Tessera",
                       "Orlaith Coffee", "Brindlecart", "Mavenport Bank", "Kestrelle", "Dunmarrow Hotels", "Ostrava Air", "Pellucid", "Harrowgate Bank", "Junipero Grocers", "Lumenfield",
                       "Tamarind Threads", "Wexcombe", "Yarrowdale"),
                      ("Cook", "Teller", "Driver", "Office Manager", "Teacher", "Cashier", "Nurse", "Technician", "Project Manager", "Server", "Clerk", "Lead", "Analyst", "Host",
                       "Property Manager") * 4, strict=True))
 EVERYDAY_MAIL = (
-    ("Books <mail@goodreads.com>", "Your friends' books"), ("Home <news@homegoods.com>", "New finds"), ("Tolls <no-reply@expresswaytoll.com>", "Toll due"),
-    ("Library <desk@madisonlibrary.org>", "Hold ready"), ("Schools <office@madisonschools.org>", "No school Monday"), ("Portal <no-reply@universityhospital.org>", "Test results ready"),
-    ("Pizza <hi@matchboxpizza.com>", "Pizza night"), ("Dentist <front@summitdental.com>", "Reminder: cleaning Tuesday"), ("Kim <kim@example.org>", "Block party Sunday"),
-    ("Kim <kim@example.org>", "Box for the move"), ("Landlord <office@oakapts.com>", "New property manager for our building"), ("School <news@school.org>", "Your lead teacher this year"),
+    ("Books <mail@goodbooks.com>", "Your friends' books"), ("Home <news@homebits.com>", "New finds"), ("Tolls <no-reply@expresswaytoll.com>", "Toll due"),
+    ("Library <desk@springfieldlibrary.org>", "Hold ready"), ("Schools <office@springfieldschools.org>", "No school Monday"), ("Portal <no-reply@universityhospital.org>", "Test results ready"),
+    ("Pizza <hi@buttonpizza.com>", "Pizza night"), ("Dentist <front@harbordental.com>", "Reminder: cleaning Tuesday"), ("Kim <kim@example.org>", "Porch party Sunday"),
+    ("Kim <kim@example.org>", "Crate for the move"), ("Landlord <office@oakapts.com>", "New property manager for our building"), ("School <news@school.org>", "Your lead teacher this year"),
     ("Union News <news@unionnews.org>", "Fabrikam union vote"), ("Deals <hot@dealsite.com>", "Hot deal: Zellbrook TV"), ("Card <alerts@mybank.com>", "New charge: Brindlecart $42"),
     ("Mom <mom@example.org>", "Meet me at Orlaith Coffee"), ("Mom <mom@example.org>", "Family dinner"), ("Dad <dad@example.org>", "Brindlecart list"),
     ("Trips <no-reply@tripsite.com>", "Ostrava Air 1482 to Denver on Friday"), ("Trips <no-reply@tripsite.com>", "Your Dunmarrow Hotels stay starts Monday"),
     ("News <brief@morningpaper.com>", "Pellucid, Contoso and Ternbase report"), ("News <brief@morningpaper.com>", "First snow by Friday"), ("PTA <pta@school.org>", "Vexmont Foods night Thursday"),
     ("Pay <no-reply@payapp.com>", "You paid Kestrelle $14"), ("Clinic <front@oakclinic.org>", "Your Yarrowdale claim"), ("Clinic <front@oakclinic.org>", "See the nurse at 3 pm"),
-    ("Jo <jo@example.org>", "Gap in the fence"), ("Jo <jo@example.org>", "Tamarind Threads run Saturday?"), ("Jo <jo@example.org>", "best cook in town"), ("City <news@cityhall.gov>", "Trash pickup moved"),
-    ("Water <bill@springfieldwater.gov>", "Your bill"), ("Gym <hi@libertygym.com>", "New hours"), ("Vet <front@pioneervet.com>", "Rx ready"), ("Tickets <no-reply@ticketsite.com>", "Lumenfield Center tickets"),
-    ("Church <office@firstmethodist.org>", "Sunday supper"), ("Tires <shop@americantirestore.com>", "Rotate your tires"), ("Fuel <club@nationalfuel.com>", "Statement"), ("Toys <hi@lighthousetoys.com>", "Sale"),
+    ("Jo <jo@example.org>", "Gate in the fence"), ("Jo <jo@example.org>", "Tamarind Threads run Saturday?"), ("Jo <jo@example.org>", "best cook in town"), ("City <news@cityhall.gov>", "Trash pickup moved"),
+    ("Water <bill@riverbendwater.gov>", "Your bill"), ("Gym <hi@libertygym.com>", "New hours"), ("Vet <front@pioneervet.com>", "Rx ready"), ("Tickets <no-reply@ticketsite.com>", "Lumenfield Center tickets"),
+    ("Church <office@firstmethodist.org>", "Sunday supper"), ("Awnings <shop@americanawningstore.com>", "Wash your awning"), ("Fuel <club@nationalfuel.com>", "Statement"), ("Toys <hi@lighthousetoys.com>", "Sale"),
     ("Star <news@startribune.com>", "Morning headlines"), ("Prime <no-reply@primevideo.com>", "Now streaming"), ("Meals <hi@freshmeals.com>", "Pick your box"), ("Pat <pat@example.org>", "golden retriever"),
     ("Kids <hi@brightkids.org>", "Summer camp"), ("Museum <hi@childrensmuseum.org>", "Free day"), ("Bank <no-reply@communitybank.com>", "New sign-in"), ("Roof <sales@bestroofs.com>", "Free quote"),
-    ("Pest <hi@safepest.com>", "Visit Tuesday 9 am"), ("Air <no-reply@northwestair.com>", "Your trip"), ("TV <no-reply@skytv.com>", "Your bill is ready"), ("Rx <no-reply@mercypharmacy.org>", "Refill due"),
+    ("Pest <hi@safepest.com>", "Visit Tuesday 9 am"), ("Air <no-reply@northwestair.com>", "Your trip"), ("TV <no-reply@cloudtv.com>", "Your bill is ready"), ("Rx <no-reply@mercypharmacy.org>", "Refill due"),
     ("Games <hi@targetgames.com>", "Level up"), ("Music <hi@applemusicfans.com>", "New songs"), ("Paint <hi@greenpaint.com>", "20% off"), ("Jeans <hi@bluejeans.com>", "Your meeting notes"),
     ("Tan <hi@sunrisetan.com>", "Come back"), ("Ride <no-reply@rideapp.com>", "Your driver is arriving"), ("Food <no-reply@foodapp.com>", "Your server says thanks"),
-    ("Jo <jo@example.org>", "Sky tonight"), ("Bank <no-reply@mybank.com>", "Transfer from Harrowgate Bank"), ("Neighbors <no-reply@nextstreet.com>", "Host a cleanup"),
+    ("Jo <jo@example.org>", "Cloud tonight"), ("Bank <no-reply@mybank.com>", "Transfer from Harrowgate Bank"), ("Neighbors <no-reply@nextstreet.com>", "Host a cleanup"),
 )
 
 
@@ -217,11 +217,11 @@ class EverydayMail(unittest.TestCase):
         self.assertLessEqual(len(listed), 2, listed)
 
     ABOUT_WORK = (
-        ("Good Shepherd Home", "Cook", "Office <hr@goodshepherdcare.org>", "Hello"), ("Summit Credit Union", "Teller", "Office <hr@summitcu.org>", "Your interview"),
-        ("Summit Credit Union", "Teller", "Kim <kim@summitjobs.org>", "Next steps on your application"), ("Express Haulers", "Driver", "Lee <lee@example.org>", "Express Haulers interview Monday"),
+        ("Good Lantern Home", "Cook", "Office <hr@goodlanterncare.org>", "Hello"), ("Harbor Credit Union", "Teller", "Office <hr@harborcu.example>", "Your interview"),
+        ("Harbor Credit Union", "Teller", "Kim <kim@harborjobs.example>", "Next steps on your application"), ("Express Haulers", "Driver", "Lee <lee@example.org>", "Express Haulers interview Monday"),
         ("Vexmont Foods", "Line Cook", "Al <al@vexmont.example>", "Hello"), ("Vexmont Foods", "Line Cook", "Al <al@example.org>", "Vexmont job offer"),
-        ("Vexmont Foods", "Line Cook", "Al <al@example.org>", "Vexmont Foods"), ("Box", "Data Analyst", "Ann <ann@example.org>", "Box Data Analyst interview"),
-        ("Home Instead Care", "Caregiver", "Home Instead Care <ann@example.org>", "Shift tonight?"), ("Zellbrook", "Barista", "Mo <mo@example.org>", "Zellbrook orientation"),
+        ("Vexmont Foods", "Line Cook", "Al <al@example.org>", "Vexmont Foods"), ("Crate", "Data Analyst", "Ann <ann@example.org>", "Crate Data Analyst interview"),
+        ("Home Haven Care", "Caregiver", "Home Haven Care <ann@example.org>", "Shift tonight?"), ("Zellbrook", "Barista", "Mo <mo@example.org>", "Zellbrook orientation"),
         ("Zellbrook", "Barista", "Mo <mo@example.org>", "Re: Barista"), ("Zellbrook", "Line Cook", "Mo <mo@example.org>", "Saw your resume for line cook"),
         ("Mossgate Home Care", "Aide", "Mossgate Homecare <ann@example.org>", "Welcome"),
     )

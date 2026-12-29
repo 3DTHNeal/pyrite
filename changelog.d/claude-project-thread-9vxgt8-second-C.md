@@ -1,6 +1,7 @@
 ### Changed
 
 - Mail the check leaves out is no longer left out in silence. An application's receipt gets a line under the job's Activity, **Read as a receipt**, and so does an employer's email that came before you logged an interview or a reply and that no check had read, **Came before you logged this**. Each line has the sender, subject and date, and none is counted as a reply. The check's report says how many it left out, such as "0 possible replies. Left out: 1 receipt, 1 from before your last update."
+- A receipt from an address nobody reads, such as no-reply@ or a hiring system's, is known in many more wordings, so fewer applications put one on To do. Mail from one with a question, a day to come, a yes or a no still shows.
 - After this update, the next mail check judges the last two weeks' receipts again. That may add these lines to your jobs, and some mail to To do, once.
 
 ### Fixed
