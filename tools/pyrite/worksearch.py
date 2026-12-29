@@ -632,7 +632,9 @@ def update(conn, row: Any, body: dict[str, Any], today: date | None = None) -> s
         f"UPDATE {TABLE} SET day = :day, kind = :kind, employer = :employer, position = :position, method = :method, "
         "contact = :contact, result = :result, note = :note WHERE id = :id AND removed_at IS NULL", {**entry, "id": number})
     if not changed.rowcount:
-        raise ValueError(f"There's no activity {number} you logged.")
+        gone = conn.execute(f"SELECT 1 FROM {TABLE} WHERE id = ?", (number,)).fetchone()
+        raise ValueError("There's no activity to change: it was taken off the record since. Put it back first, or log it again." if gone
+                         else f"There's no activity {number} you logged.")
     return note
 
 

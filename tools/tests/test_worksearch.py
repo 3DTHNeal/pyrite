@@ -159,8 +159,10 @@ class Activities(Base):
         self.assertEqual(worksearch.activities(self.conn), [])
         with self.assertRaisesRegex(ValueError, "no activity"):
             worksearch.remove(self.conn, added["id"])
-        with self.assertRaisesRegex(ValueError, "no activity"):
+        with self.assertRaisesRegex(ValueError, "no activity to change: it was taken off the record since"):
             worksearch.update(self.conn, added["id"], {"day": "2026-11-11", "kind": "workshop", "note": "x"}, today=THURSDAY)
+        with self.assertRaisesRegex(ValueError, "no activity 99 you logged"):
+            worksearch.update(self.conn, 99, {"day": "2026-11-11", "kind": "workshop", "note": "x"}, today=THURSDAY)
         worksearch.remove(self.conn, f"logged-{added['id']}", undo=True)
         self.assertEqual(len(worksearch.activities(self.conn)), 1)
         with self.assertRaisesRegex(ValueError, "took off"):
