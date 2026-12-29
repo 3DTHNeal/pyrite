@@ -78,7 +78,7 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
 
     def ranked(row) -> dict[str, Any]:
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
-        job = {**job_dict(row), **score.freshness(dict(row), cfg, today, swept_at)}
+        job = {**job_dict(row), **score.freshness(dict(row), cfg, today, swept_at), "scam_signs": discover.scam_signs(conn, row)}
         signals.apply(job, signals.read(dict(row), cfg, context, folder))
         place_now(job, row, cfg, context)
         job["flags"] = score.flags_now(job["flags"], row["title"], row["description"], cfg)

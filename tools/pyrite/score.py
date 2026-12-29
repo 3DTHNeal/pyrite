@@ -439,7 +439,6 @@ def freshness(job: dict[str, Any], cfg: dict[str, Any], today: date, swept_at: s
         "is_new": age is not None and age <= rules["new_days"] and not changes and not ghost and not unconfirmed,
         # The latest full sweep didn't see it: its board failed, left the watch list, or Workday's search left it out unanswered.
         "unconfirmed": unconfirmed,
-        "scam_signs": list(quality.scam_signs(description, watched=from_board)),
         "ghost_risk": bool(ghost),
         "ghost_reason": ", ".join(ghost),
         # Workday adds -1, -2 and so on to a link when a requisition has more than one posting. A hint, so it costs no points.

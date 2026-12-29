@@ -243,6 +243,100 @@ class OnABoardThatSendsTheText(Edits):
         self.assertEqual((self.job()["description"], len(self.said("posting_changed"))), (RAISED, 1))
 
 
+class WhoseTextItIs(Edits):
+    """A notice about recruitment fraud is an employer's own only in text its board sent. A posting pasted in can carry the same
+    notice and ask in words no list has, and stays pasted once Pyrite links it to a board's listing."""
+    NOTICE = "If anyone claiming to be from Acme asks you to pay a processing fee, please report it."
+    PASTED = f"Battery test instruments, and a coordinator who writes to you. {NOTICE} Interviews are held in the chat app Dana sends you."
+    # Nearly all the board's own words, so Pyrite takes the two for one text.
+    NEARLY = f"{PAID} The team is small and works closely with the lab, the plant and its suppliers on each new board. {NOTICE}"
+
+    def signs(self, job=1):
+        """What Prospects, To do, the panel and a run's queue each have of it, which is one answer."""
+        state = server.build_state(self.conn, SETTINGS)
+        shown = next(each for each in state["jobs"] if each["id"] == job).get("scam_signs", [])
+        ranked = pipeline._ranker(self.conn, SETTINGS, discover.last_full_sweep(self.conn))(self.job(job))["scam_signs"]
+        self.assertEqual(server.job_detail(self.conn, job, SETTINGS)["scam_signs"], shown)
+        self.assertEqual(list(ranked), list(shown))
+        self.assertEqual(any(order.get("job_id") == job and order["kind"] == "Possible scam" for order in state["orders"]), bool(shown))
+        return bool(shown)
+
+    def pasted(self, text):
+        job = self.add(source_key="manual", source_id="mine", company="Acme", title=TITLE, location=HOME, description=text, url="https://acme-careers.example/77")
+        self.conn.commit()
+        return job
+
+    def test_a_pasted_copy_keeps_its_mark_once_linked(self):
+        for text, listed in ((self.PASTED, PAID), (self.NEARLY, self.NEARLY.replace(self.NOTICE, "")), (self.PASTED, "")):
+            with self.subTest(text[:30], listed=listed[:30]):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                job = self.pasted(text)
+                self.assertTrue(self.signs(job))
+                for _ in range(2):
+                    self.check(self.posting(text=listed))
+                    self.assertEqual((self.job(job)["source_key"], self.job(job)["description"], self.signs(job)), ("lever:acme", text, True))
+                # As an older version left the row, before it kept a print of what the board says or the board's text apart.
+                self.conn.execute("UPDATE listings SET listed_text = NULL")
+                self.conn.execute("UPDATE jobs SET board_text = NULL")
+                self.assertTrue(self.signs(job))
+                done = discover.rescore(self.conn, SETTINGS)
+                self.assertEqual((done["held"], done["kept"], self.job(job)["status"], self.signs(job)), (1, 0, "new", True))
+                # With neither kept, a check takes the board's text in the pasted one's place, and the mark goes only with that.
+                self.check(self.posting(text=listed))
+                self.assertEqual((self.job(job)["description"], self.signs(job)), (listed, False) if listed else (text, True))
+
+    def test_the_boards_own_text_has_no_mark(self):
+        self.found(text=f"{PAID} {self.NOTICE}")
+        self.assertFalse(self.signs())
+        self.conn.execute("UPDATE listings SET listed_text = NULL")
+        self.assertFalse(self.signs())
+        self.check(self.posting(text=f"{RAISED} {self.NOTICE}"))
+        self.assertEqual((self.job()["description"], self.signs()), (f"{RAISED} {self.NOTICE}", False))
+        self.assertEqual(discover.rescore(self.conn, SETTINGS)["kept"], 1)
+
+    def test_a_scam_on_a_board_has_its_mark_whoever_wrote_it(self):
+        self.found()
+        self.conn.execute("UPDATE jobs SET description = ?", (f"{PAID} You must pay a processing fee.",))
+        self.assertTrue(self.signs())
+
+    def test_a_pasted_text_the_board_has_word_for_word_is_the_boards(self):
+        text = f"{PAID} {self.NOTICE}"
+        job = self.pasted(text)
+        self.assertTrue(self.signs(job))
+        self.check(self.posting(text=text))
+        self.assertFalse(self.signs(job))
+        # And it takes the board's next version, which is the board's too.
+        self.check(self.posting(text=f"{RAISED} {self.NOTICE}"))
+        self.assertEqual((self.job(job)["description"], self.signs(job)), (f"{RAISED} {self.NOTICE}", False))
+
+    def test_a_job_added_with_no_text_has_the_boards(self):
+        job = self.pasted("")
+        self.check(self.posting(text=f"{PAID} {self.NOTICE}"))
+        self.assertEqual((self.job(job)["description"], self.signs(job)), (f"{PAID} {self.NOTICE}", False))
+
+    def test_text_you_paste_into_a_boards_posting_is_yours_until_the_board_gives_its_own(self):
+        self.light(self.posting(), answer=OSError("no answer"))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0)
+        self.found(text="")
+        tracking.edit(self.conn, 1, {"description": self.PASTED}, SETTINGS)
+        self.conn.commit()
+        self.assertTrue(self.signs())
+        self.check(self.posting(text=f"{PAID} {self.NOTICE}"))
+        self.assertEqual((self.job()["description"], self.signs()), (self.PASTED, True))
+        # Taken out again, the board's fills it.
+        tracking.edit(self.conn, 1, {"description": ""}, SETTINGS)
+        self.conn.execute("UPDATE listings SET read_at = NULL, listed_text = NULL")
+        discover._take_text(self.conn, "lever:acme", "1", self.posting(text=f"{PAID} {self.NOTICE}"), SETTINGS, store.now())
+        self.assertEqual((self.job()["description"], self.signs()), (f"{PAID} {self.NOTICE}", False))
+
+    def test_one_left_out_stays_out_with_a_pasted_scam(self):
+        self.found(text="")
+        self.conn.execute("UPDATE jobs SET left_out = 'scam', status = 'passed'")
+        tracking.edit(self.conn, 1, {"description": f"{PAID} {self.NOTICE}"}, SETTINGS)
+        self.assertEqual(discover.rescore(self.conn, SETTINGS)["back"], 0)
+        self.assertEqual([entry["sentence"] for entry in discover.left_out_for_wording(self.conn, SETTINGS)], [self.NOTICE])
+
+
 class APlaceAnOlderVersionWroteOtherwise(Edits):
     """An Ashby job's country was written after its last office, and is now after its first, whose it is. That's no edit."""
     WAS, NOW = "London | Madison (United Kingdom)", "London (United Kingdom) | Madison"

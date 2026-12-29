@@ -396,8 +396,8 @@ def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> di
             listed_before, listed_after = discover._at_best(conn, old), discover._at_best(conn, new)
             for row in rows:
                 # Against the settings as they are, not the stored score, so what's shown is what this change does.
-                was, was_reason = discover.judge(listed_before(row), old)
-                verdict, reason = discover.judge(listed_after(row), new)
+                was, was_reason = discover.judge(conn, listed_before(row), old)
+                verdict, reason = discover.judge(conn, listed_after(row), new)
                 named = {"id": row["id"], "company": row["company"], "title": row["title"], "before": was.score,
                          "track_before": was.track}
                 if reason:

@@ -1070,7 +1070,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     booked = {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
     closing = _closing_notes(conn)
     whole = {*replies, *booked}
-    jobs = [_short_row(r, closing) if _is_short(r, whole) else _enrich(r, cfg, today, swept_at=swept_at, context=context) for r in rows]
+    jobs = [_short_row(r, closing) if _is_short(r, whole) else {**_enrich(r, cfg, today, swept_at=swept_at, context=context), "scam_signs": discover.scam_signs(conn, r)}
+            for r in rows]
     # Every job but the closed ones never sent, which have only what SHORT_ROW lists.
     live = [job for job in jobs if not job.get("short")]
     noted, unclear = outreach.states(conn), store.unclear_verdicts(conn)

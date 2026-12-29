@@ -103,9 +103,9 @@ class HoldsTheDatabaseOnlyToWrite(Base):
         self.looked, fetched = 0, []
         real = discover.judge
 
-        def judge(row, cfg):
+        def judge(conn, row, cfg):
             self.writes()
-            return real(row, cfg)
+            return real(conn, row, cfg)
 
         def fetch(kind="place"):
             fetched.append(kind)
@@ -129,11 +129,11 @@ class HoldsTheDatabaseOnlyToWrite(Base):
         job = self.conn.execute("SELECT id FROM jobs WHERE source_id = '1'").fetchone()[0]
         real = discover.judge
 
-        def judge(row, cfg):
+        def judge(conn, row, cfg):
             with closing(sqlite3.connect(Path(self.tmp.name) / "t.db", timeout=0)) as other:
                 other.execute("UPDATE jobs SET status = 'shortlisted' WHERE id = ?", (job,))
                 other.commit()
-            return real(row, cfg)
+            return real(conn, row, cfg)
         elsewhere = {**self.cfg, "track": [{**track, "title": ["gardener"], "titles": []} for track in self.cfg["track"]]}
         with mock.patch.object(discover, "judge", judge):
             done = discover.rescore(self.conn, elsewhere)

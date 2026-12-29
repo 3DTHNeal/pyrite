@@ -1280,6 +1280,7 @@ def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts:
     conn.execute("UPDATE listings SET read_at = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
     if not posting.description.strip():
         return
+    conn.execute("UPDATE listings SET listed_text = ? WHERE source_key = ? AND source_id = ?", (_print(posting.description), key, source_id))
     changed = conn.execute(
         "UPDATE jobs SET description = ?, comp = COALESCE(NULLIF(comp, ''), ?), dedupe_key = ? WHERE source_key = ? AND source_id = ? "
         f"AND TRIM(description) = '' AND (status IN ({','.join('?' * len(NOT_SENT))}) OR left_out IS NOT NULL)",
@@ -1287,7 +1288,7 @@ def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts:
          *NOT_SENT)).rowcount
     row = conn.execute(f"SELECT * FROM jobs WHERE source_key = ? AND source_id = ? AND {_JUDGED}", (key, source_id)).fetchone()
     if changed and row and not put_off:
-        _apply(conn, row, *_judgement(row, cfg))
+        _apply(conn, row, *_judgement(conn, row, cfg))
 
 
 # The jobs a board's edits reach: any you haven't sent, and one your filters left out, which may take it now (#764).
@@ -1435,7 +1436,7 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
     if put_off or not changed.keys() & {"title", "location", "workplace", "description", "comp"}:
         return
     now_at = get_job(conn, job["id"])
-    judged = _judgement(now_at, cfg)
+    judged = _judgement(conn, now_at, cfg)
     if not linked and (now_at["status"] == "new" or now_at["left_out"]):
         _apply(conn, now_at, *judged)
     elif not judged[2]:
@@ -1451,7 +1452,7 @@ def _write_place_anew(conn, listing, job, place: str, cfg: dict[str, Any], put_o
         conn.execute("UPDATE jobs SET location = ? WHERE id = ?", (place, job["id"]))
         if job["left_out"] == "location" and not put_off:
             now_at = get_job(conn, job["id"])
-            _apply(conn, now_at, *_judgement(now_at, cfg))
+            _apply(conn, now_at, *_judgement(conn, now_at, cfg))
     return conn.execute("SELECT * FROM listings WHERE source_key = ? AND source_id = ?", at).fetchone(), get_job(conn, job["id"])
 
 
@@ -2046,9 +2047,9 @@ def _read_workplaces_again(conn, key: str, links: dict[str, tuple[str, str]], cf
         there = get_job(conn, job["id"])
         if job["status"] == "new" or job["left_out"]:
             if not put_off:
-                _apply(conn, there, *_judgement(there, cfg))
+                _apply(conn, there, *_judgement(conn, there, cfg))
         elif job["status"] != "passed":
-            conn.execute("UPDATE jobs SET location_kind = ? WHERE id = ?", (judge(there, cfg)[0].location_kind or scoring.ELSEWHERE, job["id"]))
+            conn.execute("UPDATE jobs SET location_kind = ? WHERE id = ?", (judge(conn, there, cfg)[0].location_kind or scoring.ELSEWHERE, job["id"]))
 
 
 def _left_out_of(conn, key: str, seen, ts: str) -> dict[str, int]:
@@ -2552,7 +2553,27 @@ def acted_on(conn, job) -> bool:
     return False
 
 
-def judge(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
+def _boards_text(conn, job) -> bool:
+    """Whether the text a job has came from a board, not from you. Its board's key alone doesn't say so: a job you added has
+    one once it's linked to a listing (_link), with the text you gave it, and so has a posting that came with no text once you
+    paste one in. Such a text counts as the board's where it's word for word what a listing of the job says. In doubt, as with
+    a job linked before that was kept, it's yours."""
+    if tracking.added_by_you(job):
+        return False
+    if not _yours(conn, job) and not tracking.written_in(conn, job["id"], tracking.EDITABLE["description"]):
+        return True
+    text = job["description"] or ""
+    says = {row[0] for row in conn.execute("SELECT listed_text FROM listings WHERE job_id = ?", (job["id"],))}
+    return _print(text) in says | ({_print(job["board_text"])} if job["board_text"] else set())
+
+
+def scam_signs(conn, job) -> list[str]:
+    """The scam tells in a job's posting, read as its board's only where its text is."""
+    signs = quality.scam_signs(job["description"] or "")
+    return list(quality.scam_signs(job["description"] or "", watched=True) if signs and _boards_text(conn, job) else signs)
+
+
+def judge(conn, row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
     """A board's prospect scored again as `rescore` scores it, with why it would be dropped, or "" to keep it. The
     Profile tab's Roles you want previews a change to search.toml with this, so its preview is what a rescore does."""
     verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"], cfg, row["company"],
@@ -2564,7 +2585,7 @@ def judge(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
     # Only one already left out for its date is held to it here: the sweep passes on any other instead (settle_expired).
     late = row["left_out"] == "expired" and gate(row["description"] or "", place=row["location"] or "", places=deadline.your_places(cfg),
                                                  link=row["url"] or "", title=row["title"])
-    return verdict, quality.rejection(row["title"], row["description"] or "") or late or ""
+    return verdict, quality.rejection(row["title"], row["description"] or "") or ("scam" if scam_signs(conn, row) else "") or late or ""
 
 
 def _unmeasured_place(reason: str, row, cfg: dict[str, Any]) -> bool:
@@ -2613,10 +2634,10 @@ def _in_full(row, cfg: dict[str, Any], track: str) -> scoring.Verdict:
     return verdict
 
 
-def _judgement(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str, bool]:
+def _judgement(conn, row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str, bool]:
     """What `judge` makes of a job, scored in full where it doesn't pass, for one that's kept even so, and whether its place
     can't be measured yet."""
-    verdict, reason = judge(row, cfg)
+    verdict, reason = judge(conn, row, cfg)
     return _in_full(row, cfg, row["track"] or "") if reason else verdict, reason, _unmeasured_place(reason, row, cfg)
 
 
@@ -2654,7 +2675,7 @@ def score_returned(conn, job_id: int, cfg: dict[str, Any] | None = None, yours: 
     if job["source_key"] == "manual":
         _score(conn, job_id, _in_full(job, cfg, scoring.ADDED_TRACK))
         return
-    verdict, reason, unmeasured = _judgement(job, cfg)
+    verdict, reason, unmeasured = _judgement(conn, job, cfg)
     if not yours:
         _apply(conn, job, verdict, reason, unmeasured)
     elif not unmeasured:
@@ -2690,7 +2711,7 @@ def rescore(conn, cfg=None, lists: bool = True) -> dict[str, Any]:
 
     def on_a_board(job) -> tuple[Any, tuple[scoring.Verdict, str, bool]]:
         row = at_best(job)
-        return row, _judgement(row, cfg)
+        return row, _judgement(conn, row, cfg)
 
     prospects, added = f"SELECT * FROM jobs WHERE {_JUDGED}", "SELECT * FROM jobs WHERE status = 'new' AND source_key = 'manual'"
     judged = {tuple(job): on_a_board(job) for job in conn.execute(prospects).fetchall()}
@@ -2726,7 +2747,7 @@ def rescore_due(conn, cfg: dict[str, Any]) -> dict[str, int]:
     check_patterns(cfg)
     found = {"total": 0, "changed": 0, "dropped": 0, "held": 0}
     for row in map(_at_best(conn, cfg), conn.execute(f"SELECT * FROM jobs WHERE {_JUDGED}").fetchall()):
-        verdict, reason = judge(row, cfg)
+        verdict, reason = judge(conn, row, cfg)
         if row["left_out"]:
             back = not reason
             found["total"] += back
@@ -3207,7 +3228,7 @@ def _ask_site(urls: list[str], deadline: float) -> dict[str, str]:
     return found
 
 
-def best_listing(job, listings, cfg: dict[str, Any], watched: set[str]) -> dict[str, Any]:
+def best_listing(conn, job, listings, cfg: dict[str, Any], watched: set[str]) -> dict[str, Any]:
     """A job as its best listing has it: the board, link and place of the one still up that passes your filters in the best
     place (BEST_PLACE), and of two as good, the one it follows already. A listing that can't be followed isn't up as far as
     anyone knows, on a board you don't watch, or has no link yet. With none, or while a town can't be measured, the job is
@@ -3221,7 +3242,7 @@ def best_listing(job, listings, cfg: dict[str, Any], watched: set[str]) -> dict[
             continue
         there = {**now_at, "source_key": listing["source_key"], "source_id": listing["source_id"], "url": url or "",
                  "location": listing["location"] or "", "workplace": listing["workplace"] or ""}
-        verdict, reason = judge(there, cfg)
+        verdict, reason = judge(conn, there, cfg)
         if _unmeasured_place(reason, there, cfg):
             return now_at
         kind = verdict.location_kind or scoring.ELSEWHERE
@@ -3256,7 +3277,7 @@ def _at_best(conn, cfg: dict[str, Any]) -> Callable[[Any], Any]:
     watched = {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}
     listed = _listings(conn, "SELECT job_id FROM listings GROUP BY job_id HAVING COUNT(*) > 1")
     known = _as_known(conn, cfg, watched)
-    return lambda job: best_listing(job, known(listed[job["id"]]), cfg, watched) if job["id"] in listed and not _yours(conn, job) else job
+    return lambda job: best_listing(conn, job, known(listed[job["id"]]), cfg, watched) if job["id"] in listed and not _yours(conn, job) else job
 
 
 def _yours(conn, job) -> bool:
@@ -3274,7 +3295,7 @@ def _follow(conn, job, listings, cfg: dict[str, Any], watched: set[str], started
         return
     if passed:
         listings = [row for row in listings if row["last_seen"] >= started]
-    best = best_listing(job, listings, cfg, watched)
+    best = best_listing(conn, job, listings, cfg, watched)
     if _yours(conn, job):
         up = [row for row in listings if row["closed_at"] is None and row["source_key"] in watched]
         if passed or any((row["source_key"], row["source_id"]) == (job["source_key"], job["source_id"]) for row in up):
@@ -3285,7 +3306,7 @@ def _follow(conn, job, listings, cfg: dict[str, Any], watched: set[str], started
         return
     if not _moves(job, best):
         return
-    verdict, reason = judge(best, cfg)
+    verdict, reason = judge(conn, best, cfg)
     if passed and (put_off or reason or job["location_kind"] != scoring.ELSEWHERE or verdict.location_kind != "local"
                    or best["location"] == job["location"]):
         return
@@ -3297,7 +3318,7 @@ def _follow(conn, job, listings, cfg: dict[str, Any], watched: set[str], started
     elif job["status"] == "new" or job["left_out"]:
         there = get_job(conn, job["id"])
         if not put_off:
-            _apply(conn, there, *_judgement(there, cfg))
+            _apply(conn, there, *_judgement(conn, there, cfg))
     elif not reason and not put_off:
         _score(conn, job["id"], verdict)
     else:

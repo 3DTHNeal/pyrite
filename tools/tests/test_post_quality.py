@@ -197,9 +197,9 @@ class OneSentence(unittest.TestCase):
         for said in (text, *self.FRAUD_NOTICE, *self.FRAUD_BESIDE):
             with self.subTest(said):
                 self.assertNotEqual(quality.scam_signs(said), ())
-        for source, signs in (("greenhouse:fabrikam", []), ("manual", ["Wants you to talk over a chat app"])):
-            with self.subTest(source):
-                self.assertEqual(score.freshness({"source_key": source, "title": "Data Entry Clerk", "description": text}, CFG, date(2026, 12, 23))["scam_signs"], signs)
+        for watched, signs in ((True, ()), (False, ("Wants you to talk over a chat app",))):
+            with self.subTest(watched=watched):
+                self.assertEqual(quality.scam_signs(text, watched=watched), signs)
 
     def test_the_date_beside_applying_is_the_deadline(self):
         for said, day in (("The deal closes on November 30, 2026, and applications close January 15, 2027.", "2027-01-15"),
@@ -263,14 +263,11 @@ class FreshnessSignals(unittest.TestCase):
             self.assertFalse(self.view(self.SWEPT, last_seen="2026-11-01T06:00:00+00:00", **job)["unconfirmed"])
         self.assertFalse(self.view(None, last_seen="2026-11-01T06:00:00+00:00")["unconfirmed"])
 
-    def test_the_postings_own_words_raise_a_ghost_and_a_scam(self):
+    def test_the_postings_own_words_raise_a_ghost(self):
         evergreen = self.view(posted_at="2026-11-03", description='This is an "evergreen" role we keep open on an ongoing basis.')
         self.assertTrue(evergreen["ghost_risk"])
         self.assertIn("ongoing hiring", evergreen["ghost_reason"])
         self.assertFalse(evergreen["is_new"])
-        scam = self.view(posted_at="2026-11-03", description="Interviews are held over Telegram.")
-        self.assertEqual(scam["scam_signs"], ["Wants you to talk over a chat app"])
-        self.assertEqual(self.view(posted_at="2026-11-03", description=FIRMWARE)["scam_signs"], [])
 
 
 class SweepDropsWhatIsNoOpening(Base):

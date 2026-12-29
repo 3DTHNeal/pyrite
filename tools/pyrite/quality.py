@@ -195,9 +195,9 @@ def evergreen(description: str) -> str:
 
 @lru_cache(maxsize=20000)
 def scam_signs(description: str, watched: bool = False) -> tuple[str, ...]:
-    """The scam tells in a posting's text. Empty means none. On an employer's own board, one you watch, its notice about
-    recruitment fraud isn't one. Anywhere else, such as a posting you paste in, a scam can carry the same notice and ask in
-    words no list has, so there the notice still counts."""
+    """The scam tells in a posting's text. Empty means none. In text that came from a board you watch (`watched`), its
+    employer's notice about recruitment fraud isn't one. In any other, such as what you paste in, a scam can carry the same
+    notice and ask in words no list has, so there it still counts. discover.scam_signs says which a job's is."""
     return tuple(label for label, pattern in SCAM_TEXT if _tell(pattern, description or "", watched))
 
 
@@ -211,5 +211,7 @@ def rejection(title: str, description: str) -> str:
 @lru_cache(maxsize=2000)
 def sentence(reason: str, description: str) -> str:
     """The sentence of a posting that `rejection` gives `reason` for, or "" where its title alone is why."""
-    found = _no_opening(description) if reason == "not_open" else next(filter(None, (_tell(pattern, description, True) for _, pattern in SCAM_TEXT)), None)
+    # What the posting asks itself comes before a notice, which counts only in text you pasted in.
+    found = _no_opening(description) if reason == "not_open" else next(filter(None, (
+        _tell(pattern, description, watched) for watched in (True, False) for _, pattern in SCAM_TEXT)), None)
     return sentence_at(description, *found.span()) if found else ""
