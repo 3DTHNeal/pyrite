@@ -291,7 +291,7 @@ class AStateOrTheUSBeforeTheTown(WithPlaces):
 
 class SeveralTownsWithNoLineBetween(WithPlaces):
     """A posting in several towns, yours among them, joined by a comma, a slash, "and" or "&" and not a line or "or"."""
-    places = PLACES + ("AL\tMadison city\t34.7112\t-86.7626\t30.5\nAL\tHuntsville city\t34.6988\t-86.6412\t218.0\nNY\tMadison village\t42.8990\t-75.5138\t1.3\n"
+    places = PLACES + ("AL\tMadison city\t34.7112\t-86.7626\t30.5\nAL\tHuntsville city\t34.6988\t-86.6412\t218.0\nNY\tMadison village\t42.8990\t-75.5138\t1.3\nNY\tAlbany city\t42.6664\t-73.7987\t21.4\n"
                        "TX\tDallas city\t32.7933\t-96.7665\t339.7\nCO\tTrinidad city\t37.1750\t-104.4908\t9.1\nAR\tBentonville city\t36.3546\t-94.2306\t33.0\n"
                        "IL\tPeru city\t41.3482\t-89.1370\t9.0\n")
     kind, table = Read.kind, Read.table
@@ -300,6 +300,10 @@ class SeveralTownsWithNoLineBetween(WithPlaces):
             "Madison, Dallas", "Austin, Dallas and Madison", "Dallas, TX/Madison", "Madison and Austin, TX", "Dallas, Madison | Boston")
     OUT = ("Madison, Alabama", "Madison, New York", "Madison, New York, United States", "Madison, AL", "Madison/Huntsville, AL", "Madison and Huntsville, Alabama",
            "Madison, Ontario", "Madison/AL", "Madison, Ontario, Canada", "Madison, Canada", "Dallas/Austin", "Dallas, Austin", "Dallas and Boston", "Madison, Somerset")
+
+    def test_a_town_in_new_york_state_isnt_new_york_city(self):
+        self.table("out", ("Albany, New York", "Madison, New York"), places=["New York, NY"])
+        self.table("unknown", ("Boston, New York",), places=["New York, NY"])
 
     def test_yours_among_them_keeps_it_as_unclear(self):
         for settings in (self.MADISON, {"places": ["Madison, WI"]}):

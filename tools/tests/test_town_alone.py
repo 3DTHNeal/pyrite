@@ -27,7 +27,7 @@ class TownAlone(unittest.TestCase):
         self.table((
             ("Boston, MA", ("Boston", "boston", "Boston Office", "Boston HQ", "Boston (HQ)", "HQ - Boston", "Greater Boston",
                             "Greater Boston Area", "Boston Headquarters", "Boston, United States", "Boston, USA", "Hybrid - Boston",
-                            "Boston | Boston Office")),
+                            "Boston | Boston Office", "Boston, Chicago", "Boston / Chicago", "Boston and Austin")),
             ("Boston, Massachusetts", ("Boston",)),
             ("New York, NY", ("New York", "New York City", "NYC", "New York Office", "New York, United States")),
             ("Washington, DC", ("Washington",)),
@@ -42,10 +42,10 @@ class TownAlone(unittest.TestCase):
         self.table((
             ("Boston, MA", ("Boston, TX", "Boston, Texas", "Boston, Lincolnshire", "Boston, UK", "Boston, England", "Boston, Canada",
                             "US-NY-Boston", "New York", "Boston, NY", "South Boston", "New Boston", "Boston Heights", "Bostonia",
-                            "Boston, Chicago", "Boston / Chicago", "Boston and Austin", "East Boston Mills", "Chicago | Austin, TX",
+                            "East Boston Mills", "Chicago | Austin, TX",
                             "Texas", "Germany")),
             ("Madison, WI", ("Madison, AL", "Madison, Alabama", "Madison County", "Madison Heights", "Fort Madison")),
-            ("New York, NY", ("York", "New York Mills", "Albany, New York")),
+            ("New York, NY", ("York", "New York Mills")),
         ), "out")
 
     def test_a_town_better_known_abroad_is_kept_when_yours_has_the_name(self):

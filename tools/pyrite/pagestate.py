@@ -957,7 +957,7 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
     for job_id, detail in passes:
         by = "expired" if (detail or "").startswith(discover.AUTO_PASSED) else "judged" if (detail or "").startswith(JUDGED_SKIP) else "passed"
         since.setdefault(by, set()).add(job_id)
-    if sent := store.sent_since_report(conn) & {row[0] for row in conn.execute("SELECT id FROM jobs WHERE applied_at IS NOT NULL AND joined_to IS NULL")}:
+    if sent := store.sent_since_report(conn) & {row[0] for row in conn.execute(f"SELECT id FROM jobs WHERE {store.SENT}")}:
         since["applied"] = sent
     briefing["since"] = {kind: len(ids) for kind, ids in since.items()}
     briefing["changed"], briefing["pick"] = [], None

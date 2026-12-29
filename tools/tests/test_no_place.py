@@ -60,6 +60,11 @@ class WorkHistory(support.ProfileSection):
             {"line": None, "title": "Shift Lead", "place": place, "start": "Jan 2022", "end": "Dec 2023"},
             {"line": None, "title": "Line Cook", "place": place, "start": "Mar 2019", "end": "Dec 2021"}]}, *self.employers()]
 
+    def saved_cook(self):
+        """The employers as they're listed now, and the diner among them, which goes in by its dates."""
+        employers = self.employers()
+        return employers, next(employer for employer in employers if employer["name"] == "Quillmesh Diner")
+
     def test_a_role_with_no_place_keeps_the_bar_where_it_goes(self):
         after = lf(self.draft("history", {"employers": self.cook()}), "resume")
         self.assertIn("### Quillmesh Diner | Mar 2019 – Dec 2023\n#### Shift Lead | | Jan 2022 – Dec 2023\n#### Line Cook | | Mar 2019 – Dec 2021\n", after)
@@ -68,8 +73,8 @@ class WorkHistory(support.ProfileSection):
         self.save(self.draft("history", {"employers": self.cook("Toledo, OH")}))
         for place, field in (("", ""), ("Akron, OH", " Akron, OH")):
             with self.subTest(place):
-                employers = self.employers()
-                employers[0]["roles"][1]["place"] = place
+                employers, cook = self.saved_cook()
+                cook["roles"][1]["place"] = place
                 self.save(self.draft("history", {"employers": employers}))
                 self.assertIn(f"\n#### Line Cook |{field} | Mar 2019 – Dec 2021\n", profile.read("resume").replace("\r\n", "\n"))
 
@@ -79,8 +84,8 @@ class WorkHistory(support.ProfileSection):
         path = self.root / "profile" / "resume.md"
         path.write_bytes(path.read_bytes().replace(b"| | ", b"| "))
         self.load()
-        employers = self.employers()
-        employers[0]["roles"][0]["end"] = "Nov 2023"
+        employers, cook = self.saved_cook()
+        cook["roles"][0]["end"] = "Nov 2023"
         after = lf(self.draft("history", {"employers": employers}), "resume")
         self.assertIn("#### Shift Lead | Jan 2022 – Nov 2023\n#### Line Cook | Mar 2019 – Dec 2021\n", after)
 
