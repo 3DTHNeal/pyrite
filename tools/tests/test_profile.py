@@ -427,8 +427,9 @@ class Hub(Profile):
         self.assertEqual(self.section("history")["summary"], "4 roles at 2 employers")
         self.assertEqual(self.section("masters")["summary"], "Resume and letter written")
         # Tools check depends on this computer, and Workspace and backup on a copy no test has made yet.
-        # Nor has it a job yet, which these four are about, so none of them is set (#537).
-        waiting = {"blocked", "gaps", "coverage", "my_roles", "generic", "import_facts", "interview"}
+        # Nor has it a job yet, which these are about, so none of them is set (#537).
+        # Nor a company to watch, since the LinkedIn it came with is nobody's choice.
+        waiting = {"blocked", "gaps", "coverage", "my_roles", "generic", "import_facts", "interview", "companies"}
         self.assertEqual({s["id"]: s["status"] for s in steps if s["id"] in waiting}, dict.fromkeys(waiting, "not_set"))
         self.assertEqual({s["status"] for s in steps if s["id"] not in ("tools", "workspace", *waiting)}, {"set"})
         self.assertEqual((self.section("workspace")["status"], self.section("workspace")["summary"]), ("not_set", "No backup here yet"))

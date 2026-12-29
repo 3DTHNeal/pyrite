@@ -430,6 +430,79 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(said([]), "None watched yet")
         self.assertEqual(said(["LinkedIn", "Indeed", "Acme"], {"greenhouse": {"a": "A", "b": "B"}}), "2 watched, 3 to check by hand")
 
+    LINKEDIN = '[[manual_check]]\nname = "LinkedIn"\nurl = "https://www.linkedin.com/jobs/"\n'
+
+    def test_a_site_you_check_by_hand_finishes_companies_to_watch(self):
+        # The LinkedIn that a workspace comes with is no company of yours, so by itself it finishes nothing.
+        def finished(more):
+            path = self.root / "profile" / "search.toml"
+            text = path.read_text(encoding="utf-8")
+            self.addCleanup(path.write_bytes, path.read_bytes())
+            start = text.index("[[manual_check]]")
+            end = text.index("\n\n", start)
+            path.write_text(text[:start] + more + text[end:], encoding="utf-8", newline="")
+            cfg = store.load_config()
+            todo = [t for t in support.WORKSPACE_TODOS(self.root, cfg) if t.get("step") == "companies"]
+            self.assertEqual(self.step("companies")["status"] == "set", not todo)
+            path.write_text(text, encoding="utf-8", newline="")
+            return not todo
+        yours = '[[manual_check]]\nname = "Contoso"\nurl = "https://contoso.example/careers"\n'
+        self.assertTrue(finished(self.LINKEDIN + "\n" + yours))
+        self.assertTrue(finished(yours))
+        self.assertTrue(finished('[[manual_check]]\nname = "Contoso"\n'))  # A name is all it needs.
+        self.assertFalse(finished(self.LINKEDIN))
+        self.assertFalse(finished(self.LINKEDIN + 'why = "Mine now"\n'))
+        self.assertFalse(finished(""))
+
+    def test_to_do_doesnt_send_you_to_boards_you_dont_watch(self):
+        def look(page, base):
+            page.goto(f"{base}/#todo")
+            page.wait_for_selector("#orders .first-steps")
+            said = page.inner_text("#orders .first-steps span")
+            buttons = page.locator("#orders .first-steps button").all_inner_texts()
+            page.click("#orders .first-steps button:has-text('Add a posting')")
+            page.wait_for_selector("#add-dialog[open]")
+            page.keyboard.press("Escape")
+            # One you added isn't the boards' doing either.
+            page.evaluate("() => { state.jobs = [{ ...{ status: 'new' }, id: 1 }]; }")
+            kept = page.evaluate("() => firstSteps().querySelector('span').textContent")
+            return said, buttons, kept
+
+        said, buttons, kept = self.browse(look)
+        self.assertTrue(said.endswith("You watch no company's board, so add the postings you find."), said)
+        self.assertEqual(buttons, ["Add a posting"])
+        self.assertTrue(kept.startswith("Prospects has 1 posting."), kept)
+
+    def test_to_do_promises_a_morning_run_only_where_one_is_set_up(self):
+        def look(page, base):
+            page.goto(f"{base}/#todo")
+            page.wait_for_selector("#orders .first-steps")
+            return page.evaluate("""() => {
+              state.sources = [{ source_key: 'greenhouse:contoso', company: 'Contoso' }];
+              const said = (checks, paused = null) => {
+                state.health = { checks };
+                state.paused = paused;
+                state.jobs = [];
+                const pan = firstSteps().textContent;
+                state.jobs = [{ id: 1, status: 'new' }];
+                state.last_run = { stats: { postings: 1 } };
+                const kept = firstSteps().textContent;
+                state.last_run = null;
+                return [pan.includes(', as the morning run will each day'), kept.includes(', or the morning run will')];
+              };
+              const at = (id, timer) => ({ id, state: 'ok', timer });
+              return {
+                both: said([at('pan', '07:00'), at('run', '08:00')]), none: said([at('pan', ''), at('run', '')]),
+                unknown: said([{ id: 'pan', state: 'ok' }, { id: 'run', state: 'ok' }]), broken: said([]),
+                pan: said([at('pan', '07:00'), at('run', '')]), run: said([at('pan', ''), at('run', '08:00')]),
+                paused: said([at('pan', '07:00'), at('run', '08:00')], { since: '2026-12-01T00:00:00Z' }),
+              };
+            }""")
+
+        self.assertEqual(self.browse(look), {
+            "both": [True, True], "none": [False, False], "unknown": [False, False], "broken": [False, False],
+            "pan": [True, False], "run": [False, True], "paused": [False, False]})
+
     def test_the_demos_card_counts_the_boards_its_section_lists(self):
         # The section shows the demo's own watchlist, and the card read search.toml, which watches none.
         with mock.patch.object(profile.store, "IS_EXAMPLE", True):
@@ -797,7 +870,14 @@ class FirstRun(unittest.TestCase):
             self.assertIn("Postdoctoral Researcher, Robot Perception Lab | 2023 – Present", shown)
             self.assertNotRegex(shown, r"\|\s*\|")
 
+    def watch_a_board(self):
+        """To do's words about the boards are for a search that watches one."""
+        path = self.root / "profile" / "search.toml"
+        path.write_text(tomledit.set_value(path.read_text(encoding="utf-8"), "watch.greenhouse", "contoso", "Contoso"), encoding="utf-8", newline="")
+
     def test_an_empty_to_do_says_what_happens_next(self):
+        self.watch_a_board()
+
         def look(page, base):
             page.goto(f"{base}/")
             page.wait_for_selector("#orders li")
@@ -822,6 +902,7 @@ class FirstRun(unittest.TestCase):
         # Every required section set, with the optional run notes left empty (#305).
         leftover = {"rank": 0, "kind": "Finish setup", "job_id": None, "text": "Your run notes are still empty.",
                     "detail": "Claude writes from them.", "tab": "profile/roles"}
+        self.watch_a_board()
 
         def look(page, base):
             page.goto(f"{base}/")
@@ -1122,7 +1203,7 @@ class FirstRun(unittest.TestCase):
     def test_first_steps_are_read_as_drawn_when_the_servers_answer_comes_in_between(self):
         # #832: a reload draws the kept state and then the server's answer, which redrew the page before it was read.
         run = {"finished_at": "2026-12-09T12:00:00+00:00", "stats": {"postings": 40, "sources": 1, "new": 0}, "left_out": 40}
-        cases = (("kept no postings", run, []),
+        cases = (("kept no postings", run, [{"source_key": "greenhouse:acme", "company": "Acme"}]),
                  ("couldn't read the board", {**run, "stats": {**run["stats"], "postings": 0}},
                   [{"source_key": "greenhouse:acme", "company": "Acme", "last_error": "URLError: <urlopen error timed out>"}]),
                  ("Prospects has 1 posting.", run, [], True))

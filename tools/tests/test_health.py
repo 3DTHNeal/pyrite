@@ -596,6 +596,18 @@ class Boards(Health):
         self.board("lever:fabrikam", 0.1)
         self.assertEqual((self.found()["state"], self.found()["detail"]), (health.OK, "All 2 read in the last 3 days."))
 
+    def test_a_board_never_read_isnt_said_to_have_gone_days_unread(self):
+        self.board("greenhouse:contoso", None, "HTTP 404", tracked_since=None)
+        found = self.found()
+        self.assertEqual((found["state"], found["cause"], found["detail"]), (
+            health.FAIL, "unread", "1 of 1 job boards couldn't be read yet. The Sources tab says why."))
+        # Beside one that was read and then stopped, each is said as it is.
+        self.board("lever:fabrikam", 4, "HTTP 500")
+        self.board("ashby:tailspin", 0.1)
+        found = self.found()
+        self.assertEqual((found["state"], found["detail"]), (
+            health.WARN, "1 of 3 job boards haven't been read for 3 days. 1 of 3 job boards couldn't be read yet. The Sources tab says why."))
+
     def test_a_failure_is_still_told_beside_boards_not_tried(self):
         self.board("greenhouse:contoso", 10, tried_days_ago=10)
         self.board("lever:fabrikam", 5, "HTTP 500")

@@ -1273,13 +1273,19 @@ function firstSteps(after = false) {
   // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
   const unread = state.last_run && !state.last_run.stats.postings
     ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
-  const said = !state.last_run
+  const boards = state.sources.some((s) => !isMail(s));
+  // Said only of a run that's known to be set up, on and not paused. Where the schedule can't be read, nothing is promised.
+  const runsDaily = (id) => !state.paused && (state.health?.checks || []).some((c) => c.id === id && c.timer);
+  const said = !boards && !kept
+    ? [`${after ? "" : "Nothing needs you yet. "}You watch no company's board, so add the postings you find.`,
+      h("button", { class: "btn small", type: "button", onclick: () => $("add-open").click() }, "Add a posting")]
+    : !state.last_run && boards
     ? [`${after ? "" : "Nothing needs you yet. "}The boards haven't been checked, so there are no postings to look at. Check the boards `
-      + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
+      + `now reads every company you watch and keeps the postings that fit${runsDaily("pan") ? ", as the morning run will each day" : ""}.`,
     press("run-sweep", "Check the boards now")]
     : kept
       ? [`Prospects has ${plural(kept, "posting")}. Run Claude now judges ${kept === 1 ? "it" : "them"} and writes `
-        + "drafts for the best, or the morning run will. Tailor on one writes it first. Each draft shows under Ready to "
+        + `drafts for the best${runsDaily("run") ? ", or the morning run will" : ""}. Tailor on one writes it first. Each draft shows under Ready to `
         + "send, and here when it needs you.",
       h("button", { class: "btn small", type: "button", onclick: () => showTab("radar") }, "Open Prospects"), press("run-claude", "Run Claude now")]
       : unread

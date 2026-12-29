@@ -371,7 +371,7 @@ def _boards(conn, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
     if not rows:
         return _found("boards", "Job boards", OFF, "The boards you watch haven't been read yet." if new else "No job boards are watched yet.")
     since, week = now - timedelta(days=BOARD_DAYS), now - timedelta(days=7)
-    read = stuck = mute = 0
+    read = stuck = mute = never = 0
     idle = len(new)
     for row in rows:
         tried, last_ok = _at(row["last_run"]), _at(row["last_ok"])
@@ -385,12 +385,16 @@ def _boards(conn, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
         elif last_ok is not None or (first := _at(row["tracked_since"])) is None or first < since:
             # One first read lately that has given no posting's text yet has a day or two, as any other.
             mute += listed
-            stuck += not listed
-    if stuck or mute:
+            # One never read, not even its list, has no last time to count the days from.
+            unlisted = not listed and last_ok is None and _at(row["tracked_since"]) is None
+            never += unlisted
+            stuck += not listed and not unlisted
+    if stuck or mute or never:
         said = [f"{stuck} of {count} job boards haven't been read for {BOARD_DAYS} days." if stuck else "",
                 f"{mute} of {count} job boards gave no text for any posting that fits in the last {BOARD_DAYS} days." if mute else "",
+                f"{never} of {count} job boards couldn't be read yet." if never else "",
                 "The Sources tab says why."]
-        return _found("boards", "Job boards", FAIL if stuck + mute == len(rows) else WARN, " ".join(filter(None, said)), "unread")
+        return _found("boards", "Job boards", FAIL if stuck + mute + never == len(rows) else WARN, " ".join(filter(None, said)), "unread")
     if not read:  # Nothing to judge by, as with no calls to Claude.
         return _found("boards", "Job boards", OFF, f"No job board has been read in the last {BOARD_DAYS} days"
                       f"{', or tried' if idle == count else ''}.", UNCHECKED)
