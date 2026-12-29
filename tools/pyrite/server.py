@@ -723,6 +723,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         if action not in ("add_round", "add_person") and (not isinstance(raw, int) or isinstance(raw, bool)):
             raise ValueError("Say which one.")
         which = int(raw or 0)
+        if action == "add_round" or action == "update_round" and "at" in fields:
+            interviews.check_year(conn, job_id, fields.get("at"), which)
         if action == "add_round":
             tracking.add_round(conn, job_id, fields)
         elif action == "update_round":
@@ -1795,13 +1797,13 @@ def _pause(body: dict[str, Any]) -> dict[str, Any]:
         return {"paused": interviews.paused(conn)}
 
 
-def _change_schedule(body: dict[str, Any]) -> dict[str, Any]:
-    """Set up, move or remove one of the daily runs in Task Scheduler. It changes no file, and no run can say more
 def _schedule_page(found: dict[str, Any]) -> dict[str, Any]:
     """The daily runs, with whether mail is read by Claude now, which decides what the board check uses."""
     return {**found, "mail_by_claude": load_config().get("inbox", {}).get("source") == "gmail"}
 
 
+def _change_schedule(body: dict[str, Any]) -> dict[str, Any]:
+    """Set up, move or remove one of the daily runs in Task Scheduler. It changes no file, and no run can say more
     than it could, so it needs no code: the page asks you to confirm before it sends."""
     return _schedule_page(schedule.change(body))
 

@@ -633,8 +633,10 @@ function offerWrapUp(ctx, taken) {
   const play = others.filter((j) => j.status === "offer" || OFFER_PLAY.includes(j.status));
   const unsent = others.filter((j) => OFFER_UNSENT.includes(j.status));
   const note = `Took the offer from ${taken.company}.`;
+  const unread = play.filter((j) => j.possible_reply).length;
   const all = play.length > 1 ? stageAct(taken, `Withdraw from all ${play.length}`, { action: "wrap_up", which: "applications" }, { cls: "btn",
-    ask: `Record that you withdrew from all ${play.length} still in play?\n\nEach moves to Closed as withdrawn, with a note that you took the offer from ${taken.company}. Pyrite tells none of them: tell each employer yourself first.`,
+    ask: `Record that you withdrew from all ${play.length} still in play?\n\nEach moves to Closed as withdrawn, with a note that you took the offer from ${taken.company}. Pyrite tells none of them: tell each employer yourself first.${
+      unread ? `\n\n${unread} of them ${unread === 1 ? "has" : "have"} mail you haven't read, and this takes it off To do.` : ""}`,
     done: `Withdrew from ${plural(play.length, "job")}. They're under Closed now.` }) : null;
   const names = unsent.length <= 4 ? offerList(unsent.map((j) => j.company))
     : `${unsent.slice(0, 3).map((j) => j.company).join(", ")} and ${unsent.length - 3} more`;
