@@ -17,7 +17,7 @@ import re
 from collections.abc import Callable, Iterable
 from functools import lru_cache
 
-from . import asks
+from . import asks, tells
 from .util import sentence_at
 
 # A title that names no job at all.
@@ -297,13 +297,14 @@ def evergreen(description: str) -> str:
 
 
 FEE, CHAT, CHECK = (label for label, _ in SCAM_TEXT)
-# What a word alone earns, in a text you pasted in: a mark to check by, which holds no run back.
+# What a word alone earns, in a text you pasted in, and what a whole posting's odd things together do (tells.py): a mark to
+# check by, which holds no run back.
 MAYBE = ("May want you to talk over a chat app", "May have money sent the way scams do")
 
 
 def sure(signs: Iterable[str]) -> bool:
     """Whether any of a posting's scam_signs is more than a word that may be a scam's (MAYBE)."""
-    return any(sign not in MAYBE for sign in signs)
+    return any(sign not in MAYBE and not sign.startswith(tells.LIKE_ONE) for sign in signs)
 
 
 def _tells(text: str, watched: bool) -> list[tuple[str, tuple[int, int]]]:
@@ -321,6 +322,8 @@ def _tells(text: str, watched: bool) -> list[tuple[str, tuple[int, int]]]:
     # On a board you watch, one such word says too little. A chat and money together are how a scam goes.
     if not watched or len(words) == 2 or (words and found.keys() & {CHAT, FEE, CHECK, asks.MONEY, asks.PAPERS}):
         found |= words
+    if not found and (whole := tells.adds_up(text)):  # No one sentence says enough, and all of it together does.
+        return [(tells.label(whole), (whole[0].start, whole[0].end))]
     order = (FEE, CHAT, CHECK, asks.MONEY, asks.PAPERS, asks.PASSED_ON, *MAYBE)
     return sorted(found.items(), key=lambda tell: order.index(tell[0]))
 
@@ -336,8 +339,8 @@ def scam_signs(description: str, watched: bool = False) -> tuple[str, ...]:
 @lru_cache(maxsize=2000)
 def scam_sentence(description: str, watched: bool = False) -> str:
     """The sentence of a posting with the first of its scam_signs, to show beside the mark."""
-    tells = _tells(description or "", watched)
-    return sentence_at(description, *tells[0][1]) if tells else ""
+    found = _tells(description or "", watched)
+    return sentence_at(description, *found[0][1]) if found else ""
 
 
 def rejection(title: str, description: str) -> str:

@@ -179,6 +179,8 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
     found["deadline_expired"] = deadline.expired(found)
     found["decide_soon"] = deadline.decide_soon(found, ctx.decide_days)
     found["deadline_hint"] = closehint.for_job(job, found, ctx.today, deadline.your_places(cfg))
+    if found["deadline_hint"] and (found["days_to_deadline"] or 0) < 0:
+        found["decide_soon"] = False  # "Priority until" a day gone by, and said to be filled, is nothing to hurry for.
     skills = copy.deepcopy(skillage.signals(description, ctx.today))  # Cached, so each job gets its own.
     # A note that only restates an ask nobody could meet isn't something to settle before applying.
     found["impossible_blockers"] = [b for b in found["blockers"] if skillage.only_restates(b, ctx.today)]
