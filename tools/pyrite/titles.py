@@ -4304,6 +4304,8 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
             continue
         if kind == "until" and _not_until(text, found.start()):
             kind = "since"  # "I wasn't ... until 2023" says when it began (#422).
+        if owner == "employer" and _roles_own(text, found, kind, at, held):
+            continue
         if kind == "in":
             low, high = clause(found)
             k = bisect.bisect_left(starters, low)
@@ -4321,6 +4323,23 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
     return f" gives {said} for {title} at {employer.title()}, which your record has as {when.replace('–', ' – ')}."
 
 
+ROLE_THERE = re.compile(r"\b(?:roles?|positions?|posts?|titles?)\s+(?:at|with|within)\s+(?:the\s+)?\Z", re.I)
+DATED_NEXT = re.compile(r"\s*,?\s*\(?(?:from\s+|in\s+)?\Z", re.I)
+
+
+def _roles_own(text: str, found: re.Match[str], kind: str, mentions: list[re.Match[str]], held: re.Match[str]) -> bool:
+    """Whether a date right after an employer is said of a role held there, which has dates of its own that only have to
+    fall within the employer's: "held the first tester role at Larkmoor from 2015"."""
+    if kind not in ("since", "range") or kind == "range" and found.group(5):
+        return False
+    before = bisect.bisect_right(mentions, found.start(), key=lambda m: m.end())
+    named = mentions[before - 1] if before else None
+    if (named is None or not ROLE_THERE.search(text, max(0, named.start() - 24), named.start())
+            or found.start() - named.end() > 12 or not DATED_NEXT.match(text, named.end(), found.start())):
+        return False
+    return all(_within(found.group(i), found.group(i + 1), held) for i in range(1, found.re.groups, 2) if found.group(i + 1))
+
+
 def _employer_dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], employer_dates: dict[str, str]) -> str | None:
     """What's wrong with the dates a line that names no title gives the one employer on record it names, held to the
     employer's heading, or None: "I worked at Larkmoor Hospitals Trust from 2008" (s2-warn)."""
@@ -4332,7 +4351,8 @@ def _employer_dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], em
     held = ROLE_RANGE.fullmatch(employer_dates[employer])
     if held is None:
         return None
-    near = _Gaps(list(_employer_named(employer, list(roles)).finditer(text)))
+    mentions = list(_employer_named(employer, list(roles)).finditer(text))
+    near = _Gaps(mentions)
     starts = any(word in STARTS for word in re.findall(r"[a-z]+", text.lower()))
     wrong, last = [], -1
     for found, kind in _role_dates(text):
@@ -4341,6 +4361,8 @@ def _employer_dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], em
         last = found.end()
         if kind == "until" and _not_until(text, found.start()):
             kind = "since"
+        if _roles_own(text, found, kind, mentions, held):
+            continue
         if _date_wrong(found, kind, held, starts and kind == "in"):
             wrong.append(found.group(0))
     if not wrong:

@@ -2774,6 +2774,17 @@ class LegalNames(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(verdict("letter", line, persona=OAK), PASS)
 
+    def test_a_role_held_at_an_employer_has_dates_of_its_own(self):
+        """Oak Logistics is on record from Jun 2017 to Oct 2026, and the line names no title of the record's."""
+        line = "I held the first software tooling role at Oak Logistics {} and kept the tooling work."
+        for dates, want in (("from Dec 2019", PASS), ("since 2019", PASS), ("from 2019 to 2021", PASS), ("from Jun 2017", PASS),
+                            ("from Dec 2015", BLOCK), ("since 2015", BLOCK), ("from 2015 to 2021", BLOCK), ("from 2019 to 2028", BLOCK)):
+            for short in ("Oak Logistics", "Oak Logistics Inc."):
+                with self.subTest(dates, short=short):
+                    self.assertEqual(verdict("letter", line.replace("Oak Logistics", short).format(dates), persona=OAK), want)
+        # Worked at from another day is still wrong, for the employer's own dates.
+        self.assertEqual(verdict("letter", "I worked at Oak Logistics from Dec 2019 and kept the tooling work.", persona=OAK), BLOCK)
+
     def test_a_long_line_of_short_names_is_read_in_linear_time(self):
         def read(repeat):
             checks._employer_named("oak logistics inc.", ["oak logistics inc."]).findall("At Oak Logistics' new big blue barn, and then on. " * repeat
