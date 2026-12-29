@@ -34,4 +34,4 @@ Send the application yourself, on the employer's site. Pyrite never applies for 
 
 ## By the end of the week
 
-Three things make Pyrite run by itself, and **Setup done** lists them with a button to each: the morning runs on a [schedule](schedule.md), [reply detection](mail.md) so a reply moves its job on, and a backup under **Workspace and backup**. With those set, the next draft arrives the next morning without being asked for.
+Three things make Pyrite run by itself, and **Setup done** lists them with a button to each: the morning runs on a [schedule](schedule.md), [reply detection](mail.md) so a reply shows on To do for you to log, and a backup under **Workspace and backup**. With those set, the next draft arrives the next morning without being asked for.

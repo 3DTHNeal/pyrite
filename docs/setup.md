@@ -106,7 +106,7 @@ With `--blank`, the profile files start with none of the fictional candidate's c
 
 The optional `workday-paste.md` isn't written. `doctor` then names what's still blank, and that `search.toml` has no roles or companies yet. Comments (`<!-- ... -->`) in a source approve nothing, so leaving them in is harmless.
 
-With `--git`, `init` also makes the workspace a git repository of its own, with a `.gitignore` for what shouldn't be kept: SQLite's `-wal` and `-shm` files, the `*.previous.*` copies a save keeps, the browser profile autofill signs in with, the BLS downloads and Word's `~$` lock files. It never adds a remote or pushes.
+With `--git`, `init` also makes the workspace a git repository of its own, with a `.gitignore` for what shouldn't be kept: SQLite's `-wal` and `-shm` files, the `*.previous.*` copies a save keeps, the browser profile autofill signs in with, the BLS downloads and Word's `~$` lock files. It never commits, adds a remote or pushes.
 
 `data/pyrite.db` is kept in the repository on purpose: it's the one file that can't be regenerated, so the repository is its backup. Commit when nothing is running, with no board check, Claude run or dashboard save under way, so the copy is whole.
 

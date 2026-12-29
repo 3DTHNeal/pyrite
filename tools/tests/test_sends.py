@@ -12,7 +12,7 @@ from pathlib import Path
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, MODEL, ClaudeRun, page_scripts
 
-from pyrite import answers, daily, generic, guide, outreach, pagestate, prep, refresh, sends, server, spend, store, tasks
+from pyrite import answers, daily, generic, guide, mailtext, options, outreach, pagestate, prep, refresh, sends, server, spend, store, tasks
 
 PAGE = store.CODE_ROOT / "docs" / f"{sends.PAGE}.md"
 
@@ -71,6 +71,17 @@ class Words(unittest.TestCase):
 
     def test_privacy_md_points_at_the_page(self):
         self.assertIn(f"docs/{sends.PAGE}.md", (store.CODE_ROOT / "PRIVACY.md").read_text(encoding="utf-8"))
+
+    def test_the_guide_and_settings_say_what_is_kept_of_your_mail_and_for_how_long(self):
+        # The start of a match's text is kept too (mailtext.excerpt), which both named as only a sender, subject and date.
+        page = (store.CODE_ROOT / "docs" / "privacy.md").read_text(encoding="utf-8").splitlines()
+        kept = f"for {mailtext.KEEP_DAYS} days"
+        database = next(line for line in page if line.startswith("- `data/pyrite.db`"))
+        self.assertIn(f"the sender, subject and date of matching mail, and the start of its text {kept}", database)
+        self.assertIn(f"Pyrite stores only the sender, subject and date, and {kept} the start of the text, of mail that looks like a reply",
+                      next(line for line in page if line.startswith("Recruiter and employer mail")))
+        mail = next(section for section in options.SECTIONS if section["id"] == "mail")
+        self.assertIn(f"to spot replies to your applications, and keeps the start of a match's text {kept}.", mail["intro"])
 
     def test_a_web_search_says_where_its_searches_go_and_nothing_of_the_workspace(self):
         said = sends.view(CFG, Path("/nowhere"))

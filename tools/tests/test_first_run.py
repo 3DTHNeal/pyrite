@@ -870,6 +870,22 @@ class FirstRun(unittest.TestCase):
             self.assertIn("Postdoctoral Researcher, Robot Perception Lab | 2023 – Present", shown)
             self.assertNotRegex(shown, r"\|\s*\|")
 
+    def test_the_achievement_builder_promises_no_more_of_a_draft_than_its_asked(self):
+        self.facts("## Contact\n", "## Machines\n\n- Wired panels.\n\n## Contact\n")
+
+        def look(page, base):
+            page.goto(f"{base}/#profile/achievements")
+            page.wait_for_selector(".profile-builder", state="attached")
+            page.evaluate("() => { document.querySelector('.profile-builder').open = true; }")
+            page.fill(".profile-builder input >> nth=0", "Cut setup time")
+            page.fill(".profile-builder input >> nth=3", "on second shift")
+            page.wait_for_selector(".profile-builder .callout")
+            return page.inner_text(".profile-builder .callout"), page.inner_text(".profile-builder")
+
+        said, builder = self.browse(look)
+        self.assertIn("Saved with it as a wording rule: drafts are asked to keep “on second shift”.", said)
+        self.assertIn("Drafts are asked to keep it.", builder)
+
     def watch_a_board(self):
         """To do's words about the boards are for a search that watches one."""
         path = self.root / "profile" / "search.toml"

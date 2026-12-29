@@ -12,3 +12,7 @@
 - A site you add under **Check by hand** finishes **Companies to watch** in setup. The LinkedIn a new workspace lists there doesn't.
 - With no job board watched, To do has **Add a posting** rather than **Check the boards now**, which had nothing to read.
 - To do mentions the morning run only when one is set up and isn't paused.
+- Setup's box for a git repository says that it's for copies you commit yourself. It said every change is kept, though Pyrite commits nothing.
+- **Settings** › **Mail** and the privacy page say that the start of a matching message's text is kept for 30 days.
+- The achievement builder says drafts are asked to keep where a result was measured, since nothing blocks one that leaves it out.
+- Your first week says that a reply shows on To do for you to log, rather than moving its job by itself.
