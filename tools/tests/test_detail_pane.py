@@ -123,6 +123,18 @@ class DetailPane(Browsing):
 
         self.assertEqual(self.browse(look), ["Tailor a resume next", "Pass"])
 
+    def test_documents_says_so_while_nothing_is_written(self):
+        job = self.job_at("new")
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"{base}/#job-{job}")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.click("#drawer [role=tab]:text-is('Documents')")
+            return page.inner_text("#job-panel-documents")
+
+        self.assertEqual(self.browse(look), "Nothing written for this job yet. Its resume and letter show here once they are.")
+
     def test_tabs_split_the_panel_and_the_choice_carries_to_the_next_job(self):
         jobs = [self.job_at("applied"), self.job_at("interviewing")]
 

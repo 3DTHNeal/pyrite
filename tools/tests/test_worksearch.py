@@ -159,8 +159,10 @@ class Activities(Base):
         self.assertEqual(worksearch.activities(self.conn), [])
         with self.assertRaisesRegex(ValueError, "no activity"):
             worksearch.remove(self.conn, added["id"])
-        with self.assertRaisesRegex(ValueError, "no activity"):
+        with self.assertRaisesRegex(ValueError, "no activity to change: it was taken off the record since"):
             worksearch.update(self.conn, added["id"], {"day": "2026-11-11", "kind": "workshop", "note": "x"}, today=THURSDAY)
+        with self.assertRaisesRegex(ValueError, "no activity 99 you logged"):
+            worksearch.update(self.conn, 99, {"day": "2026-11-11", "kind": "workshop", "note": "x"}, today=THURSDAY)
         worksearch.remove(self.conn, f"logged-{added['id']}", undo=True)
         self.assertEqual(len(worksearch.activities(self.conn)), 1)
         with self.assertRaisesRegex(ValueError, "took off"):
@@ -430,7 +432,7 @@ class InterviewRounds(Base):
         found = worksearch.view(self.conn, config(), THURSDAY)
         self.assertEqual([(item["job_id"], item["employer"]) for item in found["undated"]], [(job, "Initech")])
         # One you logged by hand since is dated, by you.
-        logged = worksearch.add(self.conn, {"day": "2026-11-04", "kind": "interview", "employer": "Initech"}, today=THURSDAY)
+        logged = worksearch.add(self.conn, {"day": "2026-11-18", "kind": "interview", "employer": "Initech"}, today=THURSDAY)
         self.assertEqual(worksearch.view(self.conn, config(), THURSDAY)["undated"], [])
         worksearch.remove(self.conn, logged["id"])
         out = io.StringIO()
@@ -439,18 +441,31 @@ class InterviewRounds(Base):
         self.assertIn("Initech", out.getvalue())
         self.assertIn("add the round", out.getvalue())
 
-    def test_one_logged_by_hand_since_you_applied_settles_it(self):
-        """Interview is often pressed days after it was held, and the notice asked for one that was logged as it says to."""
+    def test_one_logged_by_hand_since_interview_was_pressed_settles_it(self):
+        """One held before that isn't the one that was pressed: a phone screen logged on the 10th cleared the notice for the visit
+        asked for on the 16th, which was then never counted."""
         job = self.interviewing(company="Quill Foundry", applied_at=local_noon("2026-11-03"), interview_at=local_noon("2026-11-18"))
-        for day, asked in (("2026-11-02", [job]), ("2026-11-03", []), ("2026-11-12", []), ("2026-11-18", [])):
+        for day, asked in (("2026-11-02", [job]), ("2026-11-03", [job]), ("2026-11-17", [job]), ("2026-11-18", []), ("2026-11-19", [])):
             with self.subTest(day):
                 logged = worksearch.add(self.conn, {"day": day, "kind": "interview", "employer": "quill foundry"}, today=THURSDAY)
                 self.assertEqual([item["job_id"] for item in worksearch.undated(self.conn, date(2026, 11, 1))], asked)
                 worksearch.remove(self.conn, logged["id"])
         for entry in ({"kind": "interview", "employer": "Quill Robotics"}, {"kind": "assessment", "employer": "Quill Foundry"}):
             with self.subTest(entry):
-                logged = worksearch.add(self.conn, {"day": "2026-11-12", **entry}, today=THURSDAY)
+                logged = worksearch.add(self.conn, {"day": "2026-11-18", **entry}, today=THURSDAY)
                 self.assertEqual([item["job_id"] for item in worksearch.undated(self.conn)], [job])
+                worksearch.remove(self.conn, logged["id"])
+
+    def test_one_logged_by_hand_on_a_rounds_day_is_that_rounds(self):
+        """It takes that round's place on the record, so it says nothing of another job there, unless it names that one."""
+        at = {"applied_at": local_noon("2026-11-02"), "interview_at": local_noon("2026-11-09")}
+        dated, waiting = (self.interviewing(company="Quill Foundry", title=title, **at) for title in ("Moulder", "Core Maker"))
+        interviews.add_round(self.conn, dated, {"at": "2026-11-12T10:00", "kind": "onsite"})
+        for day, position, asked in ((12, "", [waiting]), (12, "Moulder", [waiting]), (12, "Phone screen", [waiting]), (12, "Core Maker", []),
+                                     (12, "Moulder; Core Maker", []), (13, "", []), (13, "Phone screen", []), (13, "Moulder", [waiting])):
+            with self.subTest(day=day, position=position):
+                logged = worksearch.add(self.conn, {"day": f"2026-11-{day}", "kind": "interview", "employer": "Quill Foundry", "position": position}, today=THURSDAY)
+                self.assertEqual([item["job_id"] for item in worksearch.undated(self.conn)], asked)
                 worksearch.remove(self.conn, logged["id"])
 
     def test_one_logged_by_hand_settles_one_job(self):
@@ -459,15 +474,15 @@ class InterviewRounds(Base):
             return self.interviewing(company=company, title=title, applied_at=local_noon(f"2026-11-{applied:02}"), interview_at=local_noon(f"2026-11-{moved:02}"))
         jobs = {"moulder": job("Moulder", 1, 10), "core": job("Core Maker", 2, 17), "elsewhere": job("Moulder", 1, 10, "Ternbase")}
         for logged, left in (
-                ([(10, "Moulder")], ["core"]), ([(10, "Core Maker")], ["moulder"]), ([(17, "moulder (nights)")], ["core"]), ([(12, "")], ["core"]),
-                ([(16, "")], ["moulder"]), ([(12, ""), (13, "")], []), ([(10, "Moulder"), (12, "")], []), ([(12, ""), (13, "Moulder")], []),
+                ([(10, "Moulder")], ["core"]), ([(17, "Core Maker")], ["moulder"]), ([(17, "moulder (nights)")], ["core"]), ([(12, "")], ["core"]),
+                ([(17, "")], ["moulder"]), ([(17, ""), (18, "")], []), ([(10, "Moulder"), (17, "")], []), ([(12, ""), (17, "Core Maker")], []),
+                # Core Maker's Interview was pressed on the 17th, so one held before then isn't the one it was pressed for.
+                ([(16, "Core Maker")], ["moulder", "core"]), ([(12, ""), (13, "")], ["core"]), ([(9, "")], ["moulder", "core"]),
                 # Two of one position are its two interviews, and one of another position is another opening's.
-                ([(10, "Moulder"), (12, "Moulder")], ["core"]), ([(12, "Welder")], ["moulder", "core"]),
+                ([(10, "Moulder"), (12, "Moulder")], ["core"]), ([(17, "Welder")], ["moulder", "core"]),
                 # A day at an employer is one interview on the record, so one for two jobs names both.
-                ([(12, "Moulder; Core Maker")], []), ([(12, "Moulder;")], ["core"]),
-                ([(12, "Moulder and Core Maker")], []), ([(12, "Core Maker / Moulder")], []), ([(12, "Moulder, Core Maker")], []),
-                # One from before the other was applied for is the first one's, however the two were pressed.
-                ([(1, ""), (12, "")], []), ([(12, ""), (1, "")], [])):
+                ([(17, "Moulder; Core Maker")], []), ([(17, "Moulder;")], ["core"]),
+                ([(17, "Moulder and Core Maker")], []), ([(17, "Core Maker / Moulder")], []), ([(17, "Moulder, Core Maker")], [])):
             with self.subTest(logged):
                 added = [worksearch.add(self.conn, {"day": f"2026-11-{day:02}", "kind": "interview", "employer": "quill foundry", "position": position},
                                         today=THURSDAY)["id"] for day, position in logged]
@@ -490,7 +505,7 @@ class InterviewRounds(Base):
                 worksearch.remove(self.conn, logged)
         # A longer title there that the words fit too is the one meant, and the shorter one still waits.
         lead = self.interviewing(company="Quill Clinic", title="Lead Registered Nurse - ICU", applied_at=local_noon("2026-11-03"), interview_at=local_noon("2026-11-12"))
-        worksearch.add(self.conn, {"day": "2026-11-10", "kind": "interview", "employer": "Quill Clinic", "position": "Lead Registered Nurse, ICU, nights"}, today=THURSDAY)
+        worksearch.add(self.conn, {"day": "2026-11-12", "kind": "interview", "employer": "Quill Clinic", "position": "Lead Registered Nurse, ICU, nights"}, today=THURSDAY)
         self.assertEqual([item["job_id"] for item in worksearch.undated(self.conn)], [icu])
         self.assertNotEqual(icu, lead)
 

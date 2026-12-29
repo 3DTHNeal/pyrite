@@ -416,6 +416,25 @@ class MoveAndItsDay(Dated):
             self.act(action="undo")
         self.assertEqual(len(interviews.rounds(self.conn, self.job)), 2)
 
+    def test_a_round_after_a_change_that_moved_nothing_isnt_part_of_it(self):
+        """The applied day put right on a job at Interviewing is kept for Undo too: the round's message offered to undo a move, and that
+        put the applied day back, in what may be another week of the work search record."""
+        self.act(action="undo")
+        week_ago, before = (TODAY - timedelta(days=days) for days in (7, 9))
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ? WHERE id = ?", (store.noon(week_ago), week_ago.isoformat(), self.job))
+        self.act(action="heard_back", kind="interview")
+        for day in (SOON, (TODAY - timedelta(days=4)).isoformat()):  # A round ahead sets the job's next step, and one gone by doesn't.
+            with self.subTest(day=day):
+                self.act(action="edit", fields={"applied_on": before.isoformat()})
+                self.assertEqual(store.day_applied(store.get_job(self.conn, self.job)), before)
+                self.act(action="add_round", fields={"at": day, "kind": "phone_screen"})
+                self.assertIsNone(self.undone_with_move())
+                with contextlib.suppress(ValueError):  # From another window, where Undo of the day still shows.
+                    self.act(action="undo")
+                self.assertEqual(len(interviews.rounds(self.conn, self.job)), 1, "the round stays")
+                self.conn.execute("DELETE FROM rounds")
+                self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ? WHERE id = ?", (store.noon(week_ago), week_ago.isoformat(), self.job))
+
     def test_a_second_round_ends_the_moves_undo(self):
         # The message offering Undo named the first alone, so Undo mustn't take both.
         self.act(action="add_round", fields={"at": SOON, "kind": "phone_screen"})

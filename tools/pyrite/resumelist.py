@@ -71,7 +71,8 @@ class _Job:
     words: frozenset[str] = frozenset()
 
     def said(self) -> str:
-        return " · ".join((self.title or "no title read", self.employer or "no employer read", self.dates or self.over or "no dates read"))
+        """With each part named, since an employer read as a title is otherwise only two names the wrong way round."""
+        return " · ".join((f"Title: {self.title or 'none read'}", f"Employer: {self.employer or 'none read'}", self.dates or self.over or "no dates read"))
 
     def years(self) -> tuple[int, int] | None:
         found = _years(self.dates or self.over)

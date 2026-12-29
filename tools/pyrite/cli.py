@@ -1387,7 +1387,7 @@ def _print_undated(jobs: list[dict[str, Any]]) -> None:
         return
     print()
     print("Interviewing, with no round on record, so no interview is counted for these yet. An interview counts on its "
-          "round's day: add the round on the job, or log the interview here.")
+          "round's day: add the round on the job, even if you logged the interview here.")
     for job in jobs:
         print(f"  job {job['job_id']}: {words.plain(job['employer'])}, {words.plain(job['position'])}")
 

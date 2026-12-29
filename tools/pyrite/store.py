@@ -2503,12 +2503,14 @@ def open_mentions(conn, at: datetime | None = None) -> dict[str, list[int]]:
     """The mail that may be about an application (MAY_BE_ABOUT) and still waits, the newest first, by its timeline line, with the
     jobs it's on."""
     since = ((at or datetime.now(UTC)) - timedelta(days=MAY_BE_DAYS)).isoformat(timespec="seconds")
+    undone = ", ".join(map(str, sorted(taken_back(conn))))  # As mail_by_job leaves them out.
     found: dict[str, list[int]] = {}
     for row in conn.execute(
             f"""SELECT job_id, detail FROM events AS mail WHERE kind = ? AND ts >= ?
                 AND job_id IN (SELECT id FROM jobs WHERE {SENT})
                 AND NOT EXISTS (SELECT 1 FROM events WHERE job_id = mail.job_id AND id > mail.id
-                                AND (kind IN (?, ?) AND detail = mail.detail OR kind IN ({', '.join('?' * len(STATUSES))}) AND NOT {SETTLES_NOTHING}))
+                                AND (kind IN (?, ?) AND detail = mail.detail OR kind IN ({', '.join('?' * len(STATUSES))}) AND NOT {SETTLES_NOTHING}
+                                     AND id NOT IN ({undone})))
                 ORDER BY id""", (MAY_BE_ABOUT, since, ABOUT_DISMISSED, REPLY_DETECTED, *STATUSES)):
         found.setdefault(row["detail"], []).append(row["job_id"])
     return dict(sorted(found.items(), key=lambda mail: reply_date(mail[0]), reverse=True))

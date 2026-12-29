@@ -7151,6 +7151,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ];
     blocks.documents = [sentDriftBlock(job) || frozenBlock(job), keptCopyBlock(job), draftBlock(job), answersBlock(job)];
   }
+  if (!blocks.documents.some(Boolean)) blocks.documents = [h("p", { class: "muted" }, "Nothing written for this job yet. Its resume and letter show here once they are.")];
 
   fill($("drawer"),
     h("div", { class: "drawer-head" },

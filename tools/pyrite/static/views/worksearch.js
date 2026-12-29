@@ -152,7 +152,7 @@ function workUndated(data) {
   if (!jobs.length) return null;
   return h("div", { class: "callout", id: "work-undated" },
     h("p", {}, jobs.length === 1 ? "An interview with no day on record isn't counted yet." : `${jobs.length} interviews with no day on record aren't counted yet.`,
-      " An interview counts on its round's day, once that day has come. Add the round on the job, or log the interview below if you'd rather."),
+      " An interview counts on its round's day, once that day has come. Add the round on the job, even if you logged the interview below."),
     h("ul", {}, jobs.map((job) => h("li", {},
       h("button", { class: "linkish", type: "button", title: "Open the job to add its round", onclick: () => openJob(job.job_id) }, `Job ${job.job_id}`),
       ` ${job.employer}${job.position ? `, ${job.position}` : ""}`))));
