@@ -5821,6 +5821,9 @@ function notSourcedBlock(job) {
   // A line your own record contradicts, such as a win it calls a finalist, is to change, never to add (#603).
   const against = lines.filter((line) => line.against);
   const offered = lines.filter((line) => !line.against);
+  // One that only shares words with a line under Unsupported may be about something else, which only you can say.
+  const doubted = offered.filter((line) => line.ruled_out);
+  const plain = offered.filter((line) => !line.ruled_out);
   const rewrite = job.hand_edited ? "" : { resume: "Refresh resume", letter: "Refresh cover letter" }[job.blocked_fix] || "";
   const several = offered.length > 1;
   const them = (many) => (many ? "them" : "it");
@@ -5839,7 +5842,8 @@ function notSourcedBlock(job) {
     mixed && rewrite || !offered.length ? null : rewrite ? `If ${isnt} true, ${rewrite} rewrites ${them(several)} from your fact bank.`
       : offered.some((line) => line.facts.length) ? "If your fact is right, change the line to match it."
         : `If ${mixed ? `${lineNames(offered)} ${several ? "aren't" : "isn't"}` : isnt} true, take ${them(several)} out of the draft.`,
-    offered.length ? `If ${mixed ? `${lineNames(offered)} ${several ? "are" : "is"}` : its} true, add ${them(several)} to your fact bank.` : null,
+    plain.length ? `If ${mixed || doubted.length ? `${lineNames(plain)} ${plain.length > 1 ? "are" : "is"}` : its} true, add ${them(plain.length > 1)} to your fact bank.` : null,
+    ...doubted.map((line) => `Your facts rule out “${line.ruled_out}”. If ${lines.length > 1 ? lineNames([line]) : "this line"} is about something else and true, add it.`),
   ].filter(Boolean);
   const add = offered.length ? h("button", { class: "btn", type: "button", onclick: () => {
     profileFactsToAdd = lines;

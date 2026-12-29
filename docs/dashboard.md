@@ -494,7 +494,7 @@ The ways past a blocked number or term depend on who wrote the line. On a draft 
 
 **Save and go back to the job** checks the draft again by itself, which uses none of the daily run's tries, and opens the job at the verdict.
 
-A line your record goes against isn't offered to your fact bank: a win your sources call a finalist, a credit they say was shared, or anything under Do not use or Unsupported. The panel says why instead.
+A line your record goes against isn't offered to your fact bank: a win your sources call a finalist, a credit they say was shared, or anything under Do not use or Unsupported. The panel says why instead. A line that only shares words with one under Unsupported can be about something else, as "Managed schedules" is beside "People management", so it keeps the button and the panel names what your facts rule out.
 
 ### Posting
 

@@ -412,9 +412,12 @@ class EveryNewWarning(unittest.TestCase):
                 self.assertEqual(checks.check_drafts({name: text}, CFG, SOURCES, corpus.RIVERA.record, *role)[name][1], [])
 
     def warnings(self):
-        yield corpus.draft_result("resume", "- Holds the PMP.", (f"- {FactsWithALimit.PMP}",))[1][0]
+        yield from self.against()
         with mock.patch.object(checks, "unsupported_text", return_value="Managing managers"):
             yield corpus.draft_result("resume", "- Supervised two managers.")[1][0]
+
+    def against(self):
+        yield corpus.draft_result("resume", "- Holds the PMP.", (f"- {FactsWithALimit.PMP}",))[1][0]
         yield corpus.draft_result("letter", TheWrongEmployer.CLAIMED[0][0])[1][0]
 
     def test_none_starts_another_claude_call(self):
@@ -423,7 +426,8 @@ class EveryNewWarning(unittest.TestCase):
                 self.assertEqual(checks.polish_requests({"warnings": [warning], "overlap": None}), [])
 
     def test_a_line_your_record_goes_against_is_never_offered_as_a_fact(self):
-        for warning in self.warnings():
+        """One that only shares words with a line under Unsupported isn't among them (test_job_panel)."""
+        for warning in self.against():
             with self.subTest(warning):
                 line = drafts.RECORD_SAYS.search(warning)["quote"][1:-1]
                 self.assertEqual(drafts._contradicted(f"- {line}", [warning]), warning)
