@@ -100,6 +100,44 @@ class AtItsOwnLink(Boards):
         self.assertEqual(self.check(*page)["new"], 2)
         self.assertEqual((self.job(job)["source_id"], self.job(job)["status"]), ("2", "passed"))
 
+    def at_one_page(self, *titles, page="https://acme.test/careers"):
+        return [dataclasses.replace(self.posting(f"p{number}", title=title, text=f"{TEXT} {title}"), url=page) for number, title in enumerate(titles)]
+
+    def add_at(self, link, status):
+        job = postings.add_manual_job(self.conn, SETTINGS, "Acme", "Firmware Test Lead", url=link, location=HOME, anyway=True)
+        if status == "applied":
+            tracking.record_applied(self.conn, job, date.today().isoformat(), "", 7)
+        else:
+            store.set_status(self.conn, job, status, "")
+        self.conn.commit()
+        return job
+
+    def test_an_opening_that_comes_up_later_at_a_page_of_them_all_is_new(self):
+        job, later = self.add_at("https://acme.test/careers", "passed"), ("Staff Embedded Engineer", "Senior Controls Engineer", "Principal Firmware Engineer")
+        self.assertEqual(self.check(*self.at_one_page(*later[:2]))["new"], 2)
+        self.assertEqual(self.check(*self.at_one_page(*later))["new"], 1)
+        self.assertEqual((self.job(job)["source_key"], self.job(job)["status"]), ("manual", "passed"))
+
+    def test_the_only_opening_there_under_another_title_isnt_the_one_you_sent(self):
+        job = self.add_at("https://acme.test/careers", "applied")
+        self.assertEqual(self.check(*self.at_one_page("Staff Embedded Engineer"))["new"], 1)
+        self.assertEqual(self.said("linked", job), [])
+        self.assertEqual(self.check()["new"], 0)
+        self.assertIsNone(self.job(job)["posting_closed_at"])
+
+    def test_a_link_with_the_postings_title_in_place_of_its_id_is_its_own(self):
+        for link in ("https://acme.recruitee.test/o/staff-embedded-engineer", "https://careers.acme.test/jobs/99-staff_embedded_engineer"):
+            with self.subTest(link):
+                self.conn.executescript("DELETE FROM rejected; DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                job = self.add_at(link, "passed")
+                self.assertEqual(self.check(*self.at_one_page("Staff Embedded Engineer", page=link))["new"], 0)
+                self.assertEqual((self.job(job)["source_id"], self.job(job)["status"]), ("p0", "passed"))
+
+    def test_a_workday_link_ends_in_its_id(self):
+        path = "/job/Madison/Staff-Engineer_R-1234"
+        for url, its_own in ((f"https://acme.wd1.myworkdayjobs.test/en-US/External{path}", True), ("https://acme.wd1.myworkdayjobs.test/External", False)):
+            self.assertEqual(discover._its_own_link(dataclasses.replace(self.posting(path, title="Buyer"), url=url)), its_own)
+
     def test_so_is_one_the_filters_left_out_before_you_added_it_under_another_title(self):
         self.check(self.posting("abc-1", FAR))
         self.assertEqual(self.left_out(), {"abc-1": "location"})
