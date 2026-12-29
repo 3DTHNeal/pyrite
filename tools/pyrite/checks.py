@@ -6213,6 +6213,9 @@ def education_warnings(rows: Iterable[str], record: str, sources: str, label: st
             claimed = [what for _at, what in education.claims(plain, sources, label == "Resume")]
             warnings += [f"{label} says you have {what} in {quoted!r}, and no line of your sources "
                          "does. If it's true, add it to your fact bank; if not, take it out." for what in claimed]
+            if label == "Answer" and not claimed and (bare := education.answered(plain)) and (nearest := education.unlike(bare, record, sources)) is not None:
+                warnings.append(f"{label} gives {quoted!r}, which your master resume doesn't. " + (f"It has {nearest[:160]!r}. " if nearest else "")
+                                + "Make it match, or correct the master.")
             legal = [what for what in education.standing(plain, sources) if "a security clearance" not in claimed or not what.endswith("a clearance")]
             if legal:
                 warnings.append(f"{label} says {_and(legal)} in {quoted!r}, and no line of your sources does. Only you can say that.")

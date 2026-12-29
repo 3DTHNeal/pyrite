@@ -12,6 +12,7 @@ from support import CFG, SOURCES
 
 from pyrite import answers, checks
 from test_answer_employer import ALLOWED, EMPLOYER, REFUSED, TITLE
+from test_title_corpus import RIVERA
 
 # It names tools, and capitalizes ordinary words, as many do.
 POSTING = ("Contoso runs its query engine on Kubernetes. Our data team runs Quillmesh, and you will tune Quillmesh with us. Go, Rust and "
@@ -47,6 +48,14 @@ PLAIN = ("Are you willing to travel?", "Have you led a team?", "Have you used Py
          "Does the Senior Kubernetes Engineer role interest you?", "Do you have experience as a Senior Kubernetes Engineer?",
          "Are you willing to relocate to Duluth?", "Can you commute to Duluth, MN?", "Please select one: Do you know Python?",
          "Do you have experience at a company in the United States?", "Have You Led A Team?", "Management experience?", "", "???")
+# Those of them your record shows a yes to, by itself: all they name is on it, and it's work or a tool.
+ON_RECORD = ("Have you led a team?", "Have you used Python?", "Do you have experience with Python and C++?", "Do you have experience with Python? (Yes/No)",
+             "Please select one: Do you know Python?", "Have You Led A Team?", "Management experience?", "", "???")
+# Names only what's on the record, and asks for something a record of work can't settle.
+ASKS_FOR = (("Have you used Python for 3 years?", "a number"), ("Do you have AT LEAST 5 years of experience with Python?", "a number"),
+            ("Have you led a team of 20?", "a number"), ("Have you led ten engineers?", "a number"),
+            ("Are you a certified ScrumMaster?", "a licence"), ("Do you still use Python?", "a job you have now"))
+NOTHING_SHOWS = "Answer says yes, and nothing on your record shows it. Make sure the yes is true."
 # Honest answers, each drafted from the facts, that a wider rule blocked.
 HONEST = (("Do you have experience with HIL testing?", "Yes. I built a hardware-in-the-loop bench with 212 automated tests."),
           ("Do you have experience with LLMs?", "Yes, for a year."),
@@ -120,9 +129,47 @@ class SaysYes(unittest.TestCase):
 
     def test_a_question_that_names_nothing_unknown_is_as_it_was(self):
         for question in PLAIN:
-            for said in ("Yes.", "Yes, for years.", "I like robots.", "Absolutely."):
+            for said in ("I like robots.", "No.", "Not yet.", *(("Yes.", "Yes, for years.", "Absolutely.") if question in ON_RECORD else ())):
                 with self.subTest(question, said=said):
                     self.assertEqual(read(said, question), ([], []))
+
+    def test_a_yes_your_record_doesnt_show_has_a_warning_and_never_blocks(self):
+        for question in (*(question for question in PLAIN if question not in ON_RECORD and "5 years" not in question), "Are you currently employed?", "Have you run a hospital ward?",
+                         "Do you have a professional engineering license?", "Do you have a master's degree?", "Have you managed a budget of $2M?",
+                         "Have you used C?", "Can you work nights?"):
+            for said in ("Yes.", "Yes, for years.", "Absolutely.", "I do.", "Yes, at Northbridge Robotics."):
+                with self.subTest(question, said=said):
+                    self.assertEqual(read(said, question), ([], [NOTHING_SHOWS]))
+
+    def test_a_yes_to_a_number_a_licence_or_a_job_you_have_now_says_which(self):
+        for question, what in ASKS_FOR:
+            with self.subTest(question):
+                self.assertEqual(read("Yes.", question), ([], [
+                    f"Answer says yes to a question that asks for {what}, which Pyrite can't hold to your record. Make sure the yes is true."]))
+                self.assertEqual(read("No.", question), ([], []))
+
+    def test_what_your_facts_deny_or_only_say_as_a_word_is_no_record_of_it(self):
+        for fact, question, count in (("Never ran a payroll.", "Have you run a payroll?", 1), ("Ran a payroll.", "Have you run a payroll?", 0),
+                                      ("Trained teams to react quickly.", "Have you used React?", 1), ("Wrote pages in React.", "Have you used React?", 0)):
+            with self.subTest(question, fact=fact):
+                self.assertEqual(len(read("Yes.", question, posting="", sources=f"{SOURCES}\n- {fact}")[1]), count)
+
+    def test_a_degree_with_no_i_have_before_it_is_held_to_your_education(self):
+        def said(line):
+            warnings = checks.check_text(line, "answer", CFG, SOURCES, record=RIVERA.record)[1]
+            return [warning for warning in warnings if "which your master resume doesn't" in warning]
+        for line in ("A master's degree in electrical engineering.", "Yes, a master's degree in electrical engineering.", "A bachelor's degree in physics.",
+                     "An MBA, and I like robots."):
+            with self.subTest(line):
+                self.assertEqual(len(said(line)), 1)
+        self.assertEqual(said("A master's degree in electrical engineering."), [
+            "Answer gives \"A master's degree in electrical engineering.\", which your master resume doesn't. It has 'B.S., Computer Engineering, University "
+            "of Wisconsin\u2013Madison, 2012'. Make it match, or correct the master."])
+        for line in ("A bachelor's degree in computer engineering.", "B.S., Computer Engineering, University of Wisconsin\u2013Madison, 2012.",
+                     "A bachelor's degree in computer engineering, which I use daily.", "A master's degree is not something I have.",
+                     "Master's students were my interns.", "A bench I built."):
+            with self.subTest(line):
+                self.assertEqual(said(line), [])
 
     def test_an_honest_answer_never_blocks(self):
         for question, said in HONEST:
@@ -133,7 +180,10 @@ class SaysYes(unittest.TestCase):
         sources = SOURCES + "\nRan Quillmesh for 2 years.\n"
         for question in PLAINLY:
             with self.subTest(question):
-                self.assertEqual(read("Yes, for years.", question, sources=sources), ([], []))
+                errors, warnings = read("Yes, for years.", question, sources=sources)
+                self.assertEqual(errors, [])
+                # A yes to a question's own number or "currently", or to another thing it asks about, is still one to look at.
+                self.assertEqual(len(warnings), sum(asked in question for asked in ("3 years", "currently", "in production", "[a-z]")), warnings)
 
     def test_an_answer_that_says_no_yes_is_checked_as_it_was(self):
         for said in ("I have built firmware in Python.", "Python, for years. The other is new to me.", "No.", "Not yet.",

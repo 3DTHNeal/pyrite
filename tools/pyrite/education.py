@@ -275,6 +275,19 @@ def held_words(sources: str) -> frozenset[str]:
     return frozenset(held)
 
 
+# An answer that is a degree with nobody named, "A master's degree in electrical engineering.", up to where it says more of it.
+_ANSWERS_WITH = re.compile(r"^\W*(?:yes\b\W*)?(?:(?:an?|one|both)\s+)?(?=\w)", re.I)
+_SAYS_MORE = re.compile(r",?\s+(?:which|that|where|who|with|and|plus|so|but)\b|;", re.I)
+_SAID_OF_IT = re.compile(r"\b(?:is|are|was|were|be|would|will|can|could|should|has|have|had|isn['’]t|wasn['’]t|no|not|without)\b", re.I)
+
+
+def answered(sentence: str) -> str:
+    """The degree an answer's sentence gives with no "I have" before it, as a line of a resume's education would, or ""."""
+    opens = _ANSWERS_WITH.match(sentence)
+    said = _SAYS_MORE.split(sentence[opens.end() if opens else 0:], maxsplit=1)[0]
+    return said if any(start == 0 for start, *_rest in _found(said)) and not _SAID_OF_IT.search(said) else ""
+
+
 class Standing(NamedTuple):
     """One thing only you can say of yourself in law: how a warning says it, and that it isn't so, how a line does, and which others it
     goes with, so a source that has you a citizen has you free to work too."""
