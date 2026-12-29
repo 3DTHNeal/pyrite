@@ -385,9 +385,9 @@ def undated(conn, since: date | None = None) -> list[dict[str, Any]]:
 
 def _settled(conn, jobs: list[dict[str, Any]]) -> set[int]:
     """The jobs an interview you logged by hand has dated: each settles one at its employer, held since you applied there. That's
-    the job of its position, where it gives one, and none where no job there has it. With no position it's the job whose
-    Interview was pressed nearest that day, of those no other has settled. One day's interview for two jobs names both, as
-    "Moulder; Core Maker", since an employer has one a day on the record."""
+    the job of its position, where it gives one, and with none the job whose Interview was pressed nearest that day, of those no
+    other has settled. One day's interview for two jobs names both, as "Moulder and Core Maker", since an employer has one a
+    day on the record."""
     from . import discover  # Here, since only this needs it.
 
     employer_on = _employer_on(conn)
@@ -398,16 +398,34 @@ def _settled(conn, jobs: list[dict[str, Any]]) -> set[int]:
     settled: set[int] = set()
     for day, employer, position in logged:
         there = [job for job in jobs if job["from"] <= day and employer_on(job["employer"], day) == employer_on(employer, day)]
-        if position:
-            titles = {job["job_id"]: discover.norm_title(job["position"]) for job in there}
-            words = set(position.split())
-            there = ([job for job in there if titles[job["job_id"]] == position]
-                     or [job for job in there if (title := set(titles[job["job_id"]].split())) and (title <= words or words <= title)])
-        nearest = min((job for job in there if not job["dated"] and job["job_id"] not in settled),
-                      key=lambda job: (abs((job["moved"] - day).days), job["job_id"]), default=None)
-        if nearest:
-            settled.add(nearest["job_id"])
+        for meant in _meant(there, position):
+            nearest = min((job for job in meant if not job["dated"] and job["job_id"] not in settled),
+                          key=lambda job: (abs((job["moved"] - day).days), job["job_id"]), default=None)
+            if nearest:
+                settled.add(nearest["job_id"])
     return settled
+
+
+def _meant(there: list[dict[str, Any]], position: str) -> list[list[dict[str, Any]]]:
+    """The jobs at an employer that a logged interview's position can mean, a list for each opening it names. Where it names
+    none of them, it's in words of your own for the one still without a day, and says nothing where several are."""
+    from . import discover
+
+    if not position:
+        return [there]
+    titles: dict[str, list[dict[str, Any]]] = {}
+    for job in there:
+        titles.setdefault(discover.norm_title(job["position"]), []).append(job)
+    if position in titles:
+        return [titles[position]]
+    said = set(position.split())
+    named = [words for title in titles if (words := set(title.split())) and words <= said]
+    if named:  # Not "Moulder" where "Moulder, Nights" is there and is what it says.
+        return [jobs for title, jobs in titles.items() if (words := set(title.split())) in named and not any(words < other for other in named)]
+    if longer := [job for title, jobs in titles.items() if said <= set(title.split()) for job in jobs]:
+        return [longer]
+    waiting = [job for job in there if not job["dated"]]
+    return [waiting] if len(waiting) == 1 else []
 
 
 def called_off(conn, since: date | None = None, today: date | None = None, now: datetime | None = None) -> list[dict[str, Any]]:

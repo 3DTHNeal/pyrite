@@ -465,6 +465,7 @@ class InterviewRounds(Base):
                 ([(10, "Moulder"), (12, "Moulder")], ["core"]), ([(12, "Welder")], ["moulder", "core"]),
                 # A day at an employer is one interview on the record, so one for two jobs names both.
                 ([(12, "Moulder; Core Maker")], []), ([(12, "Moulder;")], ["core"]),
+                ([(12, "Moulder and Core Maker")], []), ([(12, "Core Maker / Moulder")], []), ([(12, "Moulder, Core Maker")], []),
                 # One from before the other was applied for is the first one's, however the two were pressed.
                 ([(1, ""), (12, "")], []), ([(12, ""), (1, "")], [])):
             with self.subTest(logged):
@@ -478,6 +479,20 @@ class InterviewRounds(Base):
         interviews.add_round(self.conn, jobs["moulder"], {"at": "2026-11-10", "kind": "onsite"})
         worksearch.add(self.conn, {"day": "2026-11-10", "kind": "interview", "employer": "Quill Foundry", "position": "Moulder"}, today=THURSDAY)
         self.assertEqual({item["job_id"] for item in worksearch.undated(self.conn)}, {jobs["core"], nights, jobs["elsewhere"]})
+
+    def test_one_logged_by_hand_in_other_words_settles_the_only_job_it_can_be(self):
+        """The position is typed freely, so where one job at the employer waits for a day, it's that one's."""
+        icu = self.interviewing(company="Quill Clinic", title="Registered Nurse - ICU", applied_at=local_noon("2026-11-02"), interview_at=local_noon("2026-11-10"))
+        for position in ("RN, ICU", "Nurse", "Phone screen", "Regstered nurse"):
+            with self.subTest(position):
+                logged = worksearch.add(self.conn, {"day": "2026-11-10", "kind": "interview", "employer": "Quill Clinic", "position": position}, today=THURSDAY)["id"]
+                self.assertEqual(worksearch.undated(self.conn), [])
+                worksearch.remove(self.conn, logged)
+        # A longer title there that the words fit too is the one meant, and the shorter one still waits.
+        lead = self.interviewing(company="Quill Clinic", title="Lead Registered Nurse - ICU", applied_at=local_noon("2026-11-03"), interview_at=local_noon("2026-11-12"))
+        worksearch.add(self.conn, {"day": "2026-11-10", "kind": "interview", "employer": "Quill Clinic", "position": "Lead Registered Nurse, ICU, nights"}, today=THURSDAY)
+        self.assertEqual([item["job_id"] for item in worksearch.undated(self.conn)], [icu])
+        self.assertNotEqual(icu, lead)
 
     def test_what_removing_a_job_would_take_off_the_record(self):
         cfg, day = {"work_search": {"claiming": True}}, "2026-11-12"

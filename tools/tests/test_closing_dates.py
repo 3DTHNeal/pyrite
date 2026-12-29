@@ -636,6 +636,8 @@ class ForSomeoneElse(ReadsDates):
         "The deadline for submissions to our referral bonus program is December 20, 2026.",
         "Applications close December 20, 2026 (internal).",
         "Applications close December 20, 2026 (internal only).",
+        "Applications close December 20, 2026 (internal applicants only, 5:00 PM).",
+        "Applications close December 20, 2026 (internal applicants only: apply in Workday).",
         "Applications close December 20, 2026 (for internal applicants).",
         "Applications close December 20, 2026 (if you are a current employee).",
         "Application deadline: December 20, 2026 (internal candidates).",
@@ -672,6 +674,13 @@ class ForSomeoneElse(ReadsDates):
         "Closing date: December 20, 2026 (internal reference 4021).",
         "Closing date: December 20, 2026 (Internal job code 4021)",
         "Applications close December 20, 2026 (internal and external).",
+        # Nor is a day of their own in it.
+        "Closing date: December 20, 2026 (internal deadline: December 10).",
+        "Closing date: December 20, 2026 (internal closing date: 12/10).",
+        "Closing date: December 20, 2026 (internal deadline - 10 December).",
+        "Closing date: December 20, 2026 (internal deadline, Thursday the 10th).",
+        "Closing date: December 20, 2026 (internal applicants only: December 10).",
+        "Closing date: December 20, 2026 (internal deadline: one week earlier).",
         # Nor is what it tells people already there to do.
         "Application deadline: December 20, 2026 (current employees apply through the intranet).",
         "Application deadline: December 20, 2026 (internal candidates: please apply in Workday).",

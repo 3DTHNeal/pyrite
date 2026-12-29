@@ -453,10 +453,13 @@ _THEN_INSIDERS = re.compile(rf"^[\s,–—-]*(?:for|from|if\s+you(?:\s+are|['’
 # One that goes on to tell them what to do leaves the date everyone's: "(current employees apply through the intranet)".
 _TELLS_THEM = (r"(?:appl(?:y|ies)|please|must|should|shall|will|would|can|could|may|need|have|has|are|is|do|see|use|visit|go|ask|tell|notify|inform|contact"
                r"|call|e-?mail|write|speak|talk|submit|send|complete|fill|log|sign|follow|check|click|get|receive)\b")
+# Or a day of their own, which leaves the one outside the bracket everyone's: "(internal deadline: December 10)".
+_DAY_OF_THEIRS = (rf"(?:\b{_MONTH}\s+\d|\d(?:st|nd|rd|th)\b|\d\s+(?:of\s+)?{_MONTH}|\d\s*/\s*\d|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b"
+                  r"|\b(?:days?|weeks?)\s+(?:earlier|before|prior|sooner)\b)")
 _BRACKET_INSIDERS = re.compile(
     rf"^[\s,]*\([\s,;–—-]*(?:(?:for|from|if\s+you(?:\s+are|['’]re))\s+)?{_WHO}(?:{_INSIDERS}(?:\s*,\s*{_WHO}{_INSIDERS})*|internal(?:ly)?\b)"
     rf"(?:\s+(?:of|at|in|from|within)(?:\s+(?!only\b|{_TELLS_THEM})[\w'’&.-]+){{1,6}})?"
-    r"(?:(?:['’]?\s+(?:(?:application|closing)\s+)?(?:deadline|date)|\s+only)\s*(?:[).;:,–—-]|$)|\s*(?:\)|$))", re.I)
+    rf"(?:(?:['’]?\s+(?:(?:application|closing)\s+)?(?:deadline|date)|\s+only)\s*(?:(?![^)]*{_DAY_OF_THEIRS})[).;:,–—-]|$)|\s*(?:\)|$))", re.I)
 # What says in the same sentence that it's everyone's after all: "Internal and external applicants must apply by".
 _FOR_ALL = re.compile(
     r"\b(?:external(?:ly)?|outside|public|everyone|everybody|anyone|others?|both|including|regardless|whether|as well as)\b"
