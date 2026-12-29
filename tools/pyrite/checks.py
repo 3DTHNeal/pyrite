@@ -38,7 +38,7 @@ from assay.numbers import quantities as number_quantities
 from assay.terms import WORD, borrowed_terms, known_term, named_terms, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
-from . import aiusage, employer_forms, figures, nearby, score, ties, units
+from . import aiusage, education, employer_forms, figures, nearby, score, ties, units
 from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_guard, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
 from .titles import (
@@ -1978,6 +1978,8 @@ def check_text(
     if record:
         warnings += still_there_warnings([row for row in cited_text.splitlines() if without_citations(row).strip() not in exempt],
                                          matchable(record), label, set_aside_text, today)
+        warnings += education_warnings([row for row in cited_text.splitlines() if without_citations(row).strip() not in exempt],
+                                       matchable(record), sources, label, set_aside_text)
         warnings += employer_warnings([row for row in cited_text.splitlines() if without_citations(row).strip() not in exempt],
                                       matchable(record), sources, bank, label, set_aside_text)
         if kind == "resume":
@@ -5925,6 +5927,25 @@ def _others_named(said: str, record: str, left: set[str]) -> list[str]:
     """The employers on record besides those you left that a sentence names."""
     names = list(dict.fromkeys(parts[0] for row in record.splitlines() if row.strip().startswith("### ") and (parts := _role_parts(row.strip()))))
     return [name for name in names if name not in left and _employer_named(name, names).search(said)]
+
+
+def education_warnings(rows: Iterable[str], record: str, sources: str, label: str, set_aside_text: Callable[[str], str]) -> list[str]:
+    """A warning for each line under a resume's Education that no one line of the record gives, whatever part of it differs, and for
+    each sentence anywhere that says you have a degree, honors or a clearance that no source names."""
+    warnings: list[str] = []
+    for line, listed in education.lines_of(rows):
+        said = without_citations(line)
+        quoted = " ".join(_BULLET.sub("", said, count=1).split())
+        nearest = education.unlike(said, record, sources) if listed and label == "Resume" else None
+        if nearest is not None:
+            warnings.append(f"{label}'s Education has {quoted[:160]!r}, which your master resume doesn't. "
+                            + (f"It has {nearest[:160]!r}. " if nearest else "") + "Make it match, or correct the master.")
+            continue
+        for sentence in _sentences(said):
+            for _at, what in education.claims(set_aside_text(sentence), sources, label == "Resume"):
+                warnings.append(f"{label} says you have {what} in {' '.join(_BULLET.sub('', sentence, count=1).split())[:160]!r}, and no line of your sources "
+                                "does. If it's true, add it to your fact bank; if not, take it out.")
+    return list(dict.fromkeys(warnings))
 
 
 # What only your master resume or letter says, a language your fact for the work doesn't name, and a bullet no source says

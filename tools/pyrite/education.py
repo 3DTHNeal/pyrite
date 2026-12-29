@@ -1,0 +1,255 @@
+"""What a draft says of a degree, held to the lines of the record that give one: its degree, field, school, year and honors.
+
+A part of the fact check, as figures.py is: it finds what a line claims and whether the record gives it, and checks.py says so.
+The words of a degree are ordinary ones, "master's" and "honors", and its year may be anywhere in the sources, so neither the
+terms check nor the numbers check sees a degree that isn't yours.
+"""
+import functools
+import re
+from collections.abc import Iterable
+from typing import NamedTuple
+
+SECTION = re.compile(r"##\s+.*\b(?:education|academic|degrees?|qualifications|schooling|studies)\b", re.I)
+
+# Each way a degree is written, as its level and its kind. A kind left out, as in "bachelor's degree", fits any of its level.
+_DEGREES = tuple((re.compile(rf"(?<![\w.])(?:{pattern})(?![\w])", flags), level, kind) for pattern, level, kind, flags in (
+    (r"Ph\.?\s?D\.?|D\.?\s?Phil\.?|Doctor of Philosophy", "doctor", "philosophy", re.I),
+    (r"J\.?D\.|JD|Juris Doctor", "doctor", "law", 0),
+    (r"M\.D\.|Doctor of Medicine", "doctor", "medicine", 0),
+    (r"Ed\.?D\.?|Doctor of Education", "doctor", "education", 0),
+    (r"D\.?N\.?P\.?|Doctor of Nursing(?: Practice)?", "doctor", "nursing", 0),
+    (r"Pharm\.?\s?D\.?|Doctor of Pharmacy", "doctor", "pharmacy", 0),
+    (r"doctorate|doctoral degree|doctor(?:'s|’s) degree", "doctor", "", re.I),
+    (r"M\.?B\.?A\.?|Master(?:'s|’s)? (?:of|in) Business Administration", "master", "business", 0),
+    (r"M\.?Ed\.?|Master of Education", "master", "education", 0),
+    (r"M\.?F\.?A\.?|Master of Fine Arts", "master", "fine arts", 0),
+    (r"M\.?P\.?H\.?|Master of Public Health", "master", "public health", 0),
+    (r"M\.?S\.?W\.?|Master of Social Work", "master", "social work", 0),
+    (r"M\.?\s?Eng\.?|Master of Engineering", "master", "engineering", 0),
+    (r"M\.\s?S\.?\s?[cC]?\.?|MSc|MSN|MSEE|MSME|MSCS|Master(?:'s|’s)? of Science", "master", "science", 0),
+    (r"M\.\s?A\.?|Master(?:'s|’s)? of Arts", "master", "arts", 0),
+    (r"master(?:'s|’s|s)?(?: degree)?(?= in\b)|master(?:'s|’s|s)? degree|master(?:'s|’s)|master of", "master", "", re.I),
+    (r"B\.?\s?Eng\.?|Bachelor of Engineering", "bachelor", "engineering", 0),
+    (r"B\.?B\.?A\.?|Bachelor of Business Administration", "bachelor", "business", 0),
+    (r"B\.?F\.?A\.?|Bachelor of Fine Arts", "bachelor", "fine arts", 0),
+    (r"B\.\s?S\.?\s?[cC]?\.?|BSc?|BSN|BSEE|BSME|BSCS|Bachelor(?:'s|’s)? of Science", "bachelor", "science", 0),
+    (r"B\.\s?A\.?|BA|Bachelor(?:'s|’s)? of Arts", "bachelor", "arts", 0),
+    (r"bachelor(?:'s|’s|s)?(?: degree)?(?= in\b)|bachelor(?:'s|’s|s)? degree|bachelor(?:'s|’s)|bachelor of", "bachelor", "", re.I),
+    (r"A\.\s?A\.?\s?S?\.?|A\.\s?S\.?|AAS?|ADN|associate(?:'s|’s|s)? degree|associate(?:'s|’s)|associate (?:of|in)(?= \w)", "associate", "", re.I),
+    (r"high school diploma|GED|G\.E\.D\.", "school", "", re.I),
+    (r"certificate(?= (?:in|of)\b)|diploma", "certificate", "", re.I),
+))
+# Two letters that are also a state's: a degree only where they open the line or go on to its field, "MS in Robotics".
+_STATE_TOO = re.compile(r"^\W*(M[SA])(?=\s*(?:,|in\b|\|))|(?<![\w.,])(?<!, )(M[SA])(?= in\b)")
+_HONORS = re.compile(r"\b(?P<latin>summa|magna)\s+cum\s+laude\b|\bcum\s+laude\b|\bwith\s+(?:(?:high|highest|first[- ]class)\s+)?(?:honou?rs|distinction)\b"
+                     r"|\bhon(?:ou?r)?s\b|\bfirst[- ]class\b", re.I)
+_SCHOOL = re.compile(r"\b(?:University|Universit\w+|Univ|College|Institute|School|Academy|Polytechnic|Seminary|Conservatory)\b")
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
+_BREAK = re.compile(r"\s*[,;|·•()\[\]:]\s*|\s+[-–—/]\s+|\s+(?:at|from)\s+(?=(?:the\s+)?[A-Z])")
+_WORD = re.compile(r"[^\W\d_]+(?:['’&][^\W\d_]+)*")
+_SMALL = frozenset(("of", "the", "and", "in", "at", "for", "with", "a", "an", "degree", "major", "majoring", "minor", "double", "from", "graduated", "earned",
+                    "completed", "s", "university", "univ", "college", "school", "institute", "honors", "honours", "program", "department", "expected",
+                    "candidate", "present", "progress", "state"))
+# What a part right after a degree may be besides its field.
+_NO_FIELD = re.compile(r"(?i:expected|in progress|graduat\w+|completed|gpa|with|hono|dean|summa|magna|cum|coursework|relevant|thesis|minor|class|candidate"
+                       r"|present|dissertation|capstone|concentration|emphasis|focus)\b|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\d|[A-Z]{2}$")
+
+
+class Degree(NamedTuple):
+    """What one line says of a degree. `named` is the words of its field and its school, without the ordinary ones."""
+    degrees: frozenset[tuple[str, str]]
+    named: tuple[str, ...]
+    years: frozenset[str]
+    honors: frozenset[str]
+    words: frozenset[str]
+    initials: str
+
+
+# Said right after a degree, what makes it somebody else's, or no degree at all: "mentored two master's students".
+_NOBODYS = r"(?!\s+(?:students?|candidates?|programs?|programmes?|thes[ei]s|holders?|level|graduates?|interns?|projects?|applicants?|or\s+equivalent)\b)"
+_YOUR_OWN = re.compile(_NOBODYS)
+
+
+def _found(text: str) -> list[tuple[int, int, str, str]]:
+    """Each degree a line names, as (start, end, level, kind), the first way of writing it that fits."""
+    found: list[tuple[int, int, str, str]] = []
+    taken = bytearray(len(text))
+    for pattern, level, kind in _DEGREES:
+        for m in pattern.finditer(text):
+            if not any(taken[m.start():m.end()]):
+                found.append((m.start(), m.end(), level, kind))
+                taken[m.start():m.end()] = b"\x01" * (m.end() - m.start())
+    for m in _STATE_TOO.finditer(text):
+        at = m.start(m.lastindex or 0)
+        if not any(taken[at:at + 2]):
+            found.append((at, at + 2, "master", "science" if m[m.lastindex or 0] == "MS" else "arts"))
+    return sorted(one for one in found if _YOUR_OWN.match(text, one[1]))
+
+
+def _words(text: str) -> tuple[str, ...]:
+    return tuple(word for m in _WORD.finditer(text) if (word := re.sub(r"['’]s?$", "", m[0]).lower()) not in _SMALL and len(word) > 1)
+
+
+def read(line: str) -> Degree | None:
+    """What a line says of a degree, or None where it names no degree and no school."""
+    text = re.sub(r"^\s*(?:#{2,6}|[-+*•])\s+", "", line).strip()
+    found = _found(text)
+    if not found and not _SCHOOL.search(text):
+        return None
+    honors = frozenset((m["latin"] or ("cum laude" if "laude" in m[0].lower() else "honors")).lower() for m in _HONORS.finditer(text))
+    # Marked where a degree stood, so what's right beside it is read as its field.
+    left = list(text)
+    for start, end, _level, _kind in found:
+        left[start:end] = "\x00" * (end - start)
+    for m in _HONORS.finditer(text):
+        left[m.start():m.end()] = " " * (m.end() - m.start())
+    parts = [part.strip() for part in _BREAK.split("".join(left)) if part and part.strip()]
+    named: list[str] = []
+    for i, part in enumerate(parts):
+        bare = re.sub(r"^\W*(?:degree\s+)?(?:in|of)\s+", "", part.replace("\x00", " ").strip(" .")).strip()
+        beside = "\x00" in part or i > 0 and "\x00" in parts[i - 1]
+        before = i == 0 and len(parts) > 1 and "\x00" in parts[1] and len(bare.split()) <= 5
+        if bare and (_SCHOOL.search(part) or (beside or before) and not _NO_FIELD.match(bare)):
+            named += _words(bare)
+    return Degree(frozenset((level, kind) for _start, _end, level, kind in found), tuple(dict.fromkeys(named)), frozenset(_YEAR.findall(text)),
+                  honors, frozenset(m[0].lower() for m in _WORD.finditer(text)),
+                  "".join(m[0][0] for m in _WORD.finditer(text) if m[0][0].isupper()).lower())
+
+
+def _gives(held: Degree, said: Degree) -> bool:
+    """Whether one line of the record gives all that a line of a draft says. A part left out is fine."""
+    def known(word: str) -> bool:
+        return (word in held.words or len(word) >= 3 and any(other.startswith(word) for other in held.words)
+                or 2 <= len(word) <= 5 and word in held.initials)
+    return (all(any(level == other and (not kind or not of or kind == of) for other, of in held.degrees) for level, kind in said.degrees)
+            and all(map(known, said.named)) and said.years <= held.years
+            and all(kind in held.honors or kind == "honors" and bool(held.honors) for kind in said.honors))
+
+
+@functools.lru_cache(maxsize=16)
+def on_record(record: str, sources: str) -> tuple[tuple[str, Degree], ...]:
+    """Each line of the record's education, and any other line of the sources that names a degree, with what it says. A
+    degree set out over a few lines, or under a heading that names its school, is read whole as well."""
+    given: dict[str, Degree] = {}
+    inside, headed = False, ""
+    block: list[str] = []
+
+    def keep(line: str) -> None:
+        said = read(line)
+        if said:
+            given.setdefault(re.sub(r"^\s*(?:#{2,6}|[-+*•])\s+", "", line).strip(), said)
+
+    def close() -> None:
+        for size in (2, 3):
+            for at in range(len(block) - size + 1):
+                run = block[at:at + size]
+                if sum(bool(_found(row)) for row in run) == 1:
+                    keep(", ".join(run))
+        block.clear()
+    for row in record.splitlines():
+        line = row.strip()
+        if re.match(r"##?\s", line):
+            close()
+            inside, headed = bool(SECTION.match(line)), ""
+            continue
+        if not inside or not line:
+            continue
+        bare = re.sub(r"^\s*(?:#{2,6}|[-+*•])\s+", "", line).strip()
+        if line.startswith("### "):
+            close()
+            headed = bare
+        keep(line)
+        if headed and headed != bare:
+            keep(f"{headed}, {bare}")
+        block.append(bare)
+    close()
+    for row in sources.splitlines():
+        if not row.startswith("#") and _found(row):
+            keep(row.strip())
+    return tuple(given.items())
+
+
+def unlike(line: str, record: str, sources: str) -> str | None:
+    """The line of the record nearest to a line of a draft's education that no line of it gives, "" where the record has none at
+    all, or None where one does or the line names no degree or school."""
+    said = read(line)
+    if said is None:
+        return None
+    held = on_record(record, sources)
+    if any(_gives(degree, said) for _line, degree in held):
+        return None
+    levels = {level for level, _kind in said.degrees}
+    return max(held, default=("", said), key=lambda one: (len(set(said.named) & one[1].words), bool(levels & {level for level, _kind in one[1].degrees}),
+                                                          -len(one[0])))[0]
+
+
+# What a sentence claims in ordinary words, as (what it's called, how a draft says it, how a source does).
+_HELD_WORDS = (
+    ("a doctorate", "doctor", re.compile(rf"\b(?:doctorate|doctoral\s+degree)\b{_NOBODYS}", re.I)),
+    ("a master's degree", "master", re.compile(rf"\bmaster(?:['’]s(?:\s+degree)?|s\s+(?=degree|in\b)(?:degree)?)(?!\w){_NOBODYS}", re.I)),
+    ("a bachelor's degree", "bachelor", re.compile(rf"\bbachelor(?:['’]s(?:\s+degree)?|s\s+(?=degree|in\b)(?:degree)?)(?!\w){_NOBODYS}", re.I)),
+)
+_CLEARANCE = re.compile(r"\b(?:(?:top[- ]secret|secret|security|public\s+trust|DoD|TS/SCI|TS|Q)(?:/SCI)?\s+)+clearance\b|\bTS/SCI\b", re.I)
+_BY_HONORS = re.compile(r"\b(?:with\s+(?:(?:high|highest|first[- ]class)\s+)?(?:honou?rs|distinction)|(?:(?:summa|magna)\s+)?cum\s+laude)\b", re.I)
+_HAVE = r"(?:hold|have|held|had|earned|completed|received|finished|got|did|obtained|maintain|carry|bring)"
+_BETWEEN = (r"(?:\s+(?!(?:with|who|that|for|of|whose|no|not|never|toward|towards|to|asked?|asks|without"
+            r"|than|colleagues?|managers?|students?)\b)[\w'’-]+){0,5}?\s+")
+_YOURS = re.compile(rf"(?:\bI(?:['’]ve)?(?:\s+(?:also|still|currently|now|already|have|both))*\s+{_HAVE}|\bmy|\bI(?:['’]m|\s+am)\s[^.;:]{{0,60}}?\bwith)"
+                    rf"(?:{_BETWEEN})$|\b(?:my|and\s+my)\s+$", re.I)
+_BULLETS_OWN = re.compile(rf"^\W*(?:(?:{_HAVE}|with){_BETWEEN})?$"
+                          r"|^(?!.*\b(?:for|people|colleagues?|managers|students?|teams?|engineers|someone|mentor\w*|work\w*|hir\w+|led|manag\w+)\b).*"
+                          r"\bwith(?:\s+(?:an?|active|current|both)){0,2}\s+$", re.I)
+_GRADUATED = re.compile(r"\bI\b[^.;:]{0,80}\b(?:graduated|finished|completed|earned|degree|studied)\b[^.;:]{0,60}$|^\W*graduated\b[^.;:]{0,60}$", re.I)
+_NOT_SAID = re.compile(r"\b(?:not|no|never|without|lack\w*|if|hope|plan|want|would|will|could|considering|toward|towards|pursuing|instead"
+                       r"|rather)\b|n['’]t\b", re.I)
+NEAR = 120
+
+
+def claims(sentence: str, sources: str, resume: bool = False) -> list[tuple[int, str]]:
+    """Each degree, honor or clearance a sentence says you have that no source names, as where it stands and what it is. `resume`
+    says the sentence is a resume's, which leaves out the "I"."""
+    found: list[tuple[int, str]] = []
+    if not re.search(r"master|bachelor|doctor|hono|distinction|laude|clearance|SCI\b", sentence, re.I):
+        return found
+    held = held_words(sources)
+
+    def yours(m: re.Match[str], frame: re.Pattern[str]) -> bool:
+        before = sentence[max(0, m.start() - NEAR):m.start()]
+        clause = re.split(r"[;:]|,\s+(?:and|but|so)\s", before)[-1]
+        return not _NOT_SAID.search(clause) and bool(frame.search(before) or resume and frame is _YOURS and _BULLETS_OWN.search(before))
+    for name, level, pattern in _HELD_WORDS:
+        if level not in held:
+            found += [(m.start(), name) for m in pattern.finditer(sentence) if yours(m, _YOURS)][:1]
+    if "clearance" not in held:
+        found += [(m.start(), "a security clearance") for m in _CLEARANCE.finditer(sentence) if yours(m, _YOURS)][:1]
+    if "honors" not in held:
+        found += [(m.start(), "honors") for m in _BY_HONORS.finditer(sentence) if yours(m, _GRADUATED)][:1]
+    return found
+
+
+@functools.lru_cache(maxsize=16)
+def held_words(sources: str) -> frozenset[str]:
+    """The levels of degree the sources name, and "honors" and "clearance" where they name either."""
+    held: set[str] = set()
+    for row in sources.splitlines():
+        held.update(level for _start, _end, level, _kind in _found(row))
+        if held & {"master", "doctor"}:
+            held.add("bachelor")  # Which either takes, said or not.
+        if _HONORS.search(row) or re.search(r"\bdean['’]?s\s+list\b", row, re.I):
+            held.add("honors")
+        if re.search(r"\bclearance\b|\bTS/SCI\b", row, re.I):
+            held.add("clearance")
+    return frozenset(held)
+
+
+def lines_of(rows: Iterable[str]) -> list[tuple[str, bool]]:
+    """Each line of a document that isn't a heading, and whether it's under its education."""
+    found: list[tuple[str, bool]] = []
+    inside = False
+    for row in rows:
+        line = row.strip()
+        if re.match(r"##?\s", line):
+            inside = bool(SECTION.match(line))
+        elif line and not line.startswith(("#", "= ", "@ ")):
+            found.append((line, inside))
+    return found

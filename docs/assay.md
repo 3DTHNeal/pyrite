@@ -251,6 +251,14 @@ It warns when a line stands under the wrong employer, and names both.
 - On a resume it reads the roles at one employer the same way: a bullet your record has under one of them and the draft under another is worth a look, with both named, unless a source gives it to that role too.
 - A letter's opening and closing may name the company, but "I have used Acme Robotics for years" warns there too unless a source names it.
 
+### A job you've left, or a degree you don't have
+
+It warns, and quotes the line:
+
+- **A job you've left.** A sentence that says you still work at an employer your master resume has you leaving, as "I currently lead firmware at Northbridge Robotics", "My current employer, ..." or "I have worked at Lakeshore Instruments since 2012". It reads only sentences with "I" or "my", and an employer where one role goes on isn't one you've left.
+- **A degree unlike yours.** A line under a resume's Education whose degree, field, school, year or honors isn't on one line of your master resume's, with the nearest line quoted. "BS", "Bachelor of Science" and "bachelor's" are one degree, and a part may be left out.
+- **A degree, honors or a clearance no source names.** "I hold a master's degree", "I graduated with honors" and "I hold a secret clearance". One the posting asks for, or somebody else's, isn't read as yours.
+
 ### On record, but not for that
 
 It warns when what a draft says is on record somewhere, but not for that:
@@ -363,6 +371,7 @@ A draft that passes but draws a warning a rewrite can clear (a letter claiming t
 - A multiple or a share with words around it, "by more than half", "by nearly half", "by about a third", "to a third" or "three times faster", is only warned about, where "by half", "by a third" and "3 times faster" block.
 - An invented skill written in lowercase or opening a sentence without the posting naming it.
 - A role noun alone in lowercase with nothing before it that claims it, such as "the architect of the bench", and a word shaped like a job in lowercase with nothing around it that makes it one, such as "I was hired to be a radiographer."
+- A job you've left said as one you hold, and a degree that isn't yours, only warn ([A job you've left, or a degree you don't have](#a-job-youve-left-or-a-degree-you-dont-have)), and only in the wordings it knows.
 - It reads denials by their wording, so a new way of praising yourself in the negative can get through.
 - The job's own title is set aside in a letter and on a resume's headline, and the company you're applying to in a letter's opening and closing, so neither is questioned there. That holds only for what reads as a name: a title or company name from a board that's too long, or holds too many numbers, to be only a name doesn't excuse its numbers and terms when a draft repeats it.
 

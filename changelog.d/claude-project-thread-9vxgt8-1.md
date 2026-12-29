@@ -1,6 +1,8 @@
 ### Added
 
 - The fact check warns of a share or a multiple said roughly that none of your sources give: "by more than half", "by nearly half", "by about a third", "to a third", "three times faster". Before, these passed without a word, though "by half" blocks.
+- The fact check warns of a line that says you still work somewhere your record has you leaving, as "I currently lead firmware at ..." or "I have worked there since 2012".
+- The fact check warns of a line under Education whose degree, field, school, year or honors isn't your master resume's, and of a master's degree, a doctorate, honors or a security clearance that none of your sources names. Ready drafts are checked again after the update, so some may gain one of these warnings. None of them blocks.
 
 ### Fixed
 
