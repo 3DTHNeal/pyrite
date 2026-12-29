@@ -23,6 +23,7 @@ import re
 import sqlite3
 import ssl
 import subprocess
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
@@ -495,21 +496,54 @@ def _core_name(company: str) -> str:
     return "" if name.lower() in PLACEHOLDER_COMPANIES else name
 
 
+# Latin letters that are more than a letter and an accent, as a web address has them, and the ones it may spell in two letters.
+_PLAIN = {"ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"}
+_IN_TWO = {"ä": "ae", "ö": "oe", "ü": "ue", "ø": "oe", "å": "aa"}
+
+
+def _without_accent(char: str) -> str:
+    """A Latin letter without its accent, and any other character as it is: a letter of another alphabet that looks like one
+    never becomes it."""
+    base = unicodedata.normalize("NFD", char)[0]
+    return _PLAIN.get(char) or (base if "a" <= base <= "z" else char)
+
+
+@lru_cache(maxsize=4096)
+def unaccented(name: str) -> tuple[str, ...]:
+    """An employer's name on record, in lower case, the ways its web address may spell its accents: muller and mueller for
+    Müller. Only ever asked of the name, never of an address, where a letter that isn't the name's is a lookalike's."""
+    letters = unicodedata.normalize("NFC", name.lower())
+    return tuple(dict.fromkeys(("".join(map(_without_accent, letters)), "".join(_IN_TWO.get(char) or _without_accent(char) for char in letters))))
+
+
 def _compact(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def compacts(name: str) -> set[str]:
+    """A name in one word, each way its accents may be spelt."""
+    return {_compact(way) for way in unaccented(name)}
 
 
 def spelt(name: str) -> set[str]:
     """A name as a web address may spell it, in one word: marlowreed for Marlow-Reed, or marlow-reed with its own hyphen.
     Only one between two letters is the name's own: Halcyon - Careers has a dash, so halcyon-careers is a lookalike's."""
-    hyphened = re.sub(r"(?<![a-z0-9])-|-(?![a-z0-9])|[^a-z0-9-]", "", re.sub("[\u2010\u2011]", "-", name.lower()))
-    return {_compact(name), hyphened} - {""}
+    ways = (re.sub("[\u2010\u2011]", "-", way) for way in unaccented(name))
+    return (compacts(name) | {re.sub(r"(?<![a-z0-9])-|-(?![a-z0-9])|[^a-z0-9-]", "", way) for way in ways}) - {""}
+
+
+@lru_cache(maxsize=4096)
+def _as_written(name: str) -> str:
+    """The pattern of a name on record in a sentence, whose writer may leave its accents out or have them as marks of their own."""
+    def either(char: str) -> str:
+        ways = dict.fromkeys((char, unicodedata.normalize("NFD", char), _without_accent(char.lower()), _IN_TWO.get(char.lower(), char)))
+        return re.escape(char) if len(ways) == 1 or char.isascii() else f"(?:{'|'.join(map(re.escape, sorted(ways, key=len, reverse=True)))})"
+    return r"\s+".join("".join(map(either, unicodedata.normalize("NFC", word))) for word in name.split())
 
 
 def _names_company(text: str, core: str) -> bool:
     """A whole-word match, so "Initech" doesn't match "Applied Initechnics"."""
-    words = r"\s+".join(re.escape(word) for word in core.split())
-    return re.search(rf"(?<![^\W_]){words}(?![^\W_])", text, re.I) is not None
+    return re.search(rf"(?<![^\W_]){_as_written(core)}(?![^\W_])", text, re.I) is not None
 
 
 def employer_domains(job, cfg: dict[str, Any], contacts: dict[str, set[str]] | None = None) -> set[str]:
@@ -556,7 +590,8 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
     site = registrable(message.domain)
     label, _, suffix = site.partition(".")
     if suffix in CHEAP_ENDINGS:
-        names = {_compact(core)}  # The scam check calls the name with its hyphen a lookalike there.
+        # The scam check calls the name with its hyphen a lookalike there, and one whose accents are off earns no trust there.
+        names = {_compact(core)} if unaccented(core) == (core.lower(),) else set()
     return site in domains or not names.isdisjoint((label, label + suffix))
 
 
@@ -570,16 +605,17 @@ def own_hyphens(core: str) -> set[str]:
 def _shorter_names(core: str) -> set[str]:
     """What an employer's shorter web address may be called: the first words of its name, as tessellate is for Tessellate
     Robotics, or the name without its "The". Never one word that says little by itself."""
-    words = re.findall(r"[a-z0-9]+", core.lower())
-    whole = words[1:] if words[:1] == ["the"] else words
-    names = {"".join(whole[:count]) for count in range(1, len(whole) + (whole != words))} | own_hyphens(core)
+    names = own_hyphens(core)
+    for way in unaccented(core):
+        words = re.findall(r"[a-z0-9]+", way)
+        whole = words[1:] if words[:1] == ["the"] else words
+        names |= {"".join(whole[:count]) for count in range(1, len(whole) + (whole != words))}
     return {name for name in names if len(name) >= 3 and name not in GENERIC_WORDS}
 
 
 def _rest_of(subject: str, job) -> str:
     """A subject without the employer's name and the job's title, whose own words may be ones looked for in it."""
-    for name in (_core_name(job["company"]), job["title"] or ""):
-        words = r"\s+".join(map(re.escape, name.split()))
+    for words in (_as_written(_core_name(job["company"])), r"\s+".join(map(re.escape, (job["title"] or "").split()))):
         subject = re.sub(rf"(?<!\w){words}(?!\w)", " ", subject, flags=re.I) if words else subject
     return " ".join(subject.split())
 

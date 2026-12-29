@@ -10,6 +10,7 @@ import sys
 import unittest
 import unittest.mock as mock
 from datetime import UTC, date, datetime, timedelta
+from email.header import Header
 from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
 
@@ -111,6 +112,26 @@ def share_with_others(path):
         subprocess.run(["icacls", str(path), "/grant", "*S-1-1-0:R"], capture_output=True, check=True, timeout=30)
     else:
         path.chmod(0o644)
+
+
+# An employer's name with accents on record, and the addresses its own mail comes from.
+ACCENTED = (
+    ("Café Brindle", "cafebrindle.com"), ("Zoë Tate Bakery", "zoetatebakery.com"), ("Montré", "montre.com"), ("Montre\u0301", "montre.com"),
+    ("Müller Rohrbau", "muellerrohrbau.com"), ("Müller Rohrbau", "mullerrohrbau.com"), ("Blåfjell", "blafjell.no"), ("Blåfjell", "blaafjell.no"),
+    ("Søgaard Marine", "sogaardmarine.com"), ("Søgaard Marine", "soegaardmarine.com"), ("Weißdorn", "weissdorn.de"), ("Peña-Ruiz", "pena-ruiz.com"),
+    ("Peña-Ruiz", "penaruiz.com"), ("Łukasik Tools", "lukasiktools.pl"), ("ÉCLAIR", "eclair.com"),
+)
+# And what only looks like one of them: the name with a word added, a letter off or missing, at an ending that costs a few cents,
+# in front of someone else's address, or spelled in another alphabet.
+ACCENTED_LOOKALIKES = (
+    ("Café Brindle", "cafebrindle-careers.com"), ("Café Brindle", "cafbrindle.com"), ("Café Brindle", "cafebrindel.com"), ("Café Brindle", "cafe-brindle.com"),
+    ("Café Brindle", "cafebrindle.top"), ("Café Brindle", "cafebrindle.com.hr-verify.example"), ("Zoë Tate Bakery", "zotatebakery.com"),
+    ("Montré", "montr.com"), ("Montré", "montre-careers.com"), ("Montré", "montr-careers.com"), ("Montré", "montré.com"), ("Montré", "montrе.com"),
+    ("Montré", "montre.top"), ("Montré", "montr.top"), ("Montré", "rnontre.com"), ("Müller Rohrbau", "mllerrohrbau.com"), ("Müller Rohrbau", "mueler-rohrbau.com"),
+    ("Müller Rohrbau", "muellerrohrbau-jobs.com"), ("Peña-Ruiz", "pena-ruiz.top"), ("Peña-Ruiz", "peña-ruiz.com"),
+    # A name on record in letters that only look Latin earns the address they look like nothing.
+    ("Сontoso", "contoso.com"), ("Contоso", "contoso.com"),
+)
 
 
 # Subjects that share a shop's words, from an employer: about a job there, or an order anyone may have made.
@@ -553,6 +574,40 @@ class ReplyMatching(InboxBase):
                 self.assertEqual(kept["kind"], kind)
                 for table in ("events", "reply_mail", "jobs"):
                     self.conn.execute(f"DELETE FROM {table}")
+
+    def test_an_employers_accents_are_off_in_its_address(self):
+        for company, domain in ACCENTED:
+            with self.subTest(company=company, domain=domain):
+                job = self.applied(company, title="Shift Lead", url="https://boards.greenhouse.io/x/jobs/1")
+                found = self.scan(mail(f"Dana Lee <dana@{domain}>", "Interview on Friday", body="Can you come in on Friday at 10?"))["found"]
+                self.assertEqual([(hit["job_id"], hit["kind"]) for hit in found], [(job, "response")])
+                for table in ("events", "reply_mail", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_what_only_looks_like_an_accented_name_is_no_match(self):
+        for company, domain in ACCENTED_LOOKALIKES:
+            with self.subTest(company=company, domain=domain):
+                job = self.applied(company, title="Shift Lead")
+                self.scan(mail(f"Dana Lee <dana@{domain.encode('idna').decode()}>", "Interview on Friday"))
+                self.assertEqual(self.replies(job), [])
+
+    def test_a_hiring_system_may_leave_an_employers_accents_out(self):
+        for company, subject, shown in (
+                ("Café Brindle", "Your interview with Cafe Brindle", 1), ("Café Brindle", "Your interview with CAFÉ BRINDLE", 1),
+                ("Café Brindle", "Your interview with Cafe\u0301 Brindle", 1), ("Müller Rohrbau", "Your interview with Mueller Rohrbau", 1),
+                ("Café Brindle", "Your interview with Cafe Brindles", 0), ("Café Brindle", "Your interview with Caf Brindle", 0),
+                ("Café Brindle", "Your interview with Cafе Brindle", 0)):  # The last one's е is Cyrillic.
+            with self.subTest(subject):
+                job = self.applied(company, title="Shift Lead")
+                self.scan(mail("no-reply@us.greenhouse-mail.io", Header(subject, "utf-8").encode()))
+                self.assertEqual(len(self.replies(job)), shown)
+                for table in ("events", "reply_mail", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_a_shorter_address_has_the_accents_off_too(self):
+        job = self.applied("Zoë Tate Bakery", title="Shift Lead")
+        self.scan(mail("Zoe Tate Bakery <jobs@zoetate.example>", "Your interview"), mail("Zoe Tate Bakery <jobs@zotate.example>", "Your interview on Monday"))
+        self.assertEqual([inbox.subject_of(detail) for detail in self.replies(job)], ["Your interview"])
 
     def test_a_hyphen_that_isnt_in_the_name_or_more_after_it_is_no_match(self):
         for company, sender in (("Marlow Reed", "Marlow Reed <ana@marlow-reed.com>"), ("Marlow-Reed", "Marlow-Reed <hr@marlow-reed-careers.com>"),
@@ -2825,6 +2880,14 @@ class ScamRules(unittest.TestCase):
         strong, weak = mailcheck._signs(self.item(from_address=f"ana@{address}", subject=f"Interview with {company}"), {company: set()})
         return "strong" if strong else "weak" if weak else ""
 
+    def test_accents_earn_the_name_without_them_trust_and_a_lookalike_none(self):
+        for company, address in ACCENTED:
+            with self.subTest(company=company, address=address):
+                self.assertEqual(self.sign(company, address), "")
+        for company, address in ACCENTED_LOOKALIKES:
+            with self.subTest(company=company, address=address):
+                self.assertEqual(self.sign(company, address), "strong")
+
     def test_a_dash_between_two_parts_of_a_name_earns_a_lookalike_no_trust(self):
         strong, _ = mailcheck._signs(self.item(from_address="ana@halcyon-careers.com", subject="Interview with Halcyon - Careers",
                                                body="Please buy the equipment first, then write to us on Telegram."), {"Halcyon - Careers": set()})
@@ -2982,6 +3045,15 @@ class ScamRules(unittest.TestCase):
 
 
 class MailScan(MailBase):
+    def test_mail_from_an_employer_with_an_accent_in_its_name_is_its_own(self):
+        jobs = [self.applied(company, title="Shift Lead", url="https://boards.greenhouse.io/x/jobs/1") for company in ("Café Brindle", "Zoë Tate Bakery", "Montré")]
+        self.scan(exported("dana@cafebrindle.com", "Interview on Friday", from_name="Dana Lee", body="Jordan, can you come in on Friday?"),
+                  exported("sam@zoetatebakery.com", "Interview on Friday", from_name="Sam Roe", body="Jordan, can you come in on Friday?"),
+                  exported("careers@montre.com", "Your interview at Montré", from_name="Montré Careers", body="Jordan, can you come in on Friday?"),
+                  exported("careers@montre-careers.com", "Your interview at Montre", from_name="Montre Careers", body="Jordan, can you come in on Friday?"))
+        self.assertEqual([len(self.replies(job)) for job in jobs], [1, 1, 1])
+        self.assertEqual([alert["reasons"][0] for alert in self.alerts()], ["Sent from montre-careers.com, which looks like Montré but isn't its domain"])
+
     def test_a_reply_from_the_company_is_recorded_like_the_imap_path(self):
         job = self.applied()
         result = self.scan(exported(from_name="Sam Lee"))
