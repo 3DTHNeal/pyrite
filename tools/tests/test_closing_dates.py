@@ -6,7 +6,7 @@ from datetime import date
 
 from support import CFG, Base, assert_linear  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import deadline, discover, pipeline, server, signals, store
+from pyrite import deadline, discover, pagestate, pipeline, signals, store
 
 BEFORE, BETWEEN, AFTER = date(2026, 12, 10), date(2026, 12, 27), date(2027, 2, 2)
 
@@ -386,11 +386,11 @@ class PutOff(ReadsDates):
                             (BETWEEN, "Its deadline was Dec 20, and it also says it takes applications until Jan 8."),
                             (AFTER, "It took applications until Dec 20, then until Jan 8, and both have passed: check the posting is still open.")):
             with self.subTest(today=today):
-                self.assertEqual(server._deadline_text(deadline.for_job(text, None, today)), said)
+                self.assertEqual(pagestate._deadline_text(deadline.for_job(text, None, today)), said)
         floor = deadline.for_job(f"Applications are accepted at least until December 20, 2026. {self.TAKEN[0]}", None, BETWEEN)
-        self.assertEqual(server._deadline_text(floor), "It took applications at least until Dec 20, and it also says it takes applications until Jan 8.")
-        self.assertEqual(server._deadline_text(deadline.for_job(self.FIRST, None, BEFORE)), "Apply by Dec 20, in 10 days.")
-        self.assertEqual(server._deadline_text(deadline.for_job("We build pumps.", None, BEFORE)), "")
+        self.assertEqual(pagestate._deadline_text(floor), "It took applications at least until Dec 20, and it also says it takes applications until Jan 8.")
+        self.assertEqual(pagestate._deadline_text(deadline.for_job(self.FIRST, None, BEFORE)), "Apply by Dec 20, in 10 days.")
+        self.assertEqual(pagestate._deadline_text(deadline.for_job("We build pumps.", None, BEFORE)), "")
 
     def test_a_board_that_moved_the_first_day_passes_on_nothing_for_it(self):
         # Its new date is kept apart from the words, and the words have the later day.
@@ -533,7 +533,7 @@ class GoneBy(Base):
         for each in jobs:
             each["decide_soon"] = deadline.decide_soon(each)
         self.assertEqual([each["id"] for each in pipeline.send_order(jobs)], [1, 2])
-        self.assertEqual(server._deadline_text(jobs[1]), "Its stated deadline, Dec 31, has passed: check the posting is still open.")
+        self.assertEqual(pagestate._deadline_text(jobs[1]), "Its stated deadline, Dec 31, has passed: check the posting is still open.")
         said = "\n".join(signals.markings(jobs[1]))
         self.assertIn("closing date, and that has gone by", said)
         self.assertNotIn("floor", said)

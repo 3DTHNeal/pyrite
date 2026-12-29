@@ -11,6 +11,7 @@ A pick only orders what the fact bank already says. It approves nothing, and the
 Claude can suggest picks. It runs with no tools, from an empty folder outside the workspace, and answers with numbers
 from a list of what there is, so it can't add a claim or name anything the record doesn't hold. Nothing is written here.
 """
+import hashlib
 import json
 import re
 import sqlite3
@@ -231,8 +232,27 @@ def takes_title(title: str, words: list[str]) -> bool:
     return any(re.search(score.plain_pattern(phrase), title, re.I) for phrase in words)
 
 
-def role_for(title: str | None, track: str | None, roles: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The role a job is: the one whose words its title has, or else the one named for the role type it's filed under.
+def type_now(track: str | None, cfg: dict[str, Any] | None) -> str:
+    """What the role type a job is filed under is called now. A job already drafted keeps the name its role type had, which
+    Roles you want keeps in search.toml as the role type's `renamed_from` (#774). A name a role type has now is that one's,
+    and one that two of them had could be either's, so it stays as it is."""
+    found = (cfg or {}).get("track")
+    types = [each for each in found if isinstance(each, dict) and each.get("name")] if isinstance(found, list) else []
+    name = (track or "").lower()
+    own = [str(each["name"]) for each in types if str(each["name"]).lower() == name]
+    if not name or own:
+        return track if track and track in own else own[0] if name else ""
+    had = []
+    for each in types:
+        was = each.get("renamed_from") or []
+        if name in (str(one).lower() for one in ([was] if isinstance(was, str) else was if isinstance(was, list) else [])):
+            had.append(str(each["name"]))
+    return had[0] if len(had) == 1 else track or ""
+
+
+def role_for(title: str | None, track: str | None, roles: list[dict[str, Any]], cfg: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """The role a job is: the one whose words its title has, or else the one named for the role type it's filed under, by
+    that name or, with search.toml as `cfg`, the one the role type has now.
     The title comes first, since a product manager's job at an AI company is filed under AI. When the title has words of
     two roles, the longest wins: "product owner" over "product"."""
     found: tuple[tuple[int, int], dict[str, Any]] | None = None
@@ -243,7 +263,7 @@ def role_for(title: str | None, track: str | None, roles: list[dict[str, Any]]) 
                 found = (size, one)
     if found:
         return found[1]
-    return next((one for one in roles if track and one["name"].lower() == track.lower()), None)
+    return next((one for name in (track, type_now(track, cfg)) if name for one in roles if one["name"].lower() == name.lower()), None)
 
 
 def open_jobs() -> list[dict[str, Any]]:
@@ -266,17 +286,26 @@ def _file(root: Path, rel: str) -> str:
         return ""
 
 
-def prompt_section(job, root: Path) -> str:
+def prompt_section(job, root: Path, cfg: dict[str, Any] | None = None) -> str:
+    return told(job, root, cfg)[0]
+
+
+def told(job, root: Path, cfg: dict[str, Any] | None = None) -> tuple[str, str]:
     """What a run that writes a draft for this job is told to lead with: its role's picks, or without any, whose line
-    under Emphasis by track is its own, which it would otherwise guess. "" when there's neither."""
+    under Emphasis by track is its own, which it would otherwise guess. "" when there's neither. And the name of the role
+    whose picks or note it's told, or "" for none."""
     notes = _file(root, "profile/run-notes.md")
     track = job["track"] if "track" in job.keys() else None  # noqa: SIM118
-    chosen = role_for(job["title"], track, read(notes))
-    kind = chosen["name"] if chosen else track or ""
-    emphasis = next((name for name, said in runnotes.emphasis_tracks(notes) if said and name.lower() == kind.lower()), "")
+    chosen = role_for(job["title"], track, read(notes), cfg)
+    # Its role type's line is under the name that has now, which My roles shows, or else the one the job is filed under.
+    kinds = [type_now(track, cfg), track or ""]
+    if chosen:
+        kinds = [chosen["name"], *(kinds if chosen["name"].lower() in (kind.lower() for kind in kinds) else [])]
+    lines = [name for name, said in runnotes.emphasis_tracks(notes) if said]
+    emphasis = next((line for kind in kinds for line in runnotes.lines_for([kind], lines).values()), "")
     by_track = f"Under Emphasis by track in `profile/run-notes.md`, the line for “{emphasis}” is this job's.\n" if emphasis else ""
     if chosen is None:
-        return f"\n{PROMPT_HEADING}\n\n{by_track}" if by_track else ""
+        return f"\n{PROMPT_HEADING}\n\n{by_track}" if by_track else "", ""
     among = options(_file(root, "profile/facts.md"))
 
     def said(picks: list[str]) -> list[str]:
@@ -287,7 +316,7 @@ def prompt_section(job, root: Path) -> str:
     leads = current(chosen["lead"], among)
     lead, also = said(leads), said(current(chosen["also"], among, but=leads))
     if not lead and not also and not chosen["extra"]:
-        return f"\n{PROMPT_HEADING}\n\n{by_track}" if by_track else ""
+        return f"\n{PROMPT_HEADING}\n\n{by_track}" if by_track else "", ""
     lines = [f"\n{PROMPT_HEADING}\n",
              f"This job is one the candidate calls “{chosen['name']}”. On My roles they picked what drafts for it should prioritize, "
              "from `profile/facts.md`. These are pointers to facts, not new claims: every limit in the fact bank still holds, and "
@@ -303,7 +332,51 @@ def prompt_section(job, root: Path) -> str:
         lines.append(by_track)
     if lead or also:
         lines.append("If one has no bearing on this posting, leave it out and say so in the notes.\n")
-    return "\n".join(lines)
+    return "\n".join(lines), chosen["name"]
+
+
+# ---------- which role a resume was written with ----------
+
+# How many of a job's resumes to remember, so an earlier one that's put back is still known.
+REMEMBERED = 20
+
+
+def _digest(text: bytes | str) -> str:
+    data = text.encode("utf-8") if isinstance(text, str) else text
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()[:24]
+
+
+def _written(conn, job_id: int) -> dict[str, str]:
+    return json.loads(store.get_meta(conn, f"my_role:{job_id}") or "{}")
+
+
+def wrote(conn, job_id: int, name: str, before: bytes | None, now: bytes | None) -> None:
+    """Keep that a run wrote this resume with the picks of the role called `name`, by the resume's own text, so the panel
+    says it only of that text. One the run left as it was (`before`) is none of its writing. The caller commits."""
+    if name and now is not None and (before is None or _digest(before) != _digest(now)):
+        kept = {digest: role for digest, role in _written(conn, job_id).items() if digest != _digest(now)}
+        store.set_meta(conn, f"my_role:{job_id}", json.dumps(dict([*kept.items(), (_digest(now), name)][-REMEMBERED:]), ensure_ascii=False))
+
+
+def edited(conn, job_id: int, before: bytes | None, now: bytes | None) -> None:
+    """A resume you edited on the dashboard was still written with the role it was before."""
+    if before is not None:
+        wrote(conn, job_id, _written(conn, job_id).get(_digest(before), ""), before, now)
+
+
+def written_with(conn, job, cfg: dict[str, Any] | None = None) -> str:
+    """The My roles entry a job's resume, as it is now, was written with, or "" for none and where it isn't known: one
+    written before this was kept, by you, or changed outside the dashboard. One that has gone with its role type's rename
+    since is named as it is now too."""
+    kept = _written(conn, job["id"])
+    try:
+        name = kept.get(_digest((store.ROOT / job["app_folder"] / "resume.md").read_bytes()), "") if kept and job["app_folder"] else ""
+    except OSError:
+        return ""
+    now = type_now(name, cfg)
+    if now.lower() == name.lower() or any(one["name"].lower() == name.lower() for one in read(_file(store.ROOT, "profile/run-notes.md"))):
+        return name
+    return f"{name}, now {now}"
 
 
 # ---------- the section's form ----------
@@ -379,13 +452,13 @@ def form(raws: Any, was: list[dict[str, Any]], facts: str, tracks: set[str]) -> 
 
 # ---------- suggestions ----------
 
-def _postings(conn, chosen: dict[str, Any], roles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _postings(conn, chosen: dict[str, Any], roles: list[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """The latest postings this role takes, open or not, that have a description."""
     others = [one for one in roles if one["name"].lower() != chosen["name"].lower()]
     found = []
     for row in conn.execute("SELECT company, title, track, description FROM jobs WHERE description IS NOT NULL AND description != '' "
                             "ORDER BY id DESC"):
-        if role_for(row["title"], row["track"], [chosen, *others]) is chosen:
+        if role_for(row["title"], row["track"], [chosen, *others], cfg) is chosen:
             found.append(dict(row))
             if len(found) == POSTINGS:
                 break
@@ -485,7 +558,7 @@ def suggest(conn, cfg: dict[str, Any], body: dict[str, Any], facts: str, run_not
     if not _running.acquire(blocking=False):
         raise ValueError("Claude is already suggesting picks. Wait for that to finish.")
     try:
-        text = prompt(chosen, among, _postings(conn, chosen, read(run_notes)))
+        text = prompt(chosen, among, _postings(conn, chosen, read(run_notes), cfg))
         cmd = claude_code.command(claude, [], cfg)
         # An empty folder of its own, so Claude Code picks up nothing from where it starts.
         with tempfile.TemporaryDirectory(prefix="pyrite-picks-") as nowhere:

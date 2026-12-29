@@ -8,7 +8,7 @@ from unittest import mock
 import support
 
 import test_announce
-from pyrite import score, server, signals, store
+from pyrite import pagestate, score, server, signals, store
 from test_job_panel import node
 
 CFG = support.CFG
@@ -40,7 +40,7 @@ def jobs(state):
 class ShortRows(support.Base):
     def whole(self):
         """The state with every row in full, as it was before closed ones were short."""
-        with mock.patch.object(server, "_is_short", return_value=False):
+        with mock.patch.object(pagestate, "_is_short", return_value=False):
             return server.build_state(self.conn, CFG)
 
     def test_only_a_closed_job_never_sent_is_short_and_a_short_row_is_small(self):
@@ -62,7 +62,7 @@ class ShortRows(support.Base):
         self.assertGreater(short, 0)
         signals._find_comp.cache_clear()
         self.addCleanup(signals._find_comp.cache_clear)
-        with mock.patch.object(server, "_enrich", wraps=server._enrich) as full, \
+        with mock.patch.object(pagestate, "_enrich", wraps=pagestate._enrich) as full, \
                 mock.patch.object(score, "freshness", wraps=score.freshness) as fresh, \
                 mock.patch.object(signals, "read", wraps=signals.read) as read, \
                 mock.patch.object(signals, "comp_for", wraps=signals.comp_for) as pay:
@@ -74,6 +74,7 @@ class ShortRows(support.Base):
     def test_nothing_else_the_page_is_told_changes(self):
         fill(self, 7)
         new, was = server.build_state(self.conn, CFG), self.whole()
+        self.assertFalse(any(job.get("short") for job in was["jobs"]))
         self.assertEqual([j["id"] for j in new["jobs"]], [j["id"] for j in was["jobs"]])
         self.assertTrue(any(j.get("pay_reasons") for j in new["jobs"]))  # Pay is compared, with the closed ones among its peers.
         before = jobs(was)

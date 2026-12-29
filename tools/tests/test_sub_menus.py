@@ -5,7 +5,7 @@ from unittest import mock
 import support
 
 import test_announce
-from pyrite import profile, server, store
+from pyrite import pagestate, profile, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -346,7 +346,7 @@ class Phone(SubMenus):
 
 class GoTo(SubMenus):
     def test_go_to_finds_a_setting_by_the_word_youd_use(self):
-        places = server._places()
+        places = pagestate._places()
         for word, tab in (("miles", "profile/where"), ("remote", "profile/where"), ("phone", "profile/basics"), ("email", "profile/basics"), ("address", "profile/basics"),
                           ("commute", "profile/where"), ("salary", "settings/dealbreakers"),
                           ("linkedin", "profile/basics"), ("model", "settings/claude"), ("backup", "profile/workspace")):

@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
 
-from pyrite import daily, demo, doctor, interviews, pipeline, prep, server, store, tasks
+from pyrite import daily, demo, doctor, interviews, pagestate, pipeline, prep, server, store, tasks
 
 
 def spelled(day: date) -> str:
@@ -117,12 +117,12 @@ class SendOrder(Base):
     def test_check_again_names_what_changed_rather_than_saying_files(self):
         # A change to the fact bank alone isn't a change to the draft's files, and saying so sends you looking for one.
         job = self.ready("Halcyon", "strong", 90)
-        with mock.patch.object(server, "_changed_since_check", return_value=["profile/facts.md"]):
+        with mock.patch.object(pagestate, "_changed_since_check", return_value=["profile/facts.md"]):
             state = server.build_state(self.conn, CFG)
         item = next(o for o in state["orders"] if o["job_id"] == job)
         self.assertEqual(item["kind"], "Check again")
         self.assertIn("profile/facts.md changed after the assay passed it", item["detail"])
-        self.assertNotIn("files", server.INBOX_CAUSES["Check again"])
+        self.assertNotIn("files", pagestate.INBOX_CAUSES["Check again"])
 
     def test_check_again_says_when_its_the_assay_that_moved_on(self):
         # Everyone with a ready draft sees this on the first day after an update that raises the checker's version (#705).
@@ -136,7 +136,7 @@ class SendOrder(Base):
             with self.subTest(changed=changed):
                 self.conn.execute("DELETE FROM jobs")
                 job = self.ready("Halcyon", "strong", 90)
-                with mock.patch.object(server, "_changed_since_check", return_value=changed):
+                with mock.patch.object(pagestate, "_changed_since_check", return_value=changed):
                     state = server.build_state(self.conn, CFG)
                 item = next(o for o in state["orders"] if o["job_id"] == job)
                 self.assertEqual((item["kind"], item["detail"]), ("Check again", said))
@@ -255,9 +255,9 @@ class GroupOrder(Base):
         state = server.build_state(self.conn, CFG)
         group = next(g for g in state["inbox"] if g["kind"] == "Send")
         # Every draft is listed, so Send counts what the header does (#525), and up to SEND_LISTED start open.
-        self.assertGreater(len(group["orders"]), server.SEND_LISTED)
+        self.assertGreater(len(group["orders"]), pagestate.SEND_LISTED)
         self.assertEqual(len(group["orders"]), state["stats"]["to_send"])
-        self.assertEqual(group["open_up_to"], server.SEND_LISTED)
+        self.assertEqual(group["open_up_to"], pagestate.SEND_LISTED)
         # Other groups keep the page's own limit.
         self.assertIsNone(next(g for g in server.build_state(self.conn, CFG)["inbox"] if g["kind"] == "Finish setup")["open_up_to"])
         self.assertTrue("group.open_up_to" in (server.STATIC / "app.js").read_text(encoding="utf-8"))
@@ -291,7 +291,7 @@ class NotJudgedYet(Base):
                          ("3 postings not judged yet", "run-claude", "radar", store.TODO_JUDGE))
         # What it does and what it spends come first, so a narrow window's two lines of it say both (#552, #716): three to
         # judge, then up to three drafts at up to four calls each. What it sends comes after, whole in the button's question.
-        self.assertEqual(item["detail"], "Claude judges them and drafts the best: about 3 to 15 calls on your plan. " + server.judge_sends())
+        self.assertEqual(item["detail"], "Claude judges them and drafts the best: about 3 to 15 calls on your plan. " + pagestate.judge_sends())
         # Above what setup still needs, since judging is what the morning is waiting on.
         kinds = [g["kind"] for g in state["inbox"]]
         self.assertLess(kinds.index("Judge"), kinds.index("Finish setup"))
@@ -301,8 +301,8 @@ class NotJudgedYet(Base):
         self.assertTrue(self.item()[0]["detail"].startswith("Claude judges it and drafts the best: about 1 to "), self.item()[0]["detail"])
         for estimate in (None, {}, {"low": 0, "high": 0}):
             with self.subTest(estimate=estimate):
-                item, = server._judge_order(self.item()[1]["jobs"], CFG, {}, {}, None, estimate)
-                self.assertEqual(item["detail"], f"Claude judges it and drafts the best, on your plan. {server.judge_sends()}")
+                item, = pagestate._judge_order(self.item()[1]["jobs"], CFG, {}, {}, None, estimate)
+                self.assertEqual(item["detail"], f"Claude judges it and drafts the best, on your plan. {pagestate.judge_sends()}")
 
     def test_more_than_a_run_takes_says_how_many_it_judges(self):
         # And which go first, since that isn't the order of Prospects, the page it opens (#756). After the cost, which a
@@ -406,7 +406,7 @@ class NotJudgedYet(Base):
         self.assertLess(kinds.index("Finish setup"), kinds.index("Judge"))
 
     def test_the_demo_has_no_button(self):
-        with mock.patch.object(server, "IS_EXAMPLE", True), mock.patch.object(tasks, "not_ready", return_value="The demo doesn't run Claude."):
+        with mock.patch.object(pagestate, "IS_EXAMPLE", True), mock.patch.object(tasks, "not_ready", return_value="The demo doesn't run Claude."):
             item, _ = self.item()
         self.assertIsNone(item.get("action"))
         self.assertIn("The demo doesn't run Claude", item["detail"])
@@ -516,8 +516,8 @@ class Rounds(Base):
         self.assertIn("Read its interview prep brief", item["detail"])
         # And it opens the brief itself, on Documents, not the top of the tab (#544).
         self.assertEqual((item["drawer"], item["focus"]), ("documents", "prep"))
-        self.assertIn("Upcoming", server.INBOX_CAUSES)
-        self.assertIn("How it went", server.INBOX_CAUSES)
+        self.assertIn("Upcoming", pagestate.INBOX_CAUSES)
+        self.assertIn("How it went", pagestate.INBOX_CAUSES)
 
     def test_a_round_on_a_job_still_waiting_to_hear_offers_interview_prep(self):
         # A phone screen often comes before anyone marks the job replied: a round on record means a conversation is
@@ -606,7 +606,7 @@ class ReplyBeforeFollowUp(Base):
         self.assertEqual(self.kinds()[0], ["Gone quiet"])
         store.log_event(self.conn, self.job, store.REPLY_DETECTED, "From Acme Robotics")
         self.assertEqual(self.kinds()[0], ["Possible reply"])
-        recent = (datetime.now(UTC) - timedelta(days=min(server.REACH_OUT_DAYS))).isoformat(timespec="seconds")
+        recent = (datetime.now(UTC) - timedelta(days=min(pagestate.REACH_OUT_DAYS))).isoformat(timespec="seconds")
         other = self.add(source_id="other", company="Initech", status="applied", applied_at=recent)
         store.log_event(self.conn, other, store.REPLY_DETECTED, "From Initech")
         orders = server.build_state(self.conn, CFG)["orders"]

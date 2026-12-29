@@ -20,7 +20,7 @@ from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import cli, confirm, dashkey, launch, notify, profile, server, steps, store, workspace
+from pyrite import cli, confirm, dashkey, launch, notify, pagestate, profile, server, steps, store, workspace
 
 
 class NothingNamed(unittest.TestCase):
@@ -136,11 +136,11 @@ class MakingAWorkspace(unittest.TestCase):
                 return err.code, json.loads(err.read())
 
     def test_the_page_is_told_where_to_suggest(self):
-        info = server.setup_info()
+        info = pagestate.setup_info()
         self.assertEqual(info["suggested"], str(self.base / "my-job-search"))
         self.assertEqual(info["code_folder"], str(self.code))
         with mock.patch.object(store, "NEEDS_SETUP", False):
-            self.assertIsNone(server.setup_info())
+            self.assertIsNone(pagestate.setup_info())
 
     def test_makes_a_blank_workspace_beside_the_code_folder_and_points_at_it(self):
         status, said = self.post({"folder": "../mine", "name": "Sam Doe", "start": "blank", "git": False})
@@ -191,7 +191,7 @@ class MakingAWorkspace(unittest.TestCase):
         self.assertIn(does, dialog)
         self.assertLess(dialog.index(does), dialog.index(asks))
         self.assertLess(dialog.index(asks), dialog.index('id="setup-name"'))
-        self.assertIn("find jobs and write your resumes", server.INBOX_CAUSES["Finish setup"])
+        self.assertIn("find jobs and write your resumes", pagestate.INBOX_CAUSES["Finish setup"])
 
     def test_what_init_refuses_is_refused_and_nothing_is_made(self):
         for body, says in (
@@ -267,10 +267,10 @@ class MakingAWorkspace(unittest.TestCase):
 
     def test_one_named_since_the_page_opened_stops_setup_too(self):
         # #823: `pyrite init` in a terminal, with setup's page open, and the page then made a second one.
-        self.assertIsNotNone(server.setup_info())
+        self.assertIsNotNone(pagestate.setup_info())
         workspace.create(str(self.base / "first"), "Sam Doe", blank=True)
         named = self.pointer.read_text(encoding="utf-8")
-        self.assertIsNone(server.setup_info())
+        self.assertIsNone(pagestate.setup_info())
         for body in ({"folder": "../mine", "name": "Sam Doe", "start": "blank"}, {"folder": "../first", "use": True}):
             with self.subTest(body):
                 status, said = self.post(body)
@@ -280,7 +280,7 @@ class MakingAWorkspace(unittest.TestCase):
         self.assertEqual(self.pointer.read_text(encoding="utf-8"), named)
         # One that can't be read may name one.
         with mock.patch.object(store, "nothing_named", side_effect=SystemExit("can't be read")):
-            self.assertIsNone(server.setup_info())
+            self.assertIsNone(pagestate.setup_info())
 
     def test_once_a_workspace_is_named_setup_makes_nothing(self):
         with mock.patch.object(store, "NEEDS_SETUP", False):
@@ -620,10 +620,9 @@ class NoCodesWhileSettingUp(unittest.TestCase):
         finished = {step["id"]: (True, "") for step in profile.STEPS}
         with mock.patch.object(profile.doctor, "workspace_todos", return_value=notes), \
                 mock.patch.object(profile.doctor, "program_todos", return_value=[]), \
-                mock.patch.object(profile, "_summaries", return_value=finished), \
-                mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "ROOT", self.root):
+                mock.patch.object(profile, "_summaries", return_value=finished):
             found = profile.view()
-            orders = server._setup_orders(cfg)
+            orders = pagestate._setup_orders(cfg)
         self.assertFalse(found["setting_up"])
         self.assertTrue(any(need["title"] == "Your run notes are still empty." for need in found["needs"]))
         # It's a note, so To do doesn't list it as something left to finish (#537), and it still opens what writes them.

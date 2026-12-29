@@ -930,7 +930,7 @@ def is_mailing(message: Message, about: Sequence[sqlite3.Row]) -> bool:
 
 def has_a_mailings_subject(subject: str, about: Iterable[Mapping[str, Any] | sqlite3.Row]) -> bool:
     """Whether a subject is all a mailing's, without the names and titles of the jobs its mail may be `about`. That alone
-    doesn't leave mail out (`is_mailing`), but To do puts it after other mail with no label (`server._reply_orders`)."""
+    doesn't leave mail out (`is_mailing`), but To do puts it after other mail with no label (`pagestate._reply_orders`)."""
     subjects = [_rest_of(subject, job) for job in about]
     return (not WRITTEN_BACK.match(subject) and all(map(A_MAILING.search, subjects))
             and not any(MEANT_FOR_ONE.search(rest) or _unlike_a_mailing(A_MAILING.sub(" ", rest)) for rest in subjects))

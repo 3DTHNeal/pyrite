@@ -15,7 +15,7 @@ from pathlib import Path
 import support
 from support import CFG, RESUME, WORKSPACE, Base, ClaudeRun
 
-from pyrite import aiusage, checks, cli, drafts, keepdraft, pipeline, server, store, words
+from pyrite import aiusage, checks, cli, drafts, keepdraft, pagestate, pipeline, server, store, words
 
 assert support  # imported first, for the throwaway workspace
 
@@ -618,7 +618,7 @@ class BlockedJob(ClaudeRun):
         self.assertEqual(self.detail()["blocked_fix"], "confirm")
 
     def test_the_groups_note_says_how_to_fix_one_now(self):
-        cause = server.INBOX_CAUSES["Blocked"]
+        cause = pagestate.INBOX_CAUSES["Blocked"]
         self.assertIn("fix", cause)
         self.assertNotIn("The next run retries each", cause)
 

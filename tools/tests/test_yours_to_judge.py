@@ -10,7 +10,7 @@ from unittest import mock
 from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
 
 import test_announce
-from pyrite import claude_code, daily, discover, pipeline, score, server, store, tracking, words
+from pyrite import claude_code, daily, discover, pagestate, pipeline, score, server, store, tracking, words
 
 ONE = '{"fit": "skip", "reason": "Wrong field."}'
 TWO = '{"fit": "strong", "reason": "As the posting says."} {"fit": "skip", "reason": "Wrong field."}'
@@ -88,7 +88,7 @@ class YoursToJudge(Base):
                 self.assertEqual(server.job_detail(self.conn, job_id, CFG)["judge_said"], order["detail"])
         state = server.build_state(self.conn, CFG)
         self.assertEqual(next(o for o in state["orders"] if o["kind"] == "Judge")["text"], "4 postings not judged yet")
-        self.assertTrue(server.INBOX_CAUSES["Your call"])
+        self.assertTrue(pagestate.INBOX_CAUSES["Your call"])
 
     def test_several_with_no_text_are_one_item(self):
         # Each was an item of its own, so sixty of them were sixty things to do (#851).

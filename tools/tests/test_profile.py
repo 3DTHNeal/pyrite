@@ -18,7 +18,7 @@ from pathlib import Path
 import support  # Points Pyrite at a throwaway workspace before it loads.
 from support import page_scripts
 
-from pyrite import backup, doctor, factsdoc, profile, server, settings, store, tomledit, workspace
+from pyrite import backup, doctor, factsdoc, pagestate, profile, server, settings, store, tomledit, workspace
 
 EXAMPLE_PROFILE = store.EXAMPLE_ROOT / "profile"
 
@@ -903,8 +903,8 @@ class SpokenToTheDashboard(unittest.TestCase):
         self.check(profile.needs(cfg, []), ("title", "detail"))
 
     def test_so_does_the_to_do_list(self):
-        with mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "ROOT", self.root):
-            self.check(server._setup_orders(store.load_config()), ("text", "detail"))
+        with mock.patch.object(pagestate, "IS_EXAMPLE", False):
+            self.check(pagestate._setup_orders(store.load_config()), ("text", "detail"))
 
     def test_the_example_still_left_in_a_copy_is_named_in_plain_words(self):
         shutil.rmtree(self.root / "profile")

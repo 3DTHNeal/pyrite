@@ -196,6 +196,7 @@ from pyrite import (  # noqa: E402
     market,
     nearby,
     outreach,
+    pagestate,
     pipeline,
     prep,
     prices,
@@ -472,7 +473,7 @@ class ProfileSection(unittest.TestCase):
     def roles_form(self) -> dict[str, Any]:
         """Roles you want's form as the page first fills it in: everything as it is."""
         roles = self.view["roles"]
-        return {"tracks": [{key: track[key] for key in ("index", "name", "titles", "patterns", "needs_level", "local_only", "emphasis")}
+        return {"tracks": [{key: track[key] for key in ("index", "name", "titles", "patterns", "needs_level", "local_only")}
                            for track in roles["tracks"]],
                 **{key: list(roles[key]) for key in ("level_top", "level_mid", "exclude_titles")},
                 "keywords": [list(row) for row in roles["keywords"]], "flags": [list(row) for row in roles["flags"]]}
@@ -527,8 +528,8 @@ class ClaudeRun(Base):
         shutil.copytree(MODEL, self.root / "applications" / MODEL.name)
         self.job = self.add(status="ready", app_folder=self.rel, description="A posting.")
         self.conn.commit()
-        for target, name in ((refresh, "ROOT"), (prep, "ROOT"), (cli, "ROOT"), (server, "ROOT"), (store, "ROOT"), (daily, "ROOT"),
-                             (drafts, "ROOT"), (answers, "ROOT"), (outreach, "ROOT")):
+        for target, name in ((refresh, "ROOT"), (prep, "ROOT"), (cli, "ROOT"), (server, "ROOT"), (pagestate, "ROOT"), (store, "ROOT"),
+                             (daily, "ROOT"), (drafts, "ROOT"), (answers, "ROOT"), (outreach, "ROOT")):
             patcher = mock.patch.object(target, name, self.root)
             patcher.start()
             self.addCleanup(patcher.stop)

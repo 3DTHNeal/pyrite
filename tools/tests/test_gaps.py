@@ -17,7 +17,7 @@ from pathlib import Path
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
 from assay import factbank
-from pyrite import cli, confirm, factsdoc, gaps, profile, prompts, server, steps, store
+from pyrite import cli, confirm, factsdoc, gaps, pagestate, profile, prompts, server, steps, store
 
 ACME = "applications/2026-11-acme-robotics-principal-robotics-software-engineer"
 GLOBEX = "applications/2026-11-globex-automation-staff-firmware-engineer"
@@ -190,8 +190,8 @@ class Workspace(support.Base):
         self.root = Path(self.tmp.name) / "workspace"
         for part in ("profile", "applications"):
             shutil.copytree(store.EXAMPLE_ROOT / part, self.root / part)
-        for target, name, value in ((store, "ROOT", self.root), (server, "ROOT", self.root), (store, "IS_EXAMPLE", False),
-                                    (store, "DB_PATH", Path(self.tmp.name) / "t.db")):
+        for target, name, value in ((store, "ROOT", self.root), (server, "ROOT", self.root), (pagestate, "ROOT", self.root),
+                                    (store, "IS_EXAMPLE", False), (store, "DB_PATH", Path(self.tmp.name) / "t.db")):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)

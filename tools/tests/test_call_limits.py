@@ -373,10 +373,10 @@ class Doctor(ClaudeRun):
 
 class JudgeItem(Calls):
     def test_a_week_at_its_limit_says_so_on_to_do(self):
-        from pyrite import server
+        from pyrite import pagestate, server
         self.earlier_calls(4)
         with mock.patch.object(tasks, "not_ready", return_value=None), mock.patch.object(tasks, "latest", return_value={}), \
-                mock.patch.object(tasks, "waiting", return_value={}), mock.patch.object(server, "IS_EXAMPLE", False):
+                mock.patch.object(tasks, "waiting", return_value={}), mock.patch.object(pagestate, "IS_EXAMPLE", False):
             state = server.build_state(self.conn, limited(per_week=4))
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
         # About when it lifts comes first, since a narrow window shows two lines (#586), then why and the way out (#640).
@@ -387,7 +387,7 @@ class JudgeItem(Calls):
         self.assertNotIn("Run Claude now", judge["detail"])
         self.assertEqual(state["spend"]["runs"]["claude"]["room"], 0)
         with mock.patch.object(tasks, "not_ready", return_value=None), mock.patch.object(tasks, "latest", return_value={}), \
-                mock.patch.object(tasks, "waiting", return_value={}), mock.patch.object(server, "IS_EXAMPLE", False):
+                mock.patch.object(tasks, "waiting", return_value={}), mock.patch.object(pagestate, "IS_EXAMPLE", False):
             state = server.build_state(self.conn, limited(per_run=2))
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
         self.assertIn("calls on your plan, which your limit stops at 2.", judge["detail"])
@@ -420,8 +420,7 @@ class EstimateOnTheCommandLine(Calls):
         from pyrite import server
         said = self.command("--estimate")
         self.assertEqual(said, f"{self.LEAD}\n")
-        with mock.patch.object(server, "IS_EXAMPLE", False):
-            self.assertEqual(server.build_state(self.conn, CFG)["spend"]["runs"][tasks.CLAUDE]["lead"], self.LEAD)
+        self.assertEqual(server.build_state(self.conn, CFG)["spend"]["runs"][tasks.CLAUDE]["lead"], self.LEAD)
         self.ran.assert_not_called()
         self.assertEqual(tasks.latest(self.conn), {})  # Nor does it leave a run on the dashboard.
 

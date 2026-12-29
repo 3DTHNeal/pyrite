@@ -90,7 +90,7 @@ const pill = (tone, label, why) => h("span", { class: `pill ${tone}`, title: why
 // "Worth a look: 2 warnings from the assay".
 const WORTH_A_LOOK_MEANS = "The assay passed this draft, with warnings to read under Worth a look in its panel before you send it.";
 // Who has something worth a look, of the drafts to send: "It has", "Both have", "All 3 have" or "2 of them have", as To
-// do's Send group says it (server._warned_words).
+// do's Send group says it (pagestate._warned_words).
 const warnedWords = (warned, of) => (of === 1 ? "It has" : warned === of ? (of === 2 ? "Both have" : `All ${of} have`)
   : `${warned} of them ${warned === 1 ? "has" : "have"}`);
 const worthLookPill = (count) => (count ? h("span", { class: "pill warn worth-a-look", title: WORTH_A_LOOK_MEANS },
@@ -6939,7 +6939,9 @@ async function openJob(id, list, advance = false, still = () => true) {
   } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL
     : job.unread_source ? "Check again before you send it" : jobStatus(job);
   const facts = [["Status", status], ["Location", [job.location || "Not stated", " ", NOT_SENT.includes(job.status) ? outsidePills(job) : null]], ["Also listed in", (job.also_listed || []).join("; ")], ["Pay", job.comp],
-    ["Role type", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
+    ["Role type", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")],
+    ["Resume written with", job.written_with ? [`${job.written_with}, from `, h("a", { href: "#profile/my_roles" }, "My roles")] : ""],
+    ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
     ["Listed for", !job.first_posted_at || job.first_posted_at === job.posted_at ? (job.age_days === null ? "" : job.age_days === 0 ? "Posted today" : plural(job.age_days, "day")) : ""],

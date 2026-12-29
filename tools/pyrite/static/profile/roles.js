@@ -1,9 +1,9 @@
 "use strict";
 // Roles you want: the kinds of role Pyrite keeps from the boards. Each is a [[track]] in search.toml with plain job
 // titles, and any patterns written by hand, which stay as they are. [scoring] holds the words that make a title senior,
-// the titles never kept, and the points for skills and flags. What drafts lead with for each goes in run-notes.md, as
-// does Roles so far, a line of prose about the kinds of role you've gone for. A role type can be limited to some of the
-// industries under [[promote.industry]], picked from the names there.
+// the titles never kept, and the points for skills and flags. Roles so far, a line of prose about the kinds of role
+// you've gone for, goes in run-notes.md. What drafts lead with for each is on My roles. A role type
+// can be limited to some of the industries under [[promote.industry]], picked from the names there.
 // Every change is scored against your prospects by the real scorer, so the section shows what would be left out first.
 
 profileStep("roles", {
@@ -11,14 +11,14 @@ profileStep("roles", {
     const data = ctx.data.roles;
     const memo = ctx.memo;
     const off = !ctx.editable;
-    const newTrack = () => ({ index: null, name: "", titles: [], patterns: [], needs_level: false, local_only: false, industries: [], emphasis: "", removed: false });
+    const newTrack = () => ({ index: null, name: "", titles: [], patterns: [], needs_level: false, local_only: false, industries: [], removed: false });
     // Nothing filled in yet, so it isn't sent, and leaving it is no change.
     const blank = (t) => t.index === null && !t.name.trim() && !t.titles.length && !t.patterns.length && !t.needs_level && !t.local_only
-      && !t.industries.length && !t.emphasis.trim();
+      && !t.industries.length;
     if (!memo.form) {
       memo.form = {
         tracks: data.tracks.map((t) => ({ index: t.index, name: t.name, titles: [...t.titles], patterns: [...t.patterns],
-          needs_level: t.needs_level, local_only: t.local_only, industries: [...t.industries], emphasis: t.emphasis, removed: false })),
+          needs_level: t.needs_level, local_only: t.local_only, industries: [...t.industries], removed: false })),
         roles_so_far: data.roles_so_far.text,
         level_top: [...data.level_top], level_mid: [...data.level_mid], exclude_titles: [...data.exclude_titles],
         keywords: data.keywords.map((row) => [...row]), flags: data.flags.map((row) => [...row]),
@@ -78,7 +78,7 @@ profileStep("roles", {
     };
     const draft = (now) => send({
       tracks: form.tracks.filter((t) => !t.removed && !blank(t)).map((t) => ({ index: t.index, name: t.name, titles: t.titles,
-        patterns: t.patterns, needs_level: t.needs_level, local_only: t.local_only, industries: t.industries, emphasis: t.emphasis })),
+        patterns: t.patterns, needs_level: t.needs_level, local_only: t.local_only, industries: t.industries })),
       roles_so_far: form.roles_so_far,
       level_top: form.level_top, level_mid: form.level_mid, exclude_titles: form.exclude_titles,
       keywords: form.keywords, flags: form.flags, skills: form.skills, test: form.test,
@@ -137,7 +137,7 @@ profileStep("roles", {
       }
       const name = h("input", { type: "text", value: track.name, "aria-label": "Role type", placeholder: "A name, such as Data platform",
         class: "profile-employer-name", disabled: off });
-      name.addEventListener("input", () => { track.name = name.value; drawLeads(); changed(); });
+      name.addEventListener("input", () => { track.name = name.value; changed(); });
       if (focusNew === track) setTimeout(() => name.focus());
       const move = (by, label, text) => h("button", { class: "btn small", type: "button", "aria-label": `${label} ${track.name}`, title: label,
         disabled: off || (by < 0 ? live === 0 : live === form.tracks.filter((t) => !t.removed).length - 1), onclick: () => {
@@ -230,18 +230,6 @@ profileStep("roles", {
       let live = 0;
       fill(list, form.tracks.map((track, at) => trackCard(track, at, track.removed ? -1 : live++)));
       focusNew = null;
-      drawLeads();
-    };
-    // What drafts for each role type lead with, a box for each that has a name.
-    const leads = h("div", { class: "stack" });
-    const drawLeads = () => {
-      const named = form.tracks.filter((t) => !t.removed && t.name.trim());
-      fill(leads, named.length ? named.map((track) => {
-        const emphasis = h("input", { type: "text", value: track.emphasis, disabled: off, "aria-label": `What drafts lead with for ${track.name.trim()}`,
-          placeholder: "Such as: the evaluation harness and the pilot results lead" });
-        emphasis.addEventListener("input", () => { track.emphasis = emphasis.value; changed(); });
-        return profileField(track.name, emphasis);
-      }) : h("span", { class: "muted" }, "No role types yet."));
     };
     const addTrack = h("button", { class: "btn", type: "button", disabled: off, onclick: () => {
       // One that's still blank is the one you'd be adding.
@@ -457,9 +445,7 @@ profileStep("roles", {
             profileField("The least for a job you'd move for", limit("relocate_min_score", "The least for a job you'd move for",
               { placeholder: `${data.moving_margin} over the first` })))),
         h("section", { class: "stack", "aria-label": "Notes for the daily run" },
-          h("b", {}, "What drafts lead with"),
-          h("small", { class: "muted" }, "Saved under Emphasis by track in run-notes.md, which the daily run reads."),
-          leads,
+          h("p", { class: "muted" }, "What drafts lead with is on ", h("a", { href: "#profile/my_roles" }, "My roles"), "."),
           profileField("Roles so far", sofar, `Saved as Roles so far in run-notes.md: the kinds of role you've gone for, in your words, which the daily run reads.${more ? ` The ${more === 1 ? "line" : `${more} lines`} under it there stay as they are.` : ""}`)),
         h("section", { class: "stack", "aria-label": "Points and flags" }, h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card; 0 only marks it, and points below 0 add. Below the least a board check keeps, under Score limits, it isn't kept.`),
         h("b", {}, "Skill points"), rowsBox,
@@ -479,7 +465,7 @@ profileStep("roles", {
       focus: !data.tracks.length && form.tracks.length === 1 && blank(form.tracks[0]) ? list.querySelector("input") : null,
       aside: h("div", { class: "panel stack" }, h("h2", {}, "How a title is read"),
         h("p", {}, "A plain title such as “data engineer” matches as whole words in any case, so it takes “Senior Data Engineer, Platform” but not “Data Engineering Manager”."),
-        h("p", {}, "Order matters: a title goes to the first role type that takes it, and that decides what its drafts lead with."),
+        h("p", {}, "Order matters: a title goes to the first role type that takes it. What its drafts lead with is on ", h("a", { href: "#profile/my_roles" }, "My roles"), "."),
         h("p", { class: "muted" }, "The next board check also reads again the postings left out before that your new settings let in.")),
     };
   },

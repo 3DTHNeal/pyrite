@@ -17,6 +17,7 @@ from pyrite import (
     notices,
     options,
     outcomes,
+    pagestate,
     pipeline,
     profile,
     refresh,
@@ -253,7 +254,7 @@ class SwitchesOut(Settings):
 
     def reminded(self, cfg):
         """Whether To do was asked to remind you to write to someone about a job you applied to."""
-        with mock.patch.object(server, "_chase", return_value="") as chase:
+        with mock.patch.object(pagestate, "_chase", return_value="") as chase:
             server.build_state(self.conn, cfg)
         return chase.call_args.args[3]
 

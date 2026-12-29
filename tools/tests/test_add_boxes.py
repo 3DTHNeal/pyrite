@@ -10,7 +10,7 @@ from pathlib import Path
 
 import support
 
-from pyrite import doctor, profile, server, store, workspace
+from pyrite import doctor, pagestate, profile, server, store, workspace
 from pyrite.sections import roles
 
 SAVE = ".profile-foot button:has-text('Save')"
@@ -34,6 +34,7 @@ class OnProfile(unittest.TestCase):
         workspace._start_setup(self.root)
         for patcher in (mock.patch.object(store, "ROOT", self.root), mock.patch.object(store, "IS_EXAMPLE", False),
                         mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "ROOT", self.root),
+                        mock.patch.object(pagestate, "ROOT", self.root),
                         mock.patch.object(store, "CONFIG_PATH", self.root / "profile" / "search.toml"),
                         mock.patch.object(store, "DB_PATH", self.root / "data" / "pyrite.db"),
                         mock.patch.object(doctor, "mail_check", return_value={"ok": None, "what": "Off", "fix": ""}),
@@ -377,7 +378,7 @@ class AddBoxes(OnProfile):
         self.assertEqual(profile.versions(), before)
         self.assertEqual(self.asked, [])
 
-    def test_whats_for_the_daily_run_is_under_advanced(self):
+    def test_whats_for_the_daily_run_is_under_advanced_and_on_my_roles(self):
         lead = "input[aria-label='What drafts lead with for Firmware']"
 
         def look(page, go):
@@ -387,18 +388,18 @@ class AddBoxes(OnProfile):
             page.keyboard.type("firmware engineer")
             page.click(".profile-main summary:text-is('Advanced')")
             page.fill("textarea[aria-label='Roles so far']", "Staff firmware roles.")
-            page.fill(lead, "the bootloader work leads")
             page.click(SAVE)
             page.wait_for_function("() => !location.hash.endsWith('roles')")
             go("roles")
             focus = page.evaluate("() => document.activeElement.tagName")
-            shut = page.locator(lead).is_visible()
-            page.click(".profile-main summary:text-is('Advanced')")
-            said = page.input_value(lead)
-            page.fill("input[aria-label='Role type']", "Embedded")  # Follows the name as you type it.
-            return focus, shut, said, page.locator("input[aria-label='What drafts lead with for Embedded']").input_value()
+            shut = page.locator("textarea[aria-label='Roles so far']").is_visible()
+            go("my_roles")  # With one role type, its card is open.
+            page.fill(lead, "the bootloader work leads")
+            page.click(SAVE)
+            page.wait_for_function("() => profileData.my_roles.leads.Firmware === 'the bootloader work leads'")
+            return focus, shut
 
-        self.assertEqual(self.browse(look), ("H2", False, "the bootloader work leads", "the bootloader work leads"))
+        self.assertEqual(self.browse(look), ("H2", False))
         notes = profile.read("run_notes")
         self.assertIn("**Roles so far:** Staff firmware roles.", notes)
         self.assertIn("*Firmware:* the bootloader work leads", notes)

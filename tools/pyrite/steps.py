@@ -21,7 +21,7 @@ from typing import Any
 
 from assay.text import matchable
 
-from . import checks, confirm, doctor, factsdoc, forms, profile, store, tomledit
+from . import checks, confirm, doctor, factsdoc, forms, profile, runnotes, store, tomledit
 
 # Parts of a contact line: "Madison, WI · (555) 010-0142 · alex@example.com".
 CONTACT_SEP = re.compile(r"(\s+[·|•]\s+)")
@@ -163,6 +163,51 @@ class Plan:
                 doc.delete(at, end)
             else:
                 doc.insert(at, self.inserts[at])
+
+
+def _set_emphasis(text: str, kept: list[tuple[str | None, str, str | None]], removed: list[str]) -> tuple[str, int]:
+    """run-notes.md with each track's line under Emphasis by track renamed, changed, added or taken out to match.
+    `kept` is each track's old name (None for a new one), its name now, and its emphasis, or None to leave it as is."""
+    found = runnotes.emphasis(text)
+    lines = found["tracks"]
+    doc = factsdoc.Doc(text)
+    plan = Plan()
+    adds: list[str] = []
+    count = 0
+    for old, new, said in kept:
+        at = lines.get(old) if old is not None else None
+        if at is None:
+            if said:
+                adds.append(f"*{new}:* {said}")
+                count += 1
+            continue
+        line, was = at
+        want = was if said is None else said
+        item = found["items"].get(old)
+        if said is not None and not want:
+            plan.delete(line, item.end if item else line + 1)
+            count += 1
+        elif new != old or want != was:
+            match = runnotes.LINE.fullmatch(doc.bare(line))
+            assert match is not None  # It was found by this pattern.
+            if item and want:
+                plan.change(doc.said(item, f"*{new}:* {want}"))
+            else:
+                plan.set(line, f"{match['lead']}*{new}:* {want}".rstrip())
+            count += 1
+    for old in removed:
+        if old in lines:
+            item = found["items"].get(old)
+            plan.delete(lines[old][0], item.end if item else lines[old][0] + 1)
+            count += 1
+    if adds and found["line"] is not None:
+        plan.insert(found["end"], [found["lead"] + line for line in adds])
+    plan.apply(doc)
+    if adds and found["line"] is None:
+        if not text.strip():
+            return "# Run notes\n\n- **Emphasis by track:**\n" + "".join(f"  - {line}\n" for line in adds), count
+        runnotes.append(doc, ["- **Emphasis by track:**", *(f"  - {line}" for line in adds)])
+    return doc.render(), count
 
 
 def contact_parts(line: str) -> tuple[list[dict[str, Any]], str]:

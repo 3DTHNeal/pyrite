@@ -12,7 +12,7 @@ from pathlib import Path
 import support
 from support import CFG, WORKSPACE
 
-from pyrite import aiusage, backup, checks, claude_code, cli, confirm, demo, doctor, pipeline, profile, refresh, server, store, stretch, tasks
+from pyrite import aiusage, backup, checks, claude_code, cli, confirm, demo, doctor, pagestate, pipeline, profile, refresh, server, store, stretch, tasks
 from test_confirm_line import HONEST, Dashboard
 
 SOURCES = CFG["guard"]["approved_sources"]
@@ -382,7 +382,7 @@ class WhatStillOpens(Opens):
 
     def test_gaps_to_answer_is_left_out_not_empty(self):
         item = {"rank": 9, "kind": "Gaps to answer", "job_id": None, "text": "One", "detail": ""}
-        with mock.patch.object(server, "_gaps_order", return_value=[item]):
+        with mock.patch.object(pagestate, "_gaps_order", return_value=[item]):
             self.assertIn(item["kind"], [order["kind"] for order in self.state()["orders"]])
             for _rel in self.damaged(files=("profile/facts.md",)):
                 self.assertNotIn(item["kind"], [order["kind"] for order in self.state()["orders"]])

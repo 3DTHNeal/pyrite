@@ -177,7 +177,7 @@ def tailor_prompt(job, folder: str, cfg: dict[str, Any], feedback: str = "", pol
     text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
     text += about + skillage.prompt_section(skillage.signals(job["description"] or "", today))
     text += culture.tailor_section(job["company"] or "", today)
-    text += myroles.prompt_section(job, ROOT)
+    text += myroles.prompt_section(job, ROOT, cfg)
     # The AI usage review's fact lines, only when the job asks for AI skills: otherwise they aren't a source for it.
     posting = checks.posting_text(job, ROOT / folder)
     text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)
@@ -350,6 +350,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             kept = keep.was
             if anew:
                 keepdraft.new_posting(conn, ROOT / folder, job)
+            led_by = myroles.told(job, ROOT, cfg)[1]
             try:
                 _ask(conn, job_id, "tailor", cmd, tailor_prompt(job, folder, cfg, feedback, about=about), deadline)
             except ClaudeFailed:
@@ -363,10 +364,14 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             say(f"checking draft {attempt}")
             # What you allowed on an earlier draft is no reason to write the line again.
             report = allowed.of_job(finish_job(conn, cfg, job_id, read=text_read(job)), job)
+        written = _keep(files).get(files[0])
+        myroles.wrote(conn, job_id, led_by, kept.get(files[0]), written)
         discover.drafted_anew(conn, job_id)
         conn.commit()
         if report["ok"]:
             polish(conn, cfg, job_id, folder, cmd, report, deadline, profile, say, budget)
+            myroles.wrote(conn, job_id, led_by, written, _keep(files).get(files[0]))
+            conn.commit()
             # A polish that failed puts this draft back, which is ready again unless its documents couldn't be (#748).
             return get_job(conn, job_id)["status"] != "needs_fix"
         if checks.unfixable(report):

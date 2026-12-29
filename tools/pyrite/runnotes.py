@@ -116,6 +116,17 @@ def emphasis(text: str) -> dict[str, Any]:
     return {"line": None, "end": len(doc.lines), "lead": "  - ", "tracks": {}, "items": {}}
 
 
+def lines_for(names: list[str], lines: list[str]) -> dict[str, str]:
+    """The name each role type's line has under Emphasis by track, for those with one: exactly its own, or else the first
+    that's its own but for the case, unless that's another role type's."""
+    found = {name: name for name in names if name in lines}
+    for name in names:
+        line = next((line for line in lines if line not in found.values() and line.lower() == name.lower()), None)
+        if line is not None:
+            found.setdefault(name, line)
+    return found
+
+
 def emphasis_tracks(text: str) -> list[tuple[str, str]]:
     """Each track under Emphasis by track in run-notes.md, as its name and what it says to lead with, in order."""
     found = emphasis(text)["tracks"]

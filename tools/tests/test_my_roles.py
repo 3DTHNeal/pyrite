@@ -1,6 +1,9 @@
 """My roles: what each kind of role you apply for should lead with, picked from your own record, kept in run-notes.md,
 and handed to the runs that write drafts. Claude can suggest picks; nothing is saved until you save."""
 import json
+import subprocess
+import time
+import tomllib
 import unittest
 import unittest.mock as mock
 from pathlib import Path
@@ -9,7 +12,8 @@ import support  # Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base, ClaudeRun, lf
 
 from assay.factbank import claimable
-from pyrite import claude_code, daily, generic, myroles, profile, refresh, runnotes, server, store
+from pyrite import claude_code, daily, drafts, generic, myroles, profile, refresh, runnotes, server, store, tomledit
+from pyrite.sections import roles as roles_section
 from pyrite.sections.achievements import _add_wording
 
 FACTS = """# Fact bank
@@ -335,8 +339,7 @@ class Section(support.ProfileSection):
         found = self.view["my_roles"]
         self.assertEqual(found["roles"], [])
         self.assertIn("Technical program and product", [row["name"] for row in found["tracks"]])
-        track = next(row for row in found["tracks"] if row["name"] == "Engineering leadership")
-        self.assertEqual(track["emphasis"], "team management, hiring and launches lead.")
+        self.assertEqual(found["leads"]["Engineering leadership"], "team management, hiring and launches lead.")
         self.assertIn("Harbor Study (capstone)", [row["ref"] for row in found["options"]])
 
     def test_a_role_is_saved_read_back_renamed_and_taken_off(self):
@@ -532,12 +535,10 @@ class EmphasisUnderAHeading(support.ProfileSection):
         self.assertEqual(leans, ["AI systems", "Product management"])
 
     def test_a_change_edits_the_line_in_place_and_an_addition_joins_the_list(self):
-        form = self.roles_form()
-        by_name = {track["name"]: track for track in form["tracks"]}
-        self.assertEqual(by_name["AI systems"]["emphasis"], "the agents lead.")
-        by_name["AI systems"]["emphasis"] = "the evaluations lead."
-        by_name["Engineering leadership"]["emphasis"] = "hiring leads."
-        text = lf(self.draft("roles", form), "run_notes")
+        leads = self.view["my_roles"]["leads"]
+        self.assertEqual(leads["AI systems"], "the agents lead.")
+        text = lf(self.draft("my_roles", {"leads": {**leads, "AI systems": "the evaluations lead.",
+                                                    "Engineering leadership": "hiring leads."}}), "run_notes")
         self.assertIn("## Emphasis by track\n\n- *AI systems:* the evaluations lead.\n- *Product management:* launches lead.\n"
                       "- *Engineering leadership:* hiring leads.\n\n## Wording\n", text)
         self.assertNotIn("**Emphasis by track", text)
@@ -547,10 +548,7 @@ class RolesYouWantBesideMyRoles(support.ProfileSection):
     def test_what_roles_you_want_adds_goes_above_my_roles_not_into_its_last_role(self):
         (self.root / "profile" / "run-notes.md").write_text(NOTES.split("## Wording")[0], encoding="utf-8")
         self.load()
-        form = {**self.roles_form(), "roles_so_far": "firmware roles"}
-        form["tracks"][0]["emphasis"] = "the agents lead."
-        text = lf(self.draft("roles", form), "run_notes")
-        self.assertLess(text.index("**Emphasis by track:**"), text.index("## My roles"))
+        text = lf(self.draft("roles", {**self.roles_form(), "roles_so_far": "firmware roles"}), "run_notes")
         self.assertLess(text.index("**Roles so far:** firmware roles"), text.index("## My roles"))
         self.assertEqual(myroles.read(text), myroles.read(NOTES))
 
@@ -596,9 +594,382 @@ class RunNotes(support.ProfileSection):
         wrapped = HEADED.replace("- *Product management:* launches lead.\n", "- *Product management:* launches lead, then\n  the research.\n")
         (self.root / "profile" / "run-notes.md").write_text(wrapped, encoding="utf-8")
         self.load()
+        text = lf(self.draft("my_roles", {"leads": {"Engineering leadership": "hiring leads."}}), "run_notes")
+        self.assertIn("launches lead, then\n  the research.\n- *Engineering leadership:* hiring leads.\n", text)
+
+
+class WhatDraftsLeadWith(support.ProfileSection):
+    """Each role type's line under Emphasis by track, typed on My roles and nowhere else (#774)."""
+
+    def setUp(self):
+        super().setUp()
+        self.notes = self.root / "profile" / "run-notes.md"
+        self.load()
+
+    def leads(self, **changed):
+        return {**self.view["my_roles"]["leads"], **changed}
+
+    def test_every_role_type_has_its_line_and_the_form_as_it_is_changes_nothing(self):
+        leads = self.leads()
+        self.assertEqual(list(leads), self.view["my_roles"]["track_names"])
+        self.assertEqual(leads["Engineering leadership"], "team management, hiring and launches lead.")
+        for text in (self.notes.read_bytes(), self.notes.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"), HEADED.encode(), b""):
+            self.notes.write_bytes(text)
+            self.load()
+            self.assertEqual(self.draft("my_roles", {"roles": [], "leads": self.leads()})["changes"], {})
+
+    def test_one_changed_emptied_or_added_changes_only_its_own_line(self):
+        for eol in ("\n", "\r\n"):
+            was = self.notes.read_bytes().decode().replace("\r\n", "\n").replace("\n", eol)
+            self.notes.write_bytes(was.encode())
+            self.load()
+            line = f"  - *Engineering leadership:* team management, hiring and launches lead.{eol}"
+            for said, want in (("the hiring leads", f"  - *Engineering leadership:* the hiring leads{eol}"), ("  ", "")):
+                with self.subTest(eol=eol, said=said):
+                    result = self.draft("my_roles", {"leads": self.leads(**{"Engineering leadership": said})})
+                    self.assertEqual((result["changes"], result["count"]), ({"run_notes": was.replace(line, want)}, 1))
+        self.notes.write_bytes(b"")
+        self.load()
+        self.assertEqual(lf(self.draft("my_roles", {"leads": self.leads(**{"AI systems": "the agents lead"})}), "run_notes"),
+                         "# Run notes\n\n- **Emphasis by track:**\n  - *AI systems:* the agents lead\n")
+
+    def test_it_saves_beside_the_picks_and_above_them(self):
+        text = lf(self.draft("my_roles", {"roles": [role("Product", ["product manager"])], "leads": self.leads(**{"AI systems": "the agents lead"})}),
+                  "run_notes")
+        self.assertIn("  - *AI systems:* the agents lead\n", text)
+        self.assertLess(text.index("*AI systems:*"), text.index("## My roles"))
+        self.notes.write_text("# Run notes\n\n## My roles\n\n### AI systems\n- **Titles:** ai\n", encoding="utf-8")
+        self.load()
+        text = lf(self.draft("my_roles", {"leads": self.leads(**{"AI systems": "the agents lead"})}), "run_notes")
+        self.assertLess(text.index("*AI systems:* the agents lead"), text.index("## My roles"))
+        self.assertEqual([one["titles"] for one in myroles.read(text)], [["ai"]])
+
+    def test_a_line_written_in_another_case_is_the_role_types_own(self):
+        self.notes.write_text("- **Emphasis by track:**\n  - *ai systems:* the agents lead.\n", encoding="utf-8", newline="\n")
+        self.load()
+        self.assertEqual(self.leads()["AI systems"], "the agents lead.")
+        text = lf(self.draft("my_roles", {"leads": self.leads(**{"AI systems": "the evaluations lead."})}), "run_notes")
+        self.assertEqual(text, "- **Emphasis by track:**\n  - *ai systems:* the evaluations lead.\n")
+
+    def test_a_line_that_cant_be_kept_is_refused(self):
+        for bad in ({"AI systems": "two\nlines"}, {"AI systems": 3}, {"Not a role type": "x"}, ["x"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.draft("my_roles", {"leads": bad})
+
+    def test_roles_you_want_neither_shows_nor_writes_it(self):
+        self.assertNotIn("emphasis", self.view["roles"]["tracks"][0])
         form = self.roles_form()
-        next(t for t in form["tracks"] if t["name"] == "Engineering leadership")["emphasis"] = "hiring leads."
-        self.assertIn("launches lead, then\n  the research.\n- *Engineering leadership:* hiring leads.\n", lf(self.draft("roles", form), "run_notes"))
+        form["tracks"][0]["emphasis"] = "typed on the old page"
+        self.assertEqual(self.draft("roles", form)["changes"], {})
+
+
+def renaming(form, **names):
+    for track in form["tracks"]:
+        track["name"] = names.get(track["name"].replace(" ", "_"), track["name"])
+    return form
+
+
+class ARenamedRoleType(support.ProfileSection):
+    """A job already drafted keeps the name its role type had, and still gets that role type's picks (#774)."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "profile" / "facts.md").write_text(FACTS, encoding="utf-8")
+        self.load()
+        self.save(self.draft("my_roles", {"roles": [role("AI systems", [], ["Leadership"])]}))
+
+    def rename(self, **names):
+        self.save(self.draft("roles", renaming(self.roles_form(), **names)))
+        return tomllib.loads(profile.read("config"))
+
+    def told(self, track, cfg):
+        with_picks = myroles.told({"title": "Staff Engineer", "track": track}, self.root, cfg)
+        return with_picks[1]
+
+    def test_its_picks_go_on_reaching_a_job_filed_under_the_old_name(self):
+        cfg = self.rename(AI_systems="Agents")
+        self.assertEqual(cfg["track"][0]["renamed_from"], ["AI systems"])
+        self.assertEqual([self.told(name, cfg) for name in ("AI systems", "ai systems", "Agents", "Something else", "", None)],
+                         ["Agents", "Agents", "Agents", "", "", ""])
+        cfg = self.rename(Agents="Applied AI")
+        self.assertEqual(cfg["track"][0]["renamed_from"], ["AI systems", "Agents"])
+        self.assertEqual([self.told(name, cfg) for name in ("AI systems", "Agents", "Applied AI")], ["Applied AI"] * 3)
+
+    def test_the_line_in_your_own_words_reaches_it_too_with_nothing_picked(self):
+        self.save(self.draft("my_roles", {"roles": []}))
+        cfg = self.rename(AI_systems="Agents")
+        said, name = myroles.told({"title": "Staff Engineer", "track": "AI systems"}, self.root, cfg)
+        self.assertIn("the line for “Agents” is this job's", said)
+        self.assertEqual(name, "", "no picks and no note of yours, so no entry of My roles led it")
+
+    def test_two_role_types_of_one_name_share_a_line_while_one_of_them_stays(self):
+        # Only a hand writes two. Taking one off, or renaming it, took the line the other still showed.
+        twice = "".join(f'[[track]]\nname = "{name}"\ntitles = ["{title}"]\nneeds_level = false\n\n'
+                        for name, title in (("Tools", "toolmaker"), ("AI systems", "ai engineer"), ("AI systems", "ml lead")))
+        line = "  - *Ai systems:* the pilot results lead"
+        notes = f"- **Emphasis by track:**\n{line}\n"
+        cfg = tomllib.loads(twice)
+        form = roles_section._roles_view(cfg, {"run_notes": notes, "facts": ""})["tracks"]
+        for left in (form[:-1], [*form[:-1], {**form[-1], "name": "Agents"}]):
+            with self.subTest([one["name"] for one in left]):
+                texts = roles_section._roles({"run_notes": notes, "facts": "", "config": twice}, cfg, {"tracks": left}).texts
+                self.assertIn(line, texts["run_notes"])
+
+    def test_a_name_used_again_means_the_role_type_that_has_it_now(self):
+        cfg = self.rename(AI_systems="Agents")
+        form = self.roles_form()
+        form["tracks"].append({"index": None, "name": "AI Systems", "titles": ["ai researcher"], "patterns": [], "needs_level": False})
+        self.save(self.draft("roles", form))
+        cfg = tomllib.loads(profile.read("config"))
+        self.assertNotIn("renamed_from", cfg["track"][0])
+        self.assertEqual(self.told("AI systems", cfg), "", "it can't be told which of the two it was")
+        self.assertEqual(self.told("Agents", cfg), "Agents")
+        by_hand = {"track": [{"name": "Agents", "renamed_from": "AI systems"}, {"name": "AI systems"}]}
+        self.assertEqual(self.told("AI systems", by_hand), "")
+        self.assertEqual(self.told("AI systems", {"track": by_hand["track"][:1]}), "Agents")
+        self.assertEqual(self.told("AI systems", {"track": [{"name": "Agents", "renamed_from": ["AI systems"]},
+                                                            {"name": "Leadership", "renamed_from": ["AI systems"]}]}), "")
+
+    def test_a_name_put_back_leaves_no_old_one_of_its_own(self):
+        self.rename(AI_systems="Agents")
+        cfg = self.rename(Agents="AI systems")
+        self.assertEqual(cfg["track"][0]["renamed_from"], ["Agents"])
+        self.assertEqual([self.told(name, cfg) for name in ("AI systems", "Agents")], ["AI systems"] * 2)
+
+    def test_an_edit_that_renames_nothing_leaves_it_as_written(self):
+        self.rename(AI_systems="Agents")
+        self.assertEqual(self.draft("roles", self.roles_form())["changes"], {})
+        form = self.roles_form()
+        form["tracks"].reverse()
+        self.save(self.draft("roles", form))
+        self.assertEqual(tomllib.loads(profile.read("config"))["track"][-1]["renamed_from"], ["AI systems"])
+
+    def test_the_jobs_named_on_my_roles_count_it(self):
+        self.rename(AI_systems="Agents")
+        self.load()
+        jobs = [{"title": "Staff Engineer", "company": "Contoso", "track": "AI systems"}]
+        with mock.patch.object(myroles, "open_jobs", return_value=jobs):
+            self.load()
+        self.assertEqual(self.view["my_roles"]["jobs"]["Agents"]["count"], 1)
+
+
+class ALineThatFollowsItsRoleType(support.ProfileSection):
+    """A role type's line under Emphasis by track is found in any case, as a draft finds it, so a rename and a removal on
+    Roles you want take the one My roles shows, and never another's (#774)."""
+
+    def begin(self, lines, tracks=("AI systems", "Leadership")):
+        """run-notes.md with these lines, and search.toml with these role types, or each as (name, what it was called)."""
+        (self.root / "profile" / "run-notes.md").write_text(self.notes(lines), encoding="utf-8", newline="\n")
+        tables = [{"name": track, "titles": [f"title {at}"], "needs_level": False} if isinstance(track, str)
+                  else {"name": track[0], "titles": [f"title {at}"], "needs_level": False, "renamed_from": [track[1]]}
+                  for at, track in enumerate(tracks)]
+        written = "\n".join("[[track]]\n" + "".join(f"{key} = {json.dumps(value)}\n" for key, value in table.items()) for table in tables)
+        config = tomledit.replace_table(lf({"changes": {"config": profile.read("config")}}, "config"), "track", written, tables)
+        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8", newline="\n")
+        self.load()
+
+    @staticmethod
+    def notes(lines):
+        return "- **Emphasis by track:**\n" + "".join(f"  - *{name}:* {said}\n" for name, said in lines)
+
+    def after(self, *names):
+        """Save the role types, in order, as these names, None taking one off."""
+        form = self.roles_form()
+        for track, name in zip(form["tracks"], names, strict=True):
+            track["name"] = name
+        form["tracks"] = [track for track in form["tracks"] if track["name"] is not None]
+        self.save(self.draft("roles", form))
+        self.load()
+
+    def lines(self):
+        return runnotes.emphasis_tracks(profile.read("run_notes"))
+
+    def told(self, track):
+        """The line a run for a job filed under this role type is told is its own."""
+        said = myroles.told({"title": "Staff Engineer", "track": track}, self.root, tomllib.loads(profile.read("config")))[0]
+        return said.partition("the line for “")[2].partition("”")[0]
+
+    def test_one_in_another_case_follows_a_rename_and_goes_when_the_role_type_does(self):
+        self.begin([("ai systems", "the agents lead."), ("Tools", "the tests lead.")])
+        self.after("Agents", "Leadership")
+        self.assertEqual(self.lines(), [("Agents", "the agents lead."), ("Tools", "the tests lead.")])
+        self.assertEqual([self.told(name) for name in ("AI systems", "ai systems", "Agents")], ["Agents"] * 3)
+        self.assertEqual(self.view["my_roles"]["leads"]["Agents"], "the agents lead.")
+        self.begin([("ai systems", "the agents lead."), ("Tools", "the tests lead.")])
+        self.after(None, "Leadership")
+        self.assertEqual(self.lines(), [("Tools", "the tests lead.")])
+
+    def test_one_in_another_case_stays_as_written_when_nothing_is_renamed(self):
+        self.begin([("ai systems", "the agents lead.")])
+        self.after("AI systems", "Leading")
+        self.assertEqual(self.lines(), [("ai systems", "the agents lead.")])
+
+    def test_a_role_type_renamed_by_hand_still_has_the_line_left_under_its_old_name(self):
+        self.begin([("ai systems", "the agents lead.")], [("Agents", "AI systems")])
+        self.assertEqual([self.told(name) for name in ("AI systems", "Agents", "Leadership")], ["ai systems", "", ""])
+        # One typed since on My roles is what the page shows, so it's what the job is told.
+        self.save(self.draft("my_roles", {"leads": {"Agents": "the evaluations lead."}}))
+        self.assertEqual(self.lines(), [("ai systems", "the agents lead."), ("Agents", "the evaluations lead.")])
+        self.assertEqual([self.told(name) for name in ("AI systems", "Agents")], ["Agents"] * 2)
+        # Its picks were left under the old name too, and reach the job beside the line.
+        self.save(self.draft("my_roles", {"roles": [role("AI systems", ["no such title"], ["Timeline › Education"])]}))
+        self.assertEqual(self.told("AI systems"), "ai systems")
+
+    def test_of_two_that_differ_in_case_the_one_shown_moves_and_the_other_stays(self):
+        both = [("ai systems", "an older one."), ("AI systems", "the agents lead.")]
+        self.begin(both)
+        self.assertEqual((self.view["my_roles"]["leads"]["AI systems"], self.told("AI systems")), ("the agents lead.", "AI systems"))
+        self.after("Agents", "Leadership")
+        self.assertEqual(self.lines(), [both[0], ("Agents", "the agents lead.")])
+        self.assertEqual(self.told("AI systems"), "Agents")
+        self.begin(both)
+        self.after(None, "Leadership")
+        self.assertEqual(self.lines(), both[:1])
+
+
+    def test_one_with_only_a_list_under_it_keeps_the_list_through_a_rename(self):
+        self.begin([("AI systems", "x"), ("Tools", "the tests lead.")])
+        path = self.root / "profile" / "run-notes.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("systems:* x", "systems:*\n    - the agents lead"), encoding="utf-8", newline="\n")
+        self.load()
+        self.after("Agents", "Leadership")
+        self.assertEqual(profile.read("run_notes"),
+                         "- **Emphasis by track:**\n  - *Agents:*\n    - the agents lead\n  - *Tools:* the tests lead.\n")
+
+    def test_role_types_that_differ_in_case_never_take_each_others(self):
+        line = [("AI systems", "the agents lead.")]
+        for name in ("Agents", None):
+            with self.subTest(name=name):
+                self.begin(line, ("AI systems", "ai systems"))
+                self.after("AI systems", name)
+                self.assertEqual(self.lines(), line)
+        # One that's neither's exactly stays for the role type that does.
+        self.begin([("Ai Systems", "the agents lead.")], ("AI systems", "ai systems"))
+        self.after(None, "Agents")
+        self.assertEqual(self.lines(), [("Agents", "the agents lead.")])
+
+    def test_a_rename_that_only_changes_the_case_keeps_the_line_shown(self):
+        for lines, want in (([("AI systems", "one.")], [("AI Systems", "one.")]), ([("ai systems", "one.")], [("AI Systems", "one.")]),
+                            ([("ai systems", "two."), ("AI systems", "one.")], [("ai systems", "two."), ("AI Systems", "one.")])):
+            with self.subTest(lines=lines):
+                self.begin(lines)
+                self.after("AI Systems", "Leadership")
+                self.assertEqual(self.lines(), want)
+                self.assertEqual((self.view["my_roles"]["leads"]["AI Systems"], self.told("AI systems")), ("one.", "AI Systems"))
+
+    def test_a_rename_onto_a_name_with_a_line_already_is_refused(self):
+        """Two lines of one name would leave the second unread, or give a role type another's words."""
+        for lines, names in (([("Agents", "a."), ("AI systems", "b.")], ("Agents", "Leadership")),
+                             ([("agents", "a."), ("AI systems", "b.")], ("Agents", "Leadership")),
+                             ([("Agents", "a."), ("AI systems", "b."), ("Leadership", "c.")], ("Agents", "AI systems")),
+                             ([("ai systems", "a."), ("AI systems", "b.")], ("ai systems", "Leadership"))):
+            with self.subTest(lines=lines):
+                self.begin(lines)
+                with self.assertRaisesRegex(ValueError, f"a line for “{lines[0][0]}” under Emphasis by track already, beside the one for “AI systems”"):
+                    self.after(*names)
+                self.assertEqual(self.lines(), lines)
+
+    def test_a_name_whose_line_moves_or_goes_in_the_same_save_is_free(self):
+        self.begin([("AI systems", "b."), ("Leadership", "c.")])
+        self.after("Leadership", "AI systems")
+        self.assertEqual(self.lines(), [("Leadership", "b."), ("AI systems", "c.")])
+        self.begin([("AI systems", "b."), ("Leadership", "c.")])
+        self.after(None, "AI systems")
+        self.assertEqual(self.lines(), [("AI systems", "c.")])
+
+
+class WrittenWith(ClaudeRun):
+    """The job's panel names the My roles entry its resume was written with, and nothing where that isn't known (#774)."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "profile" / "run-notes.md").write_text(self.notes("Agents"), encoding="utf-8")
+        self.conn.execute("UPDATE jobs SET title = 'Staff Engineer', track = 'Agents' WHERE id = ?", (self.job,))
+        self.conn.commit()
+        self.resume = self.folder / "resume.md"
+        # The same resume laid out otherwise, so each is a text of its own that passes.
+        self.second, self.third = (self.draft.replace("\n## ", f"{blank}\n## ", 1) for blank in ("\n", "\n\n"))
+
+    @staticmethod
+    def notes(name):
+        return f"## My roles\n\n### {name}\n- **Lead with:**\n  - Leadership\n"
+
+    def shown(self):
+        return server.job_detail(self.conn, self.job, CFG)["written_with"]
+
+    def pick_for(self, name):
+        (self.root / "profile" / "run-notes.md").write_text(self.notes(name), encoding="utf-8")
+
+    def rewrite(self, *drafts, which=refresh.RESUME_KIND):
+        self.claude(*drafts)
+        refresh.begin(self.conn, self.job, which)
+        return refresh.run(self.conn, CFG, self.job, claude="claude")
+
+    def tailor(self, does):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE id = ?", (self.job,))
+        self.conn.commit()
+
+        def fake(cmd, input=None, **kw):
+            does()
+            return subprocess.CompletedProcess(cmd, 0, stdout="Done.", stderr="")
+        with mock.patch.object(claude_code, "run_process", side_effect=fake):
+            return daily.tailor(self.conn, CFG, self.job, "claude", time.monotonic() + 3600)
+
+    def test_a_draft_from_before_or_by_hand_says_nothing(self):
+        self.assertEqual(self.shown(), "")
+
+    def test_a_run_and_a_rewrite_each_say_theirs(self):
+        self.tailor(lambda: self.resume.write_text(self.second, encoding="utf-8"))
+        self.assertEqual(self.shown(), "Agents")
+        self.pick_for("Other")  # What's picked now is no part of a draft already written.
+        self.assertEqual(self.shown(), "Agents")
+        self.conn.execute("UPDATE jobs SET track = 'Other' WHERE id = ?", (self.job,))
+        self.assertTrue(self.rewrite(self.third))
+        self.assertEqual(self.shown(), "Other")
+
+    def test_a_role_type_renamed_since_is_named_as_it_was_and_is(self):
+        self.assertTrue(self.rewrite(self.second))
+        cfg = {**CFG, "track": [{"name": "Applied AI", "renamed_from": ["Agents"]}]}
+        said = [server.job_detail(self.conn, self.job, cfg)["written_with"]]
+        self.pick_for("applied ai")  # As a rename on Roles you want leaves it: no entry has the old name.
+        said.append(server.job_detail(self.conn, self.job, cfg)["written_with"])
+        self.assertEqual(said, ["Agents", "Agents, now Applied AI"], "an entry of the old name is still the one to open")
+        self.assertEqual(self.shown(), "Agents", "with no role type that was called that, it's only what it was")
+
+    def test_one_written_with_no_entry_says_nothing(self):
+        self.assertTrue(self.rewrite(self.second))
+        self.assertEqual(self.shown(), "Agents")
+        self.pick_for("Other")
+        self.assertTrue(self.rewrite(self.third))
+        self.assertEqual(self.shown(), "")
+
+    def test_a_rewrite_that_leaves_the_resume_alone_changes_nothing_said(self):
+        self.assertTrue(self.rewrite(self.draft))  # Handed back as it was: no run is known to have written it.
+        self.assertEqual(self.shown(), "")
+        self.assertTrue(self.rewrite(self.second))
+        self.pick_for("Other")
+        self.conn.execute("UPDATE jobs SET track = 'Other' WHERE id = ?", (self.job,))
+        self.assertTrue(self.rewrite(self.second))
+        self.assertEqual(self.shown(), "Agents")
+
+    def test_a_rewrite_that_fails_leaves_the_earlier_one_said(self):
+        self.assertTrue(self.rewrite(self.second))
+        self.pick_for("Other")
+        self.conn.execute("UPDATE jobs SET track = 'Other' WHERE id = ?", (self.job,))
+        bad = self.draft + "\n- Raised uptime 77%.\n"
+        self.assertFalse(self.rewrite(bad, bad, bad))
+        self.assertEqual(self.shown(), "Agents")
+
+    def test_your_own_edit_here_keeps_it_and_one_made_elsewhere_drops_it(self):
+        self.assertTrue(self.rewrite(self.second))
+        drafts.save(self.conn, CFG, self.job, {"resume": self.third})
+        self.assertEqual(self.shown(), "Agents")
+        self.resume.write_bytes(self.resume.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertEqual(self.shown(), "Agents", "only its line endings changed")
+        self.resume.write_text("# Somebody\n\nA resume from somewhere else.\n", encoding="utf-8")
+        self.assertEqual(self.shown(), "")
+        self.resume.unlink()
+        self.assertEqual(self.shown(), "")
 
 
 class OnThePageMyRoles(ClaudeRun, support.OnThePage):
@@ -638,6 +1009,96 @@ class OnThePageMyRoles(ClaudeRun, support.OnThePage):
         saved = myroles.read(profile.read("run_notes"))[0]
         self.assertEqual((saved["name"], saved["titles"]), ("Product management", ["product manager"]))
         self.assertEqual((saved["lead"], saved["also"]), (["Harbor Study (capstone)", "Leadership"], ["Timeline › Education"]))
+
+    def test_what_drafts_lead_with_is_typed_here_and_linked_from_where_it_was(self):
+        box = "What drafts lead with for Engineering leadership"
+
+        def look(page, _dialogs):
+            page.wait_for_selector(".profile-main summary:text-is('Advanced')")
+            first = page.inner_text(".profile-stage-head")
+            page.click(".profile-main summary:text-is('Advanced')")
+            there = page.get_by_label(box).count()
+            page.locator(".profile-main details.profile-advanced a[href='#profile/my_roles']").focus()
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".my-role")
+            steers = page.inner_text(".profile-stage-head")
+            card = page.locator(".my-role", has_text="Engineering leadership").first
+            card.locator("summary").focus()
+            page.keyboard.press("Enter")
+            was = card.get_by_label(box).input_value()
+            card.get_by_label(box).fill("the hiring leads")
+            page.click(".profile-foot button:has-text('Save')")
+            page.wait_for_function("() => profileData.my_roles.leads['Engineering leadership'] === 'the hiring leads'")
+            return first, there, steers, was, page.get_by_label(box).input_value()
+
+        first, there, steers, was, now = self.on_page(look, "#profile/roles")
+        self.assertIn("This decides which postings Pyrite keeps", first)
+        self.assertIn("This only steers drafts", steers)
+        self.assertEqual((there, was, now), (0, "team management, hiring and launches lead.", "the hiring leads"))
+        self.assertIn("*Engineering leadership:* the hiring leads", profile.read("run_notes"))
+
+    def test_a_card_whose_name_is_a_role_types_has_its_line_and_no_other_card_does(self):
+        text = profile.read("run_notes") + "\n## My roles\n\n### ai systems\n- **Lead with:**\n  - Leadership\n\n### Product\n- **Titles:** product\n"
+        (self.root / "profile" / "run-notes.md").write_text(text, encoding="utf-8", newline="\n")
+
+        def look(page, _dialogs):
+            page.wait_for_selector(".my-role")
+            page.evaluate("() => document.querySelectorAll('.my-role').forEach((box) => { box.open = true; })")
+            boxes = page.locator("[aria-label^='What drafts lead with for']")
+            before = boxes.evaluate_all(
+                "(all) => all.filter((box) => box.checkVisibility()).map((box) => box.getAttribute('aria-label').slice(26))")
+            page.locator(".my-role").first.get_by_label("Role name").fill("Agents")
+            after = boxes.evaluate_all("(all) => all.filter((box) => box.checkVisibility()).length")
+            return before, after
+
+        before, after = self.on_page(look, "#profile/my_roles")
+        self.assertEqual(before[0], "AI systems")
+        self.assertEqual((len(before), after), (4, 3), "a role renamed isn't the role type any more, whose line stays as it was")
+
+    def test_a_role_of_your_own_given_a_role_types_name_adds_no_second_box_for_its_line(self):
+        def look(page, _dialogs):
+            page.wait_for_selector(".my-role")
+            page.evaluate("() => document.querySelectorAll('.my-role').forEach((box) => { box.open = true; })")
+            boxes = page.get_by_label("What drafts lead with for AI systems")
+            boxes.fill("the agents lead")
+            page.click("button:has-text('+ Add a role')")
+            page.locator(".my-role[open]").get_by_label("Role name").fill("ai systems")
+            page.evaluate("() => document.querySelectorAll('.my-role').forEach((box) => { box.open = true; })")
+            return boxes.count(), boxes.first.input_value(), page.locator(".my-role").first.get_by_label("What drafts lead with for AI systems").count()
+
+        self.assertEqual(self.on_page(look, "#profile/my_roles"), (1, "the agents lead", 1))
+
+    def test_a_kept_role_given_the_name_leaves_the_box_where_it_was_and_has_it_when_no_other_card_does(self):
+        text = "## My roles\n\n### Product\n- **Titles:** product\n\n### AI systems\n- **Lead with:**\n  - Leadership\n"
+        (self.root / "profile" / "run-notes.md").write_text(text, encoding="utf-8", newline="\n")
+
+        def look(page, _dialogs):
+            page.wait_for_selector(".my-role")
+            page.evaluate("() => document.querySelectorAll('.my-role').forEach((box) => { box.open = true; })")
+            has = "() => [...document.querySelectorAll('.my-role')].slice(0, 2).map((card) => card.querySelectorAll('[aria-label=\"What drafts lead with for AI systems\"]').length)"
+            page.locator(".my-role").nth(0).get_by_label("Role name").fill("AI systems")
+            seen = [page.evaluate(has)]
+            page.locator(".my-role").nth(1).get_by_label("Role name").fill("Agents")
+            return [*seen, page.evaluate(has)]
+
+        self.assertEqual(self.on_page(look, "#profile/my_roles"), [[0, 1], [1, 0]])
+
+    def test_generic_resume_links_here_and_the_panel_names_the_entry(self):
+        myroles.wrote(self.conn, self.job, "Agents", None, (self.folder / "resume.md").read_bytes())
+
+        def look(page, _dialogs):
+            page.wait_for_selector(".profile-main a[href='#profile/my_roles']")
+            page.evaluate(f"() => {{ location.hash = '#job-{self.job}'; }}")
+            page.wait_for_selector("#drawer dl.facts")
+            facts = page.inner_text("#drawer dl.facts")
+            page.locator("#drawer dl.facts a[href='#profile/my_roles']").focus()
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".my-role")
+            return facts, page.is_visible("#drawer")
+
+        facts, still = self.on_page(look, "#profile/generic")
+        self.assertRegex(facts, r"Resume written with\s+Agents, from My roles")
+        self.assertFalse(still)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from support import CFG, Base, answered
 
-from pyrite import demo, offers, outcomes, server, store, worksearch
+from pyrite import demo, offers, outcomes, pagestate, server, store, worksearch
 
 TERMS = {"base": "158,000", "per": "year", "bonus": "10% annual target", "equity": "None", "start": "2027-01-05", "answer_by": "2026-12-14"}
 
@@ -165,7 +165,7 @@ class Accepting(Offered):
         self.assertIn({"label": "accepted", "count": 1}, state["closed"])
         self.assertEqual((state["stats"]["offers"], state["stats"]["accepted"]), (1, 1))
         self.assertEqual(self.shown(job)["closing_note"], "Start Jan 5.")
-        self.assertIn(job, {j["id"] for j in state["jobs"] if j["status"] in server.CLOSED_STATUSES})
+        self.assertIn(job, {j["id"] for j in state["jobs"] if j["status"] in pagestate.CLOSED_STATUSES})
 
     def test_reopening_puts_it_back_at_offer_with_its_answer_step(self):
         job = self.offer()
@@ -332,7 +332,7 @@ class WrapUp(Offered):
         self.assertEqual(wrap()[0]["detail"], "3 drafts haven't been sent. Pass on them on the Offer page.")
         self.act(self.taken, action="wrap_up", which="drafts")
         self.assertEqual(wrap(), [])
-        self.assertIn("Wrap up", server.INBOX_CAUSES)
+        self.assertIn("Wrap up", pagestate.INBOX_CAUSES)
 
     def test_wrapping_up_starts_with_mail_that_may_take_the_offer_back(self):
         store.log_event(self.conn, self.taken, store.REPLY_DETECTED, "From HR <hr@wonka.com> | Subject: Your offer | Date: 2026-12-10 16:30:00 UTC")
@@ -358,9 +358,9 @@ class Shown(unittest.TestCase):
         icons = set(re.findall(r"(\w+): \"", re.search(r"const STAGE_ICONS = \{(.*?)\};", script, re.S).group(1)))
         page = (server.STATIC / "index.html").read_text(encoding="utf-8")
         filters = set(re.findall(r'<option value="(\w+)">', re.search(r'<select id="archive-outcome".*?</select>', page, re.S).group(0)))
-        self.assertEqual(labels, set(server.CLOSED_STATUSES))
+        self.assertEqual(labels, set(pagestate.CLOSED_STATUSES))
         # Two aren't statuses: a reason for being passed on, and a rejection that came with encouragement.
-        self.assertEqual(filters, {*server.CLOSED_STATUSES, "left_out", "encouraged"})
+        self.assertEqual(filters, {*pagestate.CLOSED_STATUSES, "left_out", "encouraged"})
         self.assertEqual(icons, set(store.STATUSES))
 
 

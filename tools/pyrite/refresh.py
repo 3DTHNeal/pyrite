@@ -390,7 +390,7 @@ def prompt(job, folder: str, feedback: str = "", polish: str = "", missing: str 
         today = date.today()
         text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
     text += about + skillage.prompt_section(skillage.signals(job["description"] or "", today))
-    text += myroles.prompt_section(job, ROOT)
+    text += myroles.prompt_section(job, ROOT, cfg)
     # The AI usage review's fact lines, only when the job asks for AI skills: otherwise they aren't a source for it.
     posting = checks.posting_text(job, ROOT / folder)
     text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)
@@ -525,8 +525,10 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
     resume_blocked, about = resume_blocks(job), known.prompt_section(conn, cfg, job, folder)
     feedback, last_said, lacked = "", "", ""
     missing: NoDocument | None = None
+    before = left.get(DRAFT)
     for _ in range(ATTEMPTS):
         job = get_job(conn, job_id)
+        led_by = myroles.told(job, ROOT, cfg)[1]
         text = prompt(job, folder, feedback, missing=lacked if missing else "", which=which, ask=ask, cfg=cfg, about=about)
         try:
             summary = _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
@@ -542,6 +544,7 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
             raise RefreshFailed(MOVED_ON)  # Recorded as sent while it was built, so there's nothing left to rewrite.
         if report["ok"]:
             _polish(conn, cfg, job_id, folder, claude, report, deadline, which, ask, left, judged)
+            myroles.wrote(conn, job_id, led_by, before, left.get(DRAFT))  # A letter's run has no resume in `left`.
             return summary
         if checks.unfixable(report):
             raise RefreshFailed("; ".join(report["errors"]))

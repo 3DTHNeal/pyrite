@@ -59,8 +59,8 @@ class Roles(unittest.TestCase):
     def form(self) -> dict[str, Any]:
         """The section's form as the page first fills it in: everything as it is."""
         roles = self.view["roles"]
-        return {"tracks": [{key: track[key] for key in ("index", "name", "titles", "patterns", "needs_level", "industries",
-                                                         "emphasis")} for track in roles["tracks"]],
+        return {"tracks": [{key: track[key] for key in ("index", "name", "titles", "patterns", "needs_level", "industries")}
+                           for track in roles["tracks"]],
                 "roles_so_far": roles["roles_so_far"]["text"],
                 **{key: list(roles[key]) for key in ("level_top", "level_mid", "exclude_titles")},
                 "keywords": [list(row) for row in roles["keywords"]], "flags": [list(row) for row in roles["flags"]]}
@@ -174,7 +174,7 @@ class Roles(unittest.TestCase):
     def test_a_new_role_type_can_be_limited_to_industries(self):
         form = self.form()
         form["tracks"].append({"index": None, "name": "Software", "titles": ["software engineer"], "patterns": [],
-                               "needs_level": False, "industries": ["Robotics"], "emphasis": ""})
+                               "needs_level": False, "industries": ["Robotics"]})
         config = lf(self.draft(form), "config")
         self.assertIn('[[track]]\nname = "Software"\ntitles = ["software engineer"]\nindustries = ["Robotics"]\n'
                       'needs_level = false\n', config)
@@ -354,13 +354,12 @@ class RolesForm(support.ProfileSection):
     def track(self, form: dict[str, Any], name: str) -> dict[str, Any]:
         return next(t for t in form["tracks"] if t["name"] == name)
 
-    def test_role_types_are_read_with_their_patterns_and_emphasis(self):
+    def test_role_types_are_read_with_their_patterns(self):
         roles = self.view["roles"]
         self.assertEqual([t["name"] for t in roles["tracks"]], ["AI systems", "Embedded, controls and simulation",
                                                                  "Engineering leadership", "Technical program and product"])
         lead = roles["tracks"][2]
         self.assertEqual((lead["titles"], len(lead["patterns"]), lead["needs_level"]), ([], 3, False))
-        self.assertEqual(lead["emphasis"], "team management, hiring and launches lead.")
         self.assertIn("junior", roles["exclude_titles"])
         self.assertNotIn("Until it's built", next(s for s in profile.STEPS if s["id"] == "roles")["meanwhile"])
         self.assertIn(b'src="/static/profile/roles.js"', server.page())
@@ -376,21 +375,19 @@ class RolesForm(support.ProfileSection):
     def test_a_new_role_type_is_written_with_plain_titles_and_comments_stay(self):
         form = self.roles_form()
         form["tracks"].append({"index": None, "name": "Data platform", "titles": ["data engineer", "Analytics Engineer"],
-                               "patterns": [], "needs_level": True, "emphasis": "the pipeline rewrite leads"})
+                               "patterns": [], "needs_level": True})
         result = self.draft("roles", {**form, "test": "Staff Data Engineer"})
         config = lf(result, "config")
         self.assertIn('[[track]]\nname = "Data platform"\ntitles = ["data engineer", "Analytics Engineer"]\nneeds_level = true\n\n[scoring]', config)
         before = profile.read("config").replace("\r\n", "\n")
         # Every other line, the comments and the hand-written patterns among them, is as it was.
         self.assertEqual(config.replace('\n[[track]]\nname = "Data platform"\ntitles = ["data engineer", "Analytics Engineer"]\nneeds_level = true\n', ""), before)
-        self.assertIn("  - *Data platform:* the pipeline rewrite leads\n- **Wording:**", lf(result, "run_notes"))
-        self.assertEqual(result["count"], 2)
+        self.assertEqual((set(result["changes"]), result["count"]), ({"config"}, 1))
         self.assertEqual(result["preview"]["test"]["track"], "Data platform")
         self.assertEqual(result["code"], [])
         self.save(result)
         added = self.track(self.roles_form(), "Data platform")
-        self.assertEqual((added["titles"], added["patterns"], added["emphasis"]),
-                         (["data engineer", "Analytics Engineer"], [], "the pipeline rewrite leads"))
+        self.assertEqual((added["titles"], added["patterns"]), (["data engineer", "Analytics Engineer"], []))
         self.assertEqual(self.draft("roles", self.roles_form())["changes"], {})
 
     def test_a_plain_title_goes_beside_the_patterns_which_stay(self):
@@ -453,7 +450,7 @@ class RolesForm(support.ProfileSection):
         self.assertEqual(self.draft("roles", self.roles_form())["changes"], {})
         form = self.roles_form()
         form["tracks"].insert(0, {"index": None, "name": "Data platform", "titles": ["data engineer"], "patterns": [],
-                                  "needs_level": False, "emphasis": ""})
+                                  "needs_level": False})
         form["exclude_titles"].append("trainee")
         config = self.draft("roles", form)["changes"]["config"]
         self.assertEqual(config.count("\n"), config.count("\r\n"))
@@ -499,7 +496,7 @@ class RolesForm(support.ProfileSection):
         self.assertEqual((tried["track"], tried["tracks"]), (None, []))
         form = self.roles_form()
         form["tracks"].append({"index": None, "name": "Data platform", "titles": ["data engineer"], "patterns": [],
-                               "needs_level": True, "emphasis": ""})
+                               "needs_level": True})
         tried = self.draft("roles", {**form, "test": "Data Engineer"})["preview"]["test"]
         self.assertIsNone(tried["track"])
         self.assertEqual(tried["tracks"], [{"name": "Data platform", "plain": "data engineer", "pattern": None,
@@ -700,7 +697,7 @@ class LeftOut(support.ProfileSection):
         self.assertEqual(sorted(row["title"] for row in left["sample"]), ["Head Gardener", "Pastry Chef"])
         form = self.roles_form()
         form["tracks"].append({"index": None, "name": "Gardens", "titles": ["gardener"], "patterns": [],
-                               "needs_level": False, "emphasis": ""})
+                               "needs_level": False})
         left = self.draft("roles", form)["preview"]["left_out"]
         self.assertEqual([(row["company"], row["title"]) for row in left["let_in"]], [("Acme", "Head Gardener")])
 
@@ -765,7 +762,7 @@ class ScoreLimits(support.ProfileSection):
         form = self.roles_form()
         self.assertFalse(any(track["local_only"] for track in form["tracks"]))
         form["tracks"].append({"index": None, "name": "Data near home", "titles": ["data engineer"], "patterns": [],
-                               "needs_level": False, "local_only": True, "emphasis": ""})
+                               "needs_level": False, "local_only": True})
         result = self.draft("roles", {**form, "test": "Data Engineer"})
         tracks = tomllib.loads(lf(result, "config"))["track"]
         self.assertIs(tracks[-1]["local_only"], True)
