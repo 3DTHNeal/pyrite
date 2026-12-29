@@ -81,13 +81,13 @@ profileStep("workspace", {
         kept.copies.length
           ? h("ol", { class: "profile-copies" }, kept.copies.map((copy) => h("li", {},
             h("time", { datetime: copy.at }, profileDay(copy.at)), h("span", { class: "muted" }, ` · ${profileSize(copy.bytes)}${copy.daily ? " · made by the board check" : copy.auto ? " · made by Pyrite before a change" : ""} · ${kept.folder}/${copy.name} `),
-            about.demo ? null : putBack(copy, error))))
+            about.demo ? null : putBack(copy, error, about))))
           : h("p", { class: "empty" }, `No copies in ${kept.folder} yet.`),
         h("div", { class: "part-actions" }, make,
           h("span", { class: "muted" }, `Pyrite keeps the newest ${kept.keep} you made, the board check's newest ${kept.keep_daily}, and the newest ${kept.keep_auto} it made before a change. It's safe while a run is going.`)),
         error,
-        h("p", { class: "muted" }, "Put back copies the database as it is first, so it can be undone the same way. "
-          + "It's refused while a run is going, and restarts the dashboard. In a terminal, pyrite backup and pyrite restore do the same."));
+        h("p", { class: "muted" }, `${about.database.exists ? "Put back copies the database as it is first, so it can be undone the same way. It's" : "Put back is"} `
+          + "refused while a run is going, and restarts the dashboard. In a terminal, pyrite backup and pyrite restore do the same."));
     };
 
     // The second folder: which it is, when a copy last got there, and what's in it. The folder itself is only looked at
@@ -127,7 +127,7 @@ profileStep("workspace", {
           fill(list, copies.length
             ? h("ol", { class: "profile-copies" }, copies.map((copy) => h("li", {},
               h("time", { datetime: copy.at }, profileDay(copy.at)), h("span", { class: "muted" },
-                ` · ${profileSize(copy.bytes)}${copy.mine ? "" : ` · from ${copy.workspace}`} · ${copy.name} `), putBack(copy, error))))
+                ` · ${profileSize(copy.bytes)}${copy.mine ? "" : ` · from ${copy.workspace}`} · ${copy.name} `), putBack(copy, error, about))))
             : h("p", { class: "empty" }, "No backups there."));
           announce(copies.length ? `${profileCount(copies.length, "backup")} there.` : "No backups there.");
         } catch (err) {
@@ -168,12 +168,13 @@ profileStep("workspace", {
       return h("li", {}, h("span", {}, `${folder}/ `), button);
     })));
 
-    // Put back: the database becomes the copy, after a copy of it as it is now. The dashboard restarts, so the page reloads.
-    const putBack = (copy, error) => {
+    // Put back: the database becomes the copy, after a copy of it as it is now, if there is one. The dashboard restarts, so the page reloads.
+    const putBack = (copy, error, about) => {
       const button = h("button", { class: "btn small", type: "button" }, "Put back");
       button.addEventListener("click", async () => {
-        if (!window.confirm(`Put back the copy from ${profileDay(copy.at)}? Everything since then leaves the database, `
-          + "after a copy of it as it is now is made, so you can put that back to undo this.")) return;
+        if (!window.confirm(`Put back the copy from ${profileDay(copy.at)}? ${about.database.exists
+          ? "Everything since then leaves the database, after a copy of it as it is now is made, so you can put that back to undo this."
+          : "There's no data/pyrite.db now, so no copy of it is made first."}`)) return;
         button.disabled = true;
         error.textContent = "";
         try {
@@ -200,8 +201,10 @@ profileStep("workspace", {
       const to = h("input", { type: "date" });
       const save = h("a", { class: "btn", href: "/api/applications.csv", download: "" }, "Save as a spreadsheet");
       save.addEventListener("click", (e) => {
-        const wrong = from.value && to.value && from.value > to.value;
-        error.textContent = wrong ? "The first day is after the last." : "";
+        // A day typed in part reads as empty, which would save every one.
+        const part = [from, to].find((box) => box.validity.badInput);
+        const wrong = part || (from.value && to.value && from.value > to.value);
+        error.textContent = part ? `Finish the ${part === from ? "first" : "last"} day, or clear it.` : wrong ? "The first day is after the last." : "";
         if (wrong) e.preventDefault();
         save.href = `/api/applications.csv?from=${from.value}&to=${to.value}`;
       });

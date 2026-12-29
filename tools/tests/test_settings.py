@@ -1,5 +1,6 @@
 """The dashboard's Settings tab, facts.md and approved-terms.txt edited as text, and opening a database made by an older version."""
 import json
+import os
 import re
 import tempfile
 import threading
@@ -293,6 +294,20 @@ class HowPyriteRuns(SettingsBase):
     def shown(self, name: str) -> dict[str, Any]:
         return next(field for section in options.view()["sections"] for panel in section["panels"]
                     for field in panel["fields"] if field["id"] == name)
+
+    def test_the_claude_section_names_the_service_claude_code_is_pointed_at(self):
+        def said():
+            section = next(section for section in options.view()["sections"] if section["id"] == "claude")
+            return section["intro"], " ".join(section["notes"])
+        intro, notes = said()
+        self.assertIn("signed in to your own Claude plan", intro)
+        self.assertIn("sends to Anthropic", notes)
+        for env, service in (({"CLAUDE_CODE_USE_BEDROCK": "1"}, "Amazon Bedrock"), ({"ANTHROPIC_BASE_URL": "https://llm.contoso.example/v1"}, "llm.contoso.example")):
+            with self.subTest(service), mock.patch.dict(os.environ, env):
+                intro, notes = said()
+                self.assertEqual(intro, f"Pyrite judges and writes through Claude Code on this computer, which sends to {service}.")
+                self.assertIn(f"what every Claude run sends to {service}, and", notes)
+                self.assertNotIn("Anthropic", notes)
 
     def test_each_setting_shows_what_the_file_holds_or_what_pyrite_does_without_it(self):
         self.path.write_text(SETTINGS_TOML + '\n[inbox]\nsource = "gmail"\nlookback_days = 21\n', encoding="utf-8", newline="\n")
