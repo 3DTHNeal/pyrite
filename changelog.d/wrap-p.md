@@ -11,3 +11,4 @@
 - An employer or a title set in under a job's dates is read as one, not as a bullet, and so is an employer that ends in "Inc." with no town. Bullets with no mark and no full stop stay apart.
 - A subheading under a title is no longer read as its employer where one with its own dates is above them both, and it's named, in case it is one. Lines between a title and its first bullet are kept. Before, some were left out without a word.
 - A town given as an area, such as "Duluth, MN area", is read as the job's place.
+- Under **Import facts**, the lines that were left out stay unfolded after you add one of them. On a busy computer they could fold shut.
