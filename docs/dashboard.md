@@ -260,7 +260,7 @@ Each card under **Being tailored** says what happens to it next, and the column 
 | **Left to you** | You edited the draft by hand, or its documents couldn't be built |
 | **Stopped retrying** | It used up its tries at the fact check |
 | **Being rewritten** | A refresh is running |
-| **Deadline passed** | The next check of the boards passes on it, unless you pick it |
+| **Deadline passed** | Its closing date has gone by, so no run writes it unless you pick it. It stays while its board still lists it |
 
 ### Being tailored
 
@@ -286,7 +286,7 @@ A posting that may close before its turn is named at the top, and its pill says 
 
 A desk for applying one draft at a time on the employer's own site, with every draft at the stage listed beside it.
 
-**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score. One Claude never judged goes with the good fits, and its line says **Not judged**. One whose notes say your record is under a minimum the posting states is marked **Below a stated minimum**. Any whose place is closed to you go last.
+**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score. One whose closing date has gone by goes after those. One Claude never judged goes with the good fits, and its line says **Not judged**. One whose notes say your record is under a minimum the posting states is marked **Below a stated minimum**. Any whose place is closed to you go last.
 
 A draft whose resume is being refreshed waits at the end until its new verdict is in. The column on the Pipeline board, the **Send** items on To do and the field report's "send first" go by the same order.
 

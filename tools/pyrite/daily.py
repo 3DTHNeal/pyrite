@@ -39,6 +39,7 @@ from . import (
     whyfailed,
 )
 from .claude_code import CantGoOn, ClaudeFailed, OutOfTime, find_claude
+from .deadline import past
 from .pipeline import (
     BOARD_FIELDS,
     JUDGE_SAID,
@@ -807,7 +808,8 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
 
     # Picked from every draft that can go, by the order To do lists them in, so a strong draft from yesterday still
     # leads a stretch written today, and the report and the list name the same one.
-    can_go = ready_to_send(conn, cfg)
+    # Never one whose closing date has gone by.
+    can_go = [job for job in ready_to_send(conn, cfg) if not past(job)]
     first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written,
              worth_a_look(can_go[0])) if can_go else None
     # Some of the work, but not all of it: what Claude's failures cost opens the report, marked (#622).

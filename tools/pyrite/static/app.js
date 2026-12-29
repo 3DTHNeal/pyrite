@@ -1490,15 +1490,18 @@ const bothDaysGone = (job) => Boolean(job.deadline_later) && job.deadline_later_
 const bothDays = (job) => `The posting took applications until ${dayName(job.deadline)}, then until ${dayName(job.deadline_later)}, and both have passed.`;
 const firstDayGone = (job) => `${job.deadline_put_off ? "its deadline was" : "it took applications at least until"} ${dayName(job.deadline)}, and it also says it takes applications until ${dayName(job.deadline_later)}`;
 
+// What the next board check does about a firm closing date gone by: nothing while a board you watch still lists the job, as the
+// server says (discover.kept_past), or passes on it.
+const pastNext = (job) => (job.deadline_kept ? "You kept it anyway, so no board check passes on it."
+  : job.kept_past || "The next board check passes on it for that. Undo the pass if it's still up.");
+
 // When the posting stops taking applications. Only worth showing until you've sent one.
 function deadlinePill(job) {
   const days = job.days_to_deadline;
   if (days === null || days === undefined || !NOT_SENT.includes(job.status)) return null;
   const on = shortDate(job.deadline);
   if (bothDaysGone(job)) {
-    const next = job.deadline_firm === false ? "No board check passes on it for that. Check it's still up."
-      : job.deadline_kept ? "You kept it anyway, so no board check passes on it."
-        : "The next board check passes on it for that. Undo the pass if it's still up.";
+    const next = job.deadline_firm === false ? "No board check passes on it for that. Check it's still up." : pastNext(job);
     return pill("muted", `Deadline ${shortDate(job.deadline_later)} passed`, `${bothDays(job)} ${next}`);
   }
   if (days < 0 && job.deadline_later) return pill(job.decide_soon ? "warn" : "muted", "May close any day", `${capitalized(firstDayGone(job))}.`);
@@ -1509,8 +1512,7 @@ function deadlinePill(job) {
   if (days < 0 && job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
   }
-  if (days < 0 && job.deadline_kept) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed. You kept it anyway, so no board check passes on it.");
-  if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next board check passes on it. Undo the pass if it's still up.");
+  if (days < 0) return pill("muted", `Deadline ${on} passed`, `The posting's stated deadline has passed. ${pastNext(job)}`);
   // A floor to come, such as a priority date, isn't when it closes, so it isn't "Apply by" and never turns red.
   if (job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", `Open until at least ${on}`,
@@ -1616,11 +1618,11 @@ const outsidePills = (job) => flagPills(job, (job.flags || []).filter((flag) => 
 const TAILOR_NEXT = ["Being rewritten", "Next run", "Later run", "In line", "Held by your limit", "Held back", "Left to you",
   "Stopped retrying", "Deadline passed"];
 const TAILOR_SKIPPED = { dealbreaker: "Held back", edited: "Left to you", build: "Left to you", check: "In line", stuck: "Stopped retrying",
-  expired: "Deadline passed" };
-// What Tailor this one first is called on a job with no line to be first in: one your dealbreakers or its passed deadline
-// hold back, which it has written anyway. A panel's own record has no place in line, so it's read from the state's.
+  expired: "Deadline passed", scam: "Held back" };
+// What Tailor this one first is called on a job with no line to be first in: one your dealbreakers, its passed deadline
+// or a scam's tells hold back, which it has written anyway. A panel's own record has no place in line, so it's read from the state's.
 const inLine = (job) => state.jobs.find((j) => j.id === job.id) || job;
-const tailorFirstLabel = (job) => (["dealbreaker", "expired"].includes(inLine(job).queue_skip) ? "Tailor it anyway" : "Tailor this one first");
+const tailorFirstLabel = (job) => (["dealbreaker", "expired", "scam"].includes(inLine(job).queue_skip) ? "Tailor it anyway" : "Tailor this one first");
 // The first in line has nothing to go ahead of, so nothing offers to put it first.
 const firstInLine = (job) => inLine(job).queue_place === 1;
 function tailorNext(job) {
@@ -5303,10 +5305,10 @@ function beforeApplyBlock(job) {
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined) {
     const on = dayName(job.deadline);
-    lines.push(bothDaysGone(job) ? `${bothDays(job)} Check it's still up before you spend time on it.` : days < 0 && job.deadline_later ? `${capitalized(firstDayGone(job))}.`
+    lines.push(bothDaysGone(job) ? `${bothDays(job)} ${job.kept_past ? `${job.kept_past} ` : ""}Check it's still up before you spend time on it.` : days < 0 && job.deadline_later ? `${capitalized(firstDayGone(job))}.`
       : (days < 0 && job.deadline_firm === false && !job.deadline_gone ? `It took applications at least until ${on}, so it may close any day.`
       : days < 0 && job.deadline_unsure ? tookUntil(job)
-      : days < 0 ? `The posting's stated deadline, ${on}, has passed. Check it's still up before you spend time on it.`
+      : days < 0 ? `The posting's stated deadline, ${on}, has passed. ${job.kept_past ? `${job.kept_past} ` : ""}Check it's still up before you spend time on it.`
         : job.deadline_firm === false ? `It takes applications at least until ${on}${days === 0 ? ", today" : days === 1 ? ", tomorrow" : `, in ${days} days`}. That's a floor, not a closing date, so applying by then is safest.`
         : days === 0 ? `Apply today. The posting gives ${on} as its deadline.`
           : `Apply by ${on}${days === 1 ? ", tomorrow" : `, in ${days} days`}.`)

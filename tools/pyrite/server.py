@@ -362,7 +362,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     last_run = last_full_sweep(conn)
     job = _enrich(get_job(conn, job_id), cfg, date.today().isoformat(), include_description=True,
                   swept_at=last_run["started_at"] if last_run else None, context=signals.context(conn, cfg, date.today()))
-    job["scam_signs"] = discover.scam_signs(conn, get_job(conn, job_id))
+    job.update(discover.marks(conn, get_job(conn, job_id), job, cfg))
     _attach_runs(job, _replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn),
                  _scam_alerts(mail.open_alerts(conn)))
     _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY),

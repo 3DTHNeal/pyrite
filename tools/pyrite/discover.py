@@ -80,6 +80,9 @@ LINK_MINUTES_AGAIN = 2
 # Days a job closed for a dead link is still asked about, in case the site was only having a bad morning. One its board
 # still lists is asked about for as long as it does.
 LINK_ASKED_AGAIN_DAYS = 14
+# Days after its closing date a job its board still lists has its text read at each check, in case the date moved. After
+# that, only where the board's list says something else of it.
+PAST_ASKED_DAYS = 30
 # Who can say a listing's page is gone.
 GONE_BY = (store.BY_YOU, store.BY_LINK)
 # How many of a board's jobs have to say their page is gone, every one asked about, before that says something about the
@@ -921,7 +924,7 @@ def _note_left_out(conn, key: str, result: dict[str, Any]) -> None:
 
 
 def _read_texts(source_ids: Iterable[str], read: Callable[[str], sources.Posting], deadline: float) -> dict[str, sources.Posting]:
-    """Postings read again: those of jobs stored with no text, about to be passed for a closing date gone by, or that their
+    """Postings read again: those of jobs stored with no text, whose closing date has gone by, or that their
     board may have edited."""
     found = {}
     for source_id in source_ids:
@@ -1032,8 +1035,9 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             known.setdefault(row["source_key"], set()).add(row["source_id"])
         textless, unread = _without_text(conn, cfg, {f"{kind}:{ident}" for kind, ident, _ in boards}, started)
         overdue: dict[str, list[str]] = {}
-        for job, _ in _overdue(conn, date.today(), cfg):
-            if not job["closes_on"]:  # The date you set needs no asking.
+        for job, info in _overdue(conn, date.today(), cfg):
+            # The date you set needs no asking, and a board that has left an old one up for weeks isn't asked at every check.
+            if not job["closes_on"] and info["days_to_deadline"] >= -PAST_ASKED_DAYS:
                 overdue.setdefault(job["source_key"], []).append(job["source_id"])
         followed: dict[str, dict[str, Any]] = {}
         for row in conn.execute(f"SELECT listings.* FROM listings JOIN jobs ON jobs.id = listings.job_id WHERE {_UNSENT} "
@@ -1711,14 +1715,18 @@ def _overdue(conn, today: date, cfg: dict[str, Any]) -> list[tuple[Any, dict[str
     places, found = deadline.your_places(cfg), []
     for job in conn.execute(f"SELECT * FROM jobs WHERE status IN ({','.join('?' * len(NOT_SENT))}) AND applied_at IS NULL", NOT_SENT).fetchall():
         info = deadline.for_stored(dict(job), ROOT / job["app_folder"] if job["app_folder"] else None, today, places)
-        if deadline.expired(info) and not conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'passed' AND detail LIKE ?",
-                                                       (job["id"], AUTO_PASSED + "%")).fetchone():
+        if deadline.expired(info) and not _passed_once(conn, job):
             found.append((job, info))
     return found
 
 
-def _may_have_moved(conn, job, cfg: dict[str, Any]) -> bool:
-    """Whether a board you watch lists a job, so its closing date is what that says now: one seen there lately, or on a board
+def _passed_once(conn, job) -> bool:
+    """Whether Pyrite passed on a job for its date before, which it does once."""
+    return conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'passed' AND detail LIKE ?", (job["id"], AUTO_PASSED + "%")).fetchone() is not None
+
+
+def _may_be_listed(conn, job, cfg: dict[str, Any]) -> bool:
+    """Whether a board you watch lists a job, so its closing date alone doesn't pass on it: one seen there lately, or on a board
     that hasn't been out of reach for as long as a listing counts for (_out_of_reach). Not one whose date you set."""
     if job["closes_on"] or job["source_key"] not in {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}:
         return False
@@ -1747,25 +1755,25 @@ def _moved_to(job, posting: sources.Posting, today: date, places: tuple[str, ...
 
 def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None = None,
                    read_today: dict[tuple[str, str], sources.Posting] | None = None) -> list[int]:
-    """Pass on each job not yet sent whose firm deadline has gone by (_overdue), unless its board has moved the date (#764).
-    `read_today` has the postings a board check has just read for that, by board and id. One its board still lists that
-    isn't among them, or whose text didn't come, or outside a board check, waits for the next check. The new date is kept
-    apart in `board_closes_on`, since a draft is checked against the text it was written from."""
+    """Pass on each job not yet sent whose firm deadline has gone by (_overdue), unless a board you watch still lists it. A date
+    read from words may be only for early applicants, or for somebody else, so while the board has the job up it stays, and
+    says its date has passed (kept_past). Taken down, it closes as any other (_settle). The date you set yourself passes on
+    it wherever it's listed.
+
+    `read_today` has the postings a board check has just read, by board and id. One that gives another date than the one gone
+    by moves it (#764), and the new one is kept apart in `board_closes_on`, since a draft is checked against the text it was
+    written from."""
     today, cfg = today or date.today(), cfg or {}
     passed = []
     for job, info in _overdue(conn, today, cfg):
-        if _may_have_moved(conn, job, cfg):
-            posting = (read_today or {}).get((job["source_key"], job["source_id"]))
-            if posting is None or not posting.description.strip():
-                continue
-            places = deadline.your_places(cfg)
-            moved = _moved_to(job, posting, today, places)
-            if moved is not None:
+        if _may_be_listed(conn, job, cfg):
+            posting, places = (read_today or {}).get((job["source_key"], job["source_id"])), deadline.your_places(cfg)
+            if posting and posting.description.strip() and (moved := _moved_to(job, posting, today, places)) is not None:
                 conn.execute("UPDATE jobs SET board_closes_on = ? WHERE id = ?", (moved, job["id"]))
                 was = deadline.label(info["deadline"])
                 log_event(conn, job["id"], CLOSING_MOVED, f"Its board says {deadline.label(moved)}, not {was}"
                           if moved and moved == _known_by(job, today, places)[0] else _moved_said(info["deadline"], moved))
-                continue
+            continue
         set_status(conn, job["id"], "passed",
                    f"{AUTO_PASSED}, {deadline.label(info['deadline'])}, has gone by"
                    + (f", and so has the later day it gave, {deadline.label(info['deadline_later'])}" if info["deadline_later"] else "")
@@ -1773,6 +1781,20 @@ def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None =
         passed.append(job["id"])
     conn.commit()
     return passed
+
+
+def kept_past(conn, job, cfg: dict[str, Any]) -> str:
+    """Why a job whose firm deadline has gone by isn't passed on, in a sentence, or "" where the next board check passes on it."""
+    if _passed_once(conn, job):
+        return "You put it back, so no board check passes on it again."
+    if not _may_be_listed(conn, job, cfg):
+        return ""
+    seen = conn.execute("SELECT last_seen FROM listings WHERE source_key = ? AND source_id = ?", (job["source_key"], job["source_id"])).fetchone()
+    board = conn.execute("SELECT last_run, last_error FROM source_status WHERE source_key = ?", (job["source_key"],)).fetchone()
+    # Up only as far as the last check of its board says: one that couldn't read it says nothing either way.
+    listed = board and not board["last_error"] and (seen or job)["last_seen"] >= (board["last_run"] or "")
+    return ("Its board still lists it, so Pyrite didn't pass on it." if listed
+            else "The last board check couldn't tell whether it's still listed, so Pyrite didn't pass on it.")
 
 
 def gate(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = (), link: str = "", title: str = "") -> str:
@@ -2571,6 +2593,13 @@ def scam_signs(conn, job) -> list[str]:
     """The scam tells in a job's posting, read as its board's only where its text is."""
     signs = quality.scam_signs(job["description"] or "")
     return list(quality.scam_signs(job["description"] or "", watched=True) if signs and _boards_text(conn, job) else signs)
+
+
+def marks(conn, row, job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """What the page and a run say of a job from its record and not its words alone: a scam's tells, and why one past its
+    closing date is still here. `job` is the row with its signals, `row` as the database has it."""
+    return {"scam_signs": scam_signs(conn, row),
+            "kept_past": kept_past(conn, row, cfg) if job["deadline_expired"] and job["status"] in NOT_SENT else ""}
 
 
 def judge(conn, row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:

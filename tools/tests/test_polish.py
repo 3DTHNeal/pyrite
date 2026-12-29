@@ -1059,6 +1059,23 @@ class Floor426(Dashboard):
         self.assertNotIn("at least until", block)
         self.assertEqual((floor, line, floor_line), ("May close any day", False, True))
 
+    def test_one_past_its_date_its_board_still_lists_says_so_everywhere(self):
+        listed = "Its board still lists it, so Pyrite didn't pass on it."
+        places = lambda kept: self.js("""(kept) => {
+          const day = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+          const job = { status: 'ready', deadline: day, days_to_deadline: -6, deadline_firm: true, decide_soon: false, queue_skip: "expired", kept_past: kept };
+          const pill = deadlinePill(job);
+          return [pill.textContent, pill.title, beforeApplyBlock(job).textContent, tailoringLeftWhy(job), readyHolds(job).find((hold) => hold.kind === "deadline").text]; }""", kept)
+        pill, *said = places(listed)
+        self.assertRegex(pill, r"^Deadline \w+ \d+ passed$")
+        for words in said:
+            self.assertIn(listed.rstrip("."), words)
+            self.assertNotIn("next board check passes", words)
+        # On no board you watch, the next check does pass on it.
+        pill, tip, _, left, hold = places("")
+        for words in (tip, left, hold):
+            self.assertIn("next board check passes on it", words)
+
     def test_a_remote_job_s_row_gives_the_country_its_board_files_it_under(self):
         rows = self.js("""(places) => places.map((location) => { const job = { status: 'new', location, location_kind: 'remote', days_since_applied: null };
           return [remoteWhere(job), tailoringWhere(job), shortPlace(location)].map((said) => said.replace(/\\s/g, ' ')); })""",

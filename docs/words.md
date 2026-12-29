@@ -57,7 +57,7 @@ What each word on the dashboard means. The mining ones come from the name: pyrit
 | **Interviewing** | You have an interview set, or have had one |
 | **Offer** | They made you an offer you haven't answered |
 | **Closed** | It's over, whichever way it ended |
-| **Passed** | You said no to the posting, or its deadline went by, before you applied |
+| **Passed** | You said no to the posting before you applied, or its deadline went by with no board you watch listing it |
 | **Rejected** | The employer said no |
 | **Rejected, but encouraged** | The employer said no to this one and asked you to keep applying, so the company is under **Interested in you** on **Companies** |
 | **Ghosted** | You applied and never heard back |
