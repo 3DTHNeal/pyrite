@@ -528,6 +528,10 @@ class AskedFirst(OnProfile):
 
         def look(page, go):
             said = []
+
+            def focused_on(words):  # The page gives focus just after it redraws, which a busy computer can take a moment over.
+                page.wait_for_function("(words) => document.activeElement.innerText === words", arg=words, timeout=15000)
+
             for width in (1400, 390):
                 page.set_viewport_size({"width": width, "height": 900})
                 go("history")
@@ -545,19 +549,21 @@ class AskedFirst(OnProfile):
                 page.get_by_role("button", name="Keep the role").click()
                 box.wait_for(state="detached")
             page.get_by_role("button", name="Remove Trainee").click()  # With nothing under it, it goes at once.
-            said.append((box.count(), page.evaluate("() => document.activeElement.innerText")))
+            focused_on("+ Add a role")
+            said.append(box.count())
             page.get_by_role("button", name="Remove Ternbase").click()
             said.append((box.locator("h2").inner_text(), box.get_by_role("button").all_inner_texts()))
             page.get_by_role("button", name="Keep the employer").click()
             page.get_by_role("button", name="Remove Technician").click()
             page.get_by_role("button", name="Remove them").click()
             box.wait_for(state="detached")
-            said.append((page.get_by_role("button", name="Remove Technician").count(), page.evaluate("() => document.activeElement.innerText")))
+            focused_on("+ Add a role")
+            said.append(page.get_by_role("button", name="Remove Technician").count())
             return said
 
         asked = ("This also takes 2 lines out of your master resume.", ["Built probes", "Kept the bench"], ["Remove them", "Keep the role"], "Keep the role", True)
-        self.assertEqual(self.browse(look), [asked, asked, (0, "+ Add a role"),
-                                             ("This also takes 1 line out of your master resume.", ["Remove them", "Keep the employer"]), (0, "+ Add a role")])
+        self.assertEqual(self.browse(look), [asked, asked, 0,
+                                             ("This also takes 1 line out of your master resume.", ["Remove them", "Keep the employer"]), 0])
 
 
 class NoJob(support.ProfileSection):
