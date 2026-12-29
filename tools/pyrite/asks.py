@@ -13,13 +13,14 @@ from typing import NamedTuple
 MONEY, PAPERS = "Asks you for money", "Asks for your bank details or ID before a job"
 
 _SENTENCE = re.compile(r"(?:[^.!?\n]|[.!?](?=[^\s\"”’')])){1,600}[.!?]*")
-_AMOUNT = r"(?:(?:US)?[$€£]\s?\d[\d,.]*|\b\d[\d,.]*\s?(?:dollars|usd|euros|pounds sterling)\b)"
+_AMOUNT = r"(?:(?:US)?[$€£]\s?\d[\d,.]*|\b\d[\d,.]*\s?(?:dollars|usd|euros|pounds sterling|btc|usdt|eth)\b)"
 # The ways to send money that nobody can get back.
-_WAYS = (r"(?:gift ?cards?|(?:apple|google play|steam|visa|amazon|prepaid|vanilla) cards?|zelle|venmo|cash ?app|pay ?pal|apple pay|western union"
+_WAYS = (r"(?:gift ?cards?|(?:apple|google play|steam|visa|amazon|prepaid|vanilla) cards?|zelle|venmo|chime|cash ?app|pay ?pal|apple pay|western union"
          r"|money ?gram|money orders?|wire transfers?|(?<=by )wire|bank transfer|cashier['’]?s? che(?:ck|que)s?|bitcoins?|btc|usdt|tether|ethereum"
          r"|crypto(?:currency)?)")
 _FEE = r"(?:fees?|(?<!direct )deposits?|payments?|charges?)"
-_KIND = (r"(?:registration|application|training|processing|enrol(?:l)?ment|admin(?:istrat\w+)?|on-?boarding|(?:starter|welcome|work)[- ]?(?:kit"
+_KIND = (r"(?:registration|joining|sign[- ]?up|application|training|processing|enrol(?:l)?ment|admin(?:istrat\w+)?|on-?boarding|(?:starter"
+         r"|welcome|work)[- ]?(?:kit"
          r"|pack)|kit|background"
          r"(?:[- ]?(?:check|screening))?|screening|certification|certificate|equipment|laptop|badge|id card|work permit|placement|activation"
          r"|membership|materials?"
@@ -27,16 +28,18 @@ _KIND = (r"(?:registration|application|training|processing|enrol(?:l)?ment|admin
 _OF_A_JOB = rf"\b{_KIND}(?:[ -][\w-]+){{0,2}}[ -]{_FEE}"
 _THING = (r"(?:(?:starter|welcome|work)[- ]?(?:kit|pack)|training(?: materials)?|background[- ]?(?:check|screening)|equipment|on-?boarding|laptop"
           r"|computer|software"
-          r"|(?:work )?phone|badge|id card|certification|supplies|materials|headset|kit)")
+          r"|drug (?:test|screen)(?:ing)?|(?:work )?phone|tablet|badge|id card|certification|supplies|materials|headset|kit)")
 # Who does the paying: you, by any name a posting has for you, or nobody named, as in "Please send" and "Send".
 _YOU = (r"(?:you(?:['’](?:ll|d))?|applicants?|candidates?|trainees?|new (?:hires?|starters?|agents?|members?|employees?|team members?)"
         r"|selected (?:persons?|people)"
         r"|(?:successful|interested) (?:applicants?|candidates?|persons?|people|parties))")
 _FEW = r"(?:\s+(?!(?:and|or|resume|résumé|cv|your resume)\b)[\w'’$-]+){0,4}?\s+"
-_SEND = r"(?:pay|send|wire|transfer|remit|deposit|forward|mail|hand over|invest|put down|top up|load|submit|make|give)"
-_HOLDS = (r"(?:(?:to|will|which|that|and) (?:help )?|\b)(?:hold|secure|reserve|confirm|guarantee|lock in|activate|release|unlock|claim|book)s?\s+(?:you\s+)?"
+_SEND = r"(?:pay|send|wire|transfer|remit|deposit|forward|mail|hand over|invest|put(?: down| in)?|top up|load|submit|make|give)"
+_HOLDS = (r"(?:(?:to|will|which|that|and) (?:help )?|\b)(?:hold|secure|reserve|confirm|guarantee|lock in|activate|release|unlock|access|claim"
+          r"|save|book)s?\s+(?:you\s+)?"
           r"(?:a|an|the|your|this|our)\b"
-          r"|to (?:be (?:considered|scheduled|placed|activated|added|enrolled)|qualify|proceed|process|get (?:started|your)|begin|start"
+          r"|to cover (?:your|the|our)\b|to (?:be (?:considered|scheduled|placed|activated|added|enrolled)|qualify|proceed|process|get (?:started"
+          r"|your)|begin|start"
           r"|move forward|finali[sz]e|receive (?:your|the))\b"
           r"|(?:before|prior to) (?:we|you|your|the|any|an|a|starting|training|onboarding)\b"
           r"|\bwe(?:['’]ll| will| can)? (?:ship|send|release|book|mail|schedule|order|add)\b")
@@ -49,8 +52,8 @@ _MONEY = tuple(re.compile(pattern, re.I) for pattern in (
     rf"{_OF_A_JOB}\b",
     rf"\bdeposit of (?:just |only |about )?{_AMOUNT}|{_AMOUNT} (?:\w+ )?{_FEE} for (?:your|the|an?) (?:\w+ )?{_THING}\b",
     # Money you're to send: "Send the $80 for your badge", "Wire the deposit to our agent".
-    rf"\b{_SEND}{_FEW}(?:{_AMOUNT}|money|funds|{_FEE}\b|{_WAYS}\b)",
-    rf"\b(?:payments?|fees?|deposits?|costs?|balance)\b[^.;\n]{{0,60}}?\b(?:by|via|through|using|with|over|on|in)\s+(?:\w+\s+){{0,2}}?{_WAYS}\b",
+    rf"\b{_SEND}{_FEW}(?:{_AMOUNT}|money|funds|(?:amount|sum)\b|{_FEE}\b|{_WAYS}\b)",
+    rf"\b(?:payments?|fees?|deposits?|bonds?|costs?|balance)\b[^.;\n]{{0,60}}?\b(?:by|via|through|using|with|over|on|in)\s+(?:\w+\s+){{0,2}}?{_WAYS}\b",
     rf"\bpay\s+(?:for\s+)?(?:{_FEW.replace('{0,4}', '{0,5}')})?(?:by|via|through|using|with|in)\s+(?:\w+\s+){{0,2}}?{_WAYS}\b",
     # Gift cards to buy and send on, and your own equipment to buy from someone they name.
     r"\b(?:buy|purchase|get|pick up)\b[^.\n]{0,40}\b(?:gift|apple|google play|steam|visa|amazon) ?(?:gift )?cards?\b[^.\n]{0,60}\b(?:send|text"
@@ -60,38 +63,61 @@ _MONEY = tuple(re.compile(pattern, re.I) for pattern in (
     r"(?:vendor|supplier|store|partner|dealer|website|shop|portal|agent)\b",
     rf"(?:\b{_YOU}\s+(?:\w+\s+){{0,3}}|\b(?:to|and|then|please|kindly|must)\s+|^\W*)pay for\s+(?:your|the"
     rf"|their)\s+(?:\w+\s+){{0,2}}?{_THING}\b(?!\s+(?:is|at|starts))",
+    r"\byour\b[^.\n]{0,40}\b(?:buy|purchase|get|pick up)\b[^.\n]{0,30}\bgift ?cards?\b[^.\n]{0,60}\b(?:pay|paid|money) (?:you )?back\b",
+    r"\bche(?:ck|que)\b[^.\n]{0,60}?\b(?:deposit|cash|put it in)\b[^.\n]{0,60}?\b(?:send|forward|wire|return|transfer)\s+(?:us\s+|back\s+)?(?:the\s+)?(?:rest"
+    r"|remainder|balance|difference|remaining|what['’]s left)\b(?! sheet)",
+    rf"\b{_YOU}\b[^.;\n]{{0,40}}?\bpay (?:for )?(?:the )?(?:shipping|delivery|courier)\b[^.;\n]{{0,30}}?\byour\b",
+    rf"(?:^\W*|\b(?:please|then|kindly)\s+|\b{_YOU}\s+(?:\w+\s+)?)(?:buy|purchase|order)\b[^.;\n]{{0,40}}?\bfrom (?:us"
+    rf"|our (?:\w+ ){{0,2}}(?:vendor|supplier|store|partner"
+    rf"|dealer|website|shop|portal|agent))\b[^.;\n]{{0,20}}?{_AMOUNT}",
+    rf"^\W*(?:please |then |kindly )?(?:pay (?:us|me|(?:your|our) \w+)\s+|(?:register|sign up|enrol?l?|apply|join) (?:with|for) (?:a |an |just "
+    rf"|only )*(?={_AMOUNT} (?:\w+ )?{_FEE}\b)){_AMOUNT}",
+    # You as who pays, whatever it's for.
+    rf"\b(?:{_YOU}|everyone|everybody|(?:all|every|each|first[- ]time|new) (?:new )?(?:workers?|staff|starters?|hires?|agents?"
+    rf"|members?))\s+(?:(?:will|must|should"
+    rf"|first|also|need to|have to|has to)\s+){{0,2}}(?:(?:pay|front|put (?:in|up"
+    rf"|down))s?\b|leave (?=(?:us |a |an |the )*{_AMOUNT}))"
+    rf"[^.;\n]{{0,40}}?(?:{_AMOUNT}|\b(?:small|one[- ]time|nominal) (?:sum|amount|{_FEE}))",
     # A check to put in your own bank and send on.
     r"\b(?:deposit|cash)\s+(?:it|the|this|our|a)\b[^.\n]{0,80}?\b(?:send|forward|wire|return|transfer)\s+(?:us\s+|back\s+)?(?:the\s+)?(?:rest"
     r"|remainder|balance|difference|remaining)\b(?! sheet)",
 ))
 _A_FEE, _A_DEPOSIT, _SENT, _BY_WAY, _PAID_BY = _MONEY[:5]
+_PAID_BACK_FOR_CARDS, _YOU_PAY_IT = _MONEY[-7], _MONEY[-5:-1]
+# What anyone at work pays for, which is no price of the job.
+_AT_WORK = re.compile(r"\b(?:meals?|lunch\w*|food|coffee|insurance|health|dental|medical|vision|plans?|premiums?|gym|uniforms?|shirts?|boots?|shoes?|tools?"
+                      r"|nothing|discount\w*|half price|tax(?:es)?|only|attention|bus|gas|tolls?|toward|per|month|401)\b", re.I)
 _HAS_WAY, _HAS_AMOUNT = re.compile(rf"\b{_WAYS}\b", re.I), re.compile(_AMOUNT, re.I)
 _HOLDS_IT, _GOES_TO_US = re.compile(_HOLDS, re.I), re.compile(_TO_US, re.I)
 _WANTED = re.compile(rf"\b(?:due|payable|required|refund\w*|non-?refundable|collected|your?|you['’]ll|{_YOU})\b|{_AMOUNT}|{_HOLDS}", re.I)
 _YOURS_TO_PAY = re.compile(rf"\b(?:{_YOU}|your|please|kindly)\b|^\W*{_SEND}\b", re.I)
 # "Pay $20 to start" and "Send your resume and get $500" are what the job pays.
-_WAGES = re.compile(rf"^\W*(?:\w+\s+){{0,3}}?pay\b\W*(?:is|of|from|starts?|range|rate|{_AMOUNT})|{_AMOUNT}\+?\s?(?:/|an?\s|per\s|hourly|hour|hr"
+_WAGES = re.compile(rf"^\W*(?:\w+\s+){{0,3}}?pay\b\W*(?:is|of|from|starts?|range|rate|{_AMOUNT}(?![\d.,]*\d)(?!\s+(?:to|and)\s+(?:hold|secure"
+                    rf"|reserve|activate|unlock"
+                    rf"|access|claim|save|release)\b))|{_AMOUNT}\+?\s?(?:/|an?\s|per\s|hourly|hour|hr"
                     rf"|k\b|\+|to\s+{_AMOUNT}|[-–—])", re.I)
 
 # What makes it the employer's to pay, or nobody's.
 _PAID_FOR = re.compile(
-    r"\b(?:[Ww]e|[Oo]ur \w+|[Tt]he (?:company|employer|firm|client)|(?!(?:You|Applicants?|Candidates?|Trainees?|New|Selected|Please|Kindly|To|And"
+    r"\b(?:[Ww]e|[Oo]ur \w+|[Tt]he (?:company|employer|firm|client)|(?!(?:You|Applicants?|Candidates?|Trainees?|New|Selected|Everyone|Everybody"
+    r"|Each|Every|All|Please|Kindly|To|And"
     r"|Then|Just|Once|First|Must)\b)[A-Z][\w&-]+)"
     r"(?:['’]ll| will| can| also| gladly| fully)*\s+(?:cover|pay|provide|buy|supply)s?\b"
     r"|\b(?:employer|company)[- ](?:paid|provided|covered|funded)\b|\b(?:covered|paid|provided|bought|supplied) (?:by|for by) (?:us"
     r"|the (?:company|employer))\b"
     r"|\bat no (?:cost|charge)\b|\bfree of charge\b|\b(?:deducted|withheld|taken) from\b|\bstipend\b|\ballowance\b"
-    rf"|{_AMOUNT} (?:to|towards?) (?:\w+ )?(?:buy|purchase|spend|set up|your|a|an)\b")
+    rf"|{_AMOUNT} (?:to|towards?) (?:(?!cover)\w+ )?(?:buy|purchase|spend|set up|your|a|an)\b")
 _PAID_BACK = re.compile(r"\breimburs\w*|\b(?:is|are|will be|get|gets) (?:fully )?(?:covered(?! by an?\b)|waived|free)\b|\bback after \d", re.I)
 _YOU_FIRST = re.compile(rf"\b(?:{_YOU}\s+(?:\w+\s+){{0,2}}?(?:pay|buy|purchase|order|send)|up-?front|buy your|purchase your|pay for your|order your)\b", re.I)
+_YOU_PAY = re.compile(rf"\b{_YOU}\s+(?:(?:will|must|should|need to|have to|has to)\s+)?(?:pay|cover|send)\b", re.I)
 # The job's own work with money that's somebody else's.
 _OTHERS = re.compile(
     r"\b(?:customers?|clients?|vendors|suppliers|users?|shoppers?|guests?|patients?|buyers?|merchants?|donors?|tenants?|residents?|members"
     r"|subscribers?|students?|parents?"
     r"|famil(?:y|ies)|borrowers?|homeowners?|patrons?|policyholders?|accounts payable|payables|receivables?|invoices|ledgers?|reconcil\w*"
-    r"|bookkeeping|petty cash|registers?|tellers?"
+    r"|bookkeeping|petty cash|registers?(?! (?:with|for|by|here|now|online))|tellers?"
     r"|point of sale|purchase orders?|escrow|branch|daily|dues|union|exam(?:ination)?s?|civil service|state board|licensing board|fingerprint\w*"
-    r"|tuition|parking|housing|rent|dorm|apartment)\b"
+    r"|tuition|parking|housing|rent|dorm|apartment|lost|replacement)\b"
     r"|\b(?:process|collect|handl|manag|prepar|review|issu|sell|accept|verif|count|balanc|record|track|maintain|monitor|approv|audit|investigat"
     r"|explain|calculat|assess|quot"
     r"|coordinat|overse|administer|reconcil|responsib|assist|order and)(?:e|es|ing|s|y|ies|le|les)?\s+(?:for\s+)?(?!(?:your|of|fees?|payment"
@@ -99,22 +125,27 @@ _OTHERS = re.compile(
 
 _GIVE = (r"(?:send|e-?mail|text|submit|provide|share|give|upload|enter|(?:reply|respond|answer|write back|get back to us) with|include|attach"
          r"|message|fax|forward|supply|confirm|snap|fill in"
-         r"|hand over|tell us|let us have|need|requires?|want|ask for|(?:have|keep)(?=[^.\n]{0,60}\bready\b))")
-_BANK = (r"(?:(?:online |mobile |internet )?bank(?:ing)?(?: account| app)?(?: and routing)? (?:log-?ins?|passwords?|credentials|user ?names?"
+         r"|hand over|read (?:it|them)|tell us|let us have|need|requires?|want|ask for|(?:have|keep)(?=[^.\n]{0,60}\bready\b))")
+_BANK = (r"(?:(?:online |mobile |internet )?bank(?:ing)?(?: account| app)?(?: and routing)? (?:log-?ins?|passwords?|pins?|credentials|user ?names?"
          r"|details|information|info|accounts?|statements?|numbers?|name|cards?)"
-         r"|routing(?: and account)? numbers?|account (?:and|&) routing (?:numbers?|details|information)|(?:debit|credit"
+         r"|(?<=your )card (?:details|numbers?|info\w*)|(?<=your )bank balance|routing(?: and account)? numbers?|account (?:and"
+         r"|&) routing (?:numbers?|details|information)|(?:debit|credit"
          r"|atm) cards?(?: (?:numbers?|details|photos?))?)")
 _LOG_IN = re.compile(r"\bbank(?:ing)?(?: account| app)? (?:log-?ins?|passwords?|credentials|user ?names?|cards?)\b|\b(?:debit|credit"
-                     r"|atm) cards?\b|\bpasswords?\b", re.I)
+                     r"|atm) cards?\b|\bpasswords?\b|\byour log-?ins?\b", re.I)
 _SOCIAL = (r"(?:social security(?: (?:number|card|details)|(?! (?:benefits|administration|office|income|act|tax\w*|disability|and medicare)))|ssn"
-           r"|social insurance number|mother['’]?s maiden name)")
-_ID = (r"(?:passports?(?: (?:number|page|photo))?|driver['’]?s?['’]? licen[sc]es?|(?:(?:state|photo|government|gov['’]?t"
+           r"|(?<=your )social(?=\s*(?:$|[,.;&]|and\b|to\b|by\b|so\b|number))|social insurance number|mother['’]?s maiden name)")
+_ID = (r"(?:passports?(?: (?:number|page|photo))?|driver['’]?s?['’]? licen[sc]es?|(?<=your )licen[sc]e|(?:(?:state|photo|government|gov['’]?t"
        r"|national)[- ])(?:issued )?(?:photo )?(?:id|identification)(?: cards?)?|id cards?|(?-i:IDs?))")
 _PICTURE = r"(?:photos?|photographs?|pictures?|pics?|images?|scans?|scanned cop(?:y|ies)|cop(?:y|ies)|selfies?|front and back|both sides)"
-_ASKED_FOR = re.compile(rf"\b{_GIVE}\b(?P<between>[^.;\n]{{0,110}}?)\b(?P<what>{_BANK}|{_SOCIAL})\b", re.I)
+# A name and a password to anything of yours, sent to somebody.
+_YOUR_LOGIN = r"your (?:[\w.'’-]+ ){0,3}?(?:log-?ins?|passwords?|pass ?codes?)(?! (?:problems?|issues?|page|screen|trouble|questions?)\b)"
+_ASKED_FOR = re.compile(rf"\b{_GIVE}\b(?P<between>[^.;\n]{{0,110}}?)\b(?P<what>{_BANK}|{_SOCIAL})\b"
+                        rf"|\b(?:send|text|give|share|tell|e-?mail) (?:us|me|him|her|them|over)?\b[^.;\n]{{0,40}}?\b{_YOUR_LOGIN}\b", re.I)
 _WANTED_TOO = re.compile(rf"\b(?P<what>{_BANK}|{_SOCIAL})\b[^.;\n]{{0,60}}?\b(?:is|are|will be|must be) (?:also )?(?:required|needed|requested"
                          rf"|sent|submitted|provided)\b", re.I)
-_A_PICTURE = re.compile(rf"\b{_GIVE}\b(?P<between>[^.;\n]{{0,80}}?)\b(?P<how>{_PICTURE})\b[^.;\n]{{0,40}}?\b(?P<what>{_ID})\b"
+_A_PICTURE = re.compile(rf"\b(?P<selfie>selfies?) (?:with|holding|of you with|next to|beside) (?:your |the |an? )?(?:\w+ )?(?:licen[sc]e|id|passport|card)\b"
+                        rf"|\b{_GIVE}\b(?P<between>[^.;\n]{{0,80}}?)\b(?P<how>{_PICTURE})\b[^.;\n]{{0,40}}?\b(?P<what>{_ID})\b"
                         rf"|\b{_GIVE}\b(?P<between2>[^.;\n]{{0,80}}?)\b(?P<what2>{_ID})\b[^.;\n]{{0,30}}?\b(?P<how2>{_PICTURE})\b", re.I)
 # A picture of it by phone, both sides of it, or you beside it. A plain copy of a license is what driving jobs ask for.
 _BY_PHONE = re.compile(r"\b(?:text|whats ?app|telegram|signal|message)\b|\b(?:front and back|both sides|front (?:&|/) back|selfies?|holding)\b"
@@ -227,7 +258,7 @@ _TO_GET_IN = re.compile(
 _YOU_GET = re.compile(
     rf"\b(?:we|us|our (?:company|team|firm)|[Cc]ompany|employer)\b[^.;\n]{{0,40}}?\b(?:give|offer|provide|pay|cover|reimburse|fund|supply"
     rf"|contribute|match|invest|spend)s?\b|\b(?:{_YOU}|employees|staff|team members|hires|everyone|who \w+)\s+"
-    r"(?:\w+\s+){0,2}?(?:receive|get(?! it back)|earn|make|are paid|is paid|enjoy|choose)s?\b|\b(?:receive|get|earn|enjoy) (?:an? |your |up to )"
+    r"(?:\w+\s+){0,2}?(?:receive|get(?! it back)|earn|make|are paid|is paid|enjoy|choose)s?\b|\b(?:receive|get|earn|enjoy) (?:an? |your |up to |[$€£])"
     r"|\b(?:stipend|allowance|bonus(?:es)?|reimburs\w*|budget|salary|wages?|hour(?:ly)?|annual\w*|yearly?|per|month(?:ly)?|week(?:ly)?|benefits?"
     r"|premiums?|401|tips|up to|value[ds]?|worth|revenue|funding|raised|trillion|million"
     r"|billion|compensation|commission|sales|discounts?|perks?|for every|parking|tuition|relocation|moving|housing|rent|dorm|repay|leave|costs us"
@@ -270,12 +301,15 @@ def _money(said: str) -> re.Match[str] | None:
         for found in pattern.finditer(said):
             before, after, near = said[:found.start()], said[found.end():], said[max(0, found.start() - 90):found.end() + 90]
             way = bool(_HAS_WAY.search(near))
-            if denied(before, after) or _PAID_FOR.search(said) or (_PAID_BACK.search(said) and not _YOU_FIRST.search(said)):
+            theirs = (_PAID_FOR.search(said) and pattern is not _PAID_BACK_FOR_CARDS) or (_PAID_BACK.search(said) and not _YOU_FIRST.search(said))
+            if theirs or denied(before, after):
                 continue
             yours = pattern is _A_FEE and _HAS_AMOUNT.search(near) and re.search(r"\byour?\b", near, re.I) and not _OTHERS.search(before)
-            if others and not (way and _GOES_TO_US.search(near)) and not yours:
+            if others and not (way and (_GOES_TO_US.search(near) or _YOU_PAY.search(said))) and not yours:
                 continue
             if pattern is _A_FEE and not _WANTED.search(said[:found.start()] + " " + after):
+                continue
+            if pattern in _YOU_PAY_IT and (_AT_WORK.search(near) or _WAGES.search(said)):
                 continue
             if pattern is _SENT and not _sent_by_you(said, found, near, way):
                 continue
@@ -294,7 +328,7 @@ _NAMED = re.compile(
     r"|\b(?:photos?|pictures?|copy|copies|scans?) of (?:your|the|a|both) (?:\w+ )?(?:debit|credit|bank|atm) cards?\b|\b(?:card number|cvv"
     r"|expiry)\b[^.;\n]{0,40}\b(?:ssn|social security|cvv|expiry)\b", re.I)
 
-_GIVEN_CARD = re.compile(r"\b(?:receive|get|earn|issued?|given|order|come with)\b[^.;\n]{0,30}\bcards?\b", re.I)
+_GIVEN_CARD = re.compile(r"\blockers?\b|\bat home\b|\b(?:receive|get|earn|issued?|given|order|come with)\b[^.;\n]{0,30}\bcards?\b", re.I)
 
 
 _GIVE_FIRST = re.compile(rf"\W*(?:\w+\W+){{0,2}}?{_GIVE}\b", re.I)
@@ -325,9 +359,9 @@ def _papers(said: str, around: str) -> re.Match[str] | None:
 
 
 # A word one of the patterns above can't do without, looked for first, since few sentences of a posting have any.
-_OF_MONEY = re.compile(rf"[$€£]|dollars|usd|euros|sterling|{_FEE}|{_WAYS}|money|funds|cost|balance|cash|pay|buy|purchase|order|get your"
+_OF_MONEY = re.compile(rf"[$€£]|dollars|usd|\beth\b|euros|sterling|{_FEE}|{_WAYS}|money|funds|cost|balance|cash|pay|buy|purchase|order|get your"
                        r"|card|wire|\bsum\b|amount", re.I)
-_OF_PAPERS = re.compile(r"bank|routing|card|social|\bssn|maiden|passport|licen[sc]e|\bids?\b|identification|cvv", re.I)
+_OF_PAPERS = re.compile(r"bank|log-?in|pass ?word|pass ?code|selfie|routing|card|social|\bssn|maiden|passport|licen[sc]e|\bids?\b|identification|cvv", re.I)
 
 
 @lru_cache(maxsize=20000)
