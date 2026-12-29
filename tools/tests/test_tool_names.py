@@ -55,7 +55,7 @@ class OrdinaryWords(unittest.TestCase):
     def test_a_tool_the_sources_have_only_as_a_word_warns_once_for_a_line(self):
         self.assertEqual(named("## Skills\n- Go, Access, React, Swift", "resume", GO_LIVE), [
             "Resume names Go, Access, React and Swift in 'Go, Access, React, Swift', and your sources have 'go', 'access', 'react' and 'swift' only as "
-            "ordinary words. If you've used them, add them to your fact bank; if not, take them out."])
+            "ordinary words. If that's true, add it to your fact bank; if not, take it out."])
         self.assertEqual(len(named("I wrote services in Go.", facts=GO_LIVE)), 1)
         self.assertEqual(len(named("## Skills\n- **Office:** Word, Excel", "resume", ("Kept word of mouth good and trained teams to excel",))), 1)
 

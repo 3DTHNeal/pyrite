@@ -6187,7 +6187,7 @@ def tool_warnings(body: str, sources: str, posting: str, label: str, flagged: li
         words = [repr(name.lower()) for name in names]
         warnings.append(f"{label} names {_and(names)} in {line!r}, and your sources have {_and(words)} only as "
                         f"{'an ordinary word' if one else 'ordinary words'}. "
-                        f"If you've used {'the tool, add it' if one else 'them, add them'} to your fact bank; if not, take {'it' if one else 'them'} out.")
+                        "If that's true, add it to your fact bank; if not, take it out.")
     return warnings
 
 
