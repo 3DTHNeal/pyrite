@@ -328,6 +328,11 @@ _STATE_IN = re.compile("|".join((rf"\b(?:{'|'.join(sorted(score.US_STATES.values
 _COUNTRY_IN = re.compile(rf"\b(?:{'|'.join(map(re.escape, sorted(score.COUNTRIES, key=len, reverse=True)))})\b")
 _STATE_CODES = {name: code for code, name in score.US_STATES.items()}
 _GOES_ON = re.compile(r"[,;.)]\s+(?:and |or |it is |it['’]s )?$", re.I)
+# What a range is set out under, and the name after it: "San Francisco Bay Area: $150,000 - $180,000", "$150,000 - $180,000 in Austin".
+_NAMED = re.compile(r"([^\W\d_][^:]{0,60}):\s*$")
+_IN_NAMED = re.compile(r"^\s*,?\s*(?:\(|in\s+(?:the\s+)?)([A-Z][^,;()]{1,60})")
+# A number in one is a level's, "Level 4", unless it's a zone's.
+_NO_PLACE = re.compile(rf"^(?!.*\b(?:zone|tier|region|area|geo\w*)\b).*\d|{_PAY_WORDS.pattern}|{_BASE.pattern}", re.I)
 # What leads from a range to the place it's for: "$70,000 - $80,000 in Texas", "(Texas)", "for candidates in Texas".
 _FOR_PLACE = re.compile(r"\s*,?\s*(?:\(|[-–—:]\s|(?:in|for|within|if|when|at|based|located)\b)", re.I)
 
@@ -341,9 +346,17 @@ def _places_in(words: str) -> frozenset[str]:
                       *(["US"] if _US_SAID.search(words) else [])])
 
 
-def _for_place(kept: list[tuple[str, str, re.Match[str]]], text: str, place: str) -> str:
-    """The pay for a posting's own place, where each range names the one it's for, as "$70,000 - $80,000 in Texas; $95,000 -
-    $115,000 in Wisconsin" does, or else the lowest of them to the highest. "" where they don't each name one, or a level."""
+def _goes_on(label: str) -> bool:
+    """Whether the words between two ranges only join them: a comma, or the place the first is for, as in "$70,000 -
+    $80,000 in Texas and $95,000 - $115,000 in Wisconsin"."""
+    return bool(_GOES_ON.search(label) or (_FOR_PLACE.match(label) and (_places_in(label) or _IN_NAMED.match(label)) and not re.search(r"[.;:\n]", label)))
+
+
+def _for_place(kept: list[tuple[str, str, re.Match[str]]], text: str, place: str, title: str) -> str:
+    """The pay for a posting's own place, where the ranges are for places, as "$70,000 - $80,000 in Texas; $95,000 - $115,000
+    in Wisconsin" are. Where none is said to be for it, the lowest of them to the highest, never the first: a range whose
+    place Pyrite doesn't know, as in "San Francisco Bay Area: $150,000 - $180,000", may be yours or not. "" where they
+    aren't for different places, or one names a level or a job."""
     if len(kept) < 2:
         return ""
     before, after = [], []
@@ -359,7 +372,13 @@ def _for_place(kept: list[tuple[str, str, re.Match[str]]], text: str, place: str
     for said, leads in ((after, True), (before, False)):
         named = [_places_in(words) | ({"your town"} if own_town and own_town.search(words) and not _ELSEWHERE.search(words) else set())
                  for words in said]
-        if all(named) and len(set(named)) > 1 and (not leads or all(map(_FOR_PLACE.match, said))):
+        if leads:
+            named = [places if _FOR_PLACE.match(words) else frozenset() for places, words in zip(named, said, strict=True)]
+        # A name Pyrite doesn't know as a place, as "Zone 1:" or "in Austin", counts as one where every range has its own.
+        names = [found[1].strip().lower() if (found := (_IN_NAMED if leads else _NAMED).search(words)) else "" for words in said]
+        ours = {word for word in re.findall(r"[^\W\d_]{3,}", title.lower())} - {"and", "for", "the"}
+        others = len(set(names)) == len(names) and not any(not name or _NO_PLACE.search(name) or ours & set(re.findall(r"\w+", name)) for name in names)
+        if (any(named) or others) and len(set(zip(named, names, strict=True))) > 1:
             break
     else:
         return ""
@@ -461,7 +480,7 @@ def find_comp(text: str, title: str = "", place: str = "", by_place: bool = True
     named = {at[match] for _words, _label, match in plain}
     placed: list[tuple[str, str, re.Match[str]]] = []
     for one in kept:
-        if at[one[2]] in named or (placed and at[one[2]] == at[placed[-1][2]] + 1 and _GOES_ON.search(one[1])):
+        if at[one[2]] in named or (placed and at[one[2]] == at[placed[-1][2]] + 1 and _goes_on(one[1])):
             placed.append(one)
     kept = plain or kept
     if not kept:
@@ -470,7 +489,7 @@ def find_comp(text: str, title: str = "", place: str = "", by_place: bool = True
     fits = [(len(_level_words(label) & wanted), -len(_level_words(label) - wanted)) for _, label, _ in kept]
     # max keeps the first of equals. With no label naming the title's level, the first range, as it always was.
     best = max(range(len(kept)), key=fits.__getitem__)
-    return kept[best][0] if fits[best][0] else (by_place and _for_place(placed, text, place)) or kept[0][0]
+    return kept[best][0] if fits[best][0] else (by_place and _for_place(placed, text, place, title)) or kept[0][0]
 
 
 # A remote job's place that names no place. "Anywhere", "Worldwide" and "Distributed" aren't here, since they say the job is
