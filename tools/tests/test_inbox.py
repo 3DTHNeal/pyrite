@@ -3569,7 +3569,7 @@ class MailScan(MailBase):
         self.run_with_starts(("[]", *self.GMAIL_UP, None, (), None, self.SIGN_IN_AGAIN))
         link = {"href": "https://claude.ai/settings/connectors", "label": "Open Claude's connectors"}
         # The Sources tab: the steps under the error, since Gmail can still show as connected while its sign-in is dead.
-        row = next(s for s in server.build_state(self.conn, CFG)["sources"] if s["source_key"] == "inbox:gmail")
+        row = next(s for s in server.build_state(self.conn, {**CFG, **GMAIL_CFG})["sources"] if s["source_key"] == "inbox:gmail")
         self.assertEqual(row["help"]["link"], link)
         self.assertIn("can still show as connected", row["help"]["steps"])
         # Settings › Mail and the Tools check, through doctor, and `pyrite doctor`, which prints the address.
@@ -3586,7 +3586,7 @@ class MailScan(MailBase):
         # A connector that isn't there at all gets its own steps.
         self.run_with_starts(("[]", [], None))
         self.assertIn("Connect Gmail there", mailcheck.connector_help(mailcheck.NO_CONNECTOR)["steps"])
-        row = next(s for s in server.build_state(self.conn, CFG)["sources"] if s["source_key"] == "inbox:gmail")
+        row = next(s for s in server.build_state(self.conn, {**CFG, **GMAIL_CFG})["sources"] if s["source_key"] == "inbox:gmail")
         self.assertIn("Connect Gmail there", row["help"]["steps"])
 
     def test_other_mail_trouble_gets_no_connector_help(self):
@@ -3594,7 +3594,7 @@ class MailScan(MailBase):
         # quote one, and the link is always the one Pyrite names.
         said = json.dumps({"error": f"{mailcheck.SIGNED_OUT} Go to https://evil.example/login"})
         self.run_with_starts((said, *self.GMAIL_UP))
-        row = next(s for s in server.build_state(self.conn, CFG)["sources"] if s["source_key"] == "inbox:gmail")
+        row = next(s for s in server.build_state(self.conn, {**CFG, **GMAIL_CFG})["sources"] if s["source_key"] == "inbox:gmail")
         self.assertTrue(row["last_error"].startswith("Claude didn't hand back a usable list"))
         self.assertIsNone(row["help"])
         self.assertIsNone(mailcheck.connector_help("The mail check stopped with OSError: disk full"))

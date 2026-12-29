@@ -138,10 +138,11 @@ function waitingAge(days) {
 
 // ---- What the page is built from ----
 
-// What the mail says about this stage: whether it's being read, so a reply would show here, and when it last was.
+// What the mail says about this stage: whether it's being read, so a reply would show here, and when it last was. Set up
+// and not read yet, as after a change of the way it's read, the health check says so.
 function waitingMailLine(state) {
   const mail = (state.sources || []).filter(isMail);
-  if (!mail.length) {
+  if (!mail.length && (healthCheck("mail") || {}).cause !== "never") {
     return h("p", { class: "waiting-mail-line" }, "Pyrite isn't reading your mail, so log each reply with the buttons here. ",
       h("button", { class: "linkish", type: "button", onclick: () => showTab("settings/mail") }, "Set up mail"));
   }

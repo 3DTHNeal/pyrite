@@ -129,7 +129,7 @@ Each sign is **strong** or **weak**. One strong sign warns; weak ones need at le
 
 ## When a check fails
 
-A broken login must look broken, not like a quiet day. Every check that gets past setup ends in `_record_status()`, a `source_status` row beside the job boards ("Email replies", or "Email replies (Gmail)"). A failure stores the error and leaves `last_ok` alone, so the Sources tab shows it failing and `pyrite doctor` reports it. Neither `inbox.run()` nor `mail.run()` raises for mail trouble, and the board check's [`tasks.py`](../tools/pyrite/tasks.py) `_sweep()` catches anything else and records it with `mail.failed()`, so mail never fails a board check.
+A broken login must look broken, not like a quiet day. Every check that gets past setup ends in `_record_status()`, a `source_status` row beside the job boards ("Email replies", or "Email replies (Gmail)"). Only the row of the way `[inbox] source` names now is reported (`discover.watched_status()`), since nothing would clear the other's. A failure stores the error and leaves `last_ok` alone, so the Sources tab shows it failing and `pyrite doctor` reports it. Neither `inbox.run()` nor `mail.run()` raises for mail trouble, and the board check's [`tasks.py`](../tools/pyrite/tasks.py) `_sweep()` catches anything else and records it with `mail.failed()`, so mail never fails a board check.
 
 Over IMAP, a missing or blank credentials file is "not set up", not a failure. A file others can read is refused (`_privacy_fix()`), as is a password IMAP can't send. A refused login or dropped connection is a failure, and `_describe()` masks the user and password before storing the error.
 

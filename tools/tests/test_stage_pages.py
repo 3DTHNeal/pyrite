@@ -2,11 +2,12 @@
 the message says which application it was (#877). On Ready to send, the next draft is shown from its name, never at the
 last one's I applied (#876), and a draft stays on the desk until you or its own status takes it off."""
 import shutil
+import unittest.mock as mock
 
 import support
 
 import test_announce
-from pyrite import server, store
+from pyrite import doctor, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -135,6 +136,31 @@ class CheckMailAndBoards(test_announce.InTheBrowser):
         self.assertIn("No AI", waiting)
         self.assertNotIn("Claude", waiting)
         self.assertEqual(waiting, top)
+
+
+class MailNotReadYet(test_announce.InTheBrowser):
+    """Before a check has read mail the way it's read now, as after a change from one way to the other, Waiting to hear says
+    it hasn't been read yet, and that Pyrite isn't reading it only when no way is set up."""
+
+    def line(self, source, set_up):
+        for table in ("events", "jobs", "source_status"):
+            self.conn.execute(f"DELETE FROM {table}")
+        self.add(status="applied", applied_at=store.now())
+        self.conn.execute("INSERT OR REPLACE INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) VALUES (?, 'Mail', ?, ?, '', 1)",
+                          ("inbox:imap" if source == "gmail" else "inbox:gmail", store.now(), store.now()))
+        self.conn.commit()
+        self.cfg = {**support.CFG, "inbox": {"source": source}}
+
+        def look(page):
+            page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt && stateDrawn === stateAsked")
+            return page.text_content(".waiting-mail-line")
+        with mock.patch.object(doctor, "mail_check", return_value={"ok": True if set_up else None, "what": "Mail", "for": ""}):
+            return self.browse(look, "#pipeline/waiting")
+
+    def test_it_says_which(self):
+        for source, set_up in (("gmail", True), ("imap", True), ("imap", False)):
+            with self.subTest(source=source, set_up=set_up):
+                self.assertIn("Mail hasn't been read yet." if set_up else "Pyrite isn't reading your mail", self.line(source, set_up))
 
 
 class TailorThisOneFirst(test_announce.InTheBrowser):

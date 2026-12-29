@@ -125,4 +125,4 @@ Only Gmail has been tested against a real mailbox. The others are tested against
 
 **Where it can't work.** Outlook.com, Hotmail and Live accounts stopped taking passwords from other programs in 2024 and need a Microsoft sign-in that Pyrite doesn't have, so reply detection can't read them yet. The same goes for a work account whose administrator has turned passwords for IMAP off, and for any provider without IMAP. Forwarding a copy of your mail to a Gmail or Fastmail address you set up for this works around it. Without that, mark replies with each job's buttons.
 
-If the login or connection fails, the board check still succeeds and **Email replies** shows as failing on the Sources tab.
+If the login or connection fails, the board check still succeeds and **Email replies** shows as failing on the Sources tab. Once you read mail the other way, the way you left is no longer listed there or counted as failing.
