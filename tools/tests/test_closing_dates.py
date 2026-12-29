@@ -636,6 +636,19 @@ class ForSomeoneElse(ReadsDates):
         "The deadline for submissions to our referral bonus program is December 20, 2026.",
         "Applications close December 20, 2026 (internal).",
         "Applications close December 20, 2026 (internal only).",
+        "Applications close December 20, 2026 (for internal applicants).",
+        "Applications close December 20, 2026 (if you are a current employee).",
+        "Application deadline: December 20, 2026 (internal candidates).",
+        "Application deadline: December 20, 2026 (current Contoso employees).",
+        "Application deadline: December 20, 2026 (current employees of Contoso only).",
+        "Application deadline: December 20, 2026 (internal applicants in the Madison plant).",
+        "Application deadline: December 20, 2026 (internal applicants, union members).",
+        "Application deadline: December 20, 2026 (internal applicants' deadline).",
+        "Application deadline: December 20, 2026 (internal deadline).",
+        "Application deadline: December 20, 2026 (internal applicants only; please apply in Workday).",
+        "Application deadline: December 20, 2026 (internal applicants only: apply in Workday).",
+        "Application deadline: December 20, 2026 (5:00 PM for internal applicants).",
+        "Application deadline: December 20, 2026, 5:00 PM (internal applicants only).",
     )
     ITS_OWN = (
         "Internal and external applicants must apply by December 20, 2026.",
@@ -659,6 +672,21 @@ class ForSomeoneElse(ReadsDates):
         "Closing date: December 20, 2026 (internal reference 4021).",
         "Closing date: December 20, 2026 (Internal job code 4021)",
         "Applications close December 20, 2026 (internal and external).",
+        # Nor is what it tells people already there to do.
+        "Application deadline: December 20, 2026 (current employees apply through the intranet).",
+        "Application deadline: December 20, 2026 (internal candidates: please apply in Workday).",
+        "Application deadline: December 20, 2026 (internal applicants must also notify their supervisor).",
+        "Application deadline: December 20, 2026 (internal candidates should apply through Workday).",
+        "Application deadline: December 20, 2026 (current employees, please use the intranet).",
+        "Application deadline: December 20, 2026 (internal applicants - see your manager first).",
+        "Application deadline: December 20, 2026 (internal applicants only need an employee number).",
+        "Application deadline: December 20, 2026 (current employees of Contoso apply on the intranet).",
+        "Application deadline: December 20, 2026 (current employees at Contoso should ask their manager).",
+        "Application deadline: December 20, 2026 (for internal applicants, apply in Workday).",
+        "Application deadline: December 20, 2026 (if you are a current employee, apply through the intranet).",
+        "Application deadline: December 20, 2026 (internal: apply in Workday).",
+        "Application deadline: December 20, 2026, 5:00 PM (union members apply at the hall).",
+        "Application deadline: December 20, 2026 (5:00 PM; internal applicants must tell their manager).",
     )
 
     def test_it_isnt_the_jobs_closing_date(self):

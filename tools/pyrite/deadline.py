@@ -448,8 +448,15 @@ _FOR_INSIDERS = re.compile(
     rf"^\W*(?:(?:(?:please\s+)?note(?:\s+that)?|reminder)\b\W*)?(?:(?:if\s+you(?:\s+are|['’]re)|for|as)\s+)?{_WHO}{_INSIDERS}"
     rf"|\b(?:for|from|by|of)\s+{_WHO}{_INSIDERS}"
     r"|\binternal\s+(?:(?:application|closing|submission|job)\s+)?(?:deadline|date|posting|vacancy)\b", re.I)
-_THEN_INSIDERS = re.compile(rf"^[\s,(–—-]*(?:(?:for|from|if\s+you(?:\s+are|['’]re))\s+{_WHO}{_INSIDERS}"
-                            rf"|(?<=\(){_WHO}(?:{_INSIDERS}|internal(?:ly)?(?=\s*(?:only\b|deadline\b|closing\b|[),;:]))))", re.I)
+_THEN_INSIDERS = re.compile(rf"^[\s,–—-]*(?:for|from|if\s+you(?:\s+are|['’]re))\s+{_WHO}{_INSIDERS}", re.I)
+# A bracket after it does only where whose it is is all it says: "(internal applicants only)", "(current employees of Contoso)".
+# One that goes on to tell them what to do leaves the date everyone's: "(current employees apply through the intranet)".
+_TELLS_THEM = (r"(?:appl(?:y|ies)|please|must|should|shall|will|would|can|could|may|need|have|has|are|is|do|see|use|visit|go|ask|tell|notify|inform|contact"
+               r"|call|e-?mail|write|speak|talk|submit|send|complete|fill|log|sign|follow|check|click|get|receive)\b")
+_BRACKET_INSIDERS = re.compile(
+    rf"^[\s,]*\([\s,;–—-]*(?:(?:for|from|if\s+you(?:\s+are|['’]re))\s+)?{_WHO}(?:{_INSIDERS}(?:\s*,\s*{_WHO}{_INSIDERS})*|internal(?:ly)?\b)"
+    rf"(?:\s+(?:of|at|in|from|within)(?:\s+(?!only\b|{_TELLS_THEM})[\w'’&.-]+){{1,6}})?"
+    r"(?:(?:['’]?\s+(?:(?:application|closing)\s+)?(?:deadline|date)|\s+only)\s*(?:[).;:,–—-]|$)|\s*(?:\)|$))", re.I)
 # What says in the same sentence that it's everyone's after all: "Internal and external applicants must apply by".
 _FOR_ALL = re.compile(
     r"\b(?:external(?:ly)?|outside|public|everyone|everybody|anyone|others?|both|including|regardless|whether|as well as)\b"
@@ -1515,7 +1522,9 @@ def _given_to_others(before: str, dated: str, after: str, internship: Callable[[
         before = before[match.end():]
         break
     clause, rest = before + dated, after[found.end():] if (found := _TIME_AFTER.match(after)) else after
-    if (((_FOR_INSIDERS.search(clause) or _THEN_INSIDERS.match(after) or _THEN_INSIDERS.match(rest)) and not _FOR_ALL.search(whole))
+    inside = "(" + rest if found and found[0].count("(") > found[0].count(")") else rest  # "(5:00 PM for internal applicants)".
+    theirs = _FOR_INSIDERS.search(clause) or any(said.match(there) for said in (_THEN_INSIDERS, _BRACKET_INSIDERS) for there in (after, inside))
+    if ((theirs and not _FOR_ALL.search(whole))
             or _FOR_REFERRAL.search(clause) or _THEN_REFERRAL.match(rest)):
         return True
     if not _INTERNSHIP.search(clause) or _BESIDE_INTERNSHIP.search(whole) or (own := internship()):
