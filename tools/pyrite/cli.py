@@ -1318,11 +1318,13 @@ def cmd_worksearch(args, conn):
     if args.action == "rules":
         if args.use:
             try:
-                values = worksearch.use_found(worksearch.status()["report"], cfg)
+                lookup = worksearch.status()
+                values = worksearch.use_found(lookup["report"], cfg)
                 worksearch.save_rule(values)
             except ValueError as err:
                 sys.exit(str(err))
-            print("Saved the rule under [work_search] in search.toml.")
+            stays = worksearch.found_stays(worksearch.rule(cfg), lookup)
+            print("Saved the rule under [work_search] in search.toml." + (f" {stays}" if stays else ""))
             return
         state = args.item or worksearch.state_for(cfg)[0]
         if not state:
@@ -1390,11 +1392,11 @@ def _print_undated(jobs: list[dict[str, Any]]) -> None:
 
 
 def _print_called_off(rounds: list[dict[str, Any]]) -> None:
-    """Rounds dated after their job closed, which aren't counted, and how to count one that was held."""
+    """Rounds set for after their job closed, which aren't counted, and how to count one that was held."""
     if not rounds:
         return
     print()
-    print("Dated after the job closed, so not counted. If one was held, take it off the job and add it again.")
+    print("Set for after the job closed, so not counted. If one was held, take it off the job and add it again.")
     for found in rounds:
         day = date.fromisoformat(found["day"])
         print(f"  {day:%b} {day.day}  job {found['job_id']}: {words.plain(found['employer'])}, {words.plain(found['position'])}")
@@ -1725,6 +1727,40 @@ def cmd_demo(args):
     serve(args.port, open_browser=not args.no_browser)
 
 
+def _same_place(one: str, other: str) -> bool:
+    """Whether two places can be one: the same as far as both go, a state's name or its letters, or one not given."""
+    short, long = sorted(([worksearch.state_name(part).casefold() for part in place.split(",")] for place in (one, other)), key=len)
+    return not one.strip() or not other.strip() or short == long[:len(short)]
+
+
+def _seeded(conn, seeds: list[dict[str, str]]) -> dict[int, Any]:
+    """The job each application in seed.toml is on record as already, by its place in the file, the surest first and each job for
+    one of them alone, since an employer has one title open in two places."""
+    # By name, because a sweep that links a job to its live posting replaces the seed's source key.
+    jobs = [conn.execute("SELECT * FROM jobs WHERE company = ? AND title = ? ORDER BY id", (seed["company"], seed["title"])).fetchall()
+            for seed in seeds]
+
+    def that_day(seed, job) -> bool:
+        return bool(job["applied_at"]) and store.day_applied(job).isoformat() == seed.get("applied_on")
+
+    def here(seed, job) -> bool:
+        return _same_place(seed.get("location", ""), job["location"] or "")
+
+    found: dict[int, Any] = {}
+    taken: set[int] = set()
+    for same in (lambda seed, job: here(seed, job) and that_day(seed, job),
+                 lambda seed, job: here(seed, job) and job["applied_at"],
+                 # One this brought in, whose place you've put right since.
+                 lambda seed, job: job["source_key"] == "seed" and (that_day(seed, job) or not seed.get("applied_on")),
+                 here):
+        for at, seed in enumerate(seeds):
+            job = next((job for job in jobs[at] if job["id"] not in taken and same(seed, job)), None) if at not in found else None
+            if job:
+                found[at] = job
+                taken.add(job["id"])
+    return found
+
+
 @_with_db
 def cmd_seed(args, conn):
     """Bring in the applications made before Pyrite existed. Safe to re-run."""
@@ -1735,7 +1771,7 @@ def cmd_seed(args, conn):
         sys.exit(f"Nothing to import: {seed_path} doesn't exist. It lists the applications you made before Pyrite, an "
                  "[[application]] for each with its company, title, status and date: example/profile/seed.toml in "
                  "Pyrite's folder shows the form. Copy it there and make it yours.")
-    from . import doctor
+    from . import doctor, tracking
 
     if doctor.seed_still_example(ROOT):
         sys.exit(f"{seed_path} is still the fictional example's, so its applications aren't yours and nothing was imported.\n"
@@ -1744,23 +1780,49 @@ def cmd_seed(args, conn):
         seeds = doctor.read_seed(ROOT)
     except store.ConfigError as err:
         sys.exit(str(err))
-    added, skipped = 0, []
-    for seed in seeds:
+    added, recorded, skipped, there = 0, [], [], []
+    on_record = _seeded(conn, seeds)
+    seen = set()
+    for at, seed in enumerate(seeds):
         company, title = seed["company"], seed["title"]
         location, url, note = seed.get("location", ""), seed.get("url", ""), seed.get("note", "")
         folder, pattern, applied_on = seed.get("folder", ""), seed.get("pattern", ""), seed.get("applied_on")
-        source_id = pipeline.slug(f"{company} {title}", 10)
-        # By name, because a sweep that links a job to its live posting replaces the seed's source key.
-        if conn.execute("SELECT 1 FROM jobs WHERE company = ? AND title = ?", (company, title)).fetchone():
+        if doctor.day_to_come(seed):
+            skipped.append(f"{company}: {title}, since its applied_on, {applied_on}, hasn't come yet. Put the day right in profile/seed.toml")
+            continue
+        entry = (company, title, location, applied_on)
+        if entry in seen:
+            there.append(f"{company}: {title}, since profile/seed.toml has it twice")
+            continue
+        seen.add(entry)
+        job = on_record.get(at)
+        if job and (job["applied_at"] or not applied_on):
+            if applied_on and store.day_applied(job).isoformat() != applied_on:
+                there.append(f"{company}: {title}, applied {applied_on}, since job {job['id']} has it as sent on {store.day_applied(job)}")
             continue
         if folder and not (ROOT / folder).is_dir():
             # Imported without its folder, it would show documents that aren't there. A seed.toml copied from the example does this.
-            skipped.append(f"{company}: {title}, since its folder {folder} isn't in your workspace")
+            skipped.append(f"{company}: {title}, since its folder {folder} isn't in your workspace. Fix its path in "
+                           "profile/seed.toml, or remove `folder`")
             continue
         if folder:
             files = pipeline.collect_files(ROOT / folder)
         else:
             files = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern)) if pattern else []
+        if job:
+            try:
+                tracking.record_applied(conn, job["id"], applied_on or "", note, follow_up)
+            except ValueError as err:
+                skipped.append(f"{company}: {title}. {err} Put the day right in profile/seed.toml")
+                continue
+            if folder and not job["app_folder"]:
+                conn.execute("UPDATE jobs SET app_folder = ?, files = ? WHERE id = ?", (folder, json.dumps(files), job["id"]))
+            recorded.append(f"{company}: {title}, on job {job['id']}, which Pyrite already had")
+            continue
+        base = source_id = pipeline.slug(f"{company} {title}", 10)
+        again = 1
+        while conn.execute("SELECT 1 FROM jobs WHERE source_key = 'seed' AND source_id = ?", (source_id,)).fetchone():
+            source_id = f"{base}-{(again := again + 1)}"
         # Not ready: only the assay makes a draft ready, and nothing here has been through it. One with no record of being
         # sent waits under Being tailored, where `pyrite finish` checks it, and nothing tailors it unless you ask.
         cursor = conn.execute(
@@ -1785,8 +1847,12 @@ def cmd_seed(args, conn):
         added += 1
     conn.commit()
     print(f"Added {util.plural(added, 'existing application')}.")
+    for line in recorded:
+        print(f"Recorded as applied: {line}.")
+    for line in there:
+        print(f"Left out {line}. If you applied twice, add the second with `pyrite add` or Add a posting.")
     for line in skipped:
-        print(f"Skipped {line}. Fix its path in profile/seed.toml, or remove `folder`, and run this again.")
+        print(f"Skipped {line}, and run this again.")
     if skipped:
         sys.exit(1)
 

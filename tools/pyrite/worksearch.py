@@ -193,6 +193,22 @@ def found_else(held: dict[str, Any], lookup: dict[str, Any], today: date) -> str
             f"{per_week} {'activity' if per_week == 1 else 'activities'} a week{said(found)}. Yours is {held['per_week']} a week{said(held)}.")
 
 
+# What a lookup may not tell, as the line beside Use this rule names it.
+NOT_TOLD = {"per_week": "a number a week", "employer_contacts": "how many must be with employers",
+            "other_activities": "how many must not be with an employer", "week_starts": "the week's first day"}
+
+
+def found_stays(held: dict[str, Any], lookup: dict[str, Any]) -> str:
+    """The sentence naming what the last lookup couldn't tell and you have set, which using its rule leaves as it is, or ""."""
+    found = (lookup.get("report") or {}).get("rule") or {}
+    kept = [key for key in NOT_TOLD if found.get(key) is None and held[key]] if found.get("sources") else []
+    if not kept:
+        return ""
+    names, yours = [NOT_TOLD[key] for key in kept], [str(held[key]).capitalize() for key in kept]
+    said = f"{', '.join(names[:-1])} or {names[-1]}" if names[1:] else names[0]
+    return f"It doesn't give {said}, so yours {'stay' if names[1:] else 'stays'}: {', '.join(yours)}."
+
+
 def problems(cfg: dict[str, Any]) -> list[str]:
     """What's wrong with [work_search] as search.toml holds it, each as a sentence naming the setting."""
     section = cfg.get("work_search")
@@ -279,7 +295,7 @@ def _round_activities(conn, today: date, now: datetime) -> list[dict[str, Any]]:
     by_day: dict[tuple[str, date], list[Any]] = {}
     of_day: dict[tuple[str, date], list[Any]] = {}
     employer_on = _employer_on(conn)
-    for row in conn.execute(interviews.WITH_JOBS):
+    for row in interviews.with_jobs(conn):
         day = _day(str(row["at"])[:10])
         if day is None or day > today:
             continue
@@ -435,7 +451,7 @@ def called_off(conn, since: date | None = None, today: date | None = None, now: 
     employer_on, employer_of = _employer_on(conn), _employer_of(conn)
     counted = {(employer_of(item), item["day"]) for item in activities(conn, today, now) if item["kind"] in ("interview", "assessment")}
     found = []
-    for row in conn.execute(interviews.WITH_JOBS):
+    for row in interviews.with_jobs(conn):
         day = _day(str(row["at"])[:10])
         if (day and (since or day) <= day <= today and interviews.round_state(row, now) == interviews.CALLED_OFF
                 and (employer_on(row["company"], day), day) not in counted):
@@ -877,12 +893,15 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
                    "short": sum(not week["met"] for week in counted),
                    # All of them, though only the ones in the claim's first week are shown.
                    "before_claim": sum(item["day"] < claim for item in activities(conn, today)) if claim else 0},
-        "research": lookup, "found_else": found_else(held, lookup, today), "undated": undated(conn, first), "called_off": called_off(conn, first, today),
+        "research": lookup, "found_else": found_else(held, lookup, today), "found_stays": found_stays(held, lookup),
+        "undated": undated(conn, first), "called_off": called_off(conn, first, today),
         "twice": recorded_twice.pairs(conn),
     }
 
 
 RULE_KEYS = ("claim_start", *NUMBERS, "week_starts", "state", "source", "checked")
+# What a source is named for. One of these changed by hand is no longer the rule it gave.
+SOURCED = ("state", *NUMBERS, "week_starts")
 NUMBER_NAMES = {"per_week": "Activities a week", "employer_contacts": "Contacts with employers",
                 "other_activities": "Activities not with employers"}
 
@@ -953,6 +972,11 @@ def save_rule(body: dict[str, Any]) -> dict[str, Any]:
                 updated = tomledit.delete_value(updated, TABLE, key) if key in _section(current) else updated
             elif value != (held.isoformat() if isinstance(held, date) else held):
                 updated = tomledit.set_value(updated, TABLE, key, value)
+        if "source" not in body:
+            was, held = rule(current), rule(tomllib.loads(updated))
+            if any(was[key] != held[key] for key in SOURCED):
+                for key in ("source", "checked"):
+                    updated = tomledit.delete_value(updated, TABLE, key) if key in _section(current) else updated
         # Saving the first day of a claim or a number a week, as `pyrite worksearch rules --use` can while the tab is
         # hidden, says you're claiming, so the tab comes back to count it (#553).
         if not on(current) and (values.get("claim_start") or values.get("per_week")):
@@ -1139,15 +1163,17 @@ def research_text(report: dict[str, Any]) -> str:
 
 
 def use_found(report: dict[str, Any] | None, cfg: dict[str, Any]) -> dict[str, Any]:
-    """The [work_search] values a lookup's rule gives, as save_rule takes them."""
+    """The [work_search] values a lookup's rule gives, as save_rule takes them. What it couldn't tell isn't among them, so yours
+    stays, and with no number a week it names no source, since the number counted is yours."""
     if not report or not report["rule"]["sources"]:
         raise ValueError("There's no looked-up rule with a source to use. Look it up first.")
     found = report["rule"]
-    first = next((s["url"] for s in report["sources"] if s["n"] == found["sources"][0]), "")
-    values: dict[str, Any] = {"state": report["state"], "per_week": found["per_week"],
-                              "employer_contacts": found["employer_contacts"] or None,
-                              "other_activities": found.get("other_activities") or None,
-                              "week_starts": found["week_starts"] or None, "source": first or None,
-                              # The day here, not the UTC stamp's, which is tomorrow's on an evening west of Greenwich.
-                              "checked": datetime.fromisoformat(str(report["generated_at"])).astimezone().date().isoformat()}
+    values = {"state": report["state"], **{key: found[key] for key in NOT_TOLD if found.get(key) is not None}}
+    for key in ("employer_contacts", "other_activities"):
+        if values.get(key) == 0:  # None in particular, which is no line in the file.
+            values[key] = None
+    if found["per_week"] is not None:
+        first = next((s["url"] for s in report["sources"] if s["n"] == found["sources"][0]), "")
+        # The day here, not the UTC stamp's, which is tomorrow's on an evening west of Greenwich.
+        values.update(source=first or None, checked=datetime.fromisoformat(str(report["generated_at"])).astimezone().date().isoformat())
     return {**values, "version": _version(cfg)}

@@ -19,7 +19,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from . import util
-from .store import ACTIVE, ONE_NAME_FROM, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, day_applied, day_of, get_job, get_meta, log_event, now, set_meta
+from .store import ACTIVE, ONE_NAME_FROM, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, day_applied, get_job, get_meta, log_event, noon, now, set_meta
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -396,21 +396,72 @@ def reply_known(job) -> bool:
     return bool(job["response_at"]) and job["response_at"] != job["applied_at"]
 
 
-# What says whether a round happened: the round's own columns, and its job's, as ROUND_STATE reads them.
-WITH_JOBS = """SELECT r.*, j.company, j.title, j.status, j.applied_at, j.offer_at, j.closed_out_at, j.closed_out_day FROM rounds AS r
-               JOIN jobs AS j ON j.id = r.job_id ORDER BY r.at, r.id"""
+# What says whether a round happened: the round's own columns, and its job's, as round_state reads them.
+_WITH_JOBS = """SELECT r.*, j.company, j.title, j.status, j.status_changed_at, j.applied_at, j.offer_at, j.closed_out_at, j.closed_out_day
+                FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id ORDER BY r.at, r.id"""
 HELD, AHEAD, CALLED_OFF = "held", "ahead", "called off"
+# The endings that call off what was booked. Ghosted is a guess, so it calls nothing off.
+ENDS = ("rejected", "withdrawn", "accepted")
+
+
+def with_jobs(conn) -> list[dict[str, Any]]:
+    """Every round by its day, with what round_state reads of its job."""
+    logs: dict[int, list[tuple[str, str]]] = {}
+    for job_id, kind, ts in conn.execute("SELECT job_id, kind, ts FROM events WHERE job_id IN (SELECT job_id FROM rounds) ORDER BY id"):
+        logs.setdefault(job_id, []).append((kind, ts))
+    return [{**dict(row), "log": logs.get(row["job_id"], [])} for row in conn.execute(_WITH_JOBS)]
+
+
+def of_job(conn, job_id: int) -> list[tuple[str, str]]:
+    """One job's timeline, as with_jobs has it."""
+    return [(kind, ts) for kind, ts in conn.execute("SELECT kind, ts FROM events WHERE job_id = ? ORDER BY id", (job_id,))]
+
+
+def _endings(job) -> list[tuple[str, str | None]]:
+    """Each time a job ended, and when it was opened again, or None while it's still closed or nothing says when. An ending
+    is read from the timeline, where reopening the job leaves it, but for one whose day isn't known (closing_known)."""
+    found: list[tuple[str, str | None]] = []
+    closed: list[str] = []  # The endings since the job was last open.
+    again = False  # Whether it was opened again, which a line dated before the ending, as a reply added late is, doesn't say when.
+    for kind, ts in job["log"]:
+        again = bool(closed) and (again or kind in ACTIVE)
+        if again and _moment(ts) > max(map(_moment, closed)):
+            found += [(stamp, ts) for stamp in closed]
+            closed, again = [], False
+        if kind in ENDS and ts != job["applied_at"]:
+            closed.append(ts)
+            again = False
+    back = job["status_changed_at"] if job["status"] in ACTIVE else None
+    found += [(stamp, back if back and _moment(back) > _moment(stamp) else None) for stamp in closed]
+    if job["status"] in ENDS and closing_known(job) and job["closed_out_at"] not in closed:
+        found.append((job["closed_out_at"], None))
+    return found
+
+
+def _later(at: str, stamp: str, job) -> bool | None:
+    """Whether a round is later than a stamp of its job's, or None on the same day where only the day of either is known."""
+    kept = job["closed_out_day"] if stamp == job["closed_out_at"] else None
+    here = _moment(stamp).astimezone().replace(tzinfo=None)
+    day, on = date.fromisoformat(kept) if kept else here.date(), date.fromisoformat(at[:10])
+    if on != day:
+        return on > day
+    # store.set_status stamps a day you gave with its noon, or the second after you applied.
+    only_day = stamp == noon(day) or (job["applied_at"] and _moment(stamp) - _moment(job["applied_at"]) == timedelta(seconds=1))
+    return None if "T" not in at or only_day or here.date() != day else datetime.fromisoformat(at) > here
 
 
 def round_state(row, moment: datetime) -> str:
-    """Whether a round, a row of WITH_JOBS, was held by `moment`, the one rule for every count (#766). One that's past was,
-    unless you were rejected or withdrew before its day and it was on the job by then: that one was called off. One added
-    since tells of an interview that happened. Ghosted is a guess, so it calls nothing off."""
-    if (row["status"] in ("rejected", "withdrawn") and closing_known(row)
-            and date.fromisoformat(row["at"][:10]) > day_of(row, "closed_out_at")
-            and _moment(row["created_at"]) <= _moment(row["closed_out_at"])):
-        return CALLED_OFF
-    return HELD if _over(row["at"], moment) else AHEAD
+    """Whether a round, one of with_jobs(), was held by `moment`, the one rule for every count (#766). One that's past was,
+    unless its job had ended by the round's own time, with the round on it by then: that one was called off, and stays so
+    once the job is open again. One added since tells of an interview that happened."""
+    over = _over(row["at"], moment)
+    if not over and row["status"] in ACTIVE:
+        return AHEAD
+    for ended, back in _endings(row):
+        if (_later(row["at"], ended, row) and _moment(row["created_at"]) <= _moment(ended)
+                and (back is None or _later(row["at"], back, row) is False)):
+            return CALLED_OFF
+    return HELD if over else AHEAD
 
 
 def interview_days(conn, moment: datetime | None = None, booked: bool = False) -> dict[int, str]:
@@ -418,11 +469,21 @@ def interview_days(conn, moment: datetime | None = None, booked: bool = False) -
     still going. A take-home isn't an interview."""
     moment = moment or datetime.now()
     found: dict[int, str] = {}
-    for row in conn.execute(WITH_JOBS):
+    for row in with_jobs(conn):
         if row["kind"] != "take_home" and ((state := round_state(row, moment)) == HELD
                                            or booked and state == AHEAD and row["status"] in ACTIVE):
             found.setdefault(row["job_id"], row["at"][:10])
     return found
+
+
+def none_held(conn, moment: datetime | None = None) -> set[int]:
+    """The jobs whose every interview round was called off, so pressing Interview for one says nothing of having had it."""
+    moment = moment or datetime.now()
+    states: dict[int, set[str]] = {}
+    for row in with_jobs(conn):
+        if row["kind"] != "take_home":
+            states.setdefault(row["job_id"], set()).add(round_state(row, moment))
+    return {job_id for job_id, found in states.items() if found == {CALLED_OFF}}
 
 
 def interviewed(conn, moment: datetime | None = None, booked: bool = False) -> set[int]:

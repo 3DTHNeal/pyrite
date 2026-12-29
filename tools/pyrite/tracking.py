@@ -104,7 +104,7 @@ def _came_first(conn, job, status: str, day: date) -> list[tuple[str, date]]:
             if stamp not in undone and (status not in ACTIVE or ACTIVE.index(stage) < ACTIVE.index(status))
             and (at := recorded_twice.own_stamp(conn, job, stamp)) and at != job["applied_at"]]
     if status not in ACTIVE:
-        closed = {**dict(job), "status": status, "closed_out_at": store.noon(day), "closed_out_day": day.isoformat()}
+        closed = {**dict(job), "status": status, "closed_out_at": store.noon(day), "closed_out_day": day.isoformat(), "log": interviews.of_job(conn, job["id"])}
         came += [("the interview", date.fromisoformat(row["at"][:10])) for row in interviews.rounds(conn, job["id"])
                  if row["kind"] != "take_home" and interviews.round_state({**closed, **dict(row)}, datetime.now()) == interviews.HELD]
     return came

@@ -226,9 +226,9 @@ class ThreeNotes(Sent):
                 ("the platform team", "Hello,"), ("Dana and the platform team", "Hi Dana,"), ("VP Engineering", "Hello,"), ("Hiring Manager", "Hello,"),
                 ("Acme", "Hello,"), ("dana@example.com", "Hello,"), ("a panel of three", "Hello,"), ("J. Smith", "Hello,"), ("?", "Hello,"),
                 # Where it was, or that nobody's known yet.
-                *((said, "Hello,") for said in ("Zoom", "zoom", "Phone", "Phone call", "Onsite", "On-site", "Video call", "Microsoft Teams", "TBD", "TBA",
+                *((said, "Hello,") for said in ("Zoom", "zoom", "Phone", "Phone call", "Onsite", "On-site", "Video call", "Microsoft Teams", "Teams", "Google Meet", "Webex", "TBD", "TBA",
                                                 "TBC", "Unknown", "Human Resources", "Zoom, TBD", "HR / Phone")),
-                ("Dana Okafor, Zoom", "Hi Dana,"), ("Dana Okafor and Human Resources", "Hi Dana,"), ("Phoebe Tran", "Hi Phoebe,"),
+                ("Dana Okafor, Zoom", "Hi Dana,"), ("Dana Okafor, Webex", "Hi Dana,"), ("Dana Okafor and Human Resources", "Hi Dana,"), ("Phoebe Tran", "Hi Phoebe,"),
                 ("Meet Patel", "Hi Meet,")):
             with self.subTest(who):
                 self.conn.execute("UPDATE rounds SET with_whom = ?", (who,))
