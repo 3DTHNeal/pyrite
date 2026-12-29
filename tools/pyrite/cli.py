@@ -1775,7 +1775,7 @@ def cmd_seed(args, conn):
         sys.exit(str(err))
     added, recorded, skipped, there = 0, [], [], []
     on_record = _seeded(conn, seeds)
-    lines = set()
+    seen = set()
     for at, seed in enumerate(seeds):
         company, title = seed["company"], seed["title"]
         location, url, note = seed.get("location", ""), seed.get("url", ""), seed.get("note", "")
@@ -1783,11 +1783,11 @@ def cmd_seed(args, conn):
         if doctor.day_to_come(seed):
             skipped.append(f"{company}: {title}, since its applied_on, {applied_on}, hasn't come yet. Put the day right in profile/seed.toml")
             continue
-        line = (company, title, location, applied_on)
-        if line in lines:
+        entry = (company, title, location, applied_on)
+        if entry in seen:
             there.append(f"{company}: {title}, since profile/seed.toml has it twice")
             continue
-        lines.add(line)
+        seen.add(entry)
         job = on_record.get(at)
         if job and (job["applied_at"] or not applied_on):
             if applied_on and store.day_applied(job).isoformat() != applied_on:
@@ -1804,7 +1804,7 @@ def cmd_seed(args, conn):
             files = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern)) if pattern else []
         if job:
             try:
-                tracking.record_applied(conn, job["id"], applied_on, note, follow_up)
+                tracking.record_applied(conn, job["id"], applied_on or "", note, follow_up)
             except ValueError as err:
                 skipped.append(f"{company}: {title}. {err} Put the day right in profile/seed.toml")
                 continue

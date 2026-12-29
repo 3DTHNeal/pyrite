@@ -893,7 +893,8 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
                    "short": sum(not week["met"] for week in counted),
                    # All of them, though only the ones in the claim's first week are shown.
                    "before_claim": sum(item["day"] < claim for item in activities(conn, today)) if claim else 0},
-        "research": lookup, "found_else": found_else(held, lookup, today), "found_stays": found_stays(held, lookup), "undated": undated(conn, first), "called_off": called_off(conn, first, today),
+        "research": lookup, "found_else": found_else(held, lookup, today), "found_stays": found_stays(held, lookup),
+        "undated": undated(conn, first), "called_off": called_off(conn, first, today),
         "twice": recorded_twice.pairs(conn),
     }
 
