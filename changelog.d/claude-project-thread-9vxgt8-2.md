@@ -8,3 +8,4 @@
 - Adding a posting at a link you already have, with another company or title, asks whether it's the same job. It was taken for the first one, so an application to one employer could be recorded on another's job, and a careers page with every opening on it could only be added once. **Add it anyway**, or `pyrite add --anyway`, adds it.
 - A job on two sites of one Workday company that moves its posted date once is counted as re-dated once, not marked as a possible ghost.
 - An employer's notice about recruitment fraud, such as "If anyone claiming to be from Contoso asks you to pay a processing fee, please report it", no longer leaves its postings out as a scam. Ones left out for it come back at the next board check.
+- A role type's plain job title takes its plural, and the other way round: `registered nurse` takes "Registered Nurses - ICU". Titles you never want are still matched as written.

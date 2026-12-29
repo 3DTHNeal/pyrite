@@ -38,7 +38,7 @@ It's read from the title, by the word that names the role, so "Engineer, Workloa
 
 Where you'll work and which roles you want can be written in plain words, with no regular expressions: `places = ["Springfield, IL", "Oak Park"]` under `[location]`, and `titles = ["data engineer", "platform engineer"]` under each `[[track]]`. **Where you'll work** and **Roles you want** on the Profile tab write them for you.
 
-Each is matched as whole words in any case, with any spacing, commas, hyphens, periods or parentheses between them. So `Springfield, IL` matches "springfield il" but not "Springfield, MO", `St. Louis` matches "St Louis", and `data engineer` matches "Senior Data Engineer" but not "Data Engineering Manager".
+Each is matched as whole words in any case, with any spacing, commas, hyphens, periods or parentheses between them. So `Springfield, IL` matches "springfield il" but not "Springfield, MO", `St. Louis` matches "St Louis", and `data engineer` matches "Senior Data Engineer" but not "Data Engineering Manager". A job title matches one or many, so `registered nurse` matches "Registered Nurses - ICU" too.
 
 They work beside the `local` and `title` patterns, so add a pattern only for what plain words can't say, such as one employer's name for a site. A blank workspace starts with `places` and shows `titles` in its example role type.
 

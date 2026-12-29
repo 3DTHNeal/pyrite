@@ -662,7 +662,41 @@ def local_patterns(loc_cfg: dict[str, Any]) -> list[str]:
 
 def title_patterns(track: dict[str, Any]) -> list[str]:
     """A [[track]]'s patterns under `title`, and its plain job-title words under `titles`, as patterns."""
-    return list(track.get("title", [])) + [plain_pattern(words) for words in _plain(track.get("titles"))]
+    return list(track.get("title", [])) + [title_pattern(words) for words in _plain(track.get("titles"))]
+
+
+# What a title's level is written as, after the job: "Software Engineer II", "Technician 3".
+_TITLE_LEVEL = re.compile(r"[IVX]+|\d+", re.I)
+
+
+@lru_cache(maxsize=4096)
+def title_pattern(phrase: str) -> str:
+    """plain_pattern for a role type's job title, with the job as one or many: "registered nurse" matches "Registered
+    Nurses - ICU" too, and "director of nursing" matches "Directors of Nursing". Only what lets a posting in is read
+    this widely. What leaves one out, such as a title you never want or a dealbreaker, is matched as you wrote it."""
+    words = _place_words(str(phrase))
+    if not words:
+        return r"(?!)"
+    job = len(words) - 1
+    while job and _TITLE_LEVEL.fullmatch(words[job]):
+        job -= 1
+    jobs = {job, *(at - 1 for at, word in enumerate(words) if at and word.lower() == "of")}
+    return rf"(?<!\w){_BETWEEN.join(_one_or_many(word) if at in jobs else re.escape(word) for at, word in enumerate(words))}(?!\w)"
+
+
+def _one_or_many(word: str) -> str:
+    """A pattern for a noun and its plural, whichever it's written as."""
+    if len(word) < 2 or not word.isalpha():
+        return re.escape(word)
+    one = re.escape(word)
+    for ending, less, more in (("[^aeiou]ies", 3, "(?:y|ies)"), ("(?:ch|sh|ss|x|z)es", 2, "(?:es)?"), ("men", 3, "m[ae]n"),
+                               ("man", 3, "m[ae]n"), ("person", 6, "(?:persons?|people)"), ("[^aeiou]y", 1, "(?:y|ies)"),
+                               ("(?:ch|sh|ss|x|z)", 0, "(?:es)?"), ("(?:us|is|ics)", 0, "")):
+        if re.search(rf"{ending}$", word, re.I):
+            return one[:len(one) - less] + more
+    if word[-1] in "sS":
+        return one[:-1] + "s?" if len(word) > 4 else one
+    return one + "s?"
 
 
 # Where one place ends and the next begins inside a place a posting lists between "|" or ";": " or ", or a slash with

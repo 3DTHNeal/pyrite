@@ -177,7 +177,7 @@ class Filtering(unittest.TestCase):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), expected)
         for title, wanted in {"Senior Data Engineer": True, "data-engineer II": True, "Sr. Product Owner, Platform": True,
-                              "Data Engineering Manager": False, "Big Data Engineers": False}.items():
+                              "Data Engineering Manager": False, "Big Data Engineers": True}.items():
             with self.subTest(title):
                 self.assertEqual(score.match_track(title, cfg) is not None, wanted)
         # Patterns and plain words together, and one phrase written without brackets.
@@ -185,6 +185,35 @@ class Filtering(unittest.TestCase):
         self.assertEqual(score.local_patterns(both)[0], "madison")
         self.assertEqual(score.classify_location("Verona, WI", "", {**cfg, "location": both}), "local")
         self.assertEqual(score.plain_pattern(" , "), r"(?!)")  # nothing to match, so it matches nothing
+
+    def test_a_plain_title_is_one_or_many(self):
+        # A school or a hospital posts one listing for several openings, and titles it so.
+        for plain, title in (("registered nurse", "Registered Nurses - ICU"), ("teacher", "Teachers - Secondary Math"),
+                             ("Registered Nurses", "Registered Nurse, ICU"),
+                             ("teacher", "Teacher"), ("secretary", "School Secretaries"), ("Secretaries", "School Secretary"), ("coach", "Head Coaches"),
+                             ("coaches", "Head Coach"), ("salesman", "Route Salesmen"), ("foremen", "Site Foreman"), ("salesperson", "Salespeople"),
+                             ("salesperson", "Salespersons"), ("director of nursing", "Directors of Nursing"), ("RN", "RNs - Nights"),
+                             ("software engineer II", "Software Engineers II"), ("data engineer", "Data Engineer(s)"), ("attorney", "Staff Attorneys"),
+                             ("human resources", "Human Resources Partner"), ("sales", "Inside Sales"), ("c++ engineer", "C++ Engineers")):
+            with self.subTest(plain=plain, title=title):
+                cfg = {**CFG, "track": [{"name": "Jobs", "titles": [plain], "needs_level": False}], "scoring": {**CFG["scoring"], "exclude_titles": []}}
+                self.assertEqual((score.match_track(title, cfg) or [None])[0], "Jobs")
+
+    def test_a_plain_title_is_still_whole_words(self):
+        for plain, title in (("data engineer", "Data Engineering Manager"), ("teacher", "Teaching Assistant"),
+                             ("registered nurse", "Registered Nursery Aide"),
+                             ("system engineer", "Solar Systems"), ("nurse", "Nursery Aide"), ("news", "New Grad Engineer"),
+                             ("c", "CS Tutor"), ("data engineer", "Datas Engineer"), ("director of nursing", "Director Nursing")):
+            with self.subTest(plain=plain, title=title):
+                cfg = {**CFG, "track": [{"name": "Jobs", "titles": [plain], "needs_level": False}], "scoring": {**CFG["scoring"], "exclude_titles": []}}
+                self.assertIsNone(score.match_track(title, cfg))
+
+    def test_what_leaves_a_posting_out_is_matched_as_written(self):
+        # A wider match there would lose jobs, and a skill's is worth points.
+        self.assertIsNone(re.search(score.plain_pattern("nurse"), "Nurses", re.I))
+        cfg = {**CFG, "track": [{"name": "Jobs", "titles": ["nurse"]}], "scoring": {**CFG["scoring"], "exclude_titles": ["intern"]}}
+        self.assertIsNotNone(score.match_track("Nurses, Interns welcome", cfg, {}))
+        self.assertIsNone(score.match_track("Nurses, Intern", cfg, {}))
 
     def test_a_place_matches_its_state_written_either_way(self):
         cfg = {**CFG, "location": {"local": [], "local_exact": [], "places": ["Springfield, IL", "St. Louis", "Raleigh, North Carolina"],
