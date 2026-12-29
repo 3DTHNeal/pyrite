@@ -5,3 +5,4 @@
 - A posting your filters left out is judged again once the employer changes its title, place or workplace. The first check after the update may bring in more prospects than usual for it.
 - A job on an Ashby board that's open in an office abroad and in your town is no longer left out as abroad.
 - A posting in several towns is kept when one of them is yours, also when a comma, a slash or "and" is between them. So is one in "US/Canada", "North America" or "US - Home Office".
+- Adding a posting at a link you already have, with another company or title, asks whether it's the same job. It was taken for the first one, so an application to one employer could be recorded on another's job, and a careers page with every opening on it could only be added once. **Add it anyway**, or `pyrite add --anyway`, adds it.

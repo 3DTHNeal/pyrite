@@ -52,6 +52,13 @@ def _key(numbers) -> str:
     return f"{ANSWERED}{numbers[0]}:{numbers[1]}"
 
 
+def keep_apart(conn, job_id: int, others: list[int]) -> None:
+    """Note that a job you added beside others at its link is another opening, so it isn't asked about again once both are sent."""
+    for other in others:
+        if other != job_id:
+            store.set_meta(conn, _key(sorted((job_id, other))), store.now())
+
+
 def _same_text(conn, numbers) -> bool:
     one, other = (discover._text(store.get_job(conn, number)) for number in numbers)
     return discover._same_text(one, other)

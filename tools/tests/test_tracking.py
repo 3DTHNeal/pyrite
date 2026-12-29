@@ -7,7 +7,7 @@ from pathlib import Path
 import support
 from support import CFG, Base
 
-from pyrite import postings, server, store, tracking
+from pyrite import postings, recorded_twice, server, store, tracking
 
 assert support  # imported first, for the throwaway workspace
 
@@ -385,7 +385,7 @@ class ReviewFindings(Dated):
 
     def test_already_applied_on_a_link_already_tracked_records_it_on_that_job(self):
         # #315: a job you never applied to has no application yet, so this one is it, on the job you have.
-        job = self.add(status="ready", url="https://x.test/r")
+        job = self.add(company="Acme", title="Lead", status="ready", url="https://x.test/r")
         made = server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": "https://x.test/r",
                                                    "applied_on": YESTERDAY, "outcome": "rejected"})
         self.assertEqual((made["id"], made["existing"], made["application"], made["was"]), (job, True, "recorded", "ready"))
@@ -644,6 +644,87 @@ class ReaddedAsApplied315(Dated):
         interviews.add_person(self.conn, job, {"name": "Ana", "email": "ana@example.com"})
         with self.assertRaisesRegex(ValueError, "rounds or people"):
             server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+
+
+class SeveralOpeningsAtOneLink(Dated):
+    """A small employer's careers page, a search page, and a site that names its postings after the "#" hold several
+    openings at what is one link. A posting with another company or title there was taken for the first one added."""
+
+    CAREERS = "https://brightwater.example/careers"
+    SEARCH = "https://www.google.com/search?q=controls+jobs&ibp=htl;jobs#htidocid="
+
+    def ask(self, company, title, url, **extra):
+        return server.add_posting(self.conn, CFG, {"company": company, "title": title, "url": url, **extra})
+
+    def count(self):
+        return self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+
+    def test_another_company_or_title_at_a_tracked_link_asks_and_records_nothing(self):
+        for first, second in (
+                (("Brightwater Motion", "Firmware Engineer", self.CAREERS), ("Brightwater Motion", "Test Technician", self.CAREERS)),
+                (("Offcut Tools", "Controls Engineer", f"{self.SEARCH}AAA1"), ("Tern Avionics", "Systems Engineer", f"{self.SEARCH}BBB2")),
+                (("Quillmesh", "Buyer", "https://quill.example/jobs/#/job/42"), ("Quillmesh", "Planner", "https://quill.example/jobs/#/job/43"))):
+            with self.subTest(second=second):
+                self.conn.executescript("DELETE FROM events; DELETE FROM jobs; DELETE FROM meta")
+                job = self.ask(*first)["id"]
+                before = dict(store.get_job(self.conn, job))
+                asked = self.ask(*second, applied_on=YESTERDAY)
+                self.assertEqual(asked, {"same": {"id": job, "company": first[0], "title": first[1], "status": "new", "at_link": True}})
+                self.assertEqual((dict(store.get_job(self.conn, job)), self.count()), (before, 1))
+                added = self.ask(*second, applied_on=YESTERDAY, anyway=True)["id"]
+                self.assertEqual((dict(store.get_job(self.conn, job)), self.count()), (before, 2))
+                row = store.get_job(self.conn, added)
+                self.assertEqual((row["company"], row["title"], row["status"]), (*second[:2], "applied"))
+                self.assertIn(f"beside job {job}, which has the same link", events(self.conn, added, "found")[0][1])
+
+    def test_what_is_asked_names_the_job(self):
+        job = self.ask("Offcut Tools", "Controls Engineer", f"{self.SEARCH}AAA1")["id"]
+        with self.assertRaises(postings.SameRole) as asked:
+            server.add_manual_job(self.conn, CFG, "Tern Avionics", "Systems Engineer", f"{self.SEARCH}BBB2")
+        self.assertEqual(str(asked.exception), f"You already have Offcut Tools: Controls Engineer at this link, as job {job} (Prospect). "
+                         "This may be the same job under another name, or another opening on the same page.")
+
+    def test_each_of_several_at_one_link_is_found_by_its_own_company_and_title(self):
+        first = self.ask("Brightwater Motion", "Firmware Engineer", self.CAREERS)["id"]
+        second = self.ask("Brightwater Motion", "Test Technician", self.CAREERS, anyway=True)["id"]
+        for company, title, job in (("Brightwater Motion", "Firmware Engineer", first), ("Brightwater Motion, Inc.", "test technician", second)):
+            for anyway in (False, True):
+                with self.subTest(title=title, anyway=anyway):
+                    made = self.ask(company, title, f"{self.CAREERS}/?utm_source=x", anyway=anyway)
+                    self.assertEqual((made["id"], made.get("existing")), (job, True))
+        made = self.ask("Brightwater Motion", "Test Technician", self.CAREERS, applied_on=YESTERDAY)
+        self.assertEqual((made["id"], made["application"]), (second, "recorded"))
+        self.assertEqual((store.get_job(self.conn, first)["status"], self.count()), ("new", 2))
+
+    def test_another_spelling_of_the_same_job_is_that_job(self):
+        job = self.ask("Contoso, Inc.", "Senior Controls Engineer", "https://contoso.example/jobs/7")["id"]
+        for company, title in (("Contoso", "Sr. Controls Engineer"), ("CONTOSO LLC", "Senior Controls Engineer")):
+            with self.subTest(company=company, title=title):
+                self.assertEqual(self.ask(company, title, "https://contoso.example/jobs/7"), {"id": job, "existing": True, "status": "new"})
+
+    def test_a_job_at_another_link_with_that_company_and_title_is_the_one_asked_about(self):
+        self.ask("Brightwater Motion", "Firmware Engineer", self.CAREERS)
+        elsewhere = self.ask("Brightwater Motion", "Test Technician", "https://jobs.example.com/view/3")["id"]
+        same = self.ask("Brightwater Motion", "Test Technician", self.CAREERS)["same"]
+        self.assertEqual((same["id"], "at_link" in same), (elsewhere, False))
+
+    def test_two_sent_from_one_page_are_not_asked_about_as_one_application(self):
+        # You said they were two openings when the second was added.
+        first = self.ask("Brightwater Motion", "Firmware Engineer", self.CAREERS, applied_on=YESTERDAY)["id"]
+        self.ask("Brightwater Motion", "Test Technician", self.CAREERS, applied_on=YESTERDAY, anyway=True)
+        self.ask("Brightwater Motion", "Buyer", self.CAREERS, applied_on=YESTERDAY, anyway=True)
+        self.assertEqual(recorded_twice.pairs(self.conn), [])
+        # Two that Pyrite's boards or an older version put there still are.
+        other = self.add(source_id="old", company="Brightwater Motion", title="Firmware Eng", url=self.CAREERS, status="applied", applied_at=store.now())
+        self.assertIn([first, other], [pair["jobs"] for pair in recorded_twice.pairs(self.conn)])
+
+    def test_one_your_filters_left_out_comes_back_only_as_itself(self):
+        job = self.ask("Brightwater Motion", "Firmware Engineer", self.CAREERS)["id"]
+        self.conn.execute("UPDATE jobs SET status = 'skipped', left_out = 'location' WHERE id = ?", (job,))
+        self.assertEqual(self.ask("Brightwater Motion", "Test Technician", self.CAREERS)["same"]["id"], job)
+        self.assertEqual(store.get_job(self.conn, job)["left_out"], "location")
+        self.assertEqual(self.ask("Brightwater Motion", "Firmware Engineer", self.CAREERS)["id"], job)
+        self.assertIsNone(store.get_job(self.conn, job)["left_out"])
 
 
 class IntegrationFindings(Dated):

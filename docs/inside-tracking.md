@@ -103,10 +103,10 @@ Adding a posting you already have, with **Already applied** ticked, could mean y
 
 Anything else is the one application on record, most often one you closed in Pyrite, as **Withdrawn**, while it was still live with the employer, who has now got in touch.
 
-The code reaches each case through how it recognizes a posting. [`postings.py`](../tools/pyrite/postings.py) `tracked_by_url()` compares links after `_same_posting()` strips what a shared link picks up on the way (`utm_` tags, `?gh_src=`, Workday's `?source=` and locale, #365 and #391) while keeping any parameter that names the posting. Without a link, the same company, title, place and text is the same posting.
+The code reaches each case through how it recognizes a posting. [`postings.py`](../tools/pyrite/postings.py) `tracked_posting()` compares company, title and link, after `same_posting()` strips what a shared link picks up on the way (`utm_` tags, `?gh_src=`, Workday's `?source=` and locale, #365 and #391) from the link while keeping any parameter that names the posting. Without a link, the same company, title, place and text is the same posting.
 
 - **Case 1** goes through `tracking.remove()`, which deletes only a job you added that has no folder; any other job stays on record. Once it's gone the link is tracked nowhere, so adding it again makes a new job with its own application.
-- **Case 2**: a different link isn't the same posting. `tracked_by_role()` sees the same company, however its name is spelled, and title, and raises `SameRole`, the form asks whether it's the same job listed twice or another opening, and **Add anyway** makes a second job and a second application.
+- **Case 2**: a different link isn't the same posting. `tracked_by_role()` sees the same company, however its name is spelled, and title, and raises `SameRole`, the form asks whether it's the same job listed twice or another opening, and **Add it anyway** makes a second job and a second application. Another company or title at the same link is asked about the same way (`may_be_tracked()`).
 - **Otherwise** `add_posting()` hands the existing job to `tracking.readd_applied()`:
 
 | The job you have | What happens | Answer |
