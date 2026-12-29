@@ -476,11 +476,12 @@ function movesTo(job, body) {
 
 // Sends one action for a job. One that moves it to another stage moves it on the page as soon as the server has done
 // it, since the state that says so takes seconds to come: until then the job stayed where it was, and I applied or
-// Got a reply looked as if it had done nothing.
-async function jobAction(id, body) {
+// Got a reply looked as if it had done nothing. `stage` is the status the button's own page showed, which every button
+// that moves a job gives: one that would take back what another window did since is refused.
+async function jobAction(id, body, stage = null) {
   const job = state && state.jobs.find((j) => j.id === id);
   const status = job ? movesTo(job, body) : "";
-  const answer = await sendAction(id, body);
+  const answer = await sendAction(id, stage ? { ...body, stage } : body);
   if (status) moveNow(id, status, body.date || (body.action === "status" && job.kept_on) || "");
   else settleNow(id, body);
   return answer;
@@ -4272,10 +4273,10 @@ async function pressOnce(id, what, work) {
 // `saves` names the draft fields this action stores, which are dropped once it succeeds. The panel shows what came of it
 // as soon as the server has done it, and `shown` is called then: the page's own list, which takes longer, follows.
 // `landed` is called before that, once it's on file, with the server's answer. The panel stays closed if you closed it,
-// or at the job you went on to. Answers false for one that's on its way already.
-async function act(id, body, saves = [], { shown = null, landed = null } = {}) {
+// or at the job you went on to. `stage` is jobAction()'s. Answers false for one that's on its way already.
+async function act(id, body, saves = [], { shown = null, landed = null, stage = null } = {}) {
   return thenRefresh(() => holdButtons($("drawer"), () => pressOnce(id, body, async () => {
-    const answer = await saveDrafts(id, saves, () => jobAction(id, body));
+    const answer = await saveDrafts(id, saves, () => jobAction(id, body, stage));
     if (landed) landed(answer);
     if (openJobId === id && (await openJob(id)) && shown) shown();
     return true;
@@ -4379,9 +4380,12 @@ async function dismissAlert(id) {
 // `el`, where it would be said, and answers whether that's so.
 function refusedElsewhere(id, why, el = null) {
   if (openJobId === id && (!el || el.isConnected)) return false;
-  toast(`${(state.jobs.find((j) => j.id === id) || {}).company || `Job ${id}`}: ${why}`);
+  toast(refusedFor(state.jobs.find((j) => j.id === id) || { company: `Job ${id}` }, why));
   return true;
 }
+
+// Why something was refused, after the employer's name unless it begins with that itself.
+const refusedFor = (job, why) => (why.startsWith(`${job.company} is `) ? why : `${job.company}: ${why}`);
 
 // A refusal, shown in the open panel and read out: its box isn't a live region, and focus is somewhere else (#726, #729).
 function panelRefused(what, why, id = openJobId) {
@@ -4398,6 +4402,7 @@ async function tryAct(id, body, what = "That didn't go through", saves = [], how
   try {
     return await act(id, body, saves, how);
   } catch (err) {
+    if (how.stage && err.status) await showWhatChanged(id);
     panelRefused(what, err.message, id);
     return false;
   }
@@ -4792,10 +4797,10 @@ async function moveWithUndo(job, body) {
   try {
     // Closed or gone from meanwhile, the panel can't say where the job is now, so it's said once the list can.
     const shown = () => { if (openJobId === job.id) tell(JSON.parse(panelDrawn.says || "[]")[0]); };
-    if (!(await act(job.id, body, ["update"], { shown }))) return;
+    if (!(await act(job.id, body, ["update"], { shown, stage: job.status }))) return;
   } catch (err) {
     if (asks) roundAsked = focusOnOpen = null;
-    if (err.status === 409) await showWhatChanged(job.id);
+    if (err.status) await showWhatChanged(job.id);
     panelRefused("That didn't go through", err.message, job.id);
     return;
   }
@@ -4810,8 +4815,8 @@ async function undoMove(id) {
   forgetDraft(id, ROUND_BOXES);
 }
 
-// After a refusal since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the page and in
-// the open panel.
+// After a refusal, which may be since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the
+// page and in the open panel.
 async function showWhatChanged(id) {
   await refresh();
   if (openJobId === id) await redrawKeeping(id);
@@ -4940,8 +4945,13 @@ function showAppliedForm(job, noteEl) {
   const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
     error.textContent = "";
     try {
-      await act(job.id, { action: "applied_without_draft", date: day.value, note: noteEl.value.trim() }, ["update"]);
+      await act(job.id, { action: "applied_without_draft", date: day.value, note: noteEl.value.trim() }, ["update"], { stage: job.status });
     } catch (err) {
+      if (err.status === 409) {
+        await showWhatChanged(job.id);
+        panelRefused("Nothing was recorded", err.message, job.id);
+        return;
+      }
       if (!refusedElsewhere(job.id, err.message, error)) error.textContent = err.message;
       return;
     }
@@ -5195,7 +5205,7 @@ async function triage(job, action, fromPanel, note = "", left = null) {
   if (done === null) await showWhatChanged(job.id);  // Its buttons may be of what it was before another tab moved it.
 }
 
-// Answers whether it was done, or null for one the server refused from the panel. The next posting shows as soon as it's
+// Answers whether it was done, or null for one refused from the panel or since the page was behind. The next posting shows as soon as it's
 // done, and the counts follow.
 
 async function triageNow(job, action, fromPanel, note, left = null) {
@@ -5204,10 +5214,10 @@ async function triageNow(job, action, fromPanel, note, left = null) {
   // Where Undo puts it back to at once, as the server does.
   const before = (state.jobs.find((j) => j.id === job.id) || job).status;
   try {
-    await saveDrafts(job.id, ["update"], () => jobAction(job.id, body));
+    await saveDrafts(job.id, ["update"], () => jobAction(job.id, body, job.status));
   } catch (err) {
-    toast(`${job.company}: ${err.message}`);
-    return fromPanel && err.status ? null : false;
+    toast(refusedFor(job, err.message));
+    return err.status === 409 || (fromPanel && err.status) ? null : false;
   }
   if (action === "pass") {
     toast(`Passed on ${job.company}: ${job.title}`, async () => {
@@ -5722,7 +5732,7 @@ function replyBlock(job) {
       const body = { action: "heard_back", kind, reply: reply.detail, ...more };
       const undo = movesTo(job, body) ? () => undoMove(job.id) : null;
       const what = kind === "reply" ? "reply" : "rejection";
-      tryAct(job.id, body, undefined, ["update"], { landed: () => toast(`Logged the ${what} for ${stageNamed(job)}.${replyStays(job, body)}`, undo) });
+      tryAct(job.id, body, undefined, ["update"], { stage: job.status, landed: () => toast(`Logged the ${what} for ${stageNamed(job)}.${replyStays(job, body)}`, undo) });
     } }, label);
   // The one step the text points to, beside Dismiss. The status buttons below still offer every other, but on a job the
   // board check marked ghosted they only offer Reopen, so both are here (#747). So are they after an interview, where a no

@@ -565,14 +565,37 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], p
     if action == "status" and body.get("status") == "applied":
         _record_sent(conn, job_id, body, cfg)
     elif action in UNDOABLE:
+        if "stage" in body:
+            # The write lock, held to the commit, so nothing moves the job between this look at it and the change.
+            conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+        was = get_job(conn, job_id)
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg, pick)
+        _not_from_behind(was, get_job(conn, job_id)["status"], body)
         tracking.keep_undo(conn, job_id, before)
     elif action == "edit_draft":
         return {"draft_hash": drafts.save(conn, cfg, job_id, body)["draft_hash"]}
     else:
         return _apply_action(conn, job_id, body, cfg) or {}
     return {}
+
+
+def _not_from_behind(job, to: str, body: dict[str, Any]) -> None:
+    """Refuse a move `to` a status by a press on a page that showed the job at another stage than it's at, when it would
+    lose where the job is now: back a stage, open again after it closed, or out of an offer you took. `stage` is the one the
+    page showed. A move on loses nothing, and a request with no `stage`, from a script or Undo, is done as asked."""
+    stage = body.get("stage", job["status"])
+    if stage not in store.STATUSES:
+        raise ValueError("The stage as the page showed it should be one a job can be at.")
+    was = job["status"]
+    if was in (stage, to):
+        return
+    back = to in ACTIVE and (was not in ACTIVE or ACTIVE.index(to) < ACTIVE.index(was))
+    if back or was == offers.ACCEPTED:
+        name = words.status_name(was)
+        raise settings.Conflict(f"{job['company']} is {f'at {name}' if was in ACTIVE else name.lower()} now, and this page was older. "
+                                "Nothing was changed. Press it again if you meant it.")
 
 
 def _numbers(value: Any) -> bool:
@@ -587,6 +610,7 @@ def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
     drafthold.free(conn, lambda: refresh.unsettled(conn, get_job(conn, job_id)))
     try:
         job = get_job(conn, job_id)
+        _not_from_behind(job, "applied", body)
         if not job["applied_at"] and job["app_folder"]:
             _as_seen(job_dict(job), body, cfg)
             answers.record_as_shown(job, body.get("keep"))

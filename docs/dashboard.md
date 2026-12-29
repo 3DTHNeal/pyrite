@@ -399,7 +399,11 @@ A job you haven't sent also has **I applied without a draft** there, for one you
 
 Every status button, in the panel or on a stage's page, offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back. **I applied** can be taken back for ten minutes, by **Undo I applied** under **More** on the job's panel.
 
-Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place. What a run says as it ends waits until the message with **Undo** has had its time.
+Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place.
+
+A button pressed on a page that's behind, since another window has moved the job on meanwhile, takes nothing back. One that would move the job back a stage, open it again after it closed, or undo an offer you took is refused, and the page then shows the job where it is. One that moves it on, such as **Rejected**, goes through.
+
+What a run says as it ends waits until the message with **Undo** has had its time.
 
 A double-click, or Enter held down, acts on the job it was pressed on and never on the one that takes its place.
 

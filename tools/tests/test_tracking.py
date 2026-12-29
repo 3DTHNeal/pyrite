@@ -286,6 +286,93 @@ class BackAStage(Dated):
             server.apply_action(self.conn, job, {"action": "back_a_stage"}, CFG)
 
 
+class FromAnOlderPage(Dated):
+    """A page sends the stage it showed with a press. One that would take a job back a stage, or bring back one that closed,
+    since another window moved it on, is refused. Nothing else is, nor is a request that names no stage."""
+
+    def at(self, *statuses):
+        job = self.add(company="Halcyon Instruments", source_id=f"older-{len(self.conn.execute('SELECT id FROM jobs').fetchall())}")
+        for status in statuses:
+            store.set_status(self.conn, job, status)
+        self.conn.commit()
+        return job
+
+    def press(self, job, stage, **body):
+        server.apply_action(self.conn, job, {**body, **({"stage": stage} if stage else {})}, CFG)
+
+    def as_kept(self, job):
+        row = dict(store.get_job(self.conn, job))
+        return row, events(self.conn, job)
+
+    LOSES = (
+        ("applied", ("applied", "interviewing", "offer"), {"action": "heard_back", "kind": "interview"}, "at Offer"),
+        ("applied", ("applied", "responded", "rejected"), {"action": "heard_back", "kind": "reply"}, "rejected"),
+        ("responded", ("applied", "responded", "withdrawn"), {"action": "heard_back", "kind": "interview"}, "withdrawn"),
+        ("interviewing", ("applied", "interviewing", "ghosted"), {"action": "heard_back", "kind": "offer"}, "ghosted"),
+        ("interviewing", ("applied", "interviewing", "offer"), {"action": "back_a_stage"}, "at Offer"),
+        ("rejected", ("applied", "rejected", "interviewing"), {"action": "reopen"}, "at Interviewing"),
+        ("offer", ("applied", "offer", "accepted"), {"action": "status", "status": "withdrawn"}, "accepted"),
+        ("ready", ("applied", "responded"), {"action": "status", "status": "applied"}, "at Replied"),
+        ("ready", ("ready", "passed"), {"action": "status", "status": "applied"}, "passed"),
+        ("new", ("passed",), {"action": "tailor_next"}, "passed"),
+        ("new", ("passed",), {"action": "applied_without_draft"}, "passed"),
+    )
+
+    def test_a_press_that_would_lose_where_it_is_now_changes_nothing(self):
+        for stage, now, body, where in self.LOSES:
+            with self.subTest(stage=stage, now=now[-1], **body):
+                job = self.at(*now)
+                kept = self.as_kept(job)
+                with self.assertRaises(server.settings.Conflict) as refused:
+                    self.press(job, stage, **body)
+                self.conn.rollback()
+                self.assertEqual(str(refused.exception), f"Halcyon Instruments is {where} now, and this page was older. Nothing was changed. "
+                                                         "Press it again if you meant it.")
+                self.assertEqual(self.as_kept(job), kept)
+
+    def test_pressed_on_a_page_that_shows_it_as_it_is_it_goes_through(self):
+        for _, now, body, _ in self.LOSES:
+            with self.subTest(now=now[-1], **body):
+                job = self.at(*now)
+                self.press(job, now[-1], **body)
+                self.assertNotEqual(store.get_job(self.conn, job)["status"], now[-1])
+
+    def test_a_request_that_names_no_stage_is_done_as_asked(self):
+        for _, now, body, _ in self.LOSES:
+            with self.subTest(now=now[-1], **body):
+                job = self.at(*now)
+                self.press(job, None, **body)
+                self.assertNotEqual(store.get_job(self.conn, job)["status"], now[-1])
+
+    def test_one_that_loses_nothing_goes_through_from_an_older_page_too(self):
+        for stage, now, body, then in (
+                ("applied", ("applied", "responded"), {"action": "heard_back", "kind": "interview"}, "interviewing"),
+                ("applied", ("applied", "interviewing"), {"action": "heard_back", "kind": "reply"}, "interviewing"),
+                ("applied", ("applied", "offer"), {"action": "heard_back", "kind": "offer"}, "offer"),
+                ("applied", ("applied", "interviewing"), {"action": "heard_back", "kind": "rejected"}, "rejected"),
+                ("applied", ("applied", "rejected"), {"action": "status", "status": "withdrawn"}, "withdrawn"),
+                ("new", ("shortlisted",), {"action": "status", "status": "passed"}, "passed"),
+                ("new", ("shortlisted",), {"action": "tailor_next"}, "shortlisted")):
+            with self.subTest(stage=stage, now=now[-1], **body):
+                job = self.at(*now)
+                self.press(job, stage, **body)
+                self.assertEqual(store.get_job(self.conn, job)["status"], then)
+
+    def test_undo_takes_it_back_whatever_the_page_shows(self):
+        job = self.at("applied")
+        self.press(job, "applied", action="heard_back", kind="offer")
+        self.press(job, "applied", action="undo")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+
+    def test_a_stage_there_is_none_of_is_refused(self):
+        job = self.at("applied")
+        for stage in ("soon", 3, None, ["applied"]):
+            with self.subTest(stage), self.assertRaisesRegex(ValueError, "stage"):
+                server.apply_action(self.conn, job, {"action": "heard_back", "kind": "reply", "stage": stage}, CFG)
+            self.conn.rollback()
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+
+
 class UndoingTailorNext(Dated):
     def test_a_draft_moved_up_the_line_goes_back_to_where_it_was(self):
         job = self.add(status="shortlisted", priority=0)
