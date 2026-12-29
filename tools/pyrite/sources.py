@@ -17,7 +17,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -25,7 +25,7 @@ from html.parser import HTMLParser
 from typing import Any, cast
 from xml.parsers import expat
 
-from . import net, pay, score
+from . import nearby, net, pay, score
 
 # The most a board's answer may be, unzipped. The biggest boards list thousands of postings in a few megabytes.
 MAX_FEED_BYTES = 50_000_000
@@ -320,9 +320,72 @@ def _unsaid_period(words: str) -> bool:
     return len(figures) >= 2 and min(figures) < 10_000 and max(figures) >= 500
 
 
-def find_comp(text: str, title: str = "") -> str:
+# Every place but the ones named: "all other locations", "outside California", which is no name of a place it's for.
+_ELSEWHERE = re.compile(r"\b(?:(?:all|any|every) other|other (?:us |u\.s\. )?(?:locations?|states?|areas?|cities|regions?|markets?)|rest of|elsewhere|outside|"
+                        r"except|excluding|other than|not in)\b", re.I)
+_US_SAID = re.compile(r"\b(?:United States|USA?)\b|\bU\.S\.")
+_STATE_IN = re.compile("|".join((rf"\b(?:{'|'.join(sorted(score.US_STATES.values(), key=len, reverse=True))})\b", rf"\b(?:{'|'.join(score.US_STATES)})\b")))
+_COUNTRY_IN = re.compile(rf"\b(?:{'|'.join(map(re.escape, sorted(score.COUNTRIES, key=len, reverse=True)))})\b")
+_STATE_CODES = {name: code for code, name in score.US_STATES.items()}
+_GOES_ON = re.compile(r"[,;.)]\s+(?:and |or |it is |it['’]s )?$", re.I)
+# What leads from a range to the place it's for: "$70,000 - $80,000 in Texas", "(Texas)", "for candidates in Texas".
+_FOR_PLACE = re.compile(r"\s*,?\s*(?:\(|[-–—:]\s|(?:in|for|within|if|when|at|based|located)\b)", re.I)
+
+
+def _places_in(words: str) -> frozenset[str]:
+    """The states, by their codes, and countries that words about a range name."""
+    if _ELSEWHERE.search(words):
+        return frozenset({"elsewhere"})
+    words = re.sub(r"\bWashington,? D\.?C\b\.?", "DC", words)
+    return frozenset([*(_STATE_CODES.get(said, said) for said in _STATE_IN.findall(words)), *_COUNTRY_IN.findall(words),
+                      *(["US"] if _US_SAID.search(words) else [])])
+
+
+def _for_place(kept: list[tuple[str, str, re.Match[str]]], text: str, place: str) -> str:
+    """The pay for a posting's own place, where each range names the one it's for, as "$70,000 - $80,000 in Texas; $95,000 -
+    $115,000 in Wisconsin" does, or else the lowest of them to the highest. "" where they don't each name one, or a level."""
+    if len(kept) < 2:
+        return ""
+    before, after = [], []
+    for _words, label, match in kept:
+        before.append(re.split(r"[;\n]|\.\s", label)[-1])
+        rest = re.split(r"[;\n]|\.\s|\.$", text[match.end():match.end() + 200])[0]
+        following = COMP.search(rest)
+        after.append(rest[:following.start()] if following else rest)
+    if any(_level_words(words) for words in (*before, *after)):
+        return ""
+    towns = [town for town, _state in nearby.towns(place)] + list(nearby.towns_alone(place))
+    own_town = re.compile(rf"\b(?:{'|'.join(map(re.escape, towns))})\b", re.I) if towns else None
+    for said, leads in ((after, True), (before, False)):
+        named = [_places_in(words) | ({"your town"} if own_town and own_town.search(words) and not _ELSEWHERE.search(words) else set())
+                 for words in said]
+        if all(named) and len(set(named)) > 1 and (not leads or all(map(_FOR_PLACE.match, said))):
+            break
+    else:
+        return ""
+    own = _places_in(place)
+    ways = ({"your town"}, own - {"US"}, {"US"} if own & set(score.US_STATES) or "US" in own else set())
+    fits = next((ranges for way in ways if (ranges := [words for (words, *_), places in zip(kept, named, strict=True) if places & way])), None)
+    return _spanning(fits or [words for words, *_ in kept])
+
+
+def _spanning(ranges: list[str]) -> str:
+    """The lowest of several ranges to the highest, or "" where they aren't of one currency and period."""
+    if len(ranges) == 1:
+        return ranges[0]
+    read = [(found, words) for words in ranges if (found := pay.parse(words))]
+    if len(read) < len(ranges) or len({found.currency for found, _ in read}) > 1:
+        return ""
+    least, most = min(read, key=lambda one: one[0].low), max(read, key=lambda one: one[0].high)
+    ends = [re.split(r"\s*(?:-|–|—|\bto\b)\s*", words, maxsplit=1) for words in (least[1], most[1])]
+    said = f"{ends[0][0]} - {ends[1][-1]}"
+    return said if pay.parse(said) == pay.Range(least[0].low, most[0].high, least[0].currency) else ""
+
+
+def find_comp(text: str, title: str = "", place: str = "", by_place: bool = True) -> str:
     """The pay range in a posting's text. Where it lists a band per level ("Senior: $141,380 - $194,390", then
-    "Staff: $163,270 - $224,500"), the band whose label names the title's level, else the first range."""
+    "Staff: $163,270 - $224,500"), the band whose label names the title's level. Where each range is for a place, the one for
+    `place`, the posting's own (_for_place), unless `by_place` is off. Else the first range."""
     text = pay.said_once(text or "")
     found = list(COMP.finditer(text))
     labels = []
@@ -393,6 +456,13 @@ def find_comp(text: str, title: str = "") -> str:
     # A range named as pay, or set apart on its own line or after a short label, wins over one in the middle of a
     # sentence about something else, which is more often a project's size or a sum to look after than the pay.
     plain = [(words, label, match) for words, label, match in kept if labelled(match, label) or not in_prose(label)]
+    # One that only goes on from it, as in "$70,000 - $80,000 in Texas, and $95,000 - $115,000 in Iowa", is pay too.
+    at = {match: i for i, match in enumerate(found)}
+    named = {at[match] for _words, _label, match in plain}
+    placed: list[tuple[str, str, re.Match[str]]] = []
+    for one in kept:
+        if at[one[2]] in named or (placed and at[one[2]] == at[placed[-1][2]] + 1 and _GOES_ON.search(one[1])):
+            placed.append(one)
     kept = plain or kept
     if not kept:
         return ""
@@ -400,7 +470,7 @@ def find_comp(text: str, title: str = "") -> str:
     fits = [(len(_level_words(label) & wanted), -len(_level_words(label) - wanted)) for _, label, _ in kept]
     # max keeps the first of equals. With no label naming the title's level, the first range, as it always was.
     best = max(range(len(kept)), key=fits.__getitem__)
-    return kept[best if fits[best][0] else 0][0]
+    return kept[best][0] if fits[best][0] else (by_place and _for_place(placed, text, place)) or kept[0][0]
 
 
 # A remote job's place that names no place. "Anywhere", "Worldwide" and "Distributed" aren't here, since they say the job is
@@ -510,11 +580,31 @@ def _child_text(element: ET.Element, name: str) -> str:
 
 class Listing(list[Posting]):
     """A board's postings. `complete` is false when the board listed more than Pyrite reads in one go, so a posting it
-    didn't list may still be up and isn't taken as closed."""
+    didn't list may still be up and isn't taken as closed. `unread` has the ones it sent with a part missing or of the wrong
+    kind, each by its id and title, or "" where that's what is missing."""
 
-    def __init__(self, postings: Iterable[Posting] = (), complete: bool = True):
+    def __init__(self, postings: Iterable[Posting] = (), complete: bool = True, unread: Iterable[tuple[str, str]] = ()):
         super().__init__(postings)
-        self.complete = complete
+        self.complete, self.unread = complete, list(unread)
+
+
+def _each(rows: Iterable[Any], read: Callable[[Any], Posting | None], ident: str = "id", title: str = "title",
+          so_far: Collection[Posting] = ()) -> Listing:
+    """The postings `read` makes of a board's rows, or None for one to pass over. One it can't read, as with a null where a
+    list goes, is noted and the rest are read. A board where that's every one, of these and those read `so_far`, fails, as one that
+    answers something else does."""
+    postings, unread, error = [], [], None
+    for row in rows:
+        try:
+            if posting := read(row):
+                postings.append(posting)
+        except (TypeError, ValueError, AttributeError, LookupError, ArithmeticError, OSError) as err:
+            of = row if isinstance(row, dict) else {}
+            unread.append((str(of.get(ident) or ""), str(of.get(title) or "")))
+            error = error or err
+    if error and not postings and not so_far:
+        raise error
+    return Listing(postings, unread=unread)
 
 
 # How many pages of a paged listing are read, at 100 postings a page. A board with more stops there, read short.
@@ -531,11 +621,9 @@ def fetch_greenhouse(board: str, company: str) -> list[Posting]:
     key = f"greenhouse:{board}"
     data = cast(dict[str, Any], _request(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs"))
     # A posting with no id can't be followed from one check to the next, so it's passed over.
-    return [
-        Posting(key, str(job["id"]), company, _text(job.get("title")), (job.get("location") or {}).get("name", ""), "",
-                job.get("absolute_url", ""), "", "", job.get("first_published") or job.get("updated_at"))
-        for job in data.get("jobs") or [] if job.get("id")
-    ]
+    return _each(data.get("jobs") or [], lambda job: Posting(
+        key, str(job["id"]), company, _text(job.get("title")), (job.get("location") or {}).get("name", ""), "",
+        job.get("absolute_url", ""), "", "", job.get("first_published") or job.get("updated_at")) if job.get("id") else None)
 
 
 def greenhouse_detail(board: str, company: str, job_id: str) -> Posting:
@@ -543,10 +631,10 @@ def greenhouse_detail(board: str, company: str, job_id: str) -> Posting:
     # Greenhouse sends the description's HTML escaped, as "&lt;p&gt;".
     description = html_to_text(job.get("content", ""), escaped=True)
     title = _text(job.get("title"))
+    location = (job.get("location") or {}).get("name", "")
     return Posting(
-        f"greenhouse:{board}", str(job.get("id") or job_id), company, title,
-        (job.get("location") or {}).get("name", ""), "", job.get("absolute_url", ""),
-        description, find_comp(description, title), job.get("first_published") or job.get("updated_at"),
+        f"greenhouse:{board}", str(job.get("id") or job_id), company, title, location, "", job.get("absolute_url", ""),
+        description, find_comp(description, title, location), job.get("first_published") or job.get("updated_at"),
     )
 
 
@@ -570,10 +658,10 @@ def fetch_lever(board: str, company: str, eu: bool = False) -> list[Posting]:
     key = f"lever:{board}"
     host = "api.eu.lever.co" if eu else "api.lever.co"
     data = cast(list[dict[str, Any]], _request(f"https://{host}/v0/postings/{board}?mode=json"))
-    postings = []
-    for job in data:
+
+    def read(job: dict[str, Any]) -> Posting | None:
         if not job.get("id"):
-            continue
+            return None
         categories = job.get("categories") or {}
         places = categories.get("allLocations") or [categories.get("location", "")]
         sections = "\n".join(
@@ -591,12 +679,12 @@ def fetch_lever(board: str, company: str, eu: bool = False) -> list[Posting]:
         posted = datetime.fromtimestamp(created / 1000, UTC).isoformat() if created else None
         title = _text(job.get("text"))
         workplace = job.get("workplaceType", "") or ""
-        postings.append(Posting(
-            key, str(job["id"]), company, title, remote_in(" | ".join(filter(None, places)), workplace, job.get("country")),
-            workplace, job.get("hostedUrl", ""), description,
-            comp or find_comp(description, title), posted,
-        ))
-    return postings
+        location = remote_in(" | ".join(filter(None, places)), workplace, job.get("country"))
+        return Posting(
+            key, str(job["id"]), company, title, location, workplace, job.get("hostedUrl", ""), description,
+            comp or find_comp(description, title, location), posted,
+        )
+    return _each(data, read, title="text")
 
 
 def fetch_ashby(board: str, company: str) -> list[Posting]:
@@ -604,29 +692,42 @@ def fetch_ashby(board: str, company: str) -> list[Posting]:
     # A board's name may hold a space or other punctuation, so it's percent-encoded whole, slashes too.
     path = urllib.parse.quote(board, safe="")
     data = cast(dict[str, Any], _request(f"https://api.ashbyhq.com/posting-api/job-board/{path}?includeCompensation=true"))
-    postings = []
-    for job in data.get("jobs") or []:
+
+    def read(job: dict[str, Any]) -> Posting | None:
         if job.get("isListed") is False or not (job.get("id") or job.get("jobUrl")):
-            continue
+            return None
         places = [job.get("location", "")] + [
             place.get("location", "") for place in job.get("secondaryLocations") or []
         ]
         address = ((job.get("address") or {}).get("postalAddress") or {}).get("addressCountry", "")
+        # The address is the first office's, so its country goes with that and says nothing of the others.
+        if address and address not in (places[0] or ""):
+            places[0] = f"{places[0]} ({address})" if places[0] else address
         location = " | ".join(filter(None, places))
-        if address and address not in location:
-            location = f"{location} ({address})"
         # isRemote is also true on hybrid roles, so workplaceType decides when it's present.
         workplace = job.get("workplaceType") or ("remote" if job.get("isRemote") else "")
         description = html_to_text(job.get("descriptionHtml", "")) or plain_text(job.get("descriptionPlain", ""))
         title = _text(job.get("title"))
         # "Offers Equity" alone says nothing of the pay the text may give.
         comp = (job.get("compensation") or {}).get("compensationTierSummary") or ""
-        comp = comp if pay.parse(comp) else find_comp(description, title) or comp
-        postings.append(Posting(
+        comp = comp if pay.parse(comp) else find_comp(description, title, location) or comp
+        return Posting(
             key, job.get("id") or job["jobUrl"], company, title, location, workplace.lower(),
             job.get("jobUrl", ""), description, comp, job.get("publishedAt"),
-        ))
-    return postings
+        )
+    return _each(data.get("jobs") or [], read)
+
+
+_FIRST_COUNTRY = re.compile(r"([^|]*?) \(([^()|]+)\)((?: \| [^|]+)+)")
+
+
+def ashby_place_was(location: str) -> str:
+    """An Ashby job's place as older versions wrote it, with the first office's country after the last one, as "London |
+    Madison (United Kingdom)", unless another named it, or "" for one they wrote the same."""
+    found = _FIRST_COUNTRY.fullmatch(location)
+    if not found:
+        return ""
+    return f"{found[1]}{found[3]}" + ("" if found[2] in found[1] + found[3] else f" ({found[2]})")
 
 
 def workday_tenant(ident: str) -> str:
@@ -654,10 +755,10 @@ def workday_detail(spec: dict[str, Any], company: str, path: str) -> Posting:
     places = [info.get("location", "")] + (info.get("additionalLocations") or [])
     description = html_to_text(info.get("jobDescription", ""))
     workplace = (info.get("remoteType") or "").lower()
+    location = remote_in(" | ".join(filter(None, places)), workplace, info.get("country"))
     return Posting(
-        f"workday:{spec.get('board') or spec['tenant']}", path, company, info.get("title", "").strip(),
-        remote_in(" | ".join(filter(None, places)), workplace, info.get("country")), workplace,
-        info.get("externalUrl") or f"{site}{path}", description, find_comp(description, info.get("title", "")),
+        f"workday:{spec.get('board') or spec['tenant']}", path, company, info.get("title", "").strip(), location, workplace,
+        info.get("externalUrl") or f"{site}{path}", description, find_comp(description, info.get("title", ""), location),
         info.get("startDate"),
     )
 
@@ -671,9 +772,9 @@ def workday_search(spec: dict[str, Any], queries: list[str], max_pages: int) -> 
             data = cast(dict[str, Any], _request(f"{api}/jobs", {
                 "limit": 20, "offset": page * 20, "searchText": query, "appliedFacets": {},
             }))
-            jobs = data.get("jobPostings", [])
+            jobs = data.get("jobPostings") or []
             for job in jobs:
-                if job.get("externalPath"):
+                if isinstance(job, dict) and job.get("externalPath"):
                     found[job["externalPath"]] = job
             if len(jobs) < 20:
                 break
@@ -728,7 +829,7 @@ def workday_near(spec: dict[str, Any], wanted: Callable[[str], bool], max_pages:
                 return found, True
             continue
         jobs = answer.get("jobPostings") or []
-        found.update({job["externalPath"]: job for job in jobs if job.get("externalPath")})
+        found.update({job["externalPath"]: job for job in jobs if isinstance(job, dict) and job.get("externalPath")})
         if len(jobs) < 20:
             return found, True
     return found, False
@@ -802,31 +903,36 @@ def fetch_smartrecruiters(company_id: str, company: str) -> Listing:
     key = f"smartrecruiters:{company_id}"
     base = f"https://api.smartrecruiters.com/v1/companies/{_segment(company_id)}/postings"
     postings: dict[str, Posting] = {}
+    unread: list[tuple[str, str]] = []
     offset = most = unnamed = 0
+
+    def read(job: dict[str, Any]) -> Posting | None:
+        if not job.get("id"):
+            return None
+        location = job.get("location") or {}
+        return Posting(
+            key, str(job["id"]), company, str(job.get("name") or "").strip(), _sr_location(location), _sr_workplace(location),
+            f"https://jobs.smartrecruiters.com/{_segment(company_id)}/{_segment(str(job['id']))}", "", "", job.get("releasedDate"),
+        )
     for _ in range(MAX_PAGES):
         data = cast(dict[str, Any], _request(f"{base}?limit=100&offset={offset}"))
         content = data.get("content") or []
         total = data.get("totalFound")
-        for job in content:
-            if not job.get("id"):
-                unnamed += 1
-                continue
-            location = job.get("location") or {}
-            postings.setdefault(str(job["id"]), Posting(
-                key, str(job["id"]), company, str(job.get("name") or "").strip(), _sr_location(location),
-                _sr_workplace(location), f"https://jobs.smartrecruiters.com/{_segment(company_id)}/{_segment(str(job['id']))}",
-                "", "", job.get("releasedDate"),
-            ))
+        page = _each(content, read, title="name", so_far=postings.values())
+        unread += page.unread
+        unnamed += len(content) - len(page)
+        for posting in page:
+            postings.setdefault(posting.source_id, posting)
         offset += len(content)
         if isinstance(total, int) and not isinstance(total, bool):
             most = max(most, total)
             if offset >= total or not content:
                 # The most it said it had is held against the postings read and not the rows, as fetch_oracle does: when the list
                 # moves up between two pages, one is never sent. Short of it, none is taken as closed.
-                return Listing(postings.values(), complete=len(postings) + unnamed >= most)
+                return Listing(postings.values(), complete=len(postings) + unnamed >= most, unread=unread)
         elif len(content) < 100:
-            return Listing(postings.values())
-    return Listing(postings.values(), complete=False)
+            return Listing(postings.values(), unread=unread)
+    return Listing(postings.values(), complete=False, unread=unread)
 
 
 def smartrecruiters_detail(company_id: str, company: str, job_id: str) -> Posting:
@@ -842,7 +948,7 @@ def smartrecruiters_detail(company_id: str, company: str, job_id: str) -> Postin
     return Posting(
         f"smartrecruiters:{company_id}", str(job["id"]), company, title, _sr_location(location), _sr_workplace(location),
         f"https://jobs.smartrecruiters.com/{_segment(company_id)}/{_segment(str(job['id']))}",
-        description, find_comp(description, title), job.get("releasedDate"),
+        description, find_comp(description, title, _sr_location(location)), job.get("releasedDate"),
     )
 
 
@@ -850,21 +956,21 @@ def fetch_recruitee(subdomain: str, company: str) -> list[Posting]:
     """A Recruitee careers site's published offers, from its public Careers Site API."""
     key = f"recruitee:{subdomain}"
     data = cast(dict[str, Any], _request(f"https://{subdomain}.recruitee.com/api/offers/"))
-    postings = []
-    for offer in data.get("offers") or []:
+
+    def read(offer: dict[str, Any]) -> Posting | None:
         if offer.get("status") not in (None, "published") or not offer.get("id"):
-            continue
+            return None
         location = str(offer.get("location") or "").strip() or _place(offer.get("city"), offer.get("country"))
         workplace = "remote" if offer.get("remote") else "hybrid" if offer.get("hybrid") else ""
         description = "\n\n".join(filter(None, (html_to_text(offer.get("description") or ""),
                                                 html_to_text(offer.get("requirements") or ""))))
         title = str(offer.get("title") or "").strip()
         location = remote_in(location, workplace, offer.get("country"))
-        postings.append(Posting(
+        return Posting(
             key, str(offer["id"]), company, title, location, workplace, str(offer.get("careers_url") or ""),
-            description, find_comp(description, title), offer.get("published_at") or offer.get("created_at"),
-        ))
-    return postings
+            description, find_comp(description, title, location), offer.get("published_at") or offer.get("created_at"),
+        )
+    return _each(data.get("offers") or [], read)
 
 
 def fetch_personio(subdomain: str, company: str) -> list[Posting]:
@@ -885,10 +991,11 @@ def fetch_personio(subdomain: str, company: str) -> list[Posting]:
                 parts.append(f"{plain_text(_child_text(section, 'name'))}\n{body}".strip())
         description = "\n\n".join(parts)
         title = _child_text(position, "name")
+        location = " | ".join(dict.fromkeys(filter(None, offices)))
         postings.append(Posting(
-            key, ident, company, title, " | ".join(dict.fromkeys(filter(None, offices))), "",
+            key, ident, company, title, location, "",
             f"https://{subdomain}.jobs.personio.de/job/{_segment(ident)}?language=en",
-            description, find_comp(description, title), _child_text(position, "createdAt") or None,
+            description, find_comp(description, title, location), _child_text(position, "createdAt") or None,
         ))
     return postings
 
@@ -922,9 +1029,10 @@ def fetch_teamtailor(subdomain: str, company: str) -> Listing:
             # RSS carries the description's HTML as text, which ElementTree has already unescaped once.
             description = html_to_text(_child_text(item, "description"))
             title = _child_text(item, "title")
+            location = " | ".join(dict.fromkeys(filter(None, places)))
             postings.append(Posting(
-                key, ident, company, title, " | ".join(dict.fromkeys(filter(None, places))), workplace, link,
-                description, find_comp(description, title), _rss_date(_child_text(item, "pubDate")),
+                key, ident, company, title, location, workplace, link,
+                description, find_comp(description, title, location), _rss_date(_child_text(item, "pubDate")),
             ))
         if len(seen) == before:
             return Listing(postings)
@@ -935,11 +1043,11 @@ def fetch_workable(slug: str, company: str) -> list[Posting]:
     """A Workable account's public jobs, from the listing its careers page widget reads."""
     key = f"workable:{slug}"
     data = cast(dict[str, Any], _request(f"https://apply.workable.com/api/v1/widget/accounts/{_segment(slug)}?details=true"))
-    postings = []
-    for job in data.get("jobs") or []:
+
+    def read(job: dict[str, Any]) -> Posting | None:
         code = str(job.get("shortcode") or "")
         if not code:
-            continue
+            return None
         places = [_place(place.get("city"), place.get("region"), place.get("country"))
                   for place in job.get("locations") or [] if isinstance(place, dict) and not place.get("hidden")]
         location = " | ".join(dict.fromkeys(filter(None, places))) or _place(job.get("city"), job.get("state"), job.get("country"))
@@ -947,12 +1055,12 @@ def fetch_workable(slug: str, company: str) -> list[Posting]:
         workplace = kind if kind in ("remote", "hybrid") else "remote" if job.get("telecommuting") else ""
         description = html_to_text(job.get("description") or "")
         title = str(job.get("title") or "").strip()
-        postings.append(Posting(
+        return Posting(
             key, code, company, title, location, workplace,
             f"https://apply.workable.com/{_segment(slug)}/j/{_segment(code)}/",
-            description, find_comp(description, title), job.get("published_on") or job.get("created_at"),
-        ))
-    return postings
+            description, find_comp(description, title, location), job.get("published_on") or job.get("created_at"),
+        )
+    return _each(data.get("jobs") or [], read, ident="shortcode")
 
 
 # How many pages of 100 are read from an Oracle board. Its employers are large, so it's more than MAX_PAGES.
@@ -979,12 +1087,12 @@ def _oracle_posting(board: str, company: str, job: dict[str, Any], posted: Any, 
     others = [place.get("Name") for place in job.get("secondaryLocations") or [] if isinstance(place, dict)]
     kind = f"{job.get('WorkplaceTypeCode') or ''} {job.get('WorkplaceType') or ''}".lower()
     ident, title = str(job["Id"]), _text(job.get("Title"))
-    location = " | ".join(dict.fromkeys(filter(None, map(_text, [job.get("PrimaryLocation"), *others]))))
     workplace = next((said for said in ("remote", "hybrid") if said in kind), "")
+    location = remote_in(" | ".join(dict.fromkeys(filter(None, map(_text, [job.get("PrimaryLocation"), *others])))), workplace,
+                         job.get("PrimaryLocationCountry"))
     return Posting(
-        f"oracle:{board}", ident, company, title, remote_in(location, workplace, job.get("PrimaryLocationCountry")),
-        workplace, _oracle_address(board)[2] + _segment(ident),
-        description, find_comp(description, title), posted,
+        f"oracle:{board}", ident, company, title, location, workplace, _oracle_address(board)[2] + _segment(ident),
+        description, find_comp(description, title, location), posted,
     )
 
 
@@ -993,6 +1101,7 @@ def fetch_oracle(board: str, company: str) -> Listing:
     oracle_detail, for candidates only."""
     api, site, _ = _oracle_address(board)
     postings: dict[str, Posting] = {}
+    unread: list[tuple[str, str]] = []
     offset = total = 0
     for _ in range(ORACLE_PAGES):
         found = _oracle_item(_request(
@@ -1002,16 +1111,17 @@ def fetch_oracle(board: str, company: str) -> Listing:
         if not isinstance(listed, int) or (jobs is None and listed > offset):
             raise ValueError("Oracle's answer had no list of jobs in it")
         total = max(total, listed)
-        for job in jobs or []:
-            if isinstance(job, dict) and job.get("Id"):
-                posting = _oracle_posting(board, company, job, job.get("PostedDate"))
-                postings.setdefault(posting.source_id, posting)
+        page = _each([job for job in jobs or [] if isinstance(job, dict) and job.get("Id")],
+                     lambda job: _oracle_posting(board, company, job, job.get("PostedDate")), "Id", "Title", postings.values())
+        unread += page.unread
+        for posting in page:
+            postings.setdefault(posting.source_id, posting)
         offset += len(jobs or [])
         if offset >= total or not jobs:
             break
     # The total is held against the jobs read and not the rows: one that moved a page while it was read is sent twice, and
     # another not at all. A board read short takes nothing it didn't send as closed.
-    return Listing(postings.values(), complete=len(postings) >= total)
+    return Listing(postings.values(), complete=len(postings) + len(unread) >= total, unread=unread)
 
 
 def oracle_detail(board: str, company: str, job_id: str) -> Posting:

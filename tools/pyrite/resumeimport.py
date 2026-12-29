@@ -14,7 +14,7 @@ import subprocess
 import zipfile
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import doctor, store
@@ -153,6 +153,7 @@ class Line:
     text: str
     bullet: bool = False
     heading: bool = False  # styled as a heading in a .docx
+    side: str = ""  # which of the page's two columns it's in, in a .docx laid out in a table: "left" or "right"
 
 
 @dataclass
@@ -345,17 +346,23 @@ def _docx_lines(path: Path) -> tuple[list[Line], list[str]]:
 
     def table_lines(tbl) -> list[Line]:
         found: list[Line] = []
-        for tr in tbl.iterchildren(f"{_W}tr"):
-            # A merged cell is one w:tc, however many columns it spans. Its lines include any table nested in it.
-            cells = [[line for line in blocks(tc) if line.text.strip()] for tc in tr.iterchildren(f"{_W}tc")]
-            if all(len(lines) <= 1 for lines in cells):
-                # A row laid out as fields, such as a title in one cell and its dates in the next, is one line.
-                texts = [lines[0].text.strip() for lines in cells if lines]
-                if texts:
-                    first = next(lines[0] for lines in cells if lines)
-                    found.append(Line(" | ".join(texts), first.bullet, first.heading))
-            else:
-                found += [line for lines in cells for line in lines]
+        # A merged cell is one w:tc, however many columns it spans. Its lines include any table nested in it.
+        rows = [[[line for line in blocks(tc) if line.text.strip()] for tc in tr.iterchildren(f"{_W}tc")] for tr in tbl.iterchildren(f"{_W}tr")]
+        for _, group in itertools.groupby(rows, len):  # Rows as wide as each other, under one across the page, such as your name.
+            alike = list(group)
+            beside = _beside_each_other(alike)
+            if beside:
+                found += beside
+                continue
+            for cells in alike:
+                if all(len(lines) <= 1 for lines in cells):
+                    # A row laid out as fields, such as a title in one cell and its dates in the next, is one line.
+                    texts = [lines[0].text.strip() for lines in cells if lines]
+                    if texts:
+                        first = next(lines[0] for lines in cells if lines)
+                        found.append(Line(" | ".join(texts), first.bullet, first.heading))
+                else:
+                    found += [line for lines in cells for line in lines]
         return found
 
     def blocks(element) -> list[Line]:
@@ -405,7 +412,7 @@ def _docx_lines(path: Path) -> tuple[list[Line], list[str]]:
     reaches = (lambda line: any(EMAIL.fullmatch(p) or PHONE.fullmatch(p) or LINK.fullmatch(p) for p in _contact_pieces(line.text) or []))
     contact = [line for line in aside if reaches(line)]
     rest = [line for line in aside if not reaches(line)]
-    found = header + contact + body + rest
+    found = header + contact + _one_after_another(body, notes) + rest
     if boxed:
         notes.append(f"Read {len(boxed)} line(s) from text boxes, which sit beside the page's text rather than in it, and put "
                      "them at the end. Check they landed in the right section.")
@@ -414,7 +421,7 @@ def _docx_lines(path: Path) -> tuple[list[Line], list[str]]:
         notes.append("Kept the page footer's other lines at the end: " + "; ".join(repr(line.text.strip()[:50]) for line in footnotes))
     # Whatever is still unread is somewhere this doesn't look. It's named, since the draft would otherwise be short of
     # it with nothing said.
-    read_text = "\n".join(line.text for line in found)
+    read_text = "\n".join(line.text for line in header + body + aside)
     parts = [document.element.body]
     if margins:
         section = document.sections[0]
@@ -426,6 +433,61 @@ def _docx_lines(path: Path) -> tuple[list[Line], list[str]]:
         notes.append(f"Some of {path.name}'s text is somewhere this doesn't read, so it isn't in the draft. Copy it in by hand: "
                      + "; ".join(repr(piece[:50]) for piece in missed[:5]))
     return [_marked(line) for line in found if line.text.strip()], notes
+
+
+def _as_rows(lines: list[Line]) -> list[str]:
+    """A .docx's lines as a PDF's text has them, with a mark on each bullet."""
+    return [f"{'• ' if line.bullet else ''}{line.text}" for line in map(_marked, lines)]
+
+
+def _jobs_side(left: list[Line], right: list[Line]) -> str:
+    """Which of a page's two columns has your jobs, "left" or "right", or "" when both do, or neither."""
+    sides = [_as_rows(left), _as_rows(right)]
+    for has_them in (lambda rows: any(_section(row) == "Experience" or _own_experience(row) for row in rows), _has_jobs):
+        found = [side for side, rows in zip(("left", "right"), sides, strict=True) if has_them(rows)]
+        if len(found) == 1:
+            return found[0]
+    return ""
+
+
+def _beside_each_other(rows: list[list[list[Line]]]) -> list[Line]:
+    """The lines of a table's rows, each a list of its cells' lines, when they're a page laid out in two columns, one with your
+    jobs and the other with headings or contact details of its own. None when a row is read across, as a heading or a job's
+    dates beside what's under it are."""
+    used = [n for n in range(len(rows[0])) if any(row[n] for row in rows)]  # An empty column is the space between two.
+    if len(used) != 2:
+        return []
+    pairs = [(row[used[0]], row[used[1]]) for row in rows]
+    for pair in pairs:
+        for one, other in (pair, pair[::-1]):
+            alone = len(one) == 1 and other and not _known(other[0].text)
+            if alone and (_known(one[0].text) or _own_experience(one[0].text) or DATE_FIRST.match(one[0].text.strip())):
+                return []
+    left, right = ([line for pair in pairs for line in pair[side]] for side in (0, 1))
+    if not all(_is_column(_as_rows(column)) for column in (left, right)) or not _jobs_side(left, right):
+        return []
+    return [replace(line, side=side) for side, column in (("left", left), ("right", right)) for line in column]
+
+
+def _one_after_another(lines: list[Line], notes: list[str]) -> list[Line]:
+    """A .docx's lines, with those of a page in two columns put as a PDF's are: your name and contact details, your jobs'
+    column, then the other. As they stand where that can't be told, or where nothing is in columns."""
+    if not any(line.side for line in lines):
+        return lines
+    said = lines
+    lines = [_marked(line) for line in lines if line.text.strip()]
+    at = [n for n, line in enumerate(lines) if line.side]
+    left, right = ([line for line in lines if line.side == side] for side in ("left", "right"))
+    jobs = _jobs_side(left, right)
+    if not jobs or any(not line.side for line in lines[at[0]:at[-1]]):
+        return said
+    main, aside = (left, right) if jobs == "left" else (right, left)
+    try:
+        found = _in_one(lines[:at[0]], main, aside, lines[at[-1] + 1:])
+    except Refused:
+        return said
+    notes.append("Read this file as two columns, one after the other. Check that each line is under its own heading.")
+    return found
 
 
 def _pdf_lines(path: Path, notes: list[str]) -> list[Line]:
@@ -503,8 +565,8 @@ def _two_columns(text: str) -> bool:
 # The heading over your contact details in a column of their own, and the words that name each one there.
 CONTACT = frozenset(["contact", "contact me", "contact info", "contact information", "contact details", "get in touch",
                      "personal details", "personal information", "personal info"])
-CONTACT_LABEL = re.compile(r"(?:e-?mail|(?:tele|cell |mobile )?phone|mobile|cell|tel|address|location|linkedin|github|website|web|portfolio|[tmpea])"
-                           r"(?:\s*:\s*|\s*$|\s+(?=[\d(+]|\S+@|www\.|https?:))", re.I)
+CONTACT_LABEL = re.compile(r"(?:(?:tel|ph|mob)\.|e-?mail(?: address)?|(?:tele|cell |mobile )?phone|mobile|cell|tel|ph|address|location|linkedin|github|"
+                           r"website|web|portfolio|[tmpeac])(?:\s*:\s*|\s*$|\s+(?=[\d(+]|\S+@|www\.|https?:))", re.I)
 # A piece of text on a line laid out as on the page, up to the next wide gap.
 PIECE = re.compile(r"\S+(?: \S+)*")
 WRAPPED_DATES = re.compile(rf"(?P<dates>{_end('from_sep')}\s*[–—-](?:\s*{_MONTH})?)[ ]*\n\s*(?=(?:{_MONTH}\s+)?\d{{4}}\b|present\b)", re.I)
@@ -876,23 +938,27 @@ def _columns(text: str, notes: list[str]) -> list[Line] | None:
         return None  # There are more than two, or they touch.
     notes.append("Read this PDF as two columns, one after the other. Check that each line is under its own heading.")
 
-    sections: list[list[Line]] = []
-
     if top and any(_section(row) == "Experience" for row in top):
         whole = _with_drawn_bullets([*top, "\f", *main], notes)
         top, main = whole[:len(top)], whole[len(top) + 1:]
     else:
         main = _with_drawn_bullets(main, notes)
     # A narrow column can part a job's dates.
-    top, main, aside, below = (WRAPPED_DATES.sub(r"\g<dates> ", "\n".join(rows)).split("\n") for rows in (top, main, aside, below))
+    return _in_one(*(_wrapped(WRAPPED_DATES.sub(r"\g<dates> ", "\n".join(rows)), notes) for rows in (top, main, aside, below)))
 
-    def flowed(rows: list[str], named: bool = False) -> tuple[list[Line], list[Line]]:
-        """The rows' lines: those before their first heading, and the rest without your contact details. A name or a
+
+def _in_one(top: list[Line], main: list[Line], aside: list[Line], below: list[Line]) -> list[Line]:
+    """The lines of a page in two columns as one: those above the columns, the column with your jobs, the other, and those
+    below, with your name and contact details from any of them first. Refused when it can't be told where some belong."""
+    sections: list[list[Line]] = []
+
+    def flowed(lines: list[Line], named: bool = False) -> tuple[list[Line], list[Line]]:
+        """The lines: those before their first heading, and the rest without your contact details. A name or a
         headline in capitals isn't a heading, so one of its own words is only after those, or where `named` has them."""
         before: list[Line] = []
         rest: list[Line] = []
         now = before
-        for line in _wrapped("\n".join(rows), notes):
+        for line in lines:
             details = bool(_contact_pieces(line.text))
             if _known(line.text) or _own_experience(line.text) or (not details and _section(line.text) and (now is not before or named)):
                 now = rest
@@ -951,8 +1017,8 @@ def _marked(line: Line) -> Line:
     text = line.text.replace(" ", " ").strip()
     mark = BULLET_MARK.match(text)
     if mark and text[mark.end():] and not DATES.match(text):
-        return Line(text[mark.end():].strip(), True, line.heading)
-    return Line(text, line.bullet, line.heading)
+        return replace(line, text=text[mark.end():].strip(), bullet=True)
+    return replace(line, text=text)
 
 
 # Bullets run together on one line, as a PDF read in its plain order can give them: "Skills • Python: ... • Leadership: ...".
@@ -1235,6 +1301,11 @@ def _entry_fields(text: str) -> list[str]:
     return [part for part in (_trim(re.sub(r"^\s*[–—-]\s|\s[–—-]\s*$", "", piece)) for piece in ENTRY_SEP.split(text)) if part]
 
 
+# The words of an employer's own name that has an "at" in it, "The Inn at Mill Bay" and "University of Ohio at Lima", and not of
+# a department before one, "Produce at Contoso".
+VENUE = re.compile(r"\b(?:the|apartments?|arena|bar|cafe|café|center|centre|church|clinic|club|college|commons|estates?|farms?|galleria|gardens?|"
+                   r"grill|homes?|hospital|hotel|house|inn|landing|lodge|lofts|mall|manor|market|marketplace|museum|park|place|plaza|residences?|"
+                   r"resort|restaurant|school|shoppes|shops|spa|stores?|suites?|tavern|theat(?:er|re)|towers?|university|villages?|villas?)\b", re.I)
 COMPANY_ENDINGS = re.compile(r"^(?:inc|llc|ltd|plc|corp|co|gmbh|lp|llp|pc|sa|ag|bv)\.?$", re.I)
 STATE_NAMES = frozenset(name.lower() for name in US_STATES.values())
 # "Milwaukee WI": a town and a state's code with no comma between. Only a US state's code counts, so a title that ends
@@ -1293,9 +1364,15 @@ def _role_fields(rest: str, alone: bool) -> list[str]:
 
 
 def _split_title(parts: list[str]) -> list[str]:
-    """"Staff Engineer, Acme" and "Staff Engineer at Acme" as a title and an employer."""
-    out = []
+    """"Staff Engineer, Acme" and "Staff Engineer at Acme" as a title and an employer, and "Charge Nurse, Telemetry at Acme"
+    as a title with its team and an employer."""
+    out: list[str] = []
     for part in parts:
+        placed = re.fullmatch(r"(?P<title>[^,]+(?:,[^,]+)*,\s+(?P<team>[^,]+?))\s+(?:at|@)\s+(?P<org>[^,]+)", part)
+        if (placed and _titled(placed["title"].split(",")[0]) and (TEAM.fullmatch(placed["team"]) or not VENUE.search(placed["team"]))
+                and not re.search(r"\s(?:at|@)\s", placed["title"])):
+            out += [Titled(placed["title"]), Employed(placed["org"].strip())]
+            continue
         split = re.fullmatch(r"(?P<title>.+?)(?:,\s+|\s+at\s+|\s+@\s+)(?P<org>[^,]+)", part)
         if not split or PLACE.match(split["org"]) or COMPANY_ENDINGS.match(split["org"].strip()):
             out.append(part)
@@ -1311,6 +1388,32 @@ def _split_title(parts: list[str]) -> list[str]:
         else:
             out.append(part)
     return out
+
+
+def _a_team(part: str) -> bool:
+    """Whether a field is a department, a unit or a shift, with a note after it or not: "Telemetry (32 beds)"."""
+    return bool(TEAM.fullmatch(re.sub(r"\s*\([^()]*\)$", "", part)))
+
+
+def _whole_line(text: str, others: tuple[str, ...]) -> str:
+    """A title's own line as the title, all of it but the `others` on it that are kept elsewhere, such as its place: "Staff Nurse
+    - Intensive Care" under its employer's line is one title. A dash stays as it's written, and a bar or a gap is a comma,
+    since a bar ends the title in a #### line."""
+    said = ""
+    at = 0
+    for part in _fields(text):
+        start = text.find(part, at)
+        between = text[at:start] if start >= 0 else ""
+        at = max(at, start + len(part))
+        if part.casefold() in others:
+            continue
+        said += ("" if not said else between if re.fullmatch(r"\s+[–—-]\s+", between) else ", ") + part
+    return said
+
+
+class Titled(str):
+    """A field that's a title by where it stands, though it could be read as something else: "Charge Nurse, Telemetry" has a
+    place's shape."""
 
 
 class Employed(str):
@@ -1337,10 +1440,12 @@ def _sure_title(part: str) -> bool:
 def _kind(part: str) -> str:
     if isinstance(part, Employed):
         return "org"
+    if isinstance(part, Titled):
+        return "title"
     if TWO_PLACES.match(part):
         return "place"
-    if PLACE.match(part) and (_real_place(part) or not _titled(part.rsplit(",", 1)[-1])):
-        return "place"  # And not "Crew Lead, Forklift Driver", which has a place's shape.
+    if PLACE.match(part) and (_real_place(part) or not (_titled(part.rsplit(",", 1)[-1]) or _sure_title(part.split(",")[0]))):
+        return "place"  # And not "Crew Lead, Forklift Driver" or "Staff Nurse, Intensive Care", which have a place's shape.
     return "title" if _titled(part) else "org"
 
 
@@ -1383,20 +1488,34 @@ def _street(text: str) -> tuple[str, str] | None:
     return (found[0], rest) if (not rest and found.re is STREET) or (PLACE.match(rest) and _real_place(rest)) else None
 
 
+def _reaches(text: str) -> bool:
+    """Whether a piece of a line is a way to reach you, or where you are."""
+    return bool(EMAIL.fullmatch(text) or PHONE.fullmatch(text) or LINK.fullmatch(text) or PLACE.match(text) or _street(text))
+
+
+def _without_labels(pieces: list[str]) -> list[str]:
+    """The pieces of a contact line without the word before each that says what it is, "Phone:" or "E:", which can also be a
+    piece of its own. One before anything else stays, since it may be no label."""
+    out: list[str] = []
+    for n, piece in enumerate(pieces):
+        label = CONTACT_LABEL.match(piece)
+        rest = piece[label.end():] if label else ""
+        after = rest or (pieces[n + 1] if n + 1 < len(pieces) else "")
+        out.append(rest if label and _reaches(after) else piece)
+    return [piece for piece in out if piece]
+
+
 def _contact_pieces(text: str) -> list[str] | None:
     """The contact details in a header line, or None if it isn't a contact line."""
     pieces = [p.strip(" ,;") for p in re.split(r"\s*(?:\||\t+| {3,})\s*|\s+[•·●◦–—-]\s+|\s*[•·●]\s*", text)]
-    pieces = [p for p in pieces if p]
+    pieces = _without_labels([p for p in pieces if p])
     for piece in list(pieces):
         # "City, ST 55555 name@example.com" with no separator at all
-        inner = [p for p in re.split(r"(?<![\d)])\s+(?=\S+@|\+?\(?\d{3}\)?[\s.-]\d)", piece) if p]
+        inner = _without_labels([p for p in re.split(r"(?<![\d)])\s+(?=\S+@|\+?\(?\d{3}\)?[\s.-]\d)", piece) if p])
         if len(inner) > 1:
             at = pieces.index(piece)
             pieces[at:at + 1] = inner
-    contact = [p for p in pieces if EMAIL.fullmatch(p) or PHONE.fullmatch(p) or LINK.fullmatch(p) or PLACE.match(p) or _street(p)]
-    if not contact:
-        return None
-    return pieces
+    return pieces if any(map(_reaches, pieces)) else None
 
 
 def _skill(text: str) -> str:
@@ -1413,6 +1532,7 @@ class _Experience:
         self.employers: list[Employer] = []
         self.pending: list[str] = []  # lines that aren't bullets and have no dates, since the last role or bullet
         self.notes = notes
+        self.dates_first = False  # Whether the jobs open with dates on a line of their own.
 
     @property
     def role(self) -> Role | None:
@@ -1436,7 +1556,7 @@ class _Experience:
         """Take the first of `pending` as the title of the employer above it, which has its dates on its own line and no title
         yet, and the rest as what was done there."""
         above = self.employers[-1] if self.employers else None
-        kinds = {_kind(part) for part in _fields(pending[0])} if pending else set()
+        kinds = {_kind(part) for part in _fields(pending[0]) if not _a_team(part)} if pending else set()
         if not above or not above.dates or above.roles or "title" not in kinds or "org" in kinds:
             return False
         self._undated(pending[:1])
@@ -1465,7 +1585,24 @@ class _Experience:
             self._flush_pending()
             if self.employers:
                 self.employers[-1].headed = False  # The next heading's first job isn't at this one's last employer.
-        return self.finish()
+        out = self.finish()
+        self._name_left_out([line.text for lines in bodies for line in lines if not line.bullet], out)
+        return out
+
+    def _name_left_out(self, texts: list[str], out: list[str]) -> None:
+        """A note on each part of a job's line that's neither in the jobs nor in a note, so nothing goes with nothing said."""
+        def words(text: str) -> str:
+            return " ".join(["", *re.findall(r"[^\W_]+", text.casefold()), ""])
+        kept = set(out)
+        texts = [text for text in texts if text not in kept]
+        rows = [*out, *self.notes] if texts else []
+        said = words("\n".join(rows))
+        fields = {words(part) for row in rows for part in re.split(r"[|,]", row)}  # Most parts are one of these, found at once.
+        for text in texts:
+            lost = [part for field in _fields(_dates(text)[1]) for part in re.split(r",\s|\s(?:at|@)\s", field)
+                    if words(part).strip() and words(part) not in fields and words(part) not in said]
+            if lost:
+                self.notes.append(f"Left {' and '.join(map(repr, dict.fromkeys(lost)))} out of the jobs. Add it where it belongs. ({text})")
 
     def _employer_next(self, take: bool = True) -> list[str] | None:
         """The next line's fields if it names an employer: "Title, dates" then "Employer | City" is a common order. The line
@@ -1526,8 +1663,13 @@ class _Experience:
                 return
             self.pending.append(line.text)  # The next line settles what it is: an employer, a title or a paragraph.
             return
+        above, alone = self.role, not _fields(rest)
+        self.dates_first = self.dates_first or alone and not self.pending and not self.employers
         if not self._whole_title(dates, rest):
             self._dated(dates, _role_fields(rest, alone=not self.pending), line.text)
+        if alone and self.dates_first and self.role is not above and self.role and self.role.title:
+            self.notes.append(f"Read {line.text!r} as the dates of {self.role.title!r}, the job over it. If your dates are over each job, they're "
+                              "the next one's.")
 
     def _whole_title(self, dates: str, rest: str) -> bool:
         """Take a dated line such as "Staff Nurse, Med-Surg" as one title, where its employer is named on a line of its own:
@@ -1615,6 +1757,10 @@ class _Experience:
             elif above and above is not employer and above.headed and orgs[0] in here and place in ("", above.place) and not said:
                 self.notes.append(f"Read {orgs[0]!r} as the employer of {titles[0]!r}. If it's a team at {above.name!r}, this job is "
                                   "under the wrong one.")
+            first = titles[0].rsplit(", ", 1)[-1]
+            if said and isinstance(titles[0], Titled) and not _a_team(first):  # "Department Lead, Produce at Contoso"
+                self.notes.append(f"Read {str(titles[0])!r} as the title at {orgs[0]!r}. If the employer's name starts with {first!r}, change both. "
+                                  f"({source})")
             employer.headed = employer.headed or orgs[0] in earlier
             if place and place not in parts:
                 employer.place = place  # It came on the employer's own line.
@@ -1666,7 +1812,7 @@ class _Experience:
         if employer and not employer.roles and named:
             at = next(at for at, text in enumerate(pending) if named[0] in _fields(text))
             kept = [text for n, text in enumerate(pending) if n != at and _fields(text) != [place]]  # What was done there.
-            employer.roles.append(Role(named[0], place, body=kept))
+            employer.roles.append(Role(_whole_line(pending[at], (place.casefold(), employer.name.casefold())) or named[0], place, body=kept))
             return
         if self.role:
             self.role.body += pending
@@ -1720,7 +1866,9 @@ def convert(lines: list[Line], name: str = "") -> Draft:
                          "job out of Work history.")
         if own == "Experience":
             notes.append(f"Read {line.text!r} as your Experience section, since there are dates under it.")
-        if title and (sections or header):
+        if not (sections or header) and " ".join(line.text.rstrip(":").lower().split()) in CONTACT:
+            continue  # "CONTACT" over your details, which go on the contact line. Under your name, it's a section's heading.
+        if title and (sections or header or _known(line.text)):
             sections.append((title, []))
         elif sections:
             sections[-1][1].append(line)
@@ -1729,7 +1877,7 @@ def convert(lines: list[Line], name: str = "") -> Draft:
 
     out: list[str] = []
     named = next((i for i, line in enumerate(header) if name and line.text.lower().startswith(name.lower())),
-                 next((i for i, line in enumerate(header) if not _contact_pieces(line.text)), 0))
+                 next((i for i, line in enumerate(header) if not _contact_pieces(line.text)), -1))
     contact: list[str] = []
     headline = ""
     extra: list[str] = []
@@ -1765,8 +1913,12 @@ def convert(lines: list[Line], name: str = "") -> Draft:
             headline = line.text
         else:
             extra.append(line.text)
-    if not header:
+    if named < 0:
         out += [f"# {name}"] if name else []
+    if header and named < 0:
+        notes.append("No name was found at the top, only contact details. " + (f"Yours in Pyrite, {name!r}, is there now." if name else "Add '# Your Name' as "
+                     "the first line."))
+    if not header:
         notes.append("Nothing came before the first section heading, so there's no "
                      + ("contact line. Add an '@ ' line under your name." if name else
                         "name or contact line. Add '# Your Name' and an '@ ' line at the top."))

@@ -74,6 +74,24 @@ class LastContact(Companies):
         self.assertEqual(server.job_detail(self.conn, job, CFG)["employer"]["last"], (date.today() - timedelta(days=5)).isoformat())
 
 
+    def test_a_note_logged_later_counts_on_the_day_you_reached_out(self):
+        day = lambda ago: (date.today() - timedelta(days=ago)).isoformat()
+        job = self.sent("Nimbus", "1", days=40)
+        store.log_outreach(self.conn, job, on=day(30), to="Dana")
+        self.assertEqual(self.view()["Nimbus"]["last"], day(30))
+        self.assertEqual(server.job_detail(self.conn, job, CFG)["employer"]["last"], day(30))
+        # The latest day you name, whichever was logged last.
+        store.log_outreach(self.conn, job, on=day(12))
+        store.log_outreach(self.conn, job, on=day(20))
+        self.assertEqual(self.view()["Nimbus"]["last"], day(12))
+        # A line that names no day is the day it was logged.
+        for detail in (None, "Wrote to Dana"):
+            with self.subTest(detail):
+                self.conn.execute("DELETE FROM events WHERE kind = ?", (store.REACHED_OUT,))
+                self.conn.execute("INSERT INTO events (job_id, ts, kind, detail) VALUES (?, ?, ?, ?)", (job, local_noon(day(3)), store.REACHED_OUT, detail))
+                self.assertEqual(self.view()["Nimbus"]["last"], day(3))
+
+
 class Theirs(Companies):
     def test_rejected_but_encouraged_closes_the_job_and_marks_the_company(self):
         job = self.sent("Nimbus", "1", "interviewing", interview_at=local_noon(date.today() - timedelta(days=3)))

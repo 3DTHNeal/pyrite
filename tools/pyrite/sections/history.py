@@ -69,6 +69,22 @@ def _role_line(indent: str, role: dict[str, Any], sep: str, old: factsdoc.Role |
     return f"{indent}- {head}, {start}{sep}{end}{note}"
 
 
+def _by_dates(parsed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The employers with each new one before the first of the others that ended, or then started, earlier. Those already in the
+    Timeline stay in its order, and so does a Timeline with none in it yet."""
+    if all(entry["old"] is None for entry in parsed):
+        return parsed
+
+    def newest(entry: dict[str, Any]) -> tuple[int, int]:
+        start, end = _span([(role["start"][0], role["end"][0]) for role in entry["roles"]])
+        return _months(end, True), _months(start)
+    out = [entry for entry in parsed if entry["old"] is not None]
+    for entry in parsed:
+        if entry["old"] is None:
+            out.insert(next((at for at, other in enumerate(out) if newest(other) < newest(entry)), len(out)), entry)
+    return out
+
+
 def _span_text(roles: list[dict[str, Any]]) -> tuple[str, str]:
     first = min(roles, key=lambda r: _months(r["start"][0]))
     last = max(roles, key=lambda r: _months(r["end"][0], True))
@@ -127,6 +143,7 @@ def _history(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) 
                 raise ValueError(f"{name} is listed twice.")
             kept.add(old.line)
         parsed.append({"old": old, "name": name, "roles": roles})
+    parsed = _by_dates(parsed)
 
     for index, entry in enumerate(parsed):
         old, name, roles = entry["old"], entry["name"], entry["roles"]
@@ -538,6 +555,45 @@ def _headed_experience(text: str, at: int) -> str:
     return doc.render()
 
 
+def _loose_jobs(doc: factsdoc.Doc, start: int, end: int) -> list[tuple[int, int]]:
+    """The first and last line of each few lines from `start` to `end` that could name a job that no heading does, right above what
+    was done there: neither headings, bullets nor sentences."""
+    from ..resumeimport import BULLET_MARK, _says_what  # Here, since resumeimport reads this module's patterns.
+
+    found: list[tuple[int, int]] = []
+    first: int | None = None
+    for index in range(start, end + 1):
+        row = doc.bare(index).strip() if index < end else ""
+        if row and len(row) <= 80 and not row.startswith("#") and not BULLET_MARK.match(row) and not _says_what(row):
+            first = index if first is None else first
+            continue
+        if first is not None and row and not row.startswith("#") and index - first <= 4:
+            found.append((first, index))
+        first = None
+    return found
+
+
+def _names_job(doc: factsdoc.Doc, run: tuple[int, int], role: dict[str, Any], employer: str = "") -> bool:
+    """Whether a few loose lines name this role, at `employer` where that isn't said above them, and no year it isn't dated by."""
+    said = _plain(" ".join(doc.bare(index) for index in range(*run)))
+    years = set(re.findall(r" (\d{4})(?= )", said))
+    dated = {value[:4] for value, _ in (role["start"], role["end"]) if value}
+    return (_plain(role["title"]) in said and _plain(employer) in said) and (not years or years == dated)
+
+
+def _plain(text: str) -> str:
+    return " ".join(["", *re.findall(r"[^\W_]+", text.casefold()), ""])
+
+
+def _left_of(doc: factsdoc.Doc, run: tuple[int, int], heads: list[str]) -> list[str]:
+    """What some loose lines say that their job's new headings don't, such as its town, less its dates."""
+    from ..resumeimport import _dates, _fields  # Here, since resumeimport reads this module's patterns.
+
+    said = set(_plain(" ".join(heads)).split())
+    rows = [[part for part in _fields(_dates(doc.bare(index))[1]) if not set(_plain(part).split()) <= said] for index in range(*run)]
+    return [", ".join(row) for row in rows if row]
+
+
 def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdoc.Employer]) -> tuple[str, list[str]]:
     """profile/resume.md with its headings changed to match the Timeline: renamed, re-dated, added and removed."""
     from ..resumeimport import _role_line  # Here, since resumeimport reads this module's patterns.
@@ -614,6 +670,35 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
             notes.append(f"{path} has no ### heading for {label}, so nothing was removed there.")
 
     experience = next((i for i in range(len(doc.lines)) if doc.bare(i).strip().startswith("## Experience")), None)
+    last = _block_end(doc, experience, lambda row: row.startswith(("## ", "# "))) if experience is not None else 0
+    # A job that an import couldn't read is there as it was written: its dates, title and employer, over its bullets. Its headings
+    # go where those lines are, so what was done there is under them.
+    loose = _loose_jobs(doc, experience + 1, last) if experience is not None else []
+
+    def in_place(roles: list[dict[str, Any]], start: int, end: int, employer: str = "") -> list[tuple[dict[str, Any], tuple[int, int]]]:
+        """Each role that some loose lines between `start` and `end` name, with those lines, down the page."""
+        found = [(role, runs[0]) for role in roles for runs in [[run for run in loose if start <= run[0] < end and _names_job(doc, run, role, employer)]]
+                 if len(runs) == 1]
+        times = Counter(run for _, run in found)
+        return sorted(((role, run) for role, run in found if times[run] == 1), key=lambda pair: pair[1])
+
+    def put(run: tuple[int, int], block: list[str]) -> None:
+        plan.delete(*run)
+        plan.insert(run[0], [*block, *_left_of(doc, run, block)])
+        loose.remove(run)
+
+    def add_roles(employer: dict[str, Any], roles: list[dict[str, Any]]) -> None:
+        """Head these roles under an employer's heading: over the loose lines that name one, else, where no role is headed there
+        yet, the first goes over what was done there, and the rest after it."""
+        end = _block_end(doc, employer["line"], top)
+        placed = in_place(roles, employer["line"], end)
+        for role, run in placed:
+            put(run, [new_role_head(role)])
+        rest = [role for role in roles if role not in [role for role, _ in placed]]
+        if rest and not placed and not role_heads(employer):
+            plan.insert(employer["line"] + 1, [new_role_head(rest.pop(0))])
+        if rest:
+            plan.insert(end, [new_role_head(role) for role in rest])
     for index, move in enumerate(moves):
         old, roles = move["old"], move["roles"]
         if old is None:
@@ -625,25 +710,43 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
             mine = own.get(id(move))
             if mine is not None:
                 under = role_heads(mine)
+                new: list[dict[str, Any]] = []
                 for pair in roles:
                     role = pair["new"]
                     titled = [h for h in under if h["parts"][0] == role["title"]]
                     same = [h for h in titled if (h["start"], h["end"]) == (role["start"][0], role["end"][0])]
                     found = same[0] if same else titled[0] if len(titled) == 1 else None
                     if found is None:
-                        plan.insert(_block_end(doc, mine["line"], top), [new_role_head(role)])
+                        new.append(role)
                     # An empty field, as in "Title | | dates", is how a heading with no place may be written.
                     # So is one an earlier version wrote, "Title | dates", which drafts may hold as it is.
                     elif fields(" | ".join(found["parts"])) != fields(new_role_head(role)[5:]):
                         plan.set(found["line"], found["prefix"] + new_role_head(role)[5:])
+                add_roles(mine, new)
                 continue
             start, end = _span_text([r["new"] for r in roles])
             block = [f"### {move['name']} | {start}{sep}{end}", *(new_role_head(r["new"]) for r in roles)]
+            placed = in_place([r["new"] for r in roles], 0, last, move["name"])
+            if placed:
+                others = [role for r in roles if (role := r["new"]) not in [role for role, _ in placed]]
+                runs = {run for _, run in placed}
+                between = [h["line"] for h in heads] + [run[0] for run in loose if run not in runs]
+                # Named again, with the dates it had there, where another job is between two of its own.
+                over = [sum(at < run[0] for at in between) for _, run in placed]
+                for stretch in ([pair for pair, n in zip(placed, over, strict=True) if n == above_it] for above_it in sorted(set(over))):
+                    start, end = _span_text([*others, *(role for role, _ in stretch)])
+                    above = [f"### {move['name']} | {start}{sep}{end}", *map(new_role_head, others)]
+                    for role, run in stretch:
+                        put(run, [*above, new_role_head(role)])
+                        above, others = [], []
+                continue
             after = next((own[id(m["old"])] for m in moves[index + 1:] if id(m["old"]) in own), None)
             if after:
                 plan.insert(after["line"], block)
             elif experience is not None:
-                plan.insert(_block_end(doc, experience, lambda row: row.startswith(("## ", "# "))), block)
+                # The only job there is over what's there, unless some of that names another.
+                only = len(moves) == 1 and not loose and not any(experience < h["line"] < last for h in heads)
+                plan.insert(experience + 1 if only else last, block)
             else:
                 notes.append(f"{path} has no ## Experience section, so {move['name']} wasn't added there.")
             continue
@@ -673,9 +776,13 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
                 plan.delete(found["line"], _block_end(doc, found["line"], any_heading))
             else:
                 notes.append(f"{path} has no #### heading for {was.title} at {old.name}, so nothing was removed there.")
+        added: list[dict[str, Any]] = []
         for at, pair in enumerate(roles):
             was, role = pair["old"], pair["new"]
             if was is None:
+                if not role_heads(head) or in_place([role], head["line"], _block_end(doc, head["line"], top)):
+                    added.append(role)
+                    continue
                 following = next((find_role(head, p["old"]) for p in roles[at + 1:] if p["old"] is not None
                                   and find_role(head, p["old"])), None)
                 plan.insert(following["line"] if following else _block_end(doc, head["line"], top), [new_role_head(role)])
@@ -698,6 +805,7 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
             if found["dates"] and (new_start is not None or new_end is not None):
                 parts[-1] = _dates_part(found, new_start, new_end)
             plan.set(found["line"], found["prefix"] + " | ".join(parts).replace("|  |", "| |"))
+        add_roles(head, added)
     plan.apply(doc)
     return doc.render(), notes
 

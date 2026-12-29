@@ -46,6 +46,77 @@ class History(support.ProfileSection):
         self.assertIn("## Experience\n### Initech | Dec 2026 – Present\n#### Staff Engineer | Remote | Dec 2026 – Present\n",
                       lf(result, "resume"))
 
+    def test_a_new_employer_goes_in_by_its_dates_wherever_it_was_added(self):
+        """The page says "Newest first", and adds each on top to be typed in."""
+        for start, end, before in (("Jan 2010", "Jul 2012", None), ("Jul 2017", "Sep 2017", "Lakeshore Instruments"), ("Jun 2017", "", "Northbridge Robotics")):
+            with self.subTest(start=start):
+                new = {"line": None, "name": "Contoso", "roles": [{"line": None, "title": "Technician", "place": "Remote", "start": start, "end": end}]}
+                for employers in ([new, *self.employers()], [*self.employers(), new]):
+                    result = self.draft("history", {"employers": employers})
+                    names = [employer["name"] for employer in result["preview"]["timeline"]]
+                    order = ["Northbridge Robotics", "Lakeshore Instruments"]
+                    at = order.index(before) if before else 2
+                    self.assertEqual(names, [*order[:at], "Contoso", *order[at:]])
+                    heads = [row[4:].split(" |")[0] for row in lf(result, "resume").splitlines() if row.startswith("### ")]
+                    self.assertEqual(heads, names)
+
+    HEAD = "# Alex Rivera\n@ alex@example.com\n\n## Experience\n"
+    # As an import once left jobs whose dates are over their titles, and still leaves any it can't read.
+    LOOSE = ("April 2019 - Present\nWarehouse Lead\nRedbird Logistics, Joliet, IL\n- Lead a crew of 18\n- Went 640 days without an injury\n"
+             "2013 - 2016\nOrder Picker\nKessler Foods, Romeoville, IL\n- Picked 150 cases an hour\n"
+             "June 2010 - April 2013\nForklift Operator\nRedbird Logistics, Joliet, IL\n- Moved 220 pallets a shift\n")
+    LEAD = {"line": None, "title": "Warehouse Lead", "place": "Joliet, IL", "start": "Apr 2019", "end": ""}
+    FORKLIFT = {"line": None, "title": "Forklift Operator", "place": "Joliet, IL", "start": "Jun 2010", "end": "Apr 2013"}
+    PICKER = {"line": None, "title": "Order Picker", "place": "", "start": "2013", "end": "2016"}
+
+    def with_no_timeline(self, experience):
+        facts = profile.read("facts").replace("\r\n", "\n")
+        start = facts.find("## Timeline")
+        if start >= 0:
+            (self.root / "profile" / "facts.md").write_bytes((facts[:start] + facts[facts.index("\n## ", start) + 1:]).encode())
+        self.resume_is(f"{self.HEAD}{experience}\n## Education\n- B.S., Prairie State University, 2010\n")
+
+    def jobs(self, *employers):
+        result = self.draft("history", {"employers": [{"line": None, "name": name, "roles": [dict(role) for role in roles]} for name, *roles in employers]})
+        return lf(result, "resume").split("## Experience\n")[1].split("\n## Education")[0]
+
+    def test_a_job_the_import_left_as_written_gets_its_headings_over_its_bullets(self):
+        self.with_no_timeline(self.LOOSE)
+        self.assertEqual(self.jobs(("Redbird Logistics", self.LEAD, self.FORKLIFT), ("Kessler Foods", self.PICKER)),
+                         "### Redbird Logistics | Apr 2019 – Present\n#### Warehouse Lead | Joliet, IL | Apr 2019 – Present\n- Lead a crew of 18\n"
+                         "- Went 640 days without an injury\n### Kessler Foods | 2013 – 2016\n#### Order Picker | | 2013 – 2016\n"
+                         "Romeoville, IL\n- Picked 150 cases an hour\n"  # The one thing its headings don't say.
+                         "### Redbird Logistics | Jun 2010 – Apr 2013\n#### Forklift Operator | Joliet, IL | Jun 2010 – Apr 2013\n"
+                         "- Moved 220 pallets a shift\n")
+
+    def test_one_job_added_leaves_the_others_as_they_are(self):
+        self.with_no_timeline(self.LOOSE)
+        self.assertEqual(self.jobs(("Redbird Logistics", self.LEAD)), self.LOOSE.replace(
+            "April 2019 - Present\nWarehouse Lead\nRedbird Logistics, Joliet, IL\n",
+            "### Redbird Logistics | Apr 2019 – Present\n#### Warehouse Lead | Joliet, IL | Apr 2019 – Present\n"))
+
+    def test_a_role_with_no_heading_goes_over_what_was_done_there(self):
+        """An import names an employer whose title it couldn't read, over the lines it found."""
+        self.with_no_timeline("### Redbird Logistics | Apr 2019 – Present\nRamp Marshal\n- Lead a crew of 18\n")
+        marshal = {**self.LEAD, "title": "Ramp Marshal"}
+        self.assertEqual(self.jobs(("Redbird Logistics", marshal)),
+                         "### Redbird Logistics | Apr 2019 – Present\n#### Ramp Marshal | Joliet, IL | Apr 2019 – Present\n- Lead a crew of 18\n")
+        self.with_no_timeline("### Redbird Logistics | Apr 2019 – Present\n- Lead a crew of 18\n")
+        self.assertEqual(self.jobs(("Redbird Logistics", marshal)),
+                         "### Redbird Logistics | Apr 2019 – Present\n#### Ramp Marshal | Joliet, IL | Apr 2019 – Present\n- Lead a crew of 18\n")
+
+    def test_the_only_job_goes_over_bullets_that_name_none(self):
+        self.with_no_timeline("- Lead a crew of 18\n")
+        self.assertEqual(self.jobs(("Redbird Logistics", self.LEAD)),
+                         "### Redbird Logistics | Apr 2019 – Present\n#### Warehouse Lead | Joliet, IL | Apr 2019 – Present\n- Lead a crew of 18\n")
+
+    def test_lines_that_name_another_job_are_never_taken_for_this_one(self):
+        for name, changed in (("another title", self.LOOSE.replace("Warehouse Lead", "Dock Lead")), ("other dates", self.LOOSE.replace("April 2019", "April 2018")),
+                              ("another employer", self.LOOSE.replace("Redbird", "Contoso"))):
+            with self.subTest(name):
+                self.with_no_timeline(changed)
+                self.assertTrue(self.jobs(("Redbird Logistics", self.LEAD)).startswith(changed))
+
     def test_an_employer_the_resume_already_names_isnt_added_to_it_twice(self):
         # As after `import-resume`: the master resume has the employer and its bullets, and the Timeline doesn't yet.
         resume = profile.read("resume").replace("\r\n", "\n").replace(
@@ -193,7 +264,8 @@ class History(support.ProfileSection):
         result = self.draft("history", {"employers": employers})
         self.assertIn("- **Quillmesh, Jan 2009 – Jul 2012**\n  - Built probes, and later ran the bench\n"
                       "  - Technician, Remote, Feb 2009 – Jul 2012\n", lf(result, "facts"))
-        self.assertIn("### Quillmesh | Jan 2009 – Jul 2012\n- Built probes\n#### Technician | Remote | Feb 2009 – Jul 2012\n", lf(result, "resume"))
+        # Over what was done there, which is the one role's, and not under it with nothing of its own.
+        self.assertIn("### Quillmesh | Jan 2009 – Jul 2012\n#### Technician | Remote | Feb 2009 – Jul 2012\n- Built probes\n", lf(result, "resume"))
 
 
 class TwoStints(support.ProfileSection):

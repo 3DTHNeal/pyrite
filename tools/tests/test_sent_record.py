@@ -524,6 +524,18 @@ class TheOpenPanelKeepsUp(OnThePage, Record):
         self.assertIn("Blocked by the fact check", drawer)
         self.assertEqual(said, "This draft was checked again. 1 line is blocked.")
 
+    def test_sent_from_another_window_isnt_said_to_be_a_check(self):
+        """Once a job is sent it has no verdict, and the page read that as one that had changed."""
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            page.evaluate("() => { window.told = []; announce = (said) => window.told.push(said); }")
+            self.assertIsNone(self.press())
+            page.evaluate("async (id) => { state = await api('/api/state'); await redrawKeeping(id); }", self.job)
+            return page.evaluate("() => window.told"), page.inner_text("#drawer")
+        told, drawer = self.on_page(look, f"#job-{self.job}")
+        self.assertIn("Waiting to hear", drawer)
+        self.assertEqual([said for said in told if "checked" in said or "passes" in said], [])
+
     def test_an_open_form_and_fold_stay_as_they_are(self):
         def look(page, dialogs):
             page.wait_for_selector("#drawer .job-number")

@@ -81,7 +81,7 @@ def _recent(first_seen: str | None, today: date) -> bool:
 
 def context(conn, cfg: dict[str, Any], today: date) -> Context:
     rows = [{**dict(row), "comp": comp_for(dict(row)), "level": pay.level(row["title"], cfg)}
-            for row in conn.execute("SELECT title, track, location_kind, first_seen, comp, description FROM jobs WHERE left_out IS NULL")]
+            for row in conn.execute("SELECT title, track, location, source_key, location_kind, first_seen, comp, description FROM jobs WHERE left_out IS NULL")]
     local = Counter(row["track"] for row in rows if row["location_kind"] == "local" and row["track"] and _recent(row["first_seen"], today))
     first = conn.execute("SELECT MIN(started_at) FROM runs").fetchone()[0]
     watched = (today - date.fromisoformat(first[:10])).days if first else None
@@ -107,14 +107,20 @@ def comp_for(job: dict[str, Any]) -> str:
     """The job's pay text. The one stored when it was found, unless reading its description now finds more: a range
     that was missed then, or the same range with the period or currency that came after it, which older code dropped.
     A stored range too big to be anyone's pay gives way to what the description says, or to none, and so does a board's
-    "Offers Equity", which names no pay, where the description does."""
+    "Offers Equity", which names no pay, where the description does. And so does the first range of a board's posting where
+    each is for a place, which older code took whatever place the job is in."""
     stored = (job.get("comp") or "").strip()
-    found = _find_comp(job.get("description") or "", job.get("title") or "")
+    said = job.get("description") or "", job.get("title") or ""
+    found = _find_comp(*said, job.get("location") or "")
     read = pay.parse(stored)
     if read and read.implausible:
         return found  # Revenue or funding that older code took for the pay, as "$2,000,000 - $4,000,000".
     unsaid = not stored or (stored.startswith("Offers ") and not any(letter.isdigit() for letter in stored))
-    return found if found and (unsaid or found.startswith(stored)) else stored
+    if found and (unsaid or found.startswith(stored)):
+        return found
+    # On one you added, the pay may be what you put there.
+    first = found and job.get("source_key") not in (None, "manual") and stored == find_comp(*said, by_place=False)
+    return found if first else stored
 
 
 def rarity(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str, Any]:

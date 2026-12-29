@@ -177,7 +177,7 @@ class Filtering(unittest.TestCase):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), expected)
         for title, wanted in {"Senior Data Engineer": True, "data-engineer II": True, "Sr. Product Owner, Platform": True,
-                              "Data Engineering Manager": False, "Big Data Engineers": False}.items():
+                              "Data Engineering Manager": False, "Big Data Engineers": True}.items():
             with self.subTest(title):
                 self.assertEqual(score.match_track(title, cfg) is not None, wanted)
         # Patterns and plain words together, and one phrase written without brackets.
@@ -185,6 +185,35 @@ class Filtering(unittest.TestCase):
         self.assertEqual(score.local_patterns(both)[0], "madison")
         self.assertEqual(score.classify_location("Verona, WI", "", {**cfg, "location": both}), "local")
         self.assertEqual(score.plain_pattern(" , "), r"(?!)")  # nothing to match, so it matches nothing
+
+    def test_a_plain_title_is_one_or_many(self):
+        # A school or a hospital posts one listing for several openings, and titles it so.
+        for plain, title in (("registered nurse", "Registered Nurses - ICU"), ("teacher", "Teachers - Secondary Math"),
+                             ("Registered Nurses", "Registered Nurse, ICU"),
+                             ("teacher", "Teacher"), ("secretary", "School Secretaries"), ("Secretaries", "School Secretary"), ("coach", "Head Coaches"),
+                             ("coaches", "Head Coach"), ("salesman", "Route Salesmen"), ("foremen", "Site Foreman"), ("salesperson", "Salespeople"),
+                             ("salesperson", "Salespersons"), ("director of nursing", "Directors of Nursing"), ("RN", "RNs - Nights"),
+                             ("software engineer II", "Software Engineers II"), ("data engineer", "Data Engineer(s)"), ("attorney", "Staff Attorneys"),
+                             ("human resources", "Human Resources Partner"), ("sales", "Inside Sales"), ("c++ engineer", "C++ Engineers")):
+            with self.subTest(plain=plain, title=title):
+                cfg = {**CFG, "track": [{"name": "Jobs", "titles": [plain], "needs_level": False}], "scoring": {**CFG["scoring"], "exclude_titles": []}}
+                self.assertEqual((score.match_track(title, cfg) or [None])[0], "Jobs")
+
+    def test_a_plain_title_is_still_whole_words(self):
+        for plain, title in (("data engineer", "Data Engineering Manager"), ("teacher", "Teaching Assistant"),
+                             ("registered nurse", "Registered Nursery Aide"),
+                             ("system engineer", "Solar Systems"), ("nurse", "Nursery Aide"), ("news", "New Grad Engineer"),
+                             ("c", "CS Tutor"), ("data engineer", "Datas Engineer"), ("director of nursing", "Director Nursing")):
+            with self.subTest(plain=plain, title=title):
+                cfg = {**CFG, "track": [{"name": "Jobs", "titles": [plain], "needs_level": False}], "scoring": {**CFG["scoring"], "exclude_titles": []}}
+                self.assertIsNone(score.match_track(title, cfg))
+
+    def test_what_leaves_a_posting_out_is_matched_as_written(self):
+        # A wider match there would lose jobs, and a skill's is worth points.
+        self.assertIsNone(re.search(score.plain_pattern("nurse"), "Nurses", re.I))
+        cfg = {**CFG, "track": [{"name": "Jobs", "titles": ["nurse"]}], "scoring": {**CFG["scoring"], "exclude_titles": ["intern"]}}
+        self.assertIsNotNone(score.match_track("Nurses, Interns welcome", cfg, {}))
+        self.assertIsNone(score.match_track("Nurses, Intern", cfg, {}))
 
     def test_a_place_matches_its_state_written_either_way(self):
         cfg = {**CFG, "location": {"local": [], "local_exact": [], "places": ["Springfield, IL", "St. Louis", "Raleigh, North Carolina"],
@@ -1416,6 +1445,28 @@ class Reposts(Discovery):
                                CFG, store.now(), stats)
         self.assertEqual((stats["redated"], self.job()["redates"]), (1, 1))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'redated'").fetchone()[0], 1)
+
+    def test_one_change_of_date_on_two_sites_of_a_company_is_one_redate(self):
+        # Each site of a Workday tenant is a board of its own, and lists the same job.
+        self.add(source_key="workday:a", posted_at="2026-01-01")
+        for site in ("workday:a", "workday:a/Campus"):
+            discover.record_listing(self.conn, self.job()["id"], site, "1", "Madison, WI", "2026-01-01", store.now())
+
+        def read(*sites):
+            stats = {"redated": 0}
+            for site, posted in sites:
+                discover._note_redates(self.conn, {"source_key": site, "dates": {"1": posted}}, CFG, store.now(), stats)
+            events = self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'redated'").fetchone()[0]
+            return stats["redated"], self.job()["redates"], events, self.job()["posted_at"]
+
+        self.assertEqual(read(("workday:a", "2026-01-11"), ("workday:a/Campus", "2026-01-11")), (1, 1, 1, "2026-01-11"))
+        # Read a check later, as when that site didn't answer, or a day apart, it's the same change.
+        self.assertEqual(read(("workday:a", "2026-01-21")), (1, 2, 2, "2026-01-21"))
+        self.assertEqual(read(("workday:a/Campus", "2026-01-22")), (0, 2, 2, "2026-01-21"))
+        # A site that's behind doesn't take the job's date back, and each later move counts, from either site.
+        self.assertEqual(read(("workday:a/Campus", "2026-01-31")), (1, 3, 3, "2026-01-31"))
+        self.assertEqual(read(("workday:a", "2026-01-25")), (0, 3, 3, "2026-01-31"))
+        self.assertEqual(read(("workday:a", "2026-02-10")), (1, 4, 4, "2026-02-10"))
 
     def test_a_posting_with_no_text_is_never_the_same_job_as_its_twin_with_none(self):
         # With nothing to compare, nothing says the same company and title is one job, and a wrong join can't be undone (#750).

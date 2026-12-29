@@ -1230,7 +1230,8 @@ def _status_said(conn, status: str, job, uncovered: str = "", on: str | None = N
         said += f" Recorded on {on}."
     if status == "applied" and after["next_action"] == "Follow up" and after["next_action_date"]:
         said += f" Follow up on {after['next_action_date']}."
-    return said
+    twice = worksearch.logged_too(conn, load_config(), job["id"]) if status == "applied" and not job["applied_at"] else ""
+    return said + (f" {words.plain(twice)}" if twice else "")
 
 
 @_with_db
@@ -1244,7 +1245,8 @@ def cmd_outreach(args, conn):
     conn.commit()
     reminder = get_job(conn, args.id)
     when = f" Follow up on {reminder['next_action_date']}." if reminder["next_action"] == "Follow up" and reminder["next_action_date"] else ""
-    print(f"{args.id} {job['company']} - {job['title']}: reached out.{when}")
+    twice = worksearch.logged_too(conn, load_config(), args.id, "contact")
+    print(f"{args.id} {job['company']} - {job['title']}: reached out.{when}" + (f" {words.plain(twice)}" if twice else ""))
 
 
 def _week_text(week: dict[str, Any], rule: dict[str, Any]) -> list[str]:
@@ -1252,12 +1254,17 @@ def _week_text(week: dict[str, Any], rule: dict[str, Any]) -> list[str]:
     start, end = date.fromisoformat(week["start"]), date.fromisoformat(week["end"])
     mark = "this week" if week["current"] else ("met" if week["met"] else ("short" if week["judged"] else ""))
     lines = [f"{start:%a %b} {start.day} to {end:%a %b} {end.day}: {worksearch.week_line(week)}" + (f" ({mark})" if mark else "")]
-    for item in week["activities"]:
+
+    def listed(item: dict[str, Any]) -> str:
         day = date.fromisoformat(item["day"])
         who = ", ".join(part for part in (item["employer"], item["position"]) if part)
         by = f"job {item['job_id']}, {item['id']}" if item["job_id"] else item["id"].replace("logged-", "logged #")
-        lines.append(f"  {day:%a %b} {day.day}  {item['label']}" + (f": {words.plain(who)}" if who else "")
-                     + (f" ({words.plain(item['result'])})" if item["result"] else "") + f"  [{by}]")
+        return (f"  {day:%a %b} {day.day}  {item['label']}" + (f": {words.plain(who)}" if who else "")
+                + (f" ({words.plain(item['result'])})" if item["result"] else "") + f"  [{by}]")
+
+    lines += [listed(item) for item in week["activities"]]
+    if week["before_claim"]:
+        lines += ["  Not counted, from before the first day of your claim:", *(listed(item) for item in week["before_claim"])]
     return lines
 
 
@@ -1339,7 +1346,11 @@ def cmd_worksearch(args, conn):
         mix = worksearch.rule_mix(rule["employer_contacts"], rule["other_activities"])
         state = f" in {rule['state']}" if rule["state"] else ""
         print(f"The rule{state}: {rule['per_week']} activities a week{mix}, weeks starting "
-              f"{rule['week_starts'].capitalize()}." + ("" if rule["claim_start"] else " Set claim_start under [work_search] to count from your claim."))
+              f"{rule['week_starts'].capitalize()}." + (
+                  " Set claim_start under [work_search] to count from your claim." if not rule["claim_start"]
+                  else "" if found["claim_began"]
+                  else f" Your claim begins on {rule['claim_start']}, and this week counts from that day." if found["weeks"][0]["judged"]
+                  else f" No week is held to it before your claim begins, on {rule['claim_start']}."))
         if found["found_else"]:
             print(words.plain(found["found_else"]))
     for week in found["weeks"][:args.weeks]:
@@ -1386,15 +1397,16 @@ def _print_called_off(rounds: list[dict[str, Any]]) -> None:
 def cmd_add(args, conn):
     """Add a posting you found yourself, such as one from LinkedIn."""
     from . import link
-    from .postings import SameRole, add_manual_job, tracked_by_role, tracked_by_url
+    from .postings import SameRole, add_manual_job, may_be_tracked, tracked_posting
 
-    def same_role(job) -> NoReturn:
-        sys.exit(f"{SameRole(job)} Nothing was added. If this is another opening, such as one in another place or on "
-                 "another team, add it again with --anyway.")
+    def ask(same: SameRole) -> NoReturn:
+        sys.exit(f"{same} Nothing was added. If this is another opening{'' if same.at_link else ', such as one in another place or on another team'}, "
+                 "add it again with --anyway.")
 
     description = ""
-    if args.url and not args.anyway and not tracked_by_url(conn, args.url) and (same := tracked_by_role(conn, args.company, args.title)):
-        same_role(same)  # Before the link is read, which would be for nothing.
+    tracked = tracked_posting(conn, args.url, args.company, args.title)
+    if args.url and not args.anyway and (same := may_be_tracked(conn, args.company, args.title, args.url)):
+        ask(same)  # Before the link is read, which would be for nothing.
     if args.description is not None:
         description = args.description
     elif args.description_file:
@@ -1402,7 +1414,7 @@ def cmd_add(args, conn):
             description = Path(args.description_file).read_text(encoding="utf-8")
         except OSError as err:
             sys.exit(f"Can't read the posting from {args.description_file}: {err.strerror or err}. Nothing was added.")
-    elif args.url and not tracked_by_url(conn, args.url):
+    elif args.url and not tracked:
         # No file, so the posting is read from its link. A link that can't be read still goes in, without its text.
         try:
             found = link.read(args.url)
@@ -1412,13 +1424,12 @@ def cmd_add(args, conn):
             description = found["description"]
             args.location = args.location or found["location"]
     newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
-    tracked = tracked_by_url(conn, args.url) if args.url else None
     was_out = bool(tracked and get_job(conn, tracked["id"])["left_out"])
     try:
         job_id = add_manual_job(conn, load_config(), args.company, args.title, args.url, args.location, description,
                                 anyway=args.anyway)
     except SameRole as same:
-        same_role(same.job)
+        ask(same)
     except ValueError as err:
         sys.exit(str(err))
     conn.commit()
@@ -1763,6 +1774,7 @@ def cmd_seed(args, conn):
                 (applied_at, applied_at, applied_on, remind, job_id),
             )
             log_event(conn, job_id, "applied", note)
+            store.first_sent(conn, job_id)
         added += 1
     conn.commit()
     print(f"Added {util.plural(added, 'existing application')}.")
@@ -2195,7 +2207,7 @@ def build_parser() -> argparse.ArgumentParser:
     posting.add_argument("--description", metavar="TEXT", help="the posting's text, in quotes, which the assay and tailoring read")
     posting.add_argument("--description-file", help="a text file holding the posting, for a link that can't be read")
     p.add_argument("--anyway", action="store_true",
-                   help="add it even though a job with the same company and title is tracked already, as another opening")
+                   help="add it even though a job with the same company and title, or at the same link, is tracked already, as another opening")
     p.set_defaults(func=cmd_add)
 
     p = command("brief", "save the morning briefing")

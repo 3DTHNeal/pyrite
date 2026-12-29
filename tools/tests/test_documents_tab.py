@@ -267,7 +267,7 @@ class RewriteEnds(Documents):
 
     def test_each_rewrite_names_its_own_files(self):
         self.assertEqual(self.lines("letter"), ["Cover letter rewritten just now. The one before is in cover-letter.previous.md."])
-        self.assertEqual(self.lines("again"), ["Draft rewritten just now. The one before is in resume.previous.md and cover-letter.previous.md."])
+        self.assertEqual(self.lines("again"), ["Draft rewritten just now. The one before is in resume.previous.md, cover-letter.previous.md and notes.previous.md."])
 
     def test_one_that_changed_nothing_doesnt_say_it_was_rewritten(self):
         self.assertEqual(self.lines("resume", refresh.left_as_it_was("resume")), ["Claude left the resume as it was, just now."])

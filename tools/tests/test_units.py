@@ -283,6 +283,12 @@ class TheRightAmountOfAnotherThing(unittest.TestCase):
         ("- Set a 30-day retention for logs",
          ("Kept data for 30 days.", "Kept the logs for 30 days.", "Stored customer records for 30 days.", "Retains backups for up to 30 days."),
          ("Kept the plant running for 30 days.", "Trained staff for 30 days.", "Kept the data team for 30 days.", "Kept data after 30 days of tests.")),
+        # A unit's full stop inside a sentence doesn't end it, and a line word for word a fact's own is about what the fact is.
+        ("- Lifted up to 50 lbs. for 10-hour shifts",
+         ("Lifted up to 50 lbs. for 10-hour shifts.", "Lifted 50 lbs. on every shift.", "Handled 50-lb. loads through 10-hour shifts."),
+         ("Cut scrap by 50 lbs. with a new saw.", "Cut scrap by 50 lbs. Worked 10-hour shifts.", "Saved 50 lbs.")),
+        ("- Lifted up to 50 lbs.", ("Lifted up to 50 lbs.", "Lifted up to 50 lbs"), ("Saved 50 lbs.", "Cut scrap by 50 lbs.")),
+        ("- Drove 40 ft. trailers for 6 years", ("Drove 40 ft. trailers for 6 years.",), ("Dug a 40 ft. well.",)),
         # Years of work are said in a writer's own words. A line that says what else was measured is still held to it.
         ("- 12 years in embedded firmware and robotics",
          ("Engineer with 12 years of experience.", "I have spent 12 years building motor controllers.", "For 12 years I have shipped control software."),

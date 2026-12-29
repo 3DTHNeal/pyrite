@@ -491,6 +491,13 @@ class RolesForm(support.ProfileSection):
         # What a save does to the prospects is said under Your prospects, and only with some to rescore (#690).
         self.assertFalse([note for note in notes if "escore" in note], notes)
 
+    def test_trying_a_title_takes_a_plain_title_as_one_or_many(self):
+        cfg = {"track": [{"name": "Nursing", "titles": ["registered nurse"]}, {"name": "Teaching", "titles": ["teacher"]}]}
+        for title, name, plain in (("Registered Nurses - ICU", "Nursing", "registered nurse"), ("Teachers - Secondary Math", "Teaching", "teacher")):
+            with self.subTest(title):
+                tried = roles_section.try_title(title, cfg)
+                self.assertEqual((tried["track"], [(one["name"], one["plain"]) for one in tried["tracks"]]), (name, [(name, plain)]))
+
     def test_trying_a_title_says_why(self):
         tried = roles_section.try_title("Data Engineer", tomllib.loads(profile.read("config")))
         self.assertEqual((tried["track"], tried["tracks"]), (None, []))

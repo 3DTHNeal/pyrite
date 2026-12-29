@@ -289,6 +289,79 @@ class AStateOrTheUSBeforeTheTown(WithPlaces):
                 self.assertEqual(score.kept_anywhere("Tessellate Robotics", "x", place, cfg), kept)
 
 
+class SeveralTownsWithNoLineBetween(WithPlaces):
+    """A posting in several towns, yours among them, joined by a comma, a slash, "and" or "&" and not a line or "or"."""
+    places = PLACES + ("AL\tMadison city\t34.7112\t-86.7626\t30.5\nAL\tHuntsville city\t34.6988\t-86.6412\t218.0\nNY\tMadison village\t42.8990\t-75.5138\t1.3\nNY\tAlbany city\t42.6664\t-73.7987\t21.4\n"
+                       "TX\tDallas city\t32.7933\t-96.7665\t339.7\nCO\tTrinidad city\t37.1750\t-104.4908\t9.1\nAR\tBentonville city\t36.3546\t-94.2306\t33.0\n"
+                       "IL\tPeru city\t41.3482\t-89.1370\t9.0\n")
+    kind, table = Read.kind, Read.table
+    MADISON = {"home": "Madison, WI", "radius_miles": 25}
+    KEPT = ("Austin, Madison, New York City (United States)", "Dallas/Madison", "Dallas and Madison", "Dallas & Madison", "New York, Madison", "Dallas / Madison",
+            "Madison, Dallas", "Austin, Dallas and Madison", "Dallas, TX/Madison", "Madison and Austin, TX", "Dallas, Madison | Boston")
+    OUT = ("Madison, Alabama", "Madison, New York", "Madison, New York, United States", "Madison, AL", "Madison/Huntsville, AL", "Madison and Huntsville, Alabama",
+           "Madison, Ontario", "Madison/AL", "Madison, Ontario, Canada", "Madison, Canada", "Dallas/Austin", "Dallas, Austin", "Dallas and Boston", "Madison, Somerset")
+
+    def test_a_town_in_new_york_state_isnt_new_york_city(self):
+        self.table("out", ("Albany, New York", "Madison, New York"), places=["New York, NY"])
+        self.table("unknown", ("Boston, New York",), places=["New York, NY"])
+
+    def test_yours_among_them_keeps_it_as_unclear(self):
+        for settings in (self.MADISON, {"places": ["Madison, WI"]}):
+            self.table("unknown", self.KEPT, **settings)
+            self.table("out", self.OUT, **settings)
+            self.table("local", ("Dallas/Madison, WI", "Madison, WI and Dallas, TX"), **settings)
+        # It's no more than that: not near home, and an onsite job is the same.
+        cfg = config(**self.MADISON)
+        self.assertFalse(score.names_your_town("Dallas/Madison", cfg["location"]))
+        self.assertEqual(score.classify_location("Dallas/Madison", "onsite", cfg), "unknown")
+        self.table("out", ("Remote - TX",), **self.MADISON)
+
+    def test_one_place_with_and_in_its_name_stays_one(self):
+        self.table("out", ("Trinidad and Tobago", "Trinidad & Tobago", "Port of Spain, Trinidad and Tobago"), places=["Trinidad, CO"])
+        self.table("unknown", ("Trinidad", "Trinidad and Denver"), places=["Trinidad, CO"])
+
+    def test_two_cities_when_the_state_has_no_such_town(self):
+        # As a posting's own words are read (_states_said).
+        self.table("unknown", ("Boston, New York", "New York, Boston"), places=["Boston, MA"])
+        self.table("out", ("Dallas, New York, United States",), places=["Dallas, TX"])
+        with mock.patch.object(nearby, "folder", lambda: Path("no-such-folder")):
+            self.table("out", ("Boston, New York", "Boston, Alabama"), places=["Boston, MA"])
+            self.table("unknown", ("Dallas/Boston", "Dallas and Boston"), places=["Boston, MA"])
+
+    def test_a_town_abroad_with_its_own_country_or_region_is_one_place(self):
+        # Each has a namesake in the US, and so has the country or the region after it.
+        more = ("OH\tLima city\t40.7410\t-84.1121\t13.6\nFL\tPanama City city\t30.1997\t-85.6003\t35.4\nNE\tPanama village\t40.5995\t-96.5097\t0.2\nNY\tKingston city\t41.9295\t-73.9968\t7.5\n"
+                "FL\tMelbourne city\t28.1161\t-80.6289\t44.4\nTX\tVictoria city\t28.8285\t-96.9850\t36.8\nTX\tHouston city\t29.7866\t-95.3909\t640.4\nVA\tRichmond city\t37.5314\t-77.4760\t59.9\n"
+                "ND\tSurrey city\t48.2407\t-101.1335\t1.5\nIL\tChicago city\t41.8375\t-87.6866\t227.7\nIL\tLincolnshire village\t42.1957\t-87.9182\t4.7\n"
+                "KY\tBoston CDP\t37.7770\t-85.6750\t1.0\nKY\tLincolnshire city\t38.1980\t-85.6390\t0.1\nFL\tSt. Petersburg city\t27.7620\t-82.6440\t61.9\nOH\tRussia village\t40.2340\t-84.4110\t1.0\n")
+        (self.folder / "places.tsv").write_text(self.places + more, encoding="utf-8")
+        for home, abroad in (("Lima, OH", ("Lima, Peru", "Austin, Lima, Peru", "Lima/Peru", "Dallas/Lima, Peru")), ("Panama City, FL", ("Panama City, Panama",)),
+                             ("Kingston, NY", ("Kingston, Jamaica",)), ("Melbourne, FL", ("Melbourne, Victoria",)), ("Boston, MA", ("Boston, Lincolnshire",)), ("St. Petersburg, FL", ("St. Petersburg, Russia",)),
+                             ("Richmond, VA", ("Richmond, Surrey",))):
+            self.table("out", abroad, home=home, radius_miles=25)
+            self.table("unknown", (home.split(",")[0] + ", Dallas", "Dallas/" + home.split(",")[0]), home=home, radius_miles=25)
+        # Two towns of one state.
+        self.table("unknown", ("Chicago, Lincolnshire",), home="Chicago, IL", radius_miles=25)
+        self.table("unknown", ("Houston, Victoria",), home="Houston, TX", radius_miles=25)
+
+    def test_a_preferred_city_among_them_counts_too(self):
+        cfg = config(["Denver, CO"], **self.MADISON)
+        for place, kept in (("Austin, Denver", ["Denver, CO"]), ("Austin/Denver", ["Denver, CO"]), ("Austin/Dallas", [])):
+            with self.subTest(place):
+                self.assertEqual(score.kept_for_city(place, cfg), kept)
+
+    def test_a_whole_country_or_home_leaves_it_open(self):
+        self.table("unknown", ("United States, Canada", "US/Canada", "US and Canada", "United States & Canada", "Canada, United States", "North America", "US - Home Office",
+                               "Home Office, United States", "Home Based", "Home-Based", "United States (Home Office)", "USA, Canada, Mexico"), **self.MADISON)
+        self.table("out", ("Canada", "Canada, Mexico", "Texas (Home Office)", "Walmart Home Office, Bentonville, AR", "Home Office - Bentonville", "Home Office, Canada",
+                           "Latin America", "South America", "Peru, United States", "Europe", "Toronto, Canada", "United States, Toronto"), **self.MADISON)
+        self.table("local", ("Walmart Home Office, Bentonville, AR",), home="Bentonville, AR", radius_miles=25)
+        self.table("remote", ("Home Based",), workplace="remote", **self.MADISON)
+        # From a home abroad, only where its own country is one of them.
+        self.table("unknown", ("United States, Canada", "US/Canada", "North America"), places=["Toronto, Canada"])
+        self.table("out", ("US and Canada", "North America"), places=["Berlin, Germany"])
+
+
 class FarOnlyWhenAllOfItIs(Read):
     UNCLEAR = ("", "3 Locations", "Multiple Locations", "Various Locations", "Several Locations", "Multiple", "United States", "USA", "Nationwide",
                "United States of America", "Columbus", "Greater Columbus", "Ohio", "Austin, TX | 3 locations", "Boston, MA +2 more",

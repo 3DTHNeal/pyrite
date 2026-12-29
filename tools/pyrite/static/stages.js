@@ -141,7 +141,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
     await pressOnce(job.id, body, async () => {
       let answer;
       try {
-        answer = await jobAction(job.id, askNote ? { ...body, note: note.trim() } : { ...body, ...more });
+        answer = await jobAction(job.id, askNote ? { ...body, note: note.trim() } : { ...body, ...more }, job.status);
       } catch (err) {
         refused = err;
         return;
@@ -150,7 +150,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
       pressButtons(job.id, body).forEach((button) => { button.off = true; });
       const said = (typeof done === "function" ? done(answer) : done) + (done ? replyStays(job, body) : "");
       // Said by announce() below where focus moves on.
-      if (said) toast(said, moves ? () => undoMove(job.id) : undo ? undo(answer) : undefined, !next || asksRoundDay(body));
+      if (said) toast(said, moves ? undoOf(job.id) : undo ? undo(answer) : undefined, !next || asksRoundDay(body));
       if (left) left();
       if (asksRoundDay(body)) {
         await thenRefresh(async () => {
@@ -167,10 +167,18 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
       }
     });
     if (!refused) return;
-    toast(`${job.company}: ${refused.message}`);
-    if (refused.status === 409) await refresh();
+    toast(refusedFor(job, refused.message));
+    if (refused.status) await shownBehind(job);
   };
   return pressButton(h("button", { class: cls, type: "button", title, onclick: press }, label), job.id, body, off);
+}
+
+// After a refusal, which may be since the page was behind: where the job is now. The page isn't drawn while you type on it, so its
+// buttons are told too, for one pressed again.
+async function shownBehind(job) {
+  await refresh();
+  const now = state.jobs.find((j) => j.id === job.id);
+  if (now) job.status = now.status;
 }
 
 // A Save of a page's own, for what's in the boxes of `fields`. It's off while it's out, and the boxes never are, so what's
@@ -181,9 +189,10 @@ async function stageSave(job, button, fields, body, then = refresh) {
   let saved = false;
   await pressOnce(job.id, body, async () => {
     try {
-      await saveDrafts(job.id, fields, () => jobAction(job.id, body));
+      await saveDrafts(job.id, fields, () => jobAction(job.id, body, job.status));
     } catch (err) {
-      toast(`${job.company}: ${err.message}`);
+      toast(refusedFor(job, err.message));
+      if (err.status === 409) await shownBehind(job);
       return;
     }
     saved = true;

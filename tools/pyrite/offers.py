@@ -66,9 +66,10 @@ def _amount(raw: Any) -> float | None:
     if isinstance(raw, bool):
         raise ValueError("The base pay should be a number.")
     if isinstance(raw, str):
-        found = re.fullmatch(r"\$?\s*(\d[\d,]*(?:\.\d+)?)\s*([kK])?", raw.strip())
+        # A comma parts thousands, or lakhs, so "98,50" is a slip or a decimal comma and is never read as 9850.
+        found = re.fullmatch(r"\$?\s*((?:\d+|\d{1,3}(?:,\d{2,3})*,\d{3})(?:\.\d+)?)\s*([kK])?", raw.strip())
         if not found:
-            raise ValueError(f"The base pay, {raw.strip()!r}, isn't a number. Give it in figures, such as 158000.")
+            raise ValueError(f"The base pay, {raw.strip()!r}, isn't a number. Give it in figures, such as 158000 or 76.50.")
         value = float(found[1].replace(",", "")) * (1000 if found[2] else 1)
     elif isinstance(raw, int | float):
         value = float(raw)

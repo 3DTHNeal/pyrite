@@ -441,6 +441,8 @@ async function api(path, body) {
   if (body) changesMade += 1;
   // A save that changed facts.md can change what's ready to send, so the state is read again now, not at the next poll.
   if (body && data && data.facts_changed) factsSaved(path, data.rechecked);
+  // What was just recorded on a job may be what you logged by hand under Work search, which would count it twice.
+  if (body && data && data.logged_too) toastWithNext(data.logged_too);
   return data;
 }
 
@@ -474,13 +476,19 @@ function movesTo(job, body) {
   return "";
 }
 
+// Which move this window last made of each job, as the server named it, for its Undo to take back that one and not one
+// another window has made since. Null where its last press moved nothing, as when another window had done it already.
+const moveMade = new Map();
+
 // Sends one action for a job. One that moves it to another stage moves it on the page as soon as the server has done
 // it, since the state that says so takes seconds to come: until then the job stayed where it was, and I applied or
-// Got a reply looked as if it had done nothing.
-async function jobAction(id, body) {
+// Got a reply looked as if it had done nothing. `stage` is the status the button's own page showed, which every button
+// that moves a job gives: one that would take back what another window did since is refused.
+async function jobAction(id, body, stage = null) {
   const job = state && state.jobs.find((j) => j.id === id);
   const status = job ? movesTo(job, body) : "";
-  const answer = await sendAction(id, body);
+  const answer = await sendAction(id, stage ? { ...body, stage } : body);
+  if (answer && "move" in answer) moveMade.set(id, answer.move);
   if (status) moveNow(id, status, body.date || (body.action === "status" && job.kept_on) || "");
   else settleNow(id, body);
   return answer;
@@ -720,7 +728,7 @@ function connectorHelp(help) {
   return h("div", { class: "source-help" },
     h("p", {}, help.steps),
     h("div", { class: "part-actions" }, outsideLink(help.link),
-      h("button", { class: "btn small", type: "button", disabled: busy || Boolean(why), title: why || null,
+      h("button", { class: "btn small", type: "button", disabled: busy || Boolean(why), title: why || sweepTitle(),
         onclick: () => startRun("sweep") }, busy ? "Checking…" : "Check mail and boards")));
 }
 // ---- Signing in to Claude ----
@@ -941,8 +949,12 @@ function drawBriefing() {
   if (!b) return fill($("briefing"));
   const since = b.since || {};
   const moved = [since.applied ? `applied to ${plural(since.applied, "job")}` : "", since.passed ? `passed on ${since.passed}` : ""].filter(Boolean);
+  // Pyrite's own passes, which aren't put down to you.
+  const itself = [since.expired ? `${since.expired} whose closing ${since.expired === 1 ? "date has" : "dates have"} gone by` : "",
+    since.judged ? `${since.judged} it judged a skip` : ""].filter(Boolean);
+  const done = [moved.length ? `you ${moved.join(" and ")}` : "", itself.length ? `Pyrite passed on ${itself.join(" and ")}` : ""].filter(Boolean);
   const changed = b.changed || [];
-  const parts = [moved.length ? `since then you ${moved.join(" and ")}` : "",
+  const parts = [done.length ? `since then ${done.join(", and ")}` : "",
     changed.length === 1 ? `${changed[0].name} is ${changed[0].now} now`
       : changed.length ? `${changed.length} jobs it names have moved on: ${changed.map((c) => `${c.name}, ${c.now}`).join("; ")}` : ""].filter(Boolean);
   const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.read_first ? ` ${b.pick.read_first}` : ""}${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
@@ -1256,6 +1268,9 @@ function runClaudeHere() {
     ? h("button", { class: "btn dismiss", type: "button", title: button.title, onclick: () => button.click() }, RUNS.claude.idle) : null;
 }
 
+// Whether you watch any company's board, for what's said of the next check of them.
+const watchesBoards = () => state.sources.some((s) => !isMail(s));
+
 // To do with nothing on it, or nothing but setup's leftovers (`after`), in a search that hasn't got a job past
 // Prospects yet: what happens next, rather than "Nothing needs you", which reads as if nothing will.
 function firstSteps(after = false) {
@@ -1271,13 +1286,19 @@ function firstSteps(after = false) {
   // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
   const unread = state.last_run && !state.last_run.stats.postings
     ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
-  const said = !state.last_run
+  const boards = watchesBoards();
+  // Said only of a run that's known to be set up, on and not paused. Where the schedule can't be read, nothing is promised.
+  const runsDaily = (id) => !state.paused && (state.health?.checks || []).some((c) => c.id === id && c.timer);
+  const said = !boards && !kept
+    ? [`${after ? "" : "Nothing needs you yet. "}You watch no company's board, so add the postings you find.`,
+      h("button", { class: "btn small", type: "button", onclick: () => $("add-open").click() }, "Add a posting")]
+    : !state.last_run && boards
     ? [`${after ? "" : "Nothing needs you yet. "}The boards haven't been checked, so there are no postings to look at. Check the boards `
-      + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
+      + `now reads every company you watch and keeps the postings that fit${runsDaily("pan") ? ", as the morning run will each day" : ""}.`,
     press("run-sweep", "Check the boards now")]
     : kept
       ? [`Prospects has ${plural(kept, "posting")}. Run Claude now judges ${kept === 1 ? "it" : "them"} and writes `
-        + "drafts for the best, or the morning run will. Tailor on one writes it first. Each draft shows under Ready to "
+        + `drafts for the best${runsDaily("run") ? ", or the morning run will" : ""}. Tailor on one writes it first. Each draft shows under Ready to `
         + "send, and here when it needs you.",
       h("button", { class: "btn small", type: "button", onclick: () => showTab("radar") }, "Open Prospects"), press("run-claude", "Run Claude now")]
       : unread
@@ -1964,7 +1985,7 @@ function showProspects(show) {
 // all, or that what you've set hides them (#634).
 function noProspects(prospects, out) {
   if (prospects.length) return out.length ? "Your filters hide every posting here." : "No prospects match.";
-  if (state.jobs.length) return "No postings left to look at. The next board check adds any new ones.";
+  if (state.jobs.length) return `No postings left to look at.${watchesBoards() ? " The next board check adds any new ones." : ""}`;
   return ["No postings yet. ", inWords("Add one", () => $("add-open").click()), ", or ",
     inWords("choose companies", () => showTab("profile/companies")), " to watch and check their boards."];
 }
@@ -2623,7 +2644,7 @@ async function loadSettingsStatus(fresh = false) {
 // Asked of Task Scheduler, launchd or systemd when Daily run is drawn, since asking takes a second or two. Each change is confirmed here
 // first: it adds or takes away a task on this computer, though it changes no file and lets no draft say more.
 
-function scheduleRun(run, redraw, where) {
+function scheduleRun(run, redraw, where, byClaude) {
   const time = h("input", { type: "time", value: run.time || run.default, "aria-label": `Time for ${run.label.toLowerCase()}` });
   const error = h("p", { class: "error", role: "alert" });
   const send = async (action, button) => {
@@ -2662,7 +2683,7 @@ function scheduleRun(run, redraw, where) {
     : "Doesn't start by itself.";
   return h("div", { class: "schedule-run" },
     h("p", { class: "what" }, state, h("span", {}, run.label), h("span", { class: "muted" }, said)),
-    h("p", { class: "muted hint" }, run.does),
+    h("p", { class: "muted hint" }, run.id === "pan" ? `${run.does} ${sweepUses(byClaude)}` : run.does),
     run.other_copy ? h("p", { class: "muted hint" }, "It runs another copy of Pyrite. Change time sets it up for this one.") : null,
     run.elsewhere.map((task) => h("p", { class: "fix muted" },
       `${task.name === "crontab" ? "Your crontab also has a line" : `${where} also has “${task.name}”`}${task.time ? ` at ${task.time}` : ""}, which does the same and wasn't set up `
@@ -2678,7 +2699,7 @@ function schedulePanel() {
   const draw = (found) => {
     fill(box,
       found.why_not ? h("p", { class: found.error ? "error" : "fix muted" }, withCode(found.why_not)) : null,
-      found.available ? found.runs.map((run) => scheduleRun(run, draw, found.scheduler || "the scheduler")) : null,
+      found.available ? found.runs.map((run) => scheduleRun(run, draw, found.scheduler || "the scheduler", found.mail_by_claude)) : null,
       found.available ? h("p", { class: "muted hint" }, withDocs(`${found.note} docs/schedule.md says more.`)) : null,
       again());
   };
@@ -3429,7 +3450,12 @@ const RUNS = {
 };
 const RUN_RESULT_SHOWN_FOR = 30 * 60e3;
 const mailSends = () => Boolean(state && state.sends && state.sends.mail);
-const SWEEP_GMAIL_TITLE = "Read the job boards and check mail now. Reading the boards uses no AI; the mail check is a Claude Code run with your Gmail connector, which uses your Claude plan.";
+// What a board check uses, by the way mail is read now.
+const sweepUses = (byClaude = mailSends()) => (byClaude ? "Reading the boards uses no AI; the mail check is a Claude Code run with your Gmail connector, which uses your Claude plan."
+  : "It uses no AI.");
+const SWEEP_TITLE = $("run-sweep").title;
+// What every button that starts a board check says of it, since with Gmail it's a Claude run too.
+const sweepTitle = () => (mailSends() ? `Read the job boards and check mail now. ${sweepUses()}` : SWEEP_TITLE);
 let runWatch = null;
 let runError = "";
 // Why the last Run Claude now couldn't start, such as Claude Code signed out, which To do's Judge item says too.
@@ -3527,7 +3553,7 @@ function renderRuns() {
       button.textContent = busy ? run.busy : `${run.idle}${held ? LIMIT_REACHED : ""}`;
       if (held) button.setAttribute("aria-disabled", "true");
       else button.removeAttribute("aria-disabled");
-      button.title = state.demo ? DEMO_NO_RUNS : why || held || (kind === "sweep" && mailSends() ? SWEEP_GMAIL_TITLE : button.dataset.idleTitle);
+      button.title = state.demo ? DEMO_NO_RUNS : why || held || (kind === "sweep" ? sweepTitle() : button.dataset.idleTitle);
     }
     if (waits.includes(kind)) {
       const wait = state.waiting[kind];
@@ -4053,6 +4079,7 @@ async function refresh(byItself = false) {
   try {
     render(byItself);
     keepState();
+    workFollow();
   } catch (err) {
     // The server answered, so it isn't what's wrong (#850).
     console.error(err);
@@ -4272,10 +4299,10 @@ async function pressOnce(id, what, work) {
 // `saves` names the draft fields this action stores, which are dropped once it succeeds. The panel shows what came of it
 // as soon as the server has done it, and `shown` is called then: the page's own list, which takes longer, follows.
 // `landed` is called before that, once it's on file, with the server's answer. The panel stays closed if you closed it,
-// or at the job you went on to. Answers false for one that's on its way already.
-async function act(id, body, saves = [], { shown = null, landed = null } = {}) {
+// or at the job you went on to. `stage` is jobAction()'s. Answers false for one that's on its way already.
+async function act(id, body, saves = [], { shown = null, landed = null, stage = null } = {}) {
   return thenRefresh(() => holdButtons($("drawer"), () => pressOnce(id, body, async () => {
-    const answer = await saveDrafts(id, saves, () => jobAction(id, body));
+    const answer = await saveDrafts(id, saves, () => jobAction(id, body, stage));
     if (landed) landed(answer);
     if (openJobId === id && (await openJob(id)) && shown) shown();
     return true;
@@ -4379,15 +4406,24 @@ async function dismissAlert(id) {
 // `el`, where it would be said, and answers whether that's so.
 function refusedElsewhere(id, why, el = null) {
   if (openJobId === id && (!el || el.isConnected)) return false;
-  toast(`${(state.jobs.find((j) => j.id === id) || {}).company || `Job ${id}`}: ${why}`);
+  toast(refusedFor(state.jobs.find((j) => j.id === id) || { company: `Job ${id}` }, why));
   return true;
 }
+
+// Why something was refused, after the employer's name unless it begins with that itself.
+const refusedFor = (job, why) => (why.startsWith(`${job.company} is `) ? why : `${job.company}: ${why}`);
 
 // A refusal, shown in the open panel and read out: its box isn't a live region, and focus is somewhere else (#726, #729).
 function panelRefused(what, why, id = openJobId) {
   if (refusedElsewhere(id, why)) return;
   if (why.startsWith(NO_ANSWER)) what = "No answer";  // It may have gone through.
   fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, why)));
+  // The menu the button was in would hang over the reason.
+  const more = $("drawer").querySelector(".job-actions details.more[open]");
+  if (more) {
+    if (more.contains(document.activeElement)) more.querySelector("summary").focus();
+    more.open = false;
+  }
   $("refresh-error").scrollIntoView({ block: "nearest" });
   announce(`${what}. ${why}`);
 }
@@ -4398,6 +4434,7 @@ async function tryAct(id, body, what = "That didn't go through", saves = [], how
   try {
     return await act(id, body, saves, how);
   } catch (err) {
+    if (how.stage && err.status) await showWhatChanged(id);
     panelRefused(what, err.message, id);
     return false;
   }
@@ -4555,7 +4592,8 @@ async function redrawKeeping(id) {
     now.scrollTop = kept.inside;
   }
   const job = state.jobs.find((j) => j.id === id);
-  if (job && job.check_result && panelDrawn.verdict !== before) announce(`This draft was checked again. ${await checkFound(id, was)}`);
+  // Once a job is sent its verdict goes, and nothing was checked.
+  if (job && job.verdict && panelDrawn.verdict !== before) announce(`This draft was checked again. ${await checkFound(id, was)}`);
 }
 
 const recheckButton = (job) => (job.can_recheck
@@ -4787,31 +4825,38 @@ async function moveWithUndo(job, body) {
     if (!now) return;
     const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.${replyStays(job, body)}`
       : `${job.company}: ${job.title} is now ${statusName(now)}.${replyStays(job, body)}`;
-    toast(said, () => undoMove(job.id));
+    toast(said, undoOf(job.id));
   };
   try {
     // Closed or gone from meanwhile, the panel can't say where the job is now, so it's said once the list can.
     const shown = () => { if (openJobId === job.id) tell(JSON.parse(panelDrawn.says || "[]")[0]); };
-    if (!(await act(job.id, body, ["update"], { shown }))) return;
+    if (!(await act(job.id, body, ["update"], { shown, stage: job.status }))) return;
   } catch (err) {
     if (asks) roundAsked = focusOnOpen = null;
-    if (err.status === 409) await showWhatChanged(job.id);
+    if (err.status) await showWhatChanged(job.id);
     panelRefused("That didn't go through", err.message, job.id);
     return;
   }
   if (!told) tell((state.jobs.find((j) => j.id === job.id) || {}).status);
 }
 
-// Takes back the last move, with the round added in answer to Interview, and drops the question it asked.
-async function undoMove(id) {
-  await api(`/api/job/${id}/action`, { action: "undo" });
+// How to take back what this window's last press did to a job, for the message that says it, or null where it moved
+// nothing: the last move is another window's then.
+function undoOf(id) {
+  const move = moveMade.get(id);
+  return move === null ? null : () => undoMove(id, move);
+}
+
+// Takes back that move, with the round added in answer to Interview, and drops the question it asked.
+async function undoMove(id, move) {
+  await api(`/api/job/${id}/action`, { action: "undo", move });
   if (roundAsked !== id) return;
   roundAsked = null;
   forgetDraft(id, ROUND_BOXES);
 }
 
-// After a refusal since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the page and in
-// the open panel.
+// After a refusal, which may be since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the
+// page and in the open panel.
 async function showWhatChanged(id) {
   await refresh();
   if (openJobId === id) await redrawKeeping(id);
@@ -4838,7 +4883,7 @@ async function undoApplied(job) {
     title.focus();
   };
   try {
-    await act(job.id, { action: "undo" }, [], { shown, landed: () => toast(said) });
+    await act(job.id, { action: "undo", move: job.last_move }, [], { shown, landed: () => toast(said) });
   } catch (err) {
     if (err.status) await showWhatChanged(job.id);  // The server won't take it now, so the panel doesn't go on offering it.
     panelRefused("Couldn't undo that", err.message, job.id);
@@ -4846,7 +4891,7 @@ async function undoApplied(job) {
 }
 
 async function removeJob(job) {
-  if (!window.confirm(`Remove ${job.company}: ${job.title}?\n\nIt and its timeline are deleted, as if you'd never added it. This can't be undone.`)) return;
+  if (!window.confirm(`Remove ${job.company}: ${job.title}?\n\nIt and its timeline are deleted, as if you'd never added it.${job.on_work_record ? " Its activities come off your work search record." : ""} This can't be undone.`)) return;
   try {
     await jobAction(job.id, { action: "remove" });
   } catch (err) {
@@ -4915,7 +4960,7 @@ function showEditForm(job, again = false) {
       if (!refusedElsewhere(job.id, err.message, error)) error.textContent = err.message;
       return;
     }
-    if (changed.applied_on) toast(`${job.company}: applied on ${shortDate(changed.applied_on)}.`, () => undoMove(job.id));
+    if (changed.applied_on) toast(`${job.company}: applied on ${shortDate(changed.applied_on)}.`, undoOf(job.id));
   };
   fill(box, h("strong", {}, job.added_by_you ? "Edit this posting" : job.applied_at ? "Edit this application" : "Add what the posting left out"),
     job.added_by_you ? null : h("p", { class: "muted" }, "The rest comes from the board's posting, so it isn't changed here."),
@@ -4940,12 +4985,17 @@ function showAppliedForm(job, noteEl) {
   const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
     error.textContent = "";
     try {
-      await act(job.id, { action: "applied_without_draft", date: day.value, note: noteEl.value.trim() }, ["update"]);
+      await act(job.id, { action: "applied_without_draft", date: day.value, note: noteEl.value.trim() }, ["update"], { stage: job.status });
     } catch (err) {
+      if (err.status === 409) {
+        await showWhatChanged(job.id);
+        panelRefused("Nothing was recorded", err.message, job.id);
+        return;
+      }
       if (!refusedElsewhere(job.id, err.message, error)) error.textContent = err.message;
       return;
     }
-    toast(`${job.company}: ${job.title} is recorded as sent.`, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
+    toast(`${job.company}: ${job.title} is recorded as sent.`, undoOf(job.id));
   } }, "Record it");
   fill(box, h("strong", {}, "I applied without a draft"),
     h("p", { class: "muted" }, `Records that you applied to ${job.company} another way, such as through a referral or with a resume of your own. `
@@ -5072,9 +5122,11 @@ function toastClear() {
 function toast(text, undo, heard = true) {
   if ($("key-needed")) return;  // It would name a job, and Undo could do nothing.
   const box = $("toast");
+  const and = !box.hidden && toastKept && toastKept.after === changesMade ? ` ${toastKept.text}` : "";
+  toastKept = null;
   box.setAttribute("aria-live", heard ? "polite" : "off");
   const before = document.activeElement;
-  fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
+  fill(box, h("span", {}, text + and), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
     box.hidden = true;
     let back;
     try {
@@ -5100,6 +5152,14 @@ function toast(text, undo, heard = true) {
   requestAnimationFrame(toastClear);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(toastDone, 10000);
+}
+
+// A message that comes with what a press saved, said at once, and again with what the press itself says a moment later,
+// which would take its place.
+let toastKept = null;
+function toastWithNext(text) {
+  toast(text);
+  toastKept = { text, after: changesMade };
 }
 
 // What a run said when it ended while a message with Undo was on show, in order.
@@ -5195,7 +5255,7 @@ async function triage(job, action, fromPanel, note = "", left = null) {
   if (done === null) await showWhatChanged(job.id);  // Its buttons may be of what it was before another tab moved it.
 }
 
-// Answers whether it was done, or null for one the server refused from the panel. The next posting shows as soon as it's
+// Answers whether it was done, or null for one refused from the panel or since the page was behind. The next posting shows as soon as it's
 // done, and the counts follow.
 
 async function triageNow(job, action, fromPanel, note, left = null) {
@@ -5204,25 +5264,25 @@ async function triageNow(job, action, fromPanel, note, left = null) {
   // Where Undo puts it back to at once, as the server does.
   const before = (state.jobs.find((j) => j.id === job.id) || job).status;
   try {
-    await saveDrafts(job.id, ["update"], () => jobAction(job.id, body));
+    await saveDrafts(job.id, ["update"], () => jobAction(job.id, body, job.status));
   } catch (err) {
-    toast(`${job.company}: ${err.message}`);
-    return fromPanel && err.status ? null : false;
+    toast(refusedFor(job, err.message));
+    return err.status === 409 || (fromPanel && err.status) ? null : false;
   }
+  const undo = undoOf(job.id);
   if (action === "pass") {
-    toast(`Passed on ${job.company}: ${job.title}`, async () => {
+    toast(`Passed on ${job.company}: ${job.title}`, undo && (async () => {
       await api(`/api/job/${job.id}/action`, { action: "unpass" });
       moveNow(job.id, before);
-    });
+    }));
   } else if (action === "gone") {
-    toast(`Closed ${job.company}: ${job.title}, since its posting is gone. It isn't counted as a pass.`, async () => {
-      await api(`/api/job/${job.id}/action`, { action: "undo" });
+    toast(`Closed ${job.company}: ${job.title}, since its posting is gone. It isn't counted as a pass.`, undo && (async () => {
+      await undo();
       moveNow(job.id, before);
-    });
+    }));
   } else {
     // Tailor on a draft already in line only moves it up, which isn't worth an Undo.
-    toast(`${job.company}: ${job.title} is queued for tailoring.`, ["new", "passed", "closed"].includes(before)
-      ? () => api(`/api/job/${job.id}/action`, { action: "undo" }) : null);
+    toast(`${job.company}: ${job.title} is queued for tailoring.`, ["new", "passed", "closed"].includes(before) ? undo : null);
   }
   if (left) left();
   if (navAdvance) nav = nav.filter((id) => id !== job.id);
@@ -5720,9 +5780,9 @@ function replyBlock(job) {
   const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
     onclick: () => {
       const body = { action: "heard_back", kind, reply: reply.detail, ...more };
-      const undo = movesTo(job, body) ? () => undoMove(job.id) : null;
+      const moves = movesTo(job, body);
       const what = kind === "reply" ? "reply" : "rejection";
-      tryAct(job.id, body, undefined, ["update"], { landed: () => toast(`Logged the ${what} for ${stageNamed(job)}.${replyStays(job, body)}`, undo) });
+      tryAct(job.id, body, undefined, ["update"], { stage: job.status, landed: () => toast(`Logged the ${what} for ${stageNamed(job)}.${replyStays(job, body)}`, moves ? undoOf(job.id) : null) });
     } }, label);
   // The one step the text points to, beside Dismiss. The status buttons below still offer every other, but on a job the
   // board check marked ghosted they only offer Reopen, so both are here (#747). So are they after an interview, where a no
@@ -5821,6 +5881,9 @@ function notSourcedBlock(job) {
   // A line your own record contradicts, such as a win it calls a finalist, is to change, never to add (#603).
   const against = lines.filter((line) => line.against);
   const offered = lines.filter((line) => !line.against);
+  // One that only shares words with a line under Unsupported may be about something else, which only you can say.
+  const doubted = offered.filter((line) => line.ruled_out);
+  const plain = offered.filter((line) => !line.ruled_out);
   const rewrite = job.hand_edited ? "" : { resume: "Refresh resume", letter: "Refresh cover letter" }[job.blocked_fix] || "";
   const several = offered.length > 1;
   const them = (many) => (many ? "them" : "it");
@@ -5839,7 +5902,8 @@ function notSourcedBlock(job) {
     mixed && rewrite || !offered.length ? null : rewrite ? `If ${isnt} true, ${rewrite} rewrites ${them(several)} from your fact bank.`
       : offered.some((line) => line.facts.length) ? "If your fact is right, change the line to match it."
         : `If ${mixed ? `${lineNames(offered)} ${several ? "aren't" : "isn't"}` : isnt} true, take ${them(several)} out of the draft.`,
-    offered.length ? `If ${mixed ? `${lineNames(offered)} ${several ? "are" : "is"}` : its} true, add ${them(several)} to your fact bank.` : null,
+    plain.length ? `If ${mixed || doubted.length ? `${lineNames(plain)} ${plain.length > 1 ? "are" : "is"}` : its} true, add ${them(plain.length > 1)} to your fact bank.` : null,
+    ...doubted.map((line) => `Your facts rule out “${line.ruled_out}”. If ${lines.length > 1 ? lineNames([line]) : "this line"} is about something else and true, add it.`),
   ].filter(Boolean);
   const add = offered.length ? h("button", { class: "btn", type: "button", onclick: () => {
     profileFactsToAdd = lines;
@@ -6016,6 +6080,19 @@ function approveTerms(job, beside = []) {
   return holder;
 }
 
+// The fewest skill terms a posting must have before the share of them is worth acting on, the same as the assay's
+// (checks.OVERLAP_MIN_TERMS): of three, one more or less is a third.
+const OVERLAP_MIN_TERMS = 5;
+
+// Whether the share has advice with it, and what that says when it's too high or too low.
+function overlapAdvice(overlap) {
+  // A check from before `wanted` was kept has none.
+  const judged = (overlap.wanted ?? (overlap.covered || []).length + (overlap.missing || []).length) >= OVERLAP_MIN_TERMS;
+  return { judged, band: !judged ? ""
+    : overlap.pct > 85 ? " That's high enough to read as copied from the posting, which screeners now mark down: aim for 60 to 80%."
+    : overlap.pct < 40 ? " Below about 40%, a filter on skills may not pick it up." : "" };
+}
+
 // How much of the posting's skill terms the resume uses, under the resume itself.
 function overlapNote(job) {
   const overlap = (job.check_result || {}).overlap;
@@ -6023,9 +6100,7 @@ function overlapNote(job) {
   const missing = overlap.missing.length ? ` Not on the resume: ${overlap.missing.join(", ")}.` : "";
   const pct = overlap.pct;
   // Once sent, the figure is a fact about what the company has, and advice to change it can't be acted on.
-  const band = job.frozen ? ""
-    : pct > 85 ? " That's high enough to read as copied from the posting, which screeners now mark down: aim for 60 to 80%."
-    : pct < 40 ? " Below about 40%, a filter on skills may not pick it up." : "";
+  const band = job.frozen ? "" : overlapAdvice(overlap).band;
   const uses = job.frozen ? "The resume sent uses" : "The resume uses";
   return h("p", { class: "muted" }, `${uses} ${pct}% of the skill terms in this posting.${job.frozen ? "" : missing}${band}`);
 }
@@ -6329,7 +6404,7 @@ const REWRITES = {
     kept: "The new letter replaces this one only if it passes the assay, and this one is kept as cover-letter.previous.md." },
   again: { action: "draft_again", spend: "redraft", label: "Draft again", running: "Drafting again…", noun: "draft",
     question: "Have Claude write this draft again from the start: the resume, the letter and the notes, from your master files, as the daily run first did?",
-    kept: "The new draft replaces this one only if it passes the assay, and this one is kept as resume.previous.md and cover-letter.previous.md." },
+    kept: "The new draft replaces this one only if it passes the assay, and this one is kept as resume.previous.md, cover-letter.previous.md and notes.previous.md." },
 };
 const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resume"] || REWRITES.resume;
 
@@ -6401,7 +6476,7 @@ function refreshBlock(job) {
   if (result.state === "failed") {
     return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), detailLines(result.detail));
   }
-  const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md and cover-letter.previous.md" : "resume.previous.md";
+  const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md, cover-letter.previous.md and notes.previous.md" : "resume.previous.md";
   // Under a verdict that says it passed, one line does (#710). What the run said of it is in the timeline.
   if (passedBlock(job)) {
     return h("div", { class: "callout info rewritten" }, result.unchanged ? `${result.detail.replace(/\.$/, "")}, ${ago(result.at)}.`
@@ -6456,7 +6531,9 @@ function answersBlock(job) {
   }
   return h("div", {}, h("h3", {}, "Application questions"),
     job.frozen && items.length ? h("p", { class: "muted" }, "Sent with the application, so these are the record of what you answered.") : null,
-    status, list, form);
+    status,
+    // A run that failed says it in the box above.
+    data.kept && !(run && run.state === "failed" && run.detail.includes(data.kept)) ? h("p", {}, data.kept) : null, list, form);
 }
 
 // The draft's own text, so it can be read against the posting without opening the PDF, and edited while it's a draft.
@@ -6772,8 +6849,11 @@ async function watchRefresh(id) {
 function localToday(plus = 0) {
   const now = new Date();
   now.setDate(now.getDate() + plus);
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return localDay(now);
 }
+
+// The day a moment falls on here, the same way.
+const localDay = (at) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
 
 // A box for the day something was done, which takes none to come. With `starts`, it starts on today. A page is often left
 // open past midnight, so both are looked at again each minute and as you press anything: what you did goes under the day
@@ -7245,7 +7325,7 @@ function roundsBlock(job) {
     }
     const said = [...round.querySelector(".row").children].map((el) => el.textContent.trim()).join(", ");
     // Given right after Interview, it's part of that move, which Undo takes back whole, so both are named.
-    if (round.dataset.undoneWithMove) toast(`${job.company}: moved to ${statusName("interviewing")} and added ${said}.`, () => undoMove(job.id));
+    if (round.dataset.undoneWithMove) toast(`${job.company}: moved to ${statusName("interviewing")} and added ${said}.`, undoOf(job.id));
     announce(`Round added: ${said}.`);
   };
   const usual = "The next one becomes the next step, unless you wrote your own.";
@@ -7986,15 +8066,16 @@ function forgetAddLink() {
   $("add-read").textContent = "";
 }
 
-// A posting with the company and title of a job already tracked isn't added until you say so: it may be the same job
-// at another link, which would be tailored and sent twice, or another opening. The yes holds for that company and title.
+// A posting with the company and title of a job already tracked, or its link, isn't added until you say so: it may be the
+// same job, which would be tailored and sent twice, or another opening. The yes holds for that company, title and link.
 let addAnyway = false;
 
 function askSameRole(same) {
   const box = $("add-same");
   fill(box,
-    h("p", {}, `You already have ${same.company}: ${same.title}, as job ${same.id} (${statusName(same.status)}). `
-      + "This may be the same job at another link, or another opening, such as one in another place."),
+    h("p", {}, `You already have ${same.company}: ${same.title}${same.at_link ? " at this link" : ""}, as job ${same.id} (${statusName(same.status)}). `
+      + (same.at_link ? "This may be the same job under another name, or another opening on the same page."
+        : "This may be the same job at another link, or another opening, such as one in another place.")),
     h("div", { class: "row" },
       h("button", { class: "btn", type: "button", onclick: async () => {
         $("add-form").reset();
@@ -8004,6 +8085,7 @@ function askSameRole(same) {
       h("button", { class: "btn primary", type: "button", onclick: () => { addAnyway = true; $("add-form").requestSubmit(); } },
         "Add it anyway")));
   box.hidden = false;
+  box.scrollIntoView({ block: "nearest" }); // On a phone it opens under the foot of the form.
 }
 
 function forgetSameRole() {
@@ -8024,6 +8106,7 @@ $("add-applied").addEventListener("change", showAppliedPart);
 $("add-form").addEventListener("reset", () => setTimeout(showAppliedPart));
 $("add-company").addEventListener("input", forgetSameRole);
 $("add-title").addEventListener("input", forgetSameRole);
+$("add-url").addEventListener("input", forgetSameRole);
 
 $("add-url").addEventListener("change", readAddLink);
 // The pasted text isn't in the box until the paste has finished.

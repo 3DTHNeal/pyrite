@@ -29,6 +29,7 @@ from . import (
     outlook,
     profile,
     relocate,
+    sends,
     settings,
     signals,
     store,
@@ -66,9 +67,10 @@ def _model(where: str, label: str, hint: str, default: str) -> dict[str, Any]:
     return _field(where, "model", label, hint, default=default, unset=default)
 
 
+PLAN = "signed in to your own Claude plan"
 SECTIONS: tuple[dict[str, Any], ...] = (
     {"id": "claude", "label": "Claude", "status": "claude",
-     "intro": "Pyrite judges and writes through Claude Code on this computer, signed in to your own Claude plan.",
+     "intro": "Pyrite judges and writes through Claude Code on this computer, " + PLAN + ".",
      "panels": (
          {"title": "Model and effort",
           "hint": "For judging postings, tailoring, Refresh resume and Interview prep. A larger model or more effort "
@@ -97,8 +99,8 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                "A scheduled run that finds Claude signed out opens the sign-in page by itself, once. When Pyrite itself needs "
                "a look, under Settings › Dashboard › Notifications, turns that off.")},
     {"id": "mail", "label": "Mail", "status": "mail",
-     "intro": "Pyrite reads the sender, subject and date of recent mail to spot replies to your applications. "
-              "It never sends, moves or deletes anything.",
+     "intro": "Pyrite reads the sender, subject and date of recent mail to spot replies to your applications, "
+              "and keeps the start of a match's text for 30 days. It never sends, moves or deletes anything.",
      "panels": (
          {"title": "Reading replies", "hint": "",
           "fields": (
@@ -307,9 +309,16 @@ def view() -> dict[str, Any]:
             value = read_as(field, value)  # "false" in quotes shows as Pyrite reads it, not as a ticked box.
         return {**{k: v for k, v in field.items() if k not in ("table", "key")}, "value": value}
 
+    service = sends.goes_to(store.ROOT)
+
+    def named(text: str) -> str:
+        """The Claude section's words, for Claude Code pointed at another service, which it then names as each Claude button does."""
+        return text if service == sends.ANTHROPIC else text.replace(PLAN, f"which sends to {service}").replace(sends.ANTHROPIC, service)
+
     return {"version": _version(cfg), "editable": not store.IS_EXAMPLE,
-            "sections": [{**section, "panels": [{**panel, "fields": [shown(field) for field in panel["fields"]]}
-                                                for panel in section["panels"]]} for section in SECTIONS]}
+            "sections": [{**section, "intro": named(section["intro"]), "notes": [named(note) for note in section.get("notes", ())],
+                          "panels": [{**panel, "fields": [shown(field) for field in panel["fields"]]} for panel in section["panels"]]}
+                         for section in SECTIONS]}
 
 
 def _clean(field: dict[str, Any], raw: Any) -> Any:

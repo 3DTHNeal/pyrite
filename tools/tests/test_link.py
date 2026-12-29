@@ -451,6 +451,27 @@ class AddCommand(Base):
             self.assertEqual(self.run_add("--url", "https://jobs.example.com/1"), ("Madison, WI", "Builds motor controllers.", ""))
             self.assertEqual(self.run_add("--url", "https://jobs.example.com/2", "--location", "Remote")[0], "Remote")
 
+    def test_another_title_at_a_tracked_link_asks_before_it_reads_the_link(self):
+        def add(title, *more):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                cli.main(["add", "--company", "Brightwater Motion", "--title", title, "--url", "https://brightwater.example/careers", *more])
+            return out.getvalue()
+
+        with mock.patch.object(link, "read", side_effect=link.Unreadable("The site refused.")) as read, contextlib.redirect_stderr(io.StringIO()):
+            add("Firmware Engineer")
+            first = self.conn.execute("SELECT MAX(id) FROM jobs").fetchone()[0]
+            for more in ((), ("--description", "Tests motors.")):
+                with self.subTest(more), self.assertRaises(SystemExit) as asked:
+                    add("Test Technician", *more)
+                self.assertEqual(asked.exception.code, f"You already have Brightwater Motion: Firmware Engineer at this link, as job {first} (Prospect). "
+                                 "This may be the same job under another name, or another opening on the same page. "
+                                 "Nothing was added. If this is another opening, add it again with --anyway.")
+            self.assertEqual((read.call_count, self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]), (1, 1))
+            self.assertIn("Brightwater Motion, Test Technician.", add("Test Technician", "--anyway"))
+            self.assertIn(f"Already tracked as job {first + 1}: Brightwater Motion, Test Technician", add("Test Technician"))
+            self.assertIn(f"Already tracked as job {first}: Brightwater Motion, Firmware Engineer", add("Firmware Engineer", "--anyway"))
+        self.assertEqual((read.call_count, self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]), (2, 2))
+
     def test_a_link_that_cannot_be_read_is_added_anyway_and_says_so(self):
         with mock.patch.object(link, "read", side_effect=link.Unreadable("The site refused.")):
             location, description, said = self.run_add("--url", "https://jobs.example.com/1")

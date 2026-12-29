@@ -334,6 +334,28 @@ class Dashboard(Sent, support.OnThePage):
         self.assertIn("Hooli", text)
         self.assertNotIn("Acme", text)
 
+    def test_a_day_typed_in_part_is_refused_and_one_cleared_saves_every_application(self):
+        def look(page, dialogs):
+            panel = page.locator("section[aria-label='Your applications']")
+            box, save, said = panel.locator("input").first, panel.get_by_text("Save as a spreadsheet"), []
+            box.focus()
+            page.keyboard.type("12")  # The month, with no day or year.
+            saved: list[str] = []
+            page.on("download", lambda download: saved.append(download.url))
+            save.click()
+            panel.locator(".error", has_text="Finish the first day").wait_for()
+            said.append(panel.locator(".error").inner_text())
+            box.focus()
+            page.keyboard.press("Backspace")
+            page.wait_for_function("(box) => !box.validity.badInput", arg=box.element_handle())
+            with page.expect_download() as waiting:
+                save.click()
+            return said, Path(waiting.value.path()).read_text(encoding="utf-8-sig"), panel.locator(".error").inner_text(), saved
+        with mock.patch.object(server, "connect", lambda *a, **k: store.connect(self.root / "t.db")):
+            said, text, after, saved = self.on_page(look, "#profile/workspace")
+        self.assertEqual((said, after, len(saved)), (["Finish the first day, or clear it."], "", 1))
+        self.assertIn("Acme", text)
+
 
 if __name__ == "__main__":
     unittest.main()

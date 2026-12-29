@@ -66,17 +66,27 @@ _QUOTE = r"""(?P<quote>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
 RECORD_SAYS = re.compile(rf" in {_QUOTE}(?: \([^)]*\))?, but your sources say ")
 # A block for what your fact bank says never to claim: a line under Unsupported, or a term under Do not use.
 NEVER_CLAIMED = re.compile(rf" (?:makes an unsupported claim|uses a confidential term): {_QUOTE}")
+# A line that only shares words with one under Unsupported, which `rule` is (checks.unsupported_warnings). It may be about
+# another thing, "managed schedules" beside "People management", so only you can say, and nothing goes against it.
+MAY_BE_RULED_OUT = re.compile(rf" may claim what you've ruled out in {_QUOTE}, but your sources say {_QUOTE.replace('quote', 'rule')} is unsupported\.")
+
+
+def _quotes(found: re.Match[str] | None, line: str) -> bool:
+    """Whether what a finding quotes is in this line of a draft."""
+    quoted = nearfact.plain(" ".join(str(ast.literal_eval(found["quote"])).split())) if found else ""
+    return bool(quoted) and quoted in " ".join(nearfact.plain(line).split())
 
 
 def _contradicted(line: str, findings: list[str]) -> str:
     """The finding that says your record goes against this line of a draft, so it's no fact to add, or ""."""
-    said = " ".join(nearfact.plain(line).split())
-    for finding in findings:
-        found = RECORD_SAYS.search(finding) or NEVER_CLAIMED.search(finding)
-        quoted = nearfact.plain(" ".join(str(ast.literal_eval(found["quote"])).split())) if found else ""
-        if quoted and quoted in said:
-            return finding
-    return ""
+    return next((finding for finding in findings if not MAY_BE_RULED_OUT.search(finding)
+                 and _quotes(RECORD_SAYS.search(finding) or NEVER_CLAIMED.search(finding), line)), "")
+
+
+def _ruled_out(line: str, findings: list[str]) -> str:
+    """The line under Unsupported that this line of a draft may claim, by its words alone, or ""."""
+    return next((nearfact.plain(str(ast.literal_eval(found["rule"]))).rstrip(".") for finding in findings
+                 if (found := MAY_BE_RULED_OUT.search(finding)) and _quotes(found, line)), "")
 
 
 def _claim(line: str, values: set[str], quotes: list[str] | None = None) -> str:
@@ -106,8 +116,9 @@ def terms_asked(result: dict[str, Any] | None) -> list[str]:
 def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
     """The lines of a blocked draft that hold a number or a term your sources don't, each once and in order, as {"file",
     "line", "text", "section": the section of your fact bank it fits, "facts": the facts there about the same thing with
-    another number, "against": the finding that says your record goes against it, or ""}, for Add it to your fact bank
-    (#585, #603). Each number in job["check_where"] whose fact is found gains it, as "fact" (#584). It only points."""
+    another number, "against": the finding that says your record goes against it, or "", "ruled_out": a line under
+    Unsupported it only shares words with, or ""}, for Add it to your fact bank (#585, #603). Each number in
+    job["check_where"] whose fact is found gains it, as "fact" (#584). It only points."""
     if job["status"] != "needs_fix" or job["applied_at"]:
         return []
     bank = nearfact.facts(facts)
@@ -129,7 +140,8 @@ def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
              # Beside the fact it disagrees with, or where its words are most at home.
              "section": entry["facts"][0]["section"] if entry["facts"] else nearfact.section_for(entry["text"], bank),
              "facts": list(dict.fromkeys(fact["text"] for fact in entry["facts"])),
-             "against": _contradicted(entry["text"], findings)}
+             "against": (against := _contradicted(entry["text"], findings)),
+             "ruled_out": "" if against else _ruled_out(entry["text"], findings)}
             for (file, number), entry in sorted(found.items(), key=lambda item: (order.index(item[0][0]), item[0][1]))]
 
 

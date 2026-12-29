@@ -10,12 +10,13 @@ import sys
 import unittest
 import unittest.mock as mock
 from datetime import UTC, date, datetime, timedelta
+from email.header import Header
 from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
 
 from support import CFG, Base, assert_linear
 
-from mail_wordings import CANDIDATE, COLLEAGUE, FORWARDS, REJECTIONS
+from mail_wordings import ASKED_IN_A_RECEIPT, CANDIDATE, COLLEAGUE, FORWARDS, NOTHING_ASKED, REJECTIONS
 from pyrite import claude_code, cli, discover, hosts, inbox, interviews, mailtext, server, sources, store, tasks
 from pyrite import mail as mailcheck
 
@@ -111,6 +112,41 @@ def share_with_others(path):
         subprocess.run(["icacls", str(path), "/grant", "*S-1-1-0:R"], capture_output=True, check=True, timeout=30)
     else:
         path.chmod(0o644)
+
+
+# An employer's name with accents on record, and the addresses its own mail comes from.
+ACCENTED = (
+    ("Café Brindle", "cafebrindle.com"), ("Zoë Tate Bakery", "zoetatebakery.com"), ("Montré", "montre.com"), ("Montre\u0301", "montre.com"),
+    ("Müller Rohrbau", "muellerrohrbau.com"), ("Müller Rohrbau", "mullerrohrbau.com"), ("Blåfjell", "blafjell.no"), ("Blåfjell", "blaafjell.no"),
+    ("Søgaard Marine", "sogaardmarine.com"), ("Søgaard Marine", "soegaardmarine.com"), ("Weißdorn", "weissdorn.de"), ("Peña-Ruiz", "pena-ruiz.com"),
+    ("Peña-Ruiz", "penaruiz.com"), ("Łukasik Tools", "lukasiktools.pl"), ("ÉCLAIR", "eclair.com"),
+)
+# And what only looks like one of them: the name with a word added, a letter off or missing, at an ending that costs a few cents,
+# in front of someone else's address, or spelled in another alphabet.
+ACCENTED_LOOKALIKES = (
+    ("Café Brindle", "cafebrindle-careers.com"), ("Café Brindle", "cafbrindle.com"), ("Café Brindle", "cafebrindel.com"), ("Café Brindle", "cafe-brindle.com"),
+    ("Café Brindle", "cafebrindle.top"), ("Café Brindle", "cafebrindle.com.hr-verify.example"), ("Zoë Tate Bakery", "zotatebakery.com"),
+    ("Montré", "montr.com"), ("Montré", "montre-careers.com"), ("Montré", "montr-careers.com"), ("Montré", "montré.com"), ("Montré", "montrе.com"),
+    ("Montré", "montre.top"), ("Montré", "montr.top"), ("Montré", "rnontre.com"), ("Müller Rohrbau", "mllerrohrbau.com"), ("Müller Rohrbau", "mueler-rohrbau.com"),
+    ("Müller Rohrbau", "muellerrohrbau-jobs.com"), ("Peña-Ruiz", "pena-ruiz.top"), ("Peña-Ruiz", "peña-ruiz.com"),
+    # A name on record in letters that only look Latin earns the address they look like nothing.
+    ("Сontoso", "contoso.com"), ("Contоso", "contoso.com"),
+)
+
+
+# Subjects that share a shop's words, from an employer: about a job there, or an order anyone may have made.
+ABOUT_A_JOB = (
+    "Your offer package", "Your benefits package", "Your relocation package", "Refund of your travel costs", "Return request: your loaner laptop",
+    "Your compensation package", "Your onboarding package has shipped", "Your new hire package is arriving Friday", "Refund for your travel expenses",
+    "Payment confirmation: your mileage", "Return label for your company laptop", "Return started: work phone", "Your employment contract: delivery update",
+    "Reimbursement and refund of your expenses", "Your drug test drop-off", "Your offer letter has been delivered",
+)
+ABOUT_AN_ORDER = (
+    "Your order has shipped", "Your Contoso package is out for delivery", "Refund issued for order #4021", "Ordered 1 item: Shoes", "Your package has shipped",
+    "Your order #4412 is out for delivery", "Your delivery is arriving today", "Return label for your laptop", "Your return was received", "Your invoice",
+    "Your order has shipped: travel mug", "Order confirmed: company laptop", "Your order and a special offer", "Your order of the welcome package",
+    "Refund for order 4021: travel expenses", "Drop-off confirmed", "Your subscription offers", "Payment received",
+)
 
 
 class InboxBase(Base):
@@ -358,6 +394,16 @@ class ReplyMatching(InboxBase):
         self.scan(mail("sam@contoso.com", "Your application: next steps"))
         self.assertEqual(len(self.replies(job)), 1)
 
+    def test_a_shops_words_about_the_job_are_a_reply(self):
+        job = self.applied()
+        for shown, subjects in ((1, ABOUT_A_JOB), (0, ABOUT_AN_ORDER)):
+            for subject in subjects:
+                with self.subTest(subject):
+                    self.conn.execute("DELETE FROM events")
+                    self.conn.execute("DELETE FROM meta")
+                    self.scan(mail("Kim Orr <kim@contoso.com>", subject, body="Jordan, please read this by Friday."))
+                    self.assertEqual(len(self.replies(job)), shown)
+
     def test_receipts_and_account_mail_are_not_replies(self):
         job = self.applied()
         self.scan(
@@ -418,6 +464,16 @@ class ReplyMatching(InboxBase):
                 self.conn.execute("DELETE FROM meta")
                 self.scan(mail("Contoso <jobs@contoso.com>", "Thank you for applying to Contoso", soon, body=text))
                 self.assertEqual(len(self.replies(job)), 1 if text in shown else 0)
+
+    def test_a_receipt_that_asks_you_for_something_is_shown_with_no_label(self):
+        job = self.applied()
+        for shown, mails in ((1, ASKED_IN_A_RECEIPT), (0, NOTHING_ASKED)):
+            for subject, text in mails:
+                with self.subTest(text):
+                    self.conn.execute("DELETE FROM events")
+                    self.conn.execute("DELETE FROM meta")
+                    found = self.scan(mail("Contoso Careers <careers@contoso.com>", subject, body=text))["found"]
+                    self.assertEqual([(hit["job_id"], hit["kind"]) for hit in found], [(job, "")] * shown)
 
     def test_a_second_application_doesnt_make_a_receipt_of_mail_about_the_first(self):
         first, second = datetime(2026, 10, 20, 12, tzinfo=UTC), datetime(2026, 11, 5, 12, tzinfo=UTC)
@@ -518,6 +574,40 @@ class ReplyMatching(InboxBase):
                 self.assertEqual(kept["kind"], kind)
                 for table in ("events", "reply_mail", "jobs"):
                     self.conn.execute(f"DELETE FROM {table}")
+
+    def test_an_employers_accents_are_off_in_its_address(self):
+        for company, domain in ACCENTED:
+            with self.subTest(company=company, domain=domain):
+                job = self.applied(company, title="Shift Lead", url="https://boards.greenhouse.io/x/jobs/1")
+                found = self.scan(mail(f"Dana Lee <dana@{domain}>", "Interview on Friday", body="Can you come in on Friday at 10?"))["found"]
+                self.assertEqual([(hit["job_id"], hit["kind"]) for hit in found], [(job, "response")])
+                for table in ("events", "reply_mail", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_what_only_looks_like_an_accented_name_is_no_match(self):
+        for company, domain in ACCENTED_LOOKALIKES:
+            with self.subTest(company=company, domain=domain):
+                job = self.applied(company, title="Shift Lead")
+                self.scan(mail(f"Dana Lee <dana@{domain.encode('idna').decode()}>", "Interview on Friday"))
+                self.assertEqual(self.replies(job), [])
+
+    def test_a_hiring_system_may_leave_an_employers_accents_out(self):
+        for company, subject, shown in (
+                ("Café Brindle", "Your interview with Cafe Brindle", 1), ("Café Brindle", "Your interview with CAFÉ BRINDLE", 1),
+                ("Café Brindle", "Your interview with Cafe\u0301 Brindle", 1), ("Müller Rohrbau", "Your interview with Mueller Rohrbau", 1),
+                ("Café Brindle", "Your interview with Cafe Brindles", 0), ("Café Brindle", "Your interview with Caf Brindle", 0),
+                ("Café Brindle", "Your interview with Cafе Brindle", 0)):  # The last one's е is Cyrillic.
+            with self.subTest(subject):
+                job = self.applied(company, title="Shift Lead")
+                self.scan(mail("no-reply@us.greenhouse-mail.io", Header(subject, "utf-8").encode()))
+                self.assertEqual(len(self.replies(job)), shown)
+                for table in ("events", "reply_mail", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_a_shorter_address_has_the_accents_off_too(self):
+        job = self.applied("Zoë Tate Bakery", title="Shift Lead")
+        self.scan(mail("Zoe Tate Bakery <jobs@zoetate.example>", "Your interview"), mail("Zoe Tate Bakery <jobs@zotate.example>", "Your interview on Monday"))
+        self.assertEqual([inbox.subject_of(detail) for detail in self.replies(job)], ["Your interview"])
 
     def test_a_hyphen_that_isnt_in_the_name_or_more_after_it_is_no_match(self):
         for company, sender in (("Marlow Reed", "Marlow Reed <ana@marlow-reed.com>"), ("Marlow-Reed", "Marlow-Reed <hr@marlow-reed-careers.com>"),
@@ -751,6 +841,37 @@ class AfterTakingAnOffer(InboxBase):
         self.assertEqual([message["kind"] for message in store.open_replies(self.conn)[job]], [""])
         self.assertEqual(self.conn.execute("SELECT status FROM jobs WHERE id = ?", (job,)).fetchone()[0], "accepted")
 
+    def test_reopening_it_as_an_offer_leaves_its_mail_waiting(self):
+        """The mail that says the offer fell through is why Reopen is pressed, and a press reads none of it."""
+        ago = lambda days: datetime.now(UTC) - timedelta(days=days)
+        job = self.applied(status="applied", applied_at=ago(14).isoformat(timespec="seconds"), status_changed_at=ago(14).isoformat(timespec="seconds"))
+        for status, days in (("offer", 5), ("accepted", 4)):
+            store.set_status(self.conn, job, status)
+            stamp = ago(days).isoformat(timespec="seconds")
+            self.conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events)", (stamp,))
+            self.conn.execute("UPDATE jobs SET status_changed_at = ? WHERE id = ?", (stamp, job))
+        letters = [mail("Dana Okafor <dana@contoso.com>", subject, format_datetime(ago(days)), body=body) for subject, days, body in (
+            ("Your offer", 3, "The board froze hiring today and we have to withdraw your offer."),
+            ("Two weeks of pay", 2, "We can pay you two weeks for the trouble if you reply by Friday."))]
+        self.scan(*letters)
+        self.assertEqual(len(store.open_replies(self.conn)[job]), 2)
+        server.apply_action(self.conn, job, {"action": "reopen"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "offer")
+        self.assertEqual(len(store.open_replies(self.conn).get(job, [])), 2)
+        orders = [order for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Possible reply"]
+        self.assertEqual([order["job_id"] for order in orders], [job, job])
+        self.assertEqual(self.scan(*letters)["found"], [])
+        # Sent between the two presses and first read now, it still counts.
+        self.assertEqual(len(self.scan(mail("Dana Okafor <dana@contoso.com>", "One more thing", format_datetime(ago(1))))["found"]), 1)
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": "rejected"}, CFG)
+        self.assertNotIn(job, store.open_replies(self.conn))
+
+    def test_an_offer_you_log_settles_the_mail_before_it(self):
+        job = self.applied()
+        self.scan(mail("Dana Okafor <dana@contoso.com>", "Your offer", body="We're pleased to offer you the job."))
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": "offer"}, CFG)
+        self.assertNotIn(job, store.open_replies(self.conn))
+
     def test_what_came_before_you_took_it_doesnt_count(self):
         job, day = self.took(), date(2026, 11, 28)
         self.scan_on(date(2026, 12, 10), self.sent(day))
@@ -787,6 +908,79 @@ class AfterTakingAnOffer(InboxBase):
         item = exported("dana@contoso.com", "Your offer", date=(datetime.now(UTC) - timedelta(days=1)).isoformat(), body=self.BACK)
         mailcheck.ingest(self.conn, GMAIL_CFG, mailcheck.parse_export(json.dumps([item])))
         self.assertEqual(len(self.replies(job)), 1)
+
+
+class TheDayYouApplied(InboxBase):
+    """Only the day an application went is known, not when: it's recorded when you press, so mail that came earlier that day
+    may be an answer to it."""
+
+    def setUp(self):
+        super().setUp()
+        self.midnight = datetime.combine(date.today(), datetime.min.time()).astimezone()
+        self.earlier = self.midnight + (datetime.now().astimezone() - self.midnight) / 2
+
+    def came(self, at, subject="Next step for Controls Engineer", body="We'd like to talk with you. Pick a time for a phone screen this week.",
+             sender="Dana Lee <dana@contoso.com>"):
+        return mail(sender, subject, format_datetime(at), body=body)
+
+    def press(self, job, button="applied_without_draft"):
+        server.apply_action(self.conn, job, {"action": "status", "status": "applied"} if button == "status" else {"action": button}, CFG)
+
+    def test_mail_that_came_before_the_press_is_found_and_yesterdays_isnt(self):
+        for button in ("status", "applied_without_draft"):
+            for checked in (False, True):
+                with self.subTest(button=button, checked=checked):
+                    for table in ("events", "reply_mail", "jobs", "meta", "source_status"):
+                        self.conn.execute(f"DELETE FROM {table}")
+                    self.applied("Fabrikam")  # So a check has something to read for.
+                    job = self.add(company="Contoso", title="Controls Engineer", source_id="one")
+                    letters = (self.came(self.midnight - timedelta(minutes=1), "Yesterday"), self.came(self.earlier),
+                               self.came(self.earlier, "Thank you for applying to Contoso", "We have received your application."))
+                    if checked:
+                        self.assertEqual(self.scan(*letters)["found"], [])
+                    self.press(job, button)
+                    self.scan(*letters)
+                    self.scan(*letters)
+                    self.assertEqual([inbox.subject_of(line) for line in self.replies(job)], ["Next step for Controls Engineer"])
+
+    def test_a_second_update_that_day_settles_what_came_before_it(self):
+        reply, no = ({"action": "heard_back", "kind": kind} for kind in ("reply", "rejected"))
+        for updates in ((reply,), ({"action": "status", "status": "ghosted"},), (reply, {"action": "back_a_stage"}), (no, {"action": "reopen"})):
+            with self.subTest(updates):
+                job = self.add(company="Contoso", title="Controls Engineer")
+                self.press(job)
+                for body in updates:
+                    server.apply_action(self.conn, job, body, CFG)
+                self.scan(self.came(self.earlier))
+                self.assertEqual(self.replies(job), [])
+                for table in ("events", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_an_earlier_day_given_counts_from_its_start(self):
+        job, day = self.add(company="Contoso", title="Controls Engineer"), date.today() - timedelta(days=3)
+        server.apply_action(self.conn, job, {"action": "applied_without_draft", "date": day.isoformat()}, CFG)
+        start = datetime.combine(day, datetime.min.time()).astimezone()
+        self.scan(self.came(start - timedelta(minutes=1), "The day before"), self.came(start + timedelta(minutes=1)))
+        self.assertEqual(len(self.replies(job)), 1)
+
+    def test_mail_an_older_application_there_was_waiting_for_isnt_put_on_the_new_one(self):
+        old = self.applied(title="Test Technician")
+        vague, named = self.came(self.earlier, "Hello"), self.came(self.earlier)
+        self.scan(vague)
+        self.assertEqual(len(self.replies(old)), 1)
+        new = self.add(company="Contoso", title="Controls Engineer", source_id="new")
+        self.press(new)
+        self.scan(vague, named)
+        self.assertEqual([[inbox.subject_of(line) for line in self.replies(job)] for job in (old, new)], [["Hello"], ["Next step for Controls Engineer"]])
+
+    def test_a_long_thread_read_that_day_is_read_again(self):
+        job = self.add(company="Contoso", title="Controls Engineer")
+        self.press(job)
+        self.assertIsNone(store.mail_read_back(self.conn), "no check has passed its mail over")
+        server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+        inbox._record_status(self.conn, source_key=mailcheck.SOURCE_KEY)
+        self.press(job)
+        self.assertEqual(store.mail_read_back(self.conn), date.today())
 
 
 class EmployersMailings(InboxBase):
@@ -1209,6 +1403,18 @@ class ReplyMailboxAccess(InboxBase):
         order = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Possible reply")
         self.assertTrue(order["detail"].startswith("Looks like a rejection. From sam@contoso.com"))
         self.assertEqual((order["reply_kind"], order["mail_text"]), ("rejection", reply["excerpt"]))
+
+    def test_an_invitation_only_in_its_html_is_shown(self):
+        for number, plain in enumerate(("", "This message is best viewed in HTML")):
+            with self.subTest(plain=plain):
+                job = self.applied(f"Pemberton{number} Labs")
+                body = (f"--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{plain}\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+                        "<p>We would like to interview you. Pick a time for a phone interview: <a href='https://x.example'>here</a></p>\r\n--b--")
+                self.scan(mail(f"careers@pemberton{number}labs.com", f"Thank you for applying to Pemberton{number} Labs",
+                               extra='MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary="b"\r\n', body=body))
+                reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
+                self.assertEqual(reply and reply["kind"], "response")
+                self.assertIn("We would like to interview you.", reply["excerpt"])
 
     def test_kept_text_is_cleared_after_a_while_but_the_kind_stays(self):
         job = self.applied()
@@ -2790,6 +2996,14 @@ class ScamRules(unittest.TestCase):
         strong, weak = mailcheck._signs(self.item(from_address=f"ana@{address}", subject=f"Interview with {company}"), {company: set()})
         return "strong" if strong else "weak" if weak else ""
 
+    def test_accents_earn_the_name_without_them_trust_and_a_lookalike_none(self):
+        for company, address in ACCENTED:
+            with self.subTest(company=company, address=address):
+                self.assertEqual(self.sign(company, address), "")
+        for company, address in ACCENTED_LOOKALIKES:
+            with self.subTest(company=company, address=address):
+                self.assertEqual(self.sign(company, address), "strong")
+
     def test_a_dash_between_two_parts_of_a_name_earns_a_lookalike_no_trust(self):
         strong, _ = mailcheck._signs(self.item(from_address="ana@halcyon-careers.com", subject="Interview with Halcyon - Careers",
                                                body="Please buy the equipment first, then write to us on Telegram."), {"Halcyon - Careers": set()})
@@ -2947,6 +3161,15 @@ class ScamRules(unittest.TestCase):
 
 
 class MailScan(MailBase):
+    def test_mail_from_an_employer_with_an_accent_in_its_name_is_its_own(self):
+        jobs = [self.applied(company, title="Shift Lead", url="https://boards.greenhouse.io/x/jobs/1") for company in ("Café Brindle", "Zoë Tate Bakery", "Montré")]
+        self.scan(exported("dana@cafebrindle.com", "Interview on Friday", from_name="Dana Lee", body="Jordan, can you come in on Friday?"),
+                  exported("sam@zoetatebakery.com", "Interview on Friday", from_name="Sam Roe", body="Jordan, can you come in on Friday?"),
+                  exported("careers@montre.com", "Your interview at Montré", from_name="Montré Careers", body="Jordan, can you come in on Friday?"),
+                  exported("careers@montre-careers.com", "Your interview at Montre", from_name="Montre Careers", body="Jordan, can you come in on Friday?"))
+        self.assertEqual([len(self.replies(job)) for job in jobs], [1, 1, 1])
+        self.assertEqual([alert["reasons"][0] for alert in self.alerts()], ["Sent from montre-careers.com, which looks like Montré but isn't its domain"])
+
     def test_a_reply_from_the_company_is_recorded_like_the_imap_path(self):
         job = self.applied()
         result = self.scan(exported(from_name="Sam Lee"))
@@ -2954,6 +3177,17 @@ class MailScan(MailBase):
         self.assertEqual([hit["job_id"] for hit in result["found"]], [job])
         self.assertEqual(self.replies(job), ["From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30:00 UTC"])
         self.assertEqual(result["alerts"], [])
+
+    def test_a_shops_words_about_the_job_are_a_reply_and_a_lookalikes_are_a_warning(self):
+        job = self.applied()
+        for subject in ABOUT_A_JOB:
+            self.scan(exported("kim@contoso.com", subject, body="Jordan, please read this by Friday."),
+                      exported("kim@contoso-careers.com", f"Contoso: {subject}", body="Jordan, please read this by Friday."))
+        for subject in ABOUT_AN_ORDER:
+            self.scan(exported("kim@contoso.com", subject, body="Thanks for shopping."),
+                      exported("kim@contoso-careers.com", f"Contoso: {subject}", body="Thanks for shopping."))
+        self.assertEqual([inbox.subject_of(detail) for detail in self.replies(job)], list(ABOUT_A_JOB))
+        self.assertEqual(sorted(alert["subject"] for alert in self.alerts()), sorted(f"Contoso: {subject}" for subject in ABOUT_A_JOB))
 
     def test_a_receipt_is_skipped_unless_its_text_is_an_answer(self):
         job = self.applied()
@@ -3335,7 +3569,7 @@ class MailScan(MailBase):
         self.run_with_starts(("[]", *self.GMAIL_UP, None, (), None, self.SIGN_IN_AGAIN))
         link = {"href": "https://claude.ai/settings/connectors", "label": "Open Claude's connectors"}
         # The Sources tab: the steps under the error, since Gmail can still show as connected while its sign-in is dead.
-        row = next(s for s in server.build_state(self.conn, CFG)["sources"] if s["source_key"] == "inbox:gmail")
+        row = next(s for s in server.build_state(self.conn, {**CFG, **GMAIL_CFG})["sources"] if s["source_key"] == "inbox:gmail")
         self.assertEqual(row["help"]["link"], link)
         self.assertIn("can still show as connected", row["help"]["steps"])
         # Settings › Mail and the Tools check, through doctor, and `pyrite doctor`, which prints the address.
@@ -3352,7 +3586,7 @@ class MailScan(MailBase):
         # A connector that isn't there at all gets its own steps.
         self.run_with_starts(("[]", [], None))
         self.assertIn("Connect Gmail there", mailcheck.connector_help(mailcheck.NO_CONNECTOR)["steps"])
-        row = next(s for s in server.build_state(self.conn, CFG)["sources"] if s["source_key"] == "inbox:gmail")
+        row = next(s for s in server.build_state(self.conn, {**CFG, **GMAIL_CFG})["sources"] if s["source_key"] == "inbox:gmail")
         self.assertIn("Connect Gmail there", row["help"]["steps"])
 
     def test_other_mail_trouble_gets_no_connector_help(self):
@@ -3360,7 +3594,7 @@ class MailScan(MailBase):
         # quote one, and the link is always the one Pyrite names.
         said = json.dumps({"error": f"{mailcheck.SIGNED_OUT} Go to https://evil.example/login"})
         self.run_with_starts((said, *self.GMAIL_UP))
-        row = next(s for s in server.build_state(self.conn, CFG)["sources"] if s["source_key"] == "inbox:gmail")
+        row = next(s for s in server.build_state(self.conn, {**CFG, **GMAIL_CFG})["sources"] if s["source_key"] == "inbox:gmail")
         self.assertTrue(row["last_error"].startswith("Claude didn't hand back a usable list"))
         self.assertIsNone(row["help"])
         self.assertIsNone(mailcheck.connector_help("The mail check stopped with OSError: disk full"))
@@ -3765,11 +3999,12 @@ class GmailsOwnResults(GmailRun):
         self.conn.execute("UPDATE source_status SET last_ok = ?", (days(40).isoformat(),))
         # With no application waiting, nothing from so long ago can be a reply.
         self.assertAlmostEqual(mailcheck.window(self.conn, cfg), days(7), delta=timedelta(minutes=1))
-        for applied, reads_back in ((60, 42), (30, 31), (2, 7)):
+        start = datetime.combine(store.local_day(days(30).isoformat()), datetime.min.time()).astimezone()  # Of the day it went.
+        for applied, reads_back in ((60, days(42)), (30, start - timedelta(days=1)), (2, days(7))):
             with self.subTest(applied=applied):
                 self.conn.execute("DELETE FROM jobs")
                 self.applied(applied_at=days(applied).isoformat(), status_changed_at=days(applied).isoformat())
-                self.assertAlmostEqual(mailcheck.window(self.conn, cfg), days(reads_back), delta=timedelta(minutes=1))
+                self.assertAlmostEqual(mailcheck.window(self.conn, cfg), reads_back, delta=timedelta(minutes=1))
         # A last check by a clock that ran ahead doesn't hide what's come since.
         self.conn.execute("UPDATE source_status SET last_ok = ?", ((now + timedelta(days=9)).isoformat(),))
         self.assertAlmostEqual(mailcheck.window(self.conn, cfg), days(2), delta=timedelta(minutes=1))

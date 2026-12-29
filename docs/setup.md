@@ -20,7 +20,7 @@ You can stop at any point and come back. What's done is read from your files eac
 
 The required sections are what a first draft needs. About you, they're **Name and contact**, **Work history**, **Achievements** and **Master resume and letter**, which runs the fact check on your master as you write it, so a master that passes there passes for every draft.
 
-For your search, they're **Roles you want**, **Where you'll work** and **Companies to watch**. **Where you'll work** asks once whether you want onsite jobs in your own town: with the towns nearby, only there, or not at all.
+For your search, they're **Roles you want**, **Where you'll work** and **Companies to watch**. **Where you'll work** asks once whether you want onsite jobs in your own town: with the towns nearby, only there, or not at all. **Companies to watch** is done with one job board, or one site of your own under **Check by hand**. The LinkedIn that a new workspace lists there doesn't count.
 
 With a master resume in and no achievements yet, as after **Start with your resume**, setup opens the optional **Import facts** before **Achievements**, since it drafts fact lines from that resume for you to keep, edit or drop; **Achievements by hand** beside it skips straight there.
 
@@ -106,7 +106,7 @@ With `--blank`, the profile files start with none of the fictional candidate's c
 
 The optional `workday-paste.md` isn't written. `doctor` then names what's still blank, and that `search.toml` has no roles or companies yet. Comments (`<!-- ... -->`) in a source approve nothing, so leaving them in is harmless.
 
-With `--git`, `init` also makes the workspace a git repository of its own, with a `.gitignore` for what shouldn't be kept: SQLite's `-wal` and `-shm` files, the `*.previous.*` copies a save keeps, the browser profile autofill signs in with, the BLS downloads and Word's `~$` lock files. It never adds a remote or pushes.
+With `--git`, `init` also makes the workspace a git repository of its own, with a `.gitignore` for what shouldn't be kept: SQLite's `-wal` and `-shm` files, the `*.previous.*` copies a save keeps, the browser profile autofill signs in with, the BLS downloads and Word's `~$` lock files. It never commits, adds a remote or pushes.
 
 `data/pyrite.db` is kept in the repository on purpose: it's the one file that can't be regenerated, so the repository is its backup. Commit when nothing is running, with no board check, Claude run or dashboard save under way, so the copy is whole.
 

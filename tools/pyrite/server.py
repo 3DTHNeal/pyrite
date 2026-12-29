@@ -362,6 +362,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     last_run = last_full_sweep(conn)
     job = _enrich(get_job(conn, job_id), cfg, date.today().isoformat(), include_description=True,
                   swept_at=last_run["started_at"] if last_run else None, context=signals.context(conn, cfg, date.today()))
+    job["scam_signs"] = discover.scam_signs(conn, get_job(conn, job_id))
     _attach_runs(job, _replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn),
                  _scam_alerts(mail.open_alerts(conn)))
     _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY),
@@ -400,8 +401,10 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["also_listed"] = discover.also_listed(conn, job, cfg)
     job["added_by_you"] = job["source_key"] in tracking.ADDED_BY_YOU
     job["can_remove"] = job["added_by_you"] and not job["app_folder"]
+    job["on_work_record"] = job["can_remove"] and worksearch.goes_with(conn, cfg, job_id)
     job["can_go_back"] = job["status"] in tracking.AFTER_REPLY
     job["can_unsend"] = tracking.undo_takes_applied(conn, get_job(conn, job_id))
+    job["last_move"] = tracking.last_move(get_job(conn, job_id))
     job["pay_editable"] = job["added_by_you"] or tracking.pay_is_yours(conn, store.get_job(conn, job_id))
     job["text_editable"] = job["added_by_you"] or tracking.text_is_yours(conn, store.get_job(conn, job_id))
     # Interview rounds and the people on it, once it's sent (interviews.py).
@@ -563,16 +566,45 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], p
     if not isinstance(action, str):
         raise ValueError(f"Unknown action {action!r}")
     if action == "status" and body.get("status") == "applied":
-        _record_sent(conn, job_id, body, cfg)
+        return {"move": _record_sent(conn, job_id, body, cfg)}
     elif action in UNDOABLE:
+        if "stage" in body:
+            # The write lock, held to the commit, so nothing moves the job between this look at it and the change.
+            conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+        was = get_job(conn, job_id)
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg, pick)
-        tracking.keep_undo(conn, job_id, before)
+        _not_from_behind(was, get_job(conn, job_id)["status"], body)
+        return {"move": tracking.keep_undo(conn, job_id, before)}
     elif action == "edit_draft":
         return {"draft_hash": drafts.save(conn, cfg, job_id, body)["draft_hash"]}
-    else:
-        return _apply_action(conn, job_id, body, cfg) or {}
-    return {}
+    answer = _apply_action(conn, job_id, body, cfg) or {}
+    if action == "add_round" and tracking.undo_takes_round(get_job(conn, job_id)):
+        # The round asked for after Interview goes with that move's Undo.
+        answer["move"] = tracking.last_move(get_job(conn, job_id))
+    return answer
+
+
+def _not_from_behind(job, to: str, body: dict[str, Any]) -> None:
+    """Refuse a move `to` a status by a press on a page that showed the job at another stage than it's at, when it would
+    lose where the job is now: back a stage, or anywhere else once it has closed, such as from rejected to ghosted or out
+    of an offer you took. `stage` is the one the page showed. A move on loses nothing, and a request with no `stage`,
+    from a script or Undo, is done as asked."""
+    stage = body.get("stage", job["status"])
+    if stage not in store.STATUSES:
+        raise ValueError("The stage as the page showed it should be one a job can be at.")
+    was = job["status"]
+    # Got a reply on a job that's further on logs nothing, so it isn't said to have.
+    if was != stage and body.get("action") == "heard_back" and body.get("kind") == "reply" and was in ("interviewing", "offer"):
+        to = HEARD_BACK["reply"]
+    if was in (stage, to):
+        return
+    back = was in ACTIVE and to in ACTIVE and ACTIVE.index(to) < ACTIVE.index(was)
+    if back or was not in ACTIVE:
+        name = words.status_name(was)
+        raise settings.Conflict(f"{job['company']} is {f'at {name}' if was in ACTIVE else name.lower()} now, and this page was older. "
+                                "Nothing was changed.")
 
 
 def _numbers(value: Any) -> bool:
@@ -580,23 +612,25 @@ def _numbers(value: Any) -> bool:
     return isinstance(value, list) and bool(value) and all(type(each) is int for each in value)
 
 
-def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
+def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> int | None:
     """I applied: keep the documents as what was sent, only while nothing is writing them and, when the page says which
     draft and verdict it showed, only if they're still those (#645, #667). Nothing can start on the draft until it's
     recorded."""
     drafthold.free(conn, lambda: refresh.unsettled(conn, get_job(conn, job_id)))
     try:
         job = get_job(conn, job_id)
+        _not_from_behind(job, "applied", body)
         if not job["applied_at"] and job["app_folder"]:
             _as_seen(job_dict(job), body, cfg)
             answers.record_as_shown(job, body.get("keep"))
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg)
-        tracking.keep_undo(conn, job_id, before)
+        move = tracking.keep_undo(conn, job_id, before)
     except BaseException:
         conn.rollback()
         raise
     conn.commit()
+    return move
 
 
 def _as_seen(job: dict[str, Any], body: dict[str, Any], cfg: dict[str, Any]) -> None:
@@ -698,6 +732,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         if action not in ("add_round", "add_person") and (not isinstance(raw, int) or isinstance(raw, bool)):
             raise ValueError("Say which one.")
         which = int(raw or 0)
+        if action == "add_round" or action == "update_round" and "at" in fields:
+            interviews.check_year(conn, job_id, fields.get("at"), which)
         if action == "add_round":
             tracking.add_round(conn, job_id, fields)
         elif action == "update_round":
@@ -721,7 +757,14 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         else:
             interviews.delete_person(conn, job_id, which)
     elif action == "undo":
-        tracking.undo(conn, job_id)
+        # A page names the move its press made. None by name is of a press that made none, so the last is another window's. An
+        # older page and a script name nothing at all, and take back the last.
+        move = body.get("move")
+        if "move" in body and move is None:
+            raise ValueError("That press changed nothing, so there's nothing of it to undo.")
+        if move is not None and (not isinstance(move, int) or isinstance(move, bool)):
+            raise ValueError("Say which move to take back.")
+        tracking.undo(conn, job_id, move)
     elif action == "back_a_stage":
         tracking.back_a_stage(conn, job_id, follow_up)
     elif action == "edit":
@@ -735,7 +778,12 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
             _unchanged(conn, job_id, lambda row: all(_as_shown(row, key) in (value, _edited(key, value), _edited(key, fields.get(key, value)))
                                                      for key, value in was.items()),
                        "This job changed after you opened Edit")
+        had = tracking.last_move(get_job(conn, job_id))
         tracking.edit(conn, job_id, fields, cfg, body.get("anyway"))
+        if tracking.APPLIED_ON in fields:
+            # A day put right has an Undo of its own, unless it was that day already.
+            move = tracking.last_move(get_job(conn, job_id))
+            return {"move": None if move == had else move}
     elif action == "remove":
         tracking.remove(conn, job_id)
     elif action == "applied_without_draft":
@@ -1109,7 +1157,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 return self._json(_settings_page())
             if path == "/api/settings/schedule":
-                return self._json(schedule.view())
+                return self._json(_schedule_page(schedule.view()))
             if path == "/api/settings/local-taxes":
                 return self._json(options.local_taxes_view())
             if path == "/api/settings/status":
@@ -1339,6 +1387,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/jobs":
                 made = add_posting(conn, cfg, body)
+                if body.get("applied_on") and "id" in made and made.get("application") != "kept":
+                    made.update(worksearch.after_action(conn, cfg, made["id"], {"action": "applied_without_draft"}))
                 conn.commit()
                 return self._json(made, 201 if "id" in made and not made.get("existing") else 200)
             if path == "/api/jobs/read":
@@ -1402,8 +1452,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("This is the demo, so nothing is logged. Point PYRITE_HOME at your own workspace to keep yours.")
                 item = body.get("id")
                 if item:
-                    worksearch.update(conn, item, body)
-                    found: dict[str, Any] = {"ok": True}
+                    noted = worksearch.update(conn, item, body)
+                    found: dict[str, Any] = {"ok": True, **({"note": noted} if noted else {})}
                 else:
                     found = worksearch.add(conn, body)
                 conn.commit()
@@ -1457,7 +1507,7 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 answer = apply_action(conn, int(match.group(1)), body, cfg)
                 conn.commit()
-                return self._json({"ok": True, **answer})
+                return self._json({"ok": True, **answer, **worksearch.after_action(conn, cfg, int(match.group(1)), body)})
             match = re.fullmatch(rf"/api/alert/{JOB_ID}/dismiss", path)
             if match:
                 mail.dismiss_alert(conn, int(match.group(1)))
@@ -1768,10 +1818,15 @@ def _pause(body: dict[str, Any]) -> dict[str, Any]:
         return {"paused": interviews.paused(conn)}
 
 
+def _schedule_page(found: dict[str, Any]) -> dict[str, Any]:
+    """The daily runs, with whether mail is read by Claude now, which decides what the board check uses."""
+    return {**found, "mail_by_claude": load_config().get("inbox", {}).get("source") == "gmail"}
+
+
 def _change_schedule(body: dict[str, Any]) -> dict[str, Any]:
     """Set up, move or remove one of the daily runs in Task Scheduler. It changes no file, and no run can say more
     than it could, so it needs no code: the page asks you to confirm before it sends."""
-    return schedule.change(body)
+    return _schedule_page(schedule.change(body))
 
 
 def _save_facts(body: dict[str, Any]) -> dict[str, Any]:

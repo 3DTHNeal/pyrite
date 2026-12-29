@@ -14,7 +14,7 @@ from http.server import ThreadingHTTPServer
 import support
 
 import test_announce
-from pyrite import fill, interviews, pipeline, server, store, tracking
+from pyrite import checks, fill, interviews, pipeline, server, store, tracking
 
 RESUME, LETTER = "Jordan_Ellis_Resume_Brightwater_Motion.docx", "Jordan_Ellis_Cover_Letter_Brightwater_Motion.pdf"
 WORKDAY = "https://brightwater.wd1.myworkdayjobs.com/Careers/job/Madison/Engineer_R-1"
@@ -59,6 +59,36 @@ class OnTheDesk(test_announce.InTheBrowser):
         self.job("ready", url=WORKDAY)
         (self.folder / "resume.md").write_text(support.RESUME, encoding="utf-8")
         self.assertNotIn("fill sheet", self.browse(self.step, "#pipeline/ready").lower())
+
+    def test_a_share_of_under_five_terms_brings_no_advice(self):
+        # Of three terms, one more or less moves the share past both ends of what it's held to.
+        job = self.job("ready")
+        (self.folder / "resume.md").write_text(support.RESUME, encoding="utf-8")
+
+        def terms(used, asked, **kept):
+            names = [f"Term {n}" for n in range(asked)]
+            return {"pct": round(100 * used / asked), "covered": names[:used], "missing": names[used:], **kept}
+
+        def look(page):
+            page.wait_for_selector(".ready-steps")
+            return page.evaluate("""([id, overlaps]) => overlaps.map((overlap) => {
+              const at = { ...state.jobs.find((j) => j.id === id), check_result: { overlap }, frozen: false };
+              const ready = readyOverlap(at);
+              const advice = (said) => said.includes("aim for") ? "too many" : said.includes("may not pick it up") ? "too few" : "";
+              const meter = ready.querySelector(".ready-meter");
+              return { ready: advice(ready.textContent), documents: advice(overlapNote(at).textContent), off: meter.classList.contains("off"),
+                marks: Boolean(meter.querySelector(".ready-meter-aim")), title: meter.title, says: ready.textContent.includes(`uses ${overlap.pct}% of`) };
+            })""", [job, overlaps]), page.evaluate("() => typeof OVERLAP_MIN_TERMS === 'undefined' ? null : OVERLAP_MIN_TERMS")
+
+        overlaps = [terms(3, 3), terms(1, 4), terms(4, 4, wanted=4), terms(5, 5), terms(1, 5), terms(5, 5, wanted=5), terms(3, 5)]
+        found, least = self.browse(look, "#pipeline/ready")
+        for overlap, said in zip(overlaps[:3], found, strict=False):
+            self.assertEqual(said, {"ready": "", "documents": "", "off": False, "marks": False, "title": f"{overlap['pct']}%.", "says": True})
+        self.assertEqual([(said["ready"], said["documents"], said["off"]) for said in found[3:]],
+                         [("too many", "too many", True), ("too few", "too few", True), ("too many", "too many", True), ("", "", False)])
+        self.assertEqual({(said["marks"], said["title"].partition(". ")[2]) for said in found[3:]},
+                         {(True, "The marks show 60 to 80%, the share to aim for.")})
+        self.assertEqual(least, checks.OVERLAP_MIN_TERMS)
 
 
 class TwoDraftsForOneEmployer(support.Base):

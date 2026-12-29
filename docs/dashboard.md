@@ -230,6 +230,8 @@ The tag colours follow the table above.
 
 The field report from the last Claude run sits at the top. It names jobs as they stood when the run ended, so it folds away under a line saying it's out of date once you've applied or passed on anything since, once a job it names has moved on, such as a blocked draft that **Refresh resume** fixed, or once **Send first** on To do is a different draft from the one it names, which that line then names, with what to read before you send it.
 
+That line counts the applications first recorded as sent since, whatever day you sent them, and the jobs you passed on. A job Pyrite passed on by itself, since its closing date has gone by or a run judged it a skip, is said apart.
+
 When a run ends while the page is open, a screen reader is told what it made, as "Claude run finished: judged 6 postings, 3 drafts ready, 1 blocked by the assay", or that it failed and why, and focus that was on the run's item or button goes to the field report.
 
 A run that failed leads its field report with one marked line, when and why, and the next step, with what it did folded under it ([When Claude fails](schedule.md#what-the-daily-run-judges-and-tailors)).
@@ -397,9 +399,13 @@ A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest
 
 A job you haven't sent also has **I applied without a draft** there, for one you applied to another way, such as through a referral or with a resume of your own: it asks for the day you applied and records it as sent from then, as `pyrite status <id> applied` does, but says no copy of what you sent is on record and leaves the folder's draft as it is.
 
-Every status button, in the panel or on a stage's page, offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back. **I applied** can be taken back for ten minutes, by **Undo I applied** under **More** on the job's panel.
+Every status button, in the panel or on a stage's page, offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back. A press that changed nothing, since another window had done the same first, offers no Undo. **I applied** can be taken back for ten minutes, by **Undo I applied** under **More** on the job's panel.
 
-Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place. What a run says as it ends waits until the message with **Undo** has had its time.
+Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place.
+
+A button pressed on a page that's behind, since another window has moved the job on meanwhile, takes nothing back. One that would move the job back a stage, open it again after it closed, or close it another way, such as **Ghosted** on one that's rejected, is refused, and the page then shows the job where it is. One that moves a job on, such as **Rejected** on one that's still going, goes through.
+
+What a run says as it ends waits until the message with **Undo** has had its time.
 
 A double-click, or Enter held down, acts on the job it was pressed on and never on the one that takes its place.
 
@@ -494,7 +500,7 @@ The ways past a blocked number or term depend on who wrote the line. On a draft 
 
 **Save and go back to the job** checks the draft again by itself, which uses none of the daily run's tries, and opens the job at the verdict.
 
-A line your record goes against isn't offered to your fact bank: a win your sources call a finalist, a credit they say was shared, or anything under Do not use or Unsupported. The panel says why instead.
+A line your record goes against isn't offered to your fact bank: a win your sources call a finalist, a credit they say was shared, or anything under Do not use or Unsupported. The panel says why instead. A line that only shares words with one under Unsupported can be about something else, as "Managed schedules" is beside "People management", so it keeps the button and the panel names what your facts rule out.
 
 ### Posting
 

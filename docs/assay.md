@@ -25,7 +25,7 @@ Your approved sources, minus the "Do not use" and "Unsupported" sections of `fac
 
 - Digits must appear in your sources, outside your contact details: the digits of your phone number and zip code approve nothing.
 - Numbers written as words from eleven up are blocked unless your sources use the same word, so write them as digits.
-- A multiple or fraction is a measurement like any other, however it's worded: 8x, 3-fold, 3 times faster, doubling, twice as fast, cut in half, by a third, a "seven-figure" budget, a change in percentage points.
+- A multiple or fraction is a measurement like any other: 8x, 3-fold, 3 times faster, doubling, twice as fast, cut in half, by a third, a "seven-figure" budget, a change in percentage points. Some other wordings only warn, such as "by more than half" ([What it can still miss](#what-it-can-still-miss)).
 - A number keeps its scale: `$3M`, `$3 million`, `$3m` and `$3 mil` are all three million. Without a currency sign, a lowercase m or a letter after a space is left as a unit, since 30m is as often minutes and 300 K a temperature.
 - A number written in a way that can't be anything else is read as that number: "USD900K", "$3.000.000" with dots for its commas, and "7_000 hours". "7.000 hours" is 7 to some and 7,000 to others, so either in your sources will do. "A 35-percent gain" is 35%, and the ones of "weekly 1:1s" count nothing.
 - Your sources have to give such a number for the same thing. "Shipped 17.000 robots" still blocks when they give 17,000 only as crates. Where its digits alone wouldn't have blocked it, as with "a USD3M payroll" when the $3 million was a tooling budget, it warns instead, with the line that gives the number.
@@ -94,15 +94,16 @@ Also:
 Each role heading has to sit under the employer your master resume puts it under.
 
 - A role line, written like a role heading in bold or plain text, such as `**Director** | Madison, WI | 2023`, `Principal Firmware Engineer at Lakeshore Instruments (Aug 2012 to Jun 2017)` or, employer first, `Madison Robotics: Principal Firmware Engineer` (with a comma, dash, `·`, `/`, `:` or brackets), has to match one role on record part for part: its title, place, dates or employer, in any order, with any separator. A date range may leave out the record's months, "Sr." stands for Senior and a state's name for its abbreviation.
+- A title on record with a dash in it, "Staff Nurse - Intensive Care", passes in a sentence word for word, at its own employer and with its own dates.
 - Under a heading for licences, such as `## Certifications`, a line such as `Registered Nurse (NMC), 2012 – present` may match a line your master resume lists under one. Only your master resume counts for that: a licence only your fact bank lists is blocked as before, and the finding says to add it to your master resume under a heading for licences. The job's panel doesn't offer to confirm it, and says why.
-- Dates a sentence gives a role, such as "since 2017", "from 2017 to 2026" or "9 years as", have to be that role's, and a date beside an employer that the sentence doesn't join to a title has to be the employer's: "I worked at Larkmoor from 2008" is blocked when your record starts there in 2010.
+- Dates a sentence gives a role, such as "since 2017", "from 2017 to 2026" or "9 years as", have to be that role's, and a date beside an employer that the sentence doesn't join to a title has to be the employer's: "I worked at Larkmoor from 2008" is blocked when your record starts there in 2010. A role at an employer, as "my role at Larkmoor from 2016 to 2019", needs the dates of one role you held there, and of the one it names, where it names one.
 - A cover letter's role headings are held to your record as a resume's are.
 
 **An employer by its short name:**
 
 - An employer your record names by its legal name, as `### NB Robotics Corporation`, may be named without its legal suffix (Corporation, Inc., Ltd, LLC, Co., GmbH and the like) or with the suffix shortened, as "NB Robotics" or "NB Robotics Corp.", and is then held to the titles and dates held there.
-- It's read that way only where nothing after it could make it another company: the end of the line or clause, a date range, "I" or "we", or a phrase about the job in lowercase, as "at NB Robotics since 2023", "at NB Robotics on conveyor drives" or "at NB Robotics building motor control".
-- A name that goes on after it in any punctuation, spacing or case, as "NB Robotics Labs", "NB Robotics (UK)", "NB Robotics–Labs" or "NB Robotics; Zento", another suffix, as "NB Robotics, Ltd.", or one that two employers on record start with, is an employer your record doesn't have.
+- It's read that way where what follows plainly isn't more of the name: the end of the clause, a date, "I" or "we", or a phrase about the job, as "at NB Robotics since 2023" or "at NB Robotics building motor control". A capital in the next phrase isn't part of the name either: "at NB Robotics in C++", "at NB Robotics, where I built the bench", "NB Robotics' Madison site" or "NB Robotics (warehouse robots)".
+- A longer name is an employer your record doesn't have, with more words joined on in any punctuation, spacing or case, as "NB Robotics Labs", "NB Robotics freight in Madison", "NB Robotics (UK)", "NB Robotics (the freight arm)", "NB Robotics–Labs", "NB Robotics; Zento" or "NB Robotics and Partners". A town straight after the name, as "NB Robotics, Madison, WI", reads as one too, so write "in Madison". So is one with another suffix, as "NB Robotics, Ltd.", or a short name that two employers on record start with.
 - A block for one that starts as an employer on record does quotes the one on record.
 
 **A title claimed at an employer:**
@@ -221,7 +222,7 @@ It warns, without blocking, about wording that readers now take as machine-writt
 
 - It warns too when a draft states a fact line of your [AI usage review](ai-usage.md#when-its-lines-are-used) for a job that doesn't ask for AI skills, where those lines aren't a source, and about a title or employer it can't place, a line that doesn't say whose a title is, so you can read the line and decide ([Titles](#titles)).
 - It warns too when a resume says you haven't done something listed under "Unsupported", since a resume is for what you have done, and when a draft still calls something "expected", "anticipated" or "in progress" by a month that has passed.
-- Beside the result, the dashboard shows what share of the posting's skill terms the resume uses, and says so when that share is high enough to read as copied (above about 85%) or too low for a skills filter (below about 40%).
+- Beside the result, the dashboard shows what share of the posting's skill terms the resume uses, and says so when that share is high enough to read as copied (above about 85%) or too low for a skills filter (below about 40%). With fewer than five terms in the posting it gives the share alone, since one term moves it too far to act on.
 
 ### A number said of something else
 
@@ -251,6 +252,14 @@ It warns when a line stands under the wrong employer, and names both.
 - On a resume it reads the roles at one employer the same way: a bullet your record has under one of them and the draft under another is worth a look, with both named, unless a source gives it to that role too.
 - A letter's opening and closing may name the company, but "I have used Acme Robotics for years" warns there too unless a source names it.
 
+### A job you've left, or a degree you don't have
+
+It warns, and quotes the line:
+
+- **A job you've left.** A sentence that says you still work at an employer your master resume has you leaving, as "I currently lead firmware at Northbridge Robotics", "My current employer, ..." or "I have worked at Lakeshore Instruments since 2012". It reads only sentences with "I" or "my", and an employer where one role goes on isn't one you've left.
+- **A degree unlike yours.** A line under a resume's Education whose degree, field, school, year or honors isn't on one line of your master resume's, with the nearest line quoted. "BS", "Bachelor of Science" and "bachelor's" are one degree, as "BSN" and "Bachelor of Science in Nursing" are, and a part may be left out.
+- **A degree, honors or a clearance no source names.** "I hold a master's degree", "I graduated with honors" and "I hold a secret clearance". One the posting asks for, or somebody else's, isn't read as yours.
+
 ### On record, but not for that
 
 It warns when what a draft says is on record somewhere, but not for that:
@@ -260,7 +269,9 @@ It warns when what a draft says is on record somewhere, but not for that:
 - **Another tool.** A line of a resume that plainly retells one fact and has another tool where that fact names one, with the fact quoted: "from schematic to release in Altium" where the fact says KiCad. A tool added beside the fact's own, or put anywhere else in the line, isn't noticed.
 - **Like nothing you've written down.** A bullet of a resume's work that shares almost no words with any line of your sources, such as "Rewrote the slowest parts of the motion planner in C++" where nothing mentions a planner. A long one that shares a few words with a line, and has others that none of your sources use, counts too.
 
-It also warns of a figure written in a way the number check reads past, where no source gives that amount in any form: "twentyfold", "x8", "three quarters", "nine-tenths", "2/3", "7-figure", "9.000.000 units" with dots for its commas, and "4O" with a letter for its zero. The warning says what each one is, "2/3, or 67%", and "8 of 12" or "from 40 minutes to 10" in your facts is enough to settle one.
+It also warns of a figure written in a way the number check reads past, where no source gives that amount in any form: "twentyfold", "x8", "three times faster", "three quarters", "nine-tenths", "by more than half", "by about a third", "to a third", "2/3", "7-figure", "9.000.000 units" with dots for its commas, and "4O" with a letter for its zero. The warning says what each one is, "2/3, or 67%", and "8 of 12" or "from 40 minutes to 10" in your facts is enough to settle one.
+
+A percentage of the same thing within ten points settles a rough share on its own side: 55% is "more than half" and 45% is "nearly half", while "about a third" needs one within five.
 
 These don't block by themselves, since a true line can say the same of something else: "x8" is also a count, "2/3" a day or a pair of numbers, "4O" a model's name, and "4 figures" the drawings in a paper. The digits in one are still read, so "2/3" blocks when your sources have no 3 at all.
 
@@ -360,8 +371,10 @@ A draft that passes but draws a warning a rewrite can clear (a letter claiming t
 
 - A real number attached to the wrong claim at the same employer, unless your fact bank has ids ([Binding numbers to facts](#binding-numbers-to-facts)). One beside another noun than your sources give it, or in another unit, is warned about.
 - A number from one to ten written as a word.
+- A multiple or a share with words around it, "by more than half", "by nearly half", "by about a third", "to a third" or "three times faster", is only warned about, where "by half", "by a third" and "3 times faster" block.
 - An invented skill written in lowercase or opening a sentence without the posting naming it.
 - A role noun alone in lowercase with nothing before it that claims it, such as "the architect of the bench", and a word shaped like a job in lowercase with nothing around it that makes it one, such as "I was hired to be a radiographer."
+- A job you've left said as one you hold, and a degree that isn't yours, only warn ([A job you've left, or a degree you don't have](#a-job-youve-left-or-a-degree-you-dont-have)), and only in the wordings it knows.
 - It reads denials by their wording, so a new way of praising yourself in the negative can get through.
 - The job's own title is set aside in a letter and on a resume's headline, and the company you're applying to in a letter's opening and closing, so neither is questioned there. That holds only for what reads as a name: a title or company name from a board that's too long, or holds too many numbers, to be only a name doesn't excuse its numbers and terms when a draft repeats it.
 

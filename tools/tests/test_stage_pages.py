@@ -2,11 +2,13 @@
 the message says which application it was (#877). On Ready to send, the next draft is shown from its name, never at the
 last one's I applied (#876), and a draft stays on the desk until you or its own status takes it off."""
 import shutil
+import unittest.mock as mock
+from datetime import date, timedelta
 
 import support
 
 import test_announce
-from pyrite import server, store
+from pyrite import doctor, interviews, schedule, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -108,6 +110,108 @@ class EveryStatusButton(test_announce.InTheBrowser):
             return page.locator("#toast").is_visible()
         self.assertFalse(self.browse(look, "#pipeline/waiting"))
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+
+
+class NoInterviewingYet(test_announce.InTheBrowser):
+    """Interviewing with no job at it: a round booked on one at an earlier stage is said, and not that there's none."""
+
+    def said(self, *booked):
+        for table in ("rounds", "events", "jobs"):
+            self.conn.execute(f"DELETE FROM {table}")
+        for at, (company, status, days) in enumerate(booked):
+            job = self.add(source_id=f"r{at}", company=company, status=status, applied_at=store.now())
+            if days is not None:
+                interviews.add_round(self.conn, job, {"at": (date.today() + timedelta(days=days)).isoformat(), "kind": "phone_screen"})
+        self.conn.commit()
+
+        def look(page):
+            page.wait_for_selector("#stage-page .stage-head")
+            return page.locator("#stage-page").inner_text()
+        return self.browse(look, "#pipeline/interviewing")
+
+    def test_a_round_booked_at_an_earlier_stage_is_named(self):
+        one = self.said(("Fabrikam", "applied", 1), ("Contoso", "applied", None))
+        self.assertIn("Fabrikam has a round booked and is at Waiting to hear. Log Interview on it and it comes here.", one)
+        self.assertNotIn("No interviews in progress", one)
+        two = self.said(("Fabrikam", "applied", 1), ("Contoso", "responded", 2))
+        self.assertIn("2 jobs at earlier stages have a round booked: ", two)
+        self.assertIn("Fabrikam", two)
+        self.assertIn("Contoso", two)
+
+    def test_with_none_to_come_there_are_none(self):
+        for booked in ((), (("Fabrikam", "applied", -1),), (("Fabrikam", "rejected", 1),)):
+            with self.subTest(booked=booked):
+                self.assertIn("No interviews in progress.", self.said(*booked))
+
+
+class CheckMailAndBoards(test_announce.InTheBrowser):
+    """Check mail and boards on Waiting to hear starts the run Check boards now does, so it says the same of what that uses."""
+
+    def titles(self, source):
+        self.add(status="applied", applied_at=store.now())
+        self.conn.commit()
+        self.cfg = {**support.CFG, "inbox": {"source": source}}
+
+        def look(page):
+            page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt && stateDrawn === stateAsked")
+            page.wait_for_selector("#stage-page button:text-is('Check mail and boards')")
+            return page.evaluate("""() => [document.getElementById("run-sweep"),
+              [...document.querySelectorAll("#stage-page button")].find((b) => b.textContent === "Check mail and boards")].map((b) => b.title)""")
+        return self.browse(look, "#pipeline/waiting")
+
+    def test_with_gmail_it_says_the_check_uses_your_claude_plan(self):
+        top, waiting = self.titles("gmail")
+        self.assertIn("uses your Claude plan", waiting)
+        self.assertEqual(waiting, top)
+
+    def test_the_schedule_in_settings_says_it_by_the_way_mail_is_read_now(self):
+        runs = [{**{key: run[key] for key in ("id", "label", "default", "does")}, "set": False, "time": None, "elsewhere": []} for run in schedule.RUNS]
+        found = {"available": True, "why_not": "", "runs": runs, "scheduler": "systemd", "note": "Each runs as you."}
+
+        def look(page):
+            page.wait_for_selector(".schedule-run")
+            return page.locator(".schedule-run .hint").all_inner_texts()
+        for source, uses, never in (("gmail", "uses your Claude plan", "It uses no AI."), ("imap", "It uses no AI.", "Claude")):
+            with self.subTest(source=source), mock.patch.object(schedule, "view", return_value=found):
+                self.cfg = {**support.CFG, "inbox": {"source": source}}
+                board, daily = self.browse(look, "#settings/run")
+                self.assertTrue(board.startswith("Reads the job boards, then checks mail for replies. "), board)
+                self.assertIn(uses, board)
+                self.assertNotIn(never, board)
+                self.assertEqual(daily, schedule.BY_ID["run"]["does"])
+        # And the scheduler, which keeps what it was given when mail is read another way, isn't told either.
+        self.assertNotIn("AI", schedule.BY_ID["pan"]["does"])
+
+    def test_with_imap_it_says_no_ai(self):
+        top, waiting = self.titles("imap")
+        self.assertIn("No AI", waiting)
+        self.assertNotIn("Claude", waiting)
+        self.assertEqual(waiting, top)
+
+
+class MailNotReadYet(test_announce.InTheBrowser):
+    """Before a check has read mail the way it's read now, as after a change from one way to the other, Waiting to hear says
+    it hasn't been read yet, and that Pyrite isn't reading it only when no way is set up."""
+
+    def line(self, source, set_up):
+        for table in ("events", "jobs", "source_status"):
+            self.conn.execute(f"DELETE FROM {table}")
+        self.add(status="applied", applied_at=store.now())
+        self.conn.execute("INSERT OR REPLACE INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) VALUES (?, 'Mail', ?, ?, '', 1)",
+                          ("inbox:imap" if source == "gmail" else "inbox:gmail", store.now(), store.now()))
+        self.conn.commit()
+        self.cfg = {**support.CFG, "inbox": {"source": source}}
+
+        def look(page):
+            page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt && stateDrawn === stateAsked")
+            return page.text_content(".waiting-mail-line")
+        with mock.patch.object(doctor, "mail_check", return_value={"ok": True if set_up else None, "what": "Mail", "for": ""}):
+            return self.browse(look, "#pipeline/waiting")
+
+    def test_it_says_which(self):
+        for source, set_up in (("gmail", True), ("imap", True), ("imap", False)):
+            with self.subTest(source=source, set_up=set_up):
+                self.assertIn("Mail hasn't been read yet." if set_up else "Pyrite isn't reading your mail", self.line(source, set_up))
 
 
 class TailorThisOneFirst(test_announce.InTheBrowser):

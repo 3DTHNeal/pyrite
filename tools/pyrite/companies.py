@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import interviews, score, store
+from . import interviews, score, store, worksearch
 from .outcomes import company_key
 
 # What each kind of sign says, as a sentence whose subject is the employer.
@@ -231,9 +231,13 @@ def _names(jobs: list[dict[str, Any]], given: str) -> list[str]:
 
 
 def _touched(conn) -> tuple[set[int], dict[int, str]]:
-    """The jobs with an interview, held or booked, and the last day each job had one, or you logged reaching out."""
-    days: dict[int, str] = {row[0]: store.local_day(row[1]).isoformat() for row in conn.execute(
-        "SELECT job_id, MAX(ts) FROM events WHERE kind = ? GROUP BY job_id", (store.REACHED_OUT,))}
+    """The jobs with an interview, held or booked, and the last day each job had one, or you reached out: the day the note
+    names, as Work search has it, which may be before the day it was logged."""
+    days: dict[int, str] = {}
+    for job_id, ts, detail in conn.execute("SELECT job_id, ts, detail FROM events WHERE kind = ?", (store.REACHED_OUT,)):
+        logged = store.local_day(ts)
+        named = worksearch._outreach(detail, logged)
+        days[job_id] = max(days.get(job_id, ""), (named[0] if named else logged).isoformat())
     today = datetime.now().astimezone().date().isoformat()
     for job_id, at in conn.execute("SELECT job_id, at FROM rounds"):
         if at[:10] <= today:

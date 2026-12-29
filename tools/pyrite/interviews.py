@@ -19,7 +19,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from . import util
-from .store import ACTIVE, ONE_NAME_FROM, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, day_of, get_job, get_meta, log_event, now, set_meta
+from .store import ACTIVE, ONE_NAME_FROM, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, day_applied, day_of, get_job, get_meta, log_event, now, set_meta
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -54,6 +54,22 @@ def _when(raw: Any) -> str:
         except ValueError:
             pass
     raise ValueError("Give the round's day as YYYY-MM-DD, with a time as YYYY-MM-DDTHH:MM if you know it.")
+
+
+# How far from this year a round's can be, either way: a year mistyped in the day box, such as 0207 or 2072, isn't taken.
+YEARS_OFF = 2
+
+
+def check_year(conn, job_id: int, raw: Any, round_id: int = 0) -> None:
+    """Refuse a day typed for a round, a new one or `round_id`, whose year is further off than YEARS_OFF, unless the
+    application had been sent by then or the round has that day already."""
+    at, job = _when(raw), _sent(conn, job_id)
+    if round_id and at[:10] == str(_own_round(conn, job_id, round_id)["at"])[:10]:
+        return
+    year, now_year = int(at[:4]), date.today().year
+    first = min(now_year - YEARS_OFF, day_applied(job).year)
+    if not first <= year <= now_year + YEARS_OFF:
+        raise ValueError(f"The round's year, {at[:4]}, isn't within {YEARS_OFF} years of this one. Check it.")
 
 
 def _text(raw: Any, label: str, limit: int) -> str:
@@ -240,11 +256,18 @@ def undo_round(conn, job_id: int, round_id: int, moment: datetime | None = None)
     number = conn.execute("INSERT INTO rounds (id, job_id, at, kind, with_whom, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                           (number, *(row[name] for name in ("job_id", "at", "kind", "with_whom", "notes", "created_at")))).lastrowid
     names = {f"round-{round_id}": f"round-{number}"}
+    # One left that day which the removal left off, and which has no note now, had its interview put back on the record since,
+    # so there it stays, this round with it.
+    that_day = str(row["at"])[:10]
+    noted = {activity for (activity,) in conn.execute("SELECT activity FROM work_search_off WHERE day = ?", (that_day,))}
+    beside = {f"round-{each}" for each in day_rounds(conn, number, that_day)}
+    put_back = any(activity in beside and activity not in noted for activity, _day, _at in after["off"])
     for activity, day, _at in after["off"]:
         if [activity, day] not in [entry[:2] for entry in before["off"]]:
             conn.execute("DELETE FROM work_search_off WHERE activity = ? AND day = ?", (activity, day))
-    conn.executemany("INSERT OR IGNORE INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)",
-                     [(names.get(activity, activity), day, at) for activity, day, at in before["off"]])
+    if not put_back:
+        conn.executemany("INSERT OR IGNORE INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)",
+                         [(names.get(activity, activity), day, at) for activity, day, at in before["off"]])
     conn.execute("DELETE FROM events WHERE id = ? AND kind = 'round_removed'", (kept["event"],))
     conn.execute("DELETE FROM meta WHERE key = ?", (key,))
     if _around(conn, job_id, [number], row["at"][:10])["step"] == after["step"]:

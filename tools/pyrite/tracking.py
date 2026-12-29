@@ -112,9 +112,9 @@ def _came_first(conn, job, status: str, day: date) -> list[tuple[str, date]]:
 
 def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) -> str | None:
     """Put the day an application was sent right. What was dated by it alone goes with it: its timeline line, its
-    follow-up, and for an earlier application, whose outcome has no day of its own, the day that came. Undo puts it all
+    follow-up, its being off the work search record, and for an earlier application, whose outcome has no day of its own, the day that came. Undo puts it all
     back. Answers the timeline line, or None when that's the day already on record."""
-    from . import recorded_twice  # which imports modules that import this one
+    from . import recorded_twice, worksearch  # which import modules that import this one
     was = job["applied_at"]
     if not was:
         raise ValueError("This one hasn't been sent, so it has no day to change.")
@@ -145,6 +145,7 @@ def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) 
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?", (*changes.values(), job["id"]))
     conn.executemany("UPDATE events SET ts = ? WHERE id = ?", [(ts, number) for number, _ in moved])
     store.read_mail_back(conn, day)
+    worksearch.redated(conn, job["id"], old, day)
     line = f"Applied on: {old} → {day}"
     keep_undo(conn, job["id"], {**before, "moved": moved, "undone": f"Applied on: {day} → {old}, undone"})
     return line
@@ -165,6 +166,7 @@ def record_applied(conn, job_id: int, on: str, note: str, follow_up_days: int = 
     remind = (day + timedelta(days=follow_up_days)).isoformat()
     conn.execute("UPDATE jobs SET status_changed_at = ?, next_action_date = ? WHERE id = ?", (applied_at, remind, job_id))
     store.read_mail_back(conn, day)
+    store.first_sent(conn, job_id)
     # The timeline line goes on the day you applied too, so it reads in order with what came after.
     conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ? AND kind = 'applied')", (applied_at, job_id))
 
@@ -457,13 +459,14 @@ def _marks(conn, job) -> dict[str, Any]:
     return {"job": job["posting_closed_at"], "listings": [list(row) for row in rows]}
 
 
-def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
-    """Keep what `before_change` saw, if the button changed the job, along with the status it left it at."""
+def keep_undo(conn, job_id: int, before: dict[str, Any]) -> int | None:
+    """Keep what `before_change` saw, if the button changed the job, along with the status it left it at. Answers which
+    move it was, for Undo to name (`last_move`), or None where nothing moved."""
     job = get_job(conn, job_id)
     if all(job[key] == value for key, value in before["fields"].items()):
         # Nothing moved, as when a stale second tab presses what the first already did, so the last change is still
         # the one Undo takes back, and the tab that made it can still undo it.
-        return
+        return None
     after = {key: job[key] for key in UNDO_FIELDS}
     before = {**before}
     # Kept only where the button changed them, as Posting is gone and Reopen do: a board check marks a posting down too,
@@ -474,6 +477,13 @@ def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
     if had and job["sent_files"]:
         before["sent"] = store.sent_after(job, had)
     conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps({**before, "after": after, "to": job["status"]}), job_id))
+    return int(before["event"])
+
+
+def last_move(job) -> int | None:
+    """Which move Undo would take back: the timeline's last line before it, which no other move of a job has."""
+    kept = _kept(job)
+    return int(kept["event"]) if kept else None
 
 
 def _kept(job) -> dict[str, Any] | None:
@@ -553,13 +563,16 @@ def _instead(job) -> str:
     return "" if job["status"] in (*store.ACTIVE, "passed") else " Use Reopen to move it."
 
 
-def undo(conn, job_id: int) -> str:
+def undo(conn, job_id: int, move: int | None = None) -> str:
     """Take back the last status button's change, if nothing has moved the job since and it was a few minutes ago at
-    most. Answers the status it went back to. Undo of I applied commits, since only then can its copies go."""
+    most. `move` is the one the page offered to take back, so one another window made since stays, with its own Undo.
+    Answers the status it went back to. Undo of I applied commits, since only then can its copies go."""
     job = get_job(conn, job_id)
     kept = _kept(job)
     if kept is None:
         raise ValueError(f"Nothing to undo on this job.{_instead(job)}")
+    if move is not None and move != last_move(job):
+        raise ValueError(f"This job has changed since, so that can't be undone.{_instead(job)}")
     # A round added with the move that has notes or another time by now holds words of yours, so it isn't taken off.
     added = kept.get("rounds") or []
     if _moved_since(job, kept) or any(row not in interviews.rounds(conn, job_id) for row in added):
@@ -579,6 +592,10 @@ def undo(conn, job_id: int) -> str:
         _drop_rounds(conn, job_id, kept)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in UNDO_FIELDS)}, undo = NULL WHERE id = ?",
                  (*fields.values(), job_id))
+    if job["applied_at"]:
+        from . import worksearch  # Here, since it's built on modules that read this one.
+        # Unsent, it's no application you took off the record, so one you record later, on that day too, is on it.
+        worksearch.redated(conn, job_id, store.day_applied(job), store.day_applied(get_job(conn, job_id)) if fields["applied_at"] else None)
     if "down" in kept:
         conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (kept["down"]["job"], job_id))
         conn.executemany("UPDATE listings SET closed_at = ?, gone_by = ? WHERE source_key = ? AND source_id = ? AND job_id = ?",

@@ -12,6 +12,7 @@ a chat app, or to deposit a check they send you. A posting that says it would ne
 things is warning you about scams, not running one.
 """
 import re
+from collections.abc import Callable
 from functools import lru_cache
 
 from .util import sentence_at
@@ -95,16 +96,81 @@ SCAM_TEXT = (
 # Postings warn about scams in the same words: "we will never charge an application fee". Those aren't tells.
 DENIAL = re.compile(r"\b(?:never|not|no|without|nor)\b|n['’]t\b", re.I)
 
+# An employer's notice about recruitment fraud says what the frauds ask, not what the posting does: "If anyone claiming
+# to be from Contoso asks you to pay a processing fee, please report it". The frauds have to be who the sentence is about,
+# and what they ask, say or hold has to lead straight to the tell. "Beware of scams. You must pay a processing fee" and
+# "Scammers are about, so we ask you to pay a processing fee" are a scam's own words.
+_FRAUDS = (r"(?:(?:some|many|any|these|other|online|certain|unknown|criminals?) )*(?:(?:scammers?|fraudsters?|impost[eo]rs?|impersonators?|criminals"
+           r"|bad actors)|(?:fraudulent|fraud|fake|phony|bogus|unauthori[sz]ed|scam) (?:[\w-]+ ){0,2}(?:recruiters?|individuals?|people|persons?|part(?:y|ies)"
+           r"|compan(?:y|ies)|organi[sz]ations?|agents?|agenc(?:y|ies)|employers?|accounts?|e-?mails?|messages?|postings?|offers?|ads?|websites?|sites?|profiles?|representatives?)"
+           r"|(?:anyone|anybody|someone|somebody|individuals?|people|persons?|parties|those|recruiters?)(?: [\w-]+){0,3}"
+           r" (?:(?:claim|pretend|purport)(?:s|ing)? (?:to|that|they|he|she)|(?:pos|masquerad)(?:es|ing|e) as|impersonat(?:es|ing|e))"
+           r"(?:(?: be| represent| work for| be from| be with| be part of)?(?: one of)? (?:our|us)\b)?)")
+_FRAUDS_ACT = re.compile(
+    r"^\W*(?:[a-z][\w ]{0,30}: )?(?:please )?(?:(?:note|be aware|be advised|remember|(?:we|you) (?:are|have been|may be) (?:made )?aware) that )?"
+    r"(?:there (?:are|have been) (?:(?:\w+ )?(?:reports|cases|instances) of )?|(?:beware|be (?:wary|cautious|careful)) of |watch (?:out )?for )?(?:if |when )?"
+    rf"(?:an? )?{_FRAUDS}\b(?:, (?:posing|pretending|claiming|impersonating|purporting|using|often|including)(?: [\w'’&-]+){{1,10}},)?"
+    # Nothing between that could begin what somebody else does. "And" leads only to what the frauds do next.
+    r"(?: (?!(?:we|our|us|i|my|and|so|but|because|since|as|while|therefore|hence|thus|which|why|if|unless|until|yet|though|although|before|after|then)\b)"
+    r"[\w'’&-]+){0,16}(?: and(?: then| also| may| might| will| often)*)? "
+    r"(?P<how>(?:ask|request|require|instruct|tell|urge|invite|want|direct|encourage|pressure|expect)(?:s|ing)? (?P<whom>you|applicants|candidates|people"
+    r"|victims|job[ -]?seekers)(?: to| that)?(?: (?!(?:you|we|our|us|i|and|so|but|because|then)\b)[\w'’-]+){0,2}"
+    r"|(?:say|claim|tell|state|insist|promise|demand|request|require|ask)(?:s|ing)?(?: (?:you|applicants|candidates|people))?(?: that)?(?: an?| the| your)?"
+    r"|(?:conduct|hold|offer|do|run|arrange|schedule|request|set up)(?:s|ing)?(?: (?:fake|bogus|online|text|virtual|chat|job|their|all))*) $", re.I)
+_COMPANY_ENDING = re.compile(r",? (?:Inc|Ltd|Corp|Co|LLC)\b\.?(?= [a-z]+)")
+_SENTENCE_REACH = 300  # A notice's sentence that runs on for longer after the tell isn't read as one.
+_THINGS = (r"(?:(?:an?|any|or|nor|your|bank|banking|personal|financial|sensitive|account|credit|debit|gift|cards?|social|security|numbers?|identity"
+           r"|passport|details|information|data|money|payments?|deposits?|application|training|processing|registration|background|checks?|fees?"
+           r"|equipment|text|sms|messages?|email|chat|apps?|online|whats ?app|telegram|signal|we ?chat)(?:\s+|$))+")
+# What each part of a notice's sentence may say after the tell: more that the frauds ask for, or what to do about them. All
+# else may be the posting's own asking: "..., the real one is @fabrikam_hr", "...; always pay it by Zelle", "... to another account".
+_PARTS = re.compile(r"[,;:()/–—]|\s-+\s|\b(?:and|or|so|then|but|while|because|since|when|where"
+                    r"|whereas|though|although|unless|until|before|after|which|who)\b", re.I)
+_MORE_OF_THEIRS = re.compile(
+    rf"(?:(?:by|via|with|in|using|over|through|for) )?(?:the )?{_THINGS}|(?:to )?(?:ask|request|require|demand|collect)(?:s|ing)? (?:you )?(?:for )?{_THINGS}"
+    rf"|to (?:deposit|cash)(?: it)?|to (?:share|provide|give) {_THINGS}|for (?:an?|your) (?:home )?office|up ?front|in advance"
+    r"|(?:in (?:exchange|return) for|as (?:a condition|part) of|to (?:get|secure|receive|be considered for)) (?:an?|the|your|their) "
+    r"(?:(?:fake|hiring|application|interview|job) )?(?:job|offer|interview|process|employment)"
+    r"|(?:it|this|that|they)(?: is| are|['’]s|['’]re) (?:not (?:from |with )?us|(?:an? )?(?:scam|frauds?|fraudulent|scammers))"
+    r"|(?:please )?(?:do not|don['’]?t|never) (?:reply|respond|engage|pay(?: it| them| anything)?)", re.I)
+_REPORT_IT = re.compile(r"(?:(?:please|immediately|you should|kindly) )*(?:(?:report|forward|ignore|delete|block) (?:it|them|this|that|these)"
+                        r"|(?:tell|contact|notify|inform|alert|email|call) (?:us|the (?:police|authorities)|our)|let us know)\b", re.I)
+_THE_REAL = r"\b(?:the|our) (?:real|official|genuine|legitimate|actual|correct|right|true|proper) "
+# What a part of the sentence that says to report them can't name: "report it to our Telegram", "call us and we'll take it by card".
+_ITS_OWN = re.compile(r"\b(?:whats ?app|telegram|we ?chat|signal|fees?|payments?|zelle|venmo|paypal|cash|card|phone)\b", re.I)
+
+
+def _a_notice(said: str, tell: int, after: str) -> bool:
+    """Whether a sentence, `said` up to the end of a tell that starts at `tell` and then `after`, gives the tell to frauds and
+    says nothing more of its own."""
+    return bool(_FRAUDS_ACT.search(said[:tell])) and not re.search(_THE_REAL, said, re.I) and all(
+        not part or _MORE_OF_THEIRS.fullmatch(part) or (_REPORT_IT.match(part) and not _ITS_OWN.search(part))
+        for part in map(str.strip, _PARTS.split(after)))
+
+
+def _of_frauds(text: str, match: re.Match[str]) -> bool:
+    """Whether a tell is what the sentence says frauds do. A notice excuses only what its own sentence gives to the frauds, so
+    in doubt it's a scam."""
+    before = re.split(r"[.!?\n]", _COMPANY_ENDING.sub("", text[max(0, match.start() - 300):match.start()]))[-1]
+    after = re.split(r"[.!?](?!\w)|\n", text[match.end():match.end() + _SENTENCE_REACH])
+    whole = len(after) > 1 or match.end() + _SENTENCE_REACH >= len(text)
+    return whole and _a_notice(before + match.group(0), len(before), after[0])
+
 
 def _said(pattern: re.Pattern[str], text: str, unless: tuple[re.Pattern[str], ...] = (DENIAL, EMPLOYER_PAYS),
-          reach: int = 60) -> re.Match[str] | None:
+          reach: int = 60, excused: Callable[[str, re.Match[str]], bool] = lambda text, match: False) -> re.Match[str] | None:
     """Where the text says it, rather than saying it never would, or something else `unless` finds in the sentence
-    up to there."""
+    up to there, or that `excused` lets off."""
     for match in pattern.finditer(text):
         sentence = re.split(r"[.!?\n]", text[max(0, match.start() - reach):match.start()])[-1]
-        if not any(other.search(sentence) for other in unless):
+        if not any(other.search(sentence) for other in unless) and not excused(text, match):
             return match
     return None
+
+
+def _tell(pattern: re.Pattern[str], text: str, watched: bool) -> re.Match[str] | None:
+    """Where the text has a scam's tell, rather than denying it, or warning of it on a `watched` board."""
+    return _said(pattern, text, excused=_of_frauds) if watched else _said(pattern, text)
 
 
 @lru_cache(maxsize=20000)
@@ -128,20 +194,24 @@ def evergreen(description: str) -> str:
 
 
 @lru_cache(maxsize=20000)
-def scam_signs(description: str) -> tuple[str, ...]:
-    """The scam tells in a posting's text. Empty means none."""
-    return tuple(label for label, pattern in SCAM_TEXT if _said(pattern, description or ""))
+def scam_signs(description: str, watched: bool = False) -> tuple[str, ...]:
+    """The scam tells in a posting's text. Empty means none. In text that came from a board you watch (`watched`), its
+    employer's notice about recruitment fraud isn't one. In any other, such as what you paste in, a scam can carry the same
+    notice and ask in words no list has, so there it still counts. discover.scam_signs says which a job's is."""
+    return tuple(label for label, pattern in SCAM_TEXT if _tell(pattern, description or "", watched))
 
 
 def rejection(title: str, description: str) -> str:
-    """Why the sweep should drop a posting that passed the filters: "not_open", "scam", or nothing."""
+    """Why the sweep should drop a posting that passed the filters, from a board you watch: "not_open", "scam", or nothing."""
     if not_an_opening(title, description):
         return "not_open"
-    return "scam" if scam_signs(description) else ""
+    return "scam" if scam_signs(description, watched=True) else ""
 
 
 @lru_cache(maxsize=2000)
 def sentence(reason: str, description: str) -> str:
     """The sentence of a posting that `rejection` gives `reason` for, or "" where its title alone is why."""
-    found = _no_opening(description) if reason == "not_open" else next(filter(None, (_said(pattern, description) for _, pattern in SCAM_TEXT)), None)
+    # What the posting asks itself comes before a notice, which counts only in text you pasted in.
+    found = _no_opening(description) if reason == "not_open" else next(filter(None, (
+        _tell(pattern, description, watched) for watched in (True, False) for _, pattern in SCAM_TEXT)), None)
     return sentence_at(description, *found.span()) if found else ""

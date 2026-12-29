@@ -293,6 +293,111 @@ class PlainText(Tmp):
                                             "- Walked the night shift\n- Trained 3 new guards\n"
                                             f"### Kestrel Diner\n#### Kitchen Manager |{place_said} | Jun 2016 – May 2018\n- Ran a crew of 4 cooks")
 
+    HOSPITAL = "Harborlight Hospital, Reno, NV   March 2019 - Present"
+
+    def test_a_title_under_its_employers_dates_keeps_what_follows_its_dash(self):
+        """The rest was dropped with nothing said, from resume.md and the Timeline."""
+        for title in ("Staff Nurse - Intensive Care", "Registered Nurse - Pediatrics", "Charge Nurse – Telemetry (32 beds)", "Warehouse Lead – Night Shift",
+                      "Teacher – 5th Grade Math", "Intensive Care - Staff Nurse", "Staff Nurse (Intensive Care) - Nights", "Staff Nurse, Intensive Care"):
+            for bullet in ("- Care for 2 patients a shift", "Cared for 2 patients a shift on a busy unit."):
+                with self.subTest(title=title, bullet=bullet):
+                    self.assertEqual(self.jobs(f"{self.HOSPITAL}\n{title}\n{bullet}"),
+                                     f"### Harborlight Hospital | Mar 2019 – Present\n#### {title} | Reno, NV\n{bullet}")
+
+    def test_only_what_is_the_titles_stays_with_it(self):
+        for line, title in (("Staff Nurse | Intensive Care", "Staff Nurse, Intensive Care"), ("Staff Nurse - Reno, NV", "Staff Nurse"),
+                            ("Staff Nurse - Harborlight Hospital", "Staff Nurse"), ("Staff Nurse - Night Shift - Reno, NV", "Staff Nurse - Night Shift")):
+            with self.subTest(line):
+                self.assertEqual(self.jobs(f"{self.HOSPITAL}\n{line}\n- Care for 2 patients a shift"),
+                                 f"### Harborlight Hospital | Mar 2019 – Present\n#### {title} | Reno, NV\n- Care for 2 patients a shift")
+        # With no employer said elsewhere, what follows the dash is one.
+        self.assertEqual(self.jobs("Staff Nurse - Harborlight Hospital   March 2019 - Present\n- Care for 2 patients a shift"),
+                         "### Harborlight Hospital\n#### Staff Nurse | | Mar 2019 – Present\n- Care for 2 patients a shift")
+
+    def test_whatever_a_jobs_line_holds_is_in_the_jobs_or_in_a_note(self):
+        for lines, lost in ((("Contoso | Fabrikam | Quillmesh | 2019 - 2020",), "Quillmesh"), (("Contoso | Software Engineer | Payments | Remote | 2019 - 2020",), "Payments"),
+                            (("Contoso, Reno, NV | Sparks, NV | 2019 - 2020", "Software Engineer"), "Sparks"), ((self.HOSPITAL, "Staff Nurse - Intensive Care"), None)):
+            with self.subTest(lines):
+                found = self.draft("\n".join([*lines, "- Care for 2 patients a shift"]))
+                if lost:
+                    self.assertTrue(any(lost in note for note in found.notes), found.notes)
+                    self.assertNotIn(lost, found.text)
+                else:
+                    self.assertFalse(any("Left" in note for note in found.notes), found.notes)
+
+    def test_a_department_before_at_is_the_titles(self):
+        for team, employer in (("Telemetry", "Maumee Valley Medical Center"), ("ICU", "Maumee Valley Medical Center"), ("Produce", "Dunmore Foods"),
+                               ("2nd Shift", "Redbird Logistics"), ("5th Grade", "Lincoln Elementary")):
+            for line in (f"Charge Nurse, {team} at {employer}, March 2020 to Present", f"Charge Nurse, {team} @ {employer}   March 2020 - Present"):
+                with self.subTest(line):
+                    self.assertEqual(self.jobs(f"{line}\n- Lead a crew of 8"),
+                                     f"### {employer}\n#### Charge Nurse, {team} | | Mar 2020 – Present\n- Lead a crew of 8")
+
+    def test_an_employer_with_at_in_its_name_keeps_it(self):
+        for employer in ("The Inn at Mill Bay", "Garden Center at Dunmore Foods", "University of Ohio at Lima"):
+            with self.subTest(employer):
+                self.assertEqual(self.jobs(f"Desk Agent, {employer}, March 2020 to Present\n- Lead a crew of 8"),
+                                 f"### {employer}\n#### Desk Agent | | Mar 2020 – Present\n- Lead a crew of 8")
+        found = self.draft("Program Manager, Women at Work, March 2020 to Present\n- Lead a crew of 8")
+        self.assertTrue(any("If the employer's name starts with 'Women', change both." in note for note in found.notes), found.notes)
+
+    def test_dates_over_a_job_are_kept_as_written_and_named(self):
+        """Dates alone on a line can be over the job below or under the one above, so none is a job's by a guess."""
+        for named in ("Warehouse Lead\nRedbird Logistics, Joliet, IL", "Redbird Logistics, Joliet, IL\nWarehouse Lead", "Warehouse Lead, Redbird Logistics, Joliet, IL",
+                      "Warehouse Lead | Redbird Logistics | Joliet, IL", "Department Lead, Produce\nGreenway Market, Macon, GA",
+                      "Teacher – 5th Grade Math, Pinecrest Elementary School"):
+            with self.subTest(named):
+                rows = f"April 2019 - Present\n{named}\n- Lead a crew of 18\n2013 - 2016\nOrder Picker\nKessler Foods, Romeoville, IL\n- Picked 150 cases an hour"
+                found = self.draft(rows)
+                self.assertIn(f"## Experience\n{rows}\n", found.text)
+                for dates in ("April 2019 - Present", "2013 - 2016"):
+                    self.assertIn(f"Found dates but no title or employer, so the line was kept as written: {dates!r}", found.notes)
+
+    def test_dates_that_may_be_the_next_jobs_are_named(self):
+        rows = "Jan 2022 - Present\nWarehouse Lead, Redbird Logistics\nFeb 2019 - Jan 2022\nOrder Picker, Kessler Foods\nJun 2016 - Feb 2019\nBarista, Tern Cafe"
+        said = ("Read 'Feb 2019 - Jan 2022' as the dates of 'Warehouse Lead', the job over it. If your dates are over each job, they're the next one's.",
+                "Read 'Jun 2016 - Feb 2019' as the dates of 'Order Picker', the job over it. If your dates are over each job, they're the next one's.")
+        self.assertEqual([note for note in self.draft(rows).notes if "the next one's" in note], list(said))
+        # Under each job, they're plainly its own.
+        self.assertEqual(self.draft("\n".join(rows.splitlines()[1:5])).notes, [])
+
+    def test_dates_under_a_job_or_over_none_are_read_as_before(self):
+        under = ("Warehouse Lead\nRedbird Logistics, Joliet, IL\nApril 2019 - Present\n- Lead a crew of 18\n"
+                 "Order Picker\nKessler Foods, Romeoville, IL\n2013 - 2016\n- Picked 150 cases an hour")
+        self.assertEqual(self.jobs(under), "### Redbird Logistics\n#### Warehouse Lead | Joliet, IL | Apr 2019 – Present\n- Lead a crew of 18\n"
+                                           "### Kessler Foods\n#### Order Picker | Romeoville, IL | 2013 – 2016\n- Picked 150 cases an hour")
+        for lines in ("April 2019 - Present\n- Lead a crew of 18", "April 2019 - Present\nKept the dock running\n- Lead a crew of 18"):
+            with self.subTest(lines):
+                self.assertEqual(self.jobs(lines), lines)
+
+    def test_a_contact_line_loses_the_word_that_names_each_detail(self):
+        for said in ("Phone: 775-555-0142 | Email: sam@example.com | Reno, NV", "Cell: 775-555-0142 · E: sam@example.com · Location: Reno, NV",
+                     "Tel. 775-555-0142 | sam@example.com | Reno, NV", "P: 775-555-0142 | E: sam@example.com | Address: Reno, NV",
+                     "Phone | 775-555-0142 | Email Address | sam@example.com | Reno, NV", "Phone:\t775-555-0142\nEmail:\tsam@example.com\nReno, NV"):
+            with self.subTest(said):
+                self.assertIn("# Sam Okoro\n@ Reno, NV · 775-555-0142 · sam@example.com\n\n", self.draft("Contoso, 2019 - 2020", top=f"Sam Okoro\n{said}\n\n").text)
+        # A word before what isn't a way to reach you stays.
+        found = self.draft("Contoso, 2019 - 2020", top="Sam Okoro\nReno, NV | sam@example.com | GitHub: sokoro\n\n")
+        self.assertIn("@ Reno, NV · sam@example.com · GitHub: sokoro\n", found.text)
+
+    def test_a_heading_is_never_your_name(self):
+        for first in ("CONTACT", "Contact", "SKILLS", "Profile"):
+            with self.subTest(first):
+                found = self.draft("Contoso, 2019 - 2020", top=f"{first}\nsam@example.com | 419-555-0100\n")
+                self.assertNotRegex(found.text, r"(?m)^# ")
+                self.assertTrue(any("'# Your Name'" in note for note in found.notes), found.notes)
+        named = resumeimport.draft(self.write("r.txt", "CONTACT\nsam@example.com\nExperience\nContoso, 2019 - 2020\n"), "Sam Okoro")
+        self.assertTrue(named.text.startswith("# Sam Okoro\n@ sam@example.com\n"), named.text)
+        # A name in capitals still is one, over a heading of its own.
+        self.assertTrue(self.draft("Contoso, 2019 - 2020", top="SAM OKORO\nCONTACT\nsam@example.com\n").text.startswith("# Sam Okoro\n"))
+
+    def test_many_jobs_are_read_in_linear_time(self):
+        def read(jobs):
+            resumeimport.convert([resumeimport.Line(row.removeprefix("- "), row.startswith("- ")) for n in range(jobs) for row in (
+                "Sam Okoro" if not n else "- Kept the logs", "Experience" if not n else "- Kept the books", "April 2010 - May 2011", f"Warehouse Lead - Dock {n}",
+                f"Fabrikam {n}, Reno, NV", "- Lead a crew", f"Contoso {n}, Reno, NV   2008 - 2010", f"Clerk - Desk {n} - Nights")])
+        support.assert_linear(self, read, 200)
+
     def test_the_rest_of_a_wrapped_bullet_stays_with_it_over_a_job(self):
         long = "- Ran the help desk for four sites and trained the night crew on the new"
         for bullet, rest in ((long, "Kestrel Radio System"), ("- Moved 14 offices to", "Harbor Point, Toledo, OH"),
@@ -584,6 +689,76 @@ class Files(Tmp):
         with self.assertRaises(resumeimport.Refused) as caught:
             resumeimport.read(self.write("fake.docx", "not a zip at all"))
         self.assertIn("didn't open as a Word document", str(caught.exception))
+
+    CONTACT = ("CONTACT", "Phone: 419-555-0100", "sam@example.com", "Reno, NV")
+    LISTS = ("EDUCATION", "B.A., Prairie State University, 2011", "SKILLS", "Desmos", "Lesson plans")
+    NAME = ("Sam Okoro", "High School Math Teacher")
+    JOBS = ("PROFILE", "Math teacher with 13 years in public schools.", "EXPERIENCE", "Math Teacher", "Cedar Fork High School, Reno, NV", "August 2018 - Present",
+            "* Led 9 teachers.", "* Wrote the algebra course.", "Algebra Teacher", "Millrace Middle School, Sparks, NV", "August 2011 - June 2018", "* Taught 5 sections.")
+
+    def tabled(self, *rows, above=()):
+        """What's read from a .docx with these paragraphs over a table of these rows, each a cell's lines, one for a merged row."""
+        import docx
+
+        document = docx.Document()
+        for text in above:
+            document.add_paragraph(text)
+        table = document.add_table(rows=0, cols=max(map(len, rows)))
+        for row in rows:
+            cells = table.add_row().cells
+            for cell, lines in zip([cells[0].merge(cells[-1])] if len(row) == 1 else cells, row, strict=True):
+                for n, text in enumerate(lines):
+                    paragraph = cell.add_paragraph() if n else cell.paragraphs[0]
+                    paragraph.add_run(text.removeprefix("* "))
+                    if text.startswith("* "):
+                        paragraph.style = "List Bullet"
+        path = self.dir / "table.docx"
+        document.save(str(path))
+        return resumeimport.draft(path)
+
+    @unittest.skipUnless(HAVE_DOCX, "python-docx isn't installed: pip install -r tools/requirements.txt")
+    def test_a_docx_in_two_columns_is_read_as_its_pdf_is(self):
+        """The left cell's lines came first, so "Contact" was the name and your own name a skill."""
+        side = (*self.CONTACT, *self.LISTS)
+        jobs = ("# Sam Okoro\n= High School Math Teacher\n@ Reno, NV · 419-555-0100 · sam@example.com\n\n## Summary\nMath teacher with 13 years in public schools.\n\n"
+                "## Experience\n### Cedar Fork High School\n#### Math Teacher | Reno, NV | Aug 2018 – Present\n- Led 9 teachers.\n- Wrote the algebra course.\n"
+                "### Millrace Middle School\n#### Algebra Teacher | Sparks, NV | Aug 2011 – Jun 2018\n- Taught 5 sections.\n\n"
+                "## Education\n- B.A., Prairie State University, 2011\n\n## Skills\n- Desmos\n- Lesson plans\n")
+        for said, rows, above in (("the name beside", [(side, (*self.NAME, *self.JOBS))], ()), ("the name above", [(side, self.JOBS)], self.NAME),
+                                  ("the name in a row across", [(self.NAME,), (side, self.JOBS)], ()), ("jobs on the left", [((*self.NAME, *self.JOBS), side)], ()),
+                                  ("a column between them", [(side, (), (*self.NAME, *self.JOBS))], ()),
+                                  ("a row for each part", [(self.CONTACT, (*self.NAME, *self.JOBS[:2])), (self.LISTS, self.JOBS[2:])], ())):
+            with self.subTest(said):
+                found = self.tabled(*rows, above=above)
+                self.assertEqual(found.text, jobs)
+                self.assertEqual(found.notes, ["Read this file as two columns, one after the other. Check that each line is under its own heading."])
+
+    @unittest.skipUnless(HAVE_DOCX, "python-docx isn't installed: pip install -r tools/requirements.txt")
+    def test_a_docx_whose_table_is_read_across_still_is(self):
+        above = (*self.NAME, "Reno, NV | sam@example.com")
+        for said, rows in (("headings beside", [(self.JOBS[2:3], self.JOBS[3:]), (self.LISTS[2:3], self.LISTS[3:])]),
+                           ("dates beside", [(("EXPERIENCE",), ()), (("August 2018 - Present",), ("Math Teacher, Cedar Fork High School", "* Led 9 teachers.", "* Wrote."))]),
+                           ("two lists", [(("SKILLS", "Desmos", "Classroom"), ("LANGUAGES", "Spanish", "Tagalog"))])):
+            with self.subTest(said):
+                found = self.tabled(*rows, above=above)
+                self.assertFalse(any("two columns" in note for note in found.notes), found.notes)
+                body = found.text[found.text.index("## "):]
+                order = [body.index(text.removeprefix("* ").title() if text.isupper() else text.removeprefix("* ")) for row in rows for cell in row for text in cell
+                         if not text.startswith("August") and ", " not in text]
+                self.assertEqual(order, sorted(order))
+
+    @unittest.skipUnless(HAVE_DOCX, "python-docx isn't installed: pip install -r tools/requirements.txt")
+    def test_dates_in_a_cell_beside_each_job_are_never_the_next_jobs(self):
+        """A common layout: a row a job, with only its dates on the right, which are read after what was done there."""
+        jobs = (("Sous Chef", "Marrow & Rye", "* Ran a line of 6.", "2023 \u2013 2026"), ("Line Cook", "The Copper Pot", "* Worked grill.", "2021 \u2013 2023"),
+                ("Barista", "Tern Cafe", "* Opened the shop.", "2018 \u2013 2021"))
+        found = self.tabled(*[(job[:3], job[3:]) for job in jobs], above=(*self.NAME, "Reno, NV | sam@example.com", "EXPERIENCE"))
+        for heading in (row for row in found.text.splitlines() if row.startswith("#### ")):
+            title, *_, dates = heading.removeprefix("#### ").split(" | ")
+            self.assertIn((title, dates), [(job[0], job[3]) for job in jobs])
+        for job in jobs:
+            with self.subTest(job[0]):
+                self.assertTrue(job[3] in "".join(row for row in found.text.splitlines() if job[0] in row) or any(job[3] in note for note in found.notes), found.notes)
 
     @unittest.skipUnless(HAVE_DOCX, "python-docx isn't installed: pip install -r tools/requirements.txt")
     def test_a_docx_with_list_bullets_a_table_and_a_header(self):

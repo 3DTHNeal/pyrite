@@ -866,7 +866,7 @@ class Edges304(Dashboard):
         self.open_panel(job)
         self.js("() => pickDrawerTab('overview')")
         self.page.locator("#drawer details.add-round summary").click()
-        self.page.locator("#drawer input[aria-label=\"Round's day\"]").fill("2031-03-04")
+        self.page.locator("#drawer input[aria-label=\"Round's day\"]").fill(f"{date.today().year + 1}-03-04")
         self.page.locator("#drawer input[aria-label=\"Round's time (optional)\"]").fill("14:30")
         kind = self.page.locator("#drawer select[aria-label='Kind of round']")
         picked = kind.locator("option").nth(1).get_attribute("value")
@@ -879,7 +879,7 @@ class Edges304(Dashboard):
         kept = self.js("""() => [document.querySelector('#drawer details.add-round').open,
           ...["Round's day", "Round's time (optional)", "Kind of round", "Who it's with"].map((label) =>
             document.querySelector(`#drawer [aria-label="${label}"]`).value)]""")
-        self.assertEqual(kept, [True, "2031-03-04", "14:30", picked, "The hiring manager"])
+        self.assertEqual(kept, [True, f"{date.today().year + 1}-03-04", "14:30", picked, "The hiring manager"])
         # Once the round is added, the form starts empty again.
         with self.page.expect_response(lambda r: r.url.endswith(f"/api/job/{job}")):
             self.page.locator("#drawer").get_by_role("button", name="Add round").click()

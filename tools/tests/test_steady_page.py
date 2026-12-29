@@ -186,6 +186,194 @@ class OnePressOneJob(Steady):
         self.assertEqual(self.statuses(ids), ["passed", "new", "new", "new"])
 
 
+class MovedInAnotherWindow(Steady):
+    """A button pressed on a page from before another window moved the job on takes nothing back: it's refused, with where the
+    job is now, and the page shows it there."""
+    BEHIND = "is at Offer now, and this page was older. Nothing was changed."
+    MOVES = {"applied": ("applied", "interviewing", "offer"), "new": ("passed",)}
+
+    def moved(self, look, address, status="applied", **kw):
+        """`look` on a page whose first job goes on to what MOVES says once it's drawn."""
+        self.clear()
+        ids = self.jobs(status, count=2, **({"applied_at": "2026-12-01T12:00:00+00:00", "applied_day": "2026-12-01"} if status == "applied" else {}))
+
+        def elsewhere(page):
+            self.up(page)
+            page.wait_for_selector(".stage-open, #radar tr[data-id]")
+
+            def move():
+                for to in self.MOVES[status]:
+                    store.set_status(self.conn, ids[0], to)
+                self.conn.commit()
+            return look(page, ids[0], move)
+        return ids[0], self.browse(elsewhere, address, **kw)
+
+    @staticmethod
+    def press(page, where, label):
+        """The first button so named there, with the menu it's in open."""
+        button = page.locator(f"{where} button:text-is('{label}')").first
+        button.evaluate("(el) => { for (let fold = el.closest('details'); fold; fold = fold.parentElement.closest('details')) fold.open = true; }")
+        button.click()
+
+    def test_on_a_stages_page_its_refused_and_then_shown_as_it_is(self):
+        def look(page, job, move):
+            page.click(f"[aria-controls='waiting-status-{job}']")
+            move()
+            self.press(page, f"#waiting-status-{job}", "Interview")
+            page.wait_for_selector("#toast:not([hidden])")
+            said = page.locator("#toast").inner_text()
+            page.wait_for_function("(id) => state.jobs.find((job) => job.id === id).status === 'offer'", arg=job)
+            page.wait_for_selector(f"#stage-page .stage-open[data-job='{job}']", state="detached")
+            return said
+        job, said = self.moved(look, "#pipeline/waiting")
+        self.assertEqual(said.strip(), f"Halcyon {self.BEHIND}")
+        self.assertEqual(self.status(job), "offer")
+
+    def test_undo_i_applied_leaves_what_another_window_logged_since(self):
+        self.clear()
+        job = self.jobs("shortlisted", count=2)[0]
+        server.apply_action(self.conn, job, {"action": "applied_without_draft"}, CFG)
+        self.conn.commit()
+
+        def look(page):
+            self.up(page)
+            page.evaluate("(id) => openJob(id)", job)
+            page.wait_for_selector("#drawer .job-actions summary")
+            server.apply_action(self.conn, job, {"action": "heard_back", "kind": "interview"}, CFG)
+            self.conn.commit()
+            self.press(page, "#drawer", "Undo I applied")
+            page.wait_for_function("() => document.querySelector('#refresh-error').innerText.includes('changed since')")
+        self.browse(look, "#pipeline/waiting")
+        self.assertEqual(self.status(job), "interviewing")
+
+    def test_undo_in_a_message_leaves_another_windows_move(self):
+        self.clear()
+        job = self.jobs("applied", count=2, applied_at="2026-12-01T12:00:00+00:00", applied_day="2026-12-01")[0]
+
+        def look(page):
+            self.up(page)
+            page.click(f"[aria-controls='waiting-status-{job}']")
+            self.press(page, f"#waiting-status-{job}", "Got a reply")
+            page.wait_for_selector("#toast button:text-is('Undo')")
+            server.apply_action(self.conn, job, {"action": "heard_back", "kind": "offer"}, CFG)
+            self.conn.commit()
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_function("() => document.querySelector('#toast').innerText.includes('changed since')")
+        self.browse(look, "#pipeline/waiting")
+        self.assertEqual(self.status(job), "offer")
+
+    def test_a_press_that_moved_nothing_offers_no_undo(self):
+        """It was pressed in another window first, so what Undo would take back is that window's."""
+        for where, label, body in (("panel", "Rejected", {"action": "heard_back", "kind": "rejected"}), ("card", "Got a reply", {"action": "heard_back", "kind": "reply"}),
+                                   ("card", "Rejected", {"action": "heard_back", "kind": "rejected"}), ("panel", "Pass", {"action": "status", "status": "passed"}),
+                                   ("panel", "Posting is gone", {"action": "posting_gone"})):
+            for first in (True, False):
+                with self.subTest(label, where=where, first=first):
+                    self.conn.execute("DELETE FROM listings")  # Posting is gone gives a job one.
+                    self.clear()
+                    sent = body["action"] == "heard_back"
+                    job = self.jobs("applied" if sent else "shortlisted", count=2, **({"applied_at": "2026-12-01T12:00:00+00:00", "applied_day": "2026-12-01"} if sent else {}))[0]
+
+                    def look(page, job=job, where=where, label=label, body=body, first=first):
+                        self.up(page)
+                        if where == "panel":
+                            page.evaluate("(id) => openJob(id)", job)
+                            page.wait_for_selector("#drawer .job-actions summary")
+                        else:
+                            page.click(f"[aria-controls='waiting-status-{job}']")
+                        if not first:
+                            server.apply_action(self.conn, job, body, CFG)
+                            self.conn.commit()
+                        self.press(page, "#drawer" if where == "panel" else f"#waiting-status-{job}", label)
+                        page.wait_for_selector("#toast:not([hidden])")
+                        said = page.locator("#toast").inner_text()
+                        return "Halcyon" in said, page.locator("#toast button").count()
+                    self.assertEqual(self.browse(look, "#pipeline/waiting" if sent else "#radar"), (True, int(first)))
+
+    def test_in_its_panel_too(self):
+        def look(page, job, move):
+            page.evaluate("(id) => openJob(id)", job)
+            page.wait_for_selector("#drawer .job-actions summary")
+            move()
+            self.press(page, "#drawer .job-actions", "Interview")
+            page.wait_for_selector("#refresh-error .callout")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Accept')")
+            said = page.locator("#refresh-error").inner_text()
+            # Meant after all, it's the panel's own way back, from a page that shows where it is.
+            self.press(page, "#drawer .job-actions", "Back a stage")
+            page.wait_for_selector("#toast button:text-is('Undo')")
+            return said
+        job, said = self.moved(look, "#pipeline/waiting")
+        self.assertIn(f"Halcyon {self.BEHIND}", said)
+        self.assertEqual(self.status(job), "interviewing")
+
+    def test_a_press_refused_for_a_reason_of_its_own_shows_where_the_job_is_too(self):
+        """An offer taken in another window: a reply logged there says why it can't be, on a page that shows it taken."""
+        def look(page, job, move):
+            page.evaluate("(id) => openJob(id)", job)
+            page.wait_for_selector("#drawer .job-actions summary")
+            move()
+            self.press(page, "#drawer .job-actions", "Got a reply")
+            page.wait_for_selector("#refresh-error .callout")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Reopen')")
+            return page.locator("#refresh-error").inner_text()
+        with mock.patch.dict(self.MOVES, {"applied": ("offer", "accepted")}):
+            job, said = self.moved(look, "#pipeline/waiting")
+        self.assertIn("You took this offer", said)
+        self.assertEqual(self.status(job), "accepted")
+
+    def test_ghosted_leaves_a_rejection_alone(self):
+        def look(page, job, move):
+            page.evaluate("(id) => openJob(id)", job)
+            page.wait_for_selector("#drawer .job-actions summary")
+            move()
+            self.press(page, "#drawer .job-actions", "Ghosted")
+            page.wait_for_selector("#refresh-error .callout")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Reopen')")
+            # The menu it was in is shut, or it would hang over the reason.
+            self.assertEqual(page.locator("#drawer .job-actions details[open]").count(), 0)
+            return page.locator("#refresh-error").inner_text()
+        with mock.patch.dict(self.MOVES, {"applied": ("applied", "rejected")}):
+            job, said = self.moved(look, "#pipeline/waiting")
+        self.assertIn("Halcyon is rejected now, and this page was older. Nothing was changed.", said)
+        self.assertEqual(self.status(job), "rejected")
+
+    def test_tailor_in_prospects_leaves_a_pass_alone(self):
+        def look(page, job, move):
+            move()
+            page.click(f"#radar tr[data-id='{job}'] button:text-is('Tailor')")
+            page.wait_for_selector(f"#radar tr[data-id='{job}']", state="detached")
+            return page.locator("#toast").inner_text()
+        job, said = self.moved(look, "#radar", "new")
+        self.assertIn("Halcyon is passed now, and this page was older. Nothing was changed.", said)
+        self.assertEqual(self.status(job), "passed")
+
+    def test_i_applied_without_a_draft_leaves_a_pass_alone(self):
+        def look(page, job, move):
+            page.evaluate("(id) => openJob(id)", job)
+            page.wait_for_selector("#drawer .job-actions summary")
+            move()
+            self.press(page, "#drawer .job-actions", "I applied without a draft")
+            page.click("#drawer .applied-form button:text-is('Record it')")
+            page.wait_for_selector("#refresh-error .callout")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Undo pass')")
+            return page.locator("#refresh-error").inner_text()
+        job, said = self.moved(look, "#radar", "new")
+        self.assertIn("Halcyon is passed now, and this page was older. Nothing was changed.", said)
+        self.assertEqual(self.status(job), "passed")
+
+    def test_a_press_that_moves_it_on_goes_through(self):
+        def look(page, job, move):
+            page.click(f"[aria-controls='waiting-status-{job}']")
+            move()
+            self.press(page, f"#waiting-status-{job}", "Rejected")
+            page.wait_for_selector("#toast button:text-is('Undo')")
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_function("(id) => state.jobs.find((job) => job.id === id).status === 'offer'", arg=job)
+        job, _ = self.moved(look, "#pipeline/waiting")
+        self.assertEqual(self.status(job), "offer")
+
+
 class AMessageWithUndoStays(Steady):
     def test_a_check_that_ends_by_itself_waits_its_turn(self):
         ids = self.jobs()
@@ -450,6 +638,28 @@ class AsSoonAsItsSaved(Steady):
         self.assertNotIn("Written before you answered", shown)
         self.assertNotIn("Rework", shown)
         self.assertEqual(shown, after)  # What the page said by itself is what the server then says.
+
+
+class WhatTheReportSays(Steady):
+    """The line over a field report that's out of date tells what you did since from what Pyrite did."""
+
+    def test_your_moves_and_pyrites_own_are_said_apart(self):
+        self.jobs()
+        self.conn.execute("INSERT INTO briefings (ts, body) VALUES (?, 'Judged 4 postings.')", (store.now(),))
+        self.conn.commit()
+
+        def look(page):
+            self.up(page)
+            return [page.evaluate("""(since) => { state.briefing.since = since; state.briefing.changed = []; state.briefing.pick = null; renderBriefing();
+                return document.querySelector("#briefing").textContent; }""", since) for since in
+                ({"applied": 2, "passed": 1, "expired": 1}, {"expired": 1}, {"expired": 2, "judged": 1}, {"judged": 3}, {"applied": 1}, {})]
+        both, one, more, judged, yours, none = self.browse(look, "#todo")
+        self.assertIn("is out of date: since then you applied to 2 jobs and passed on 1, and Pyrite passed on 1 whose closing date has gone by.", both)
+        self.assertIn("is out of date: since then Pyrite passed on 1 whose closing date has gone by.", one)
+        self.assertIn("is out of date: since then Pyrite passed on 2 whose closing dates have gone by and 1 it judged a skip.", more)
+        self.assertIn("is out of date: since then Pyrite passed on 3 it judged a skip.", judged)
+        self.assertIn("is out of date: since then you applied to 1 job.", yours)
+        self.assertNotIn("out of date", none)
 
 
 class SelectedText(Steady):

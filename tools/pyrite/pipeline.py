@@ -78,7 +78,7 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
 
     def ranked(row) -> dict[str, Any]:
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
-        job = {**job_dict(row), **score.freshness(dict(row), cfg, today, swept_at)}
+        job = {**job_dict(row), **score.freshness(dict(row), cfg, today, swept_at), "scam_signs": discover.scam_signs(conn, row)}
         signals.apply(job, signals.read(dict(row), cfg, context, folder))
         place_now(job, row, cfg, context)
         job["flags"] = score.flags_now(job["flags"], row["title"], row["description"], cfg)
@@ -652,6 +652,10 @@ def build_trouble(job) -> str | None:
 BOARD_FIELDS = ("title", "location", "workplace", "comp", "url", "posted_at", "first_posted_at")
 
 
+# How the note on a pass by a judging run begins.
+JUDGED_SKIP = "Triage: "
+
+
 def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any] | None = None, held: str = "") -> None:
     """Record a verdict on a posting that's still being weighed. Skip passes on it, and anything else shortlists it.
 
@@ -670,7 +674,7 @@ def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any
                  (fit, "" if held else reason, held or None, kept, job_id))
     reason = store.REASON_HELD if held else reason
     if fit == "skip":
-        set_status(conn, job_id, "passed", f"Triage: {reason}")
+        set_status(conn, job_id, "passed", f"{JUDGED_SKIP}{reason}")
     elif job["status"] == "new":
         set_status(conn, job_id, "shortlisted", f"Triage {fit}: {reason}")
 

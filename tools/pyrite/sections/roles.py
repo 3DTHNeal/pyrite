@@ -357,7 +357,7 @@ def try_title(title: str, cfg: dict[str, Any]) -> dict[str, Any]:
     for track in _tracks(cfg):
         if not isinstance(track, dict):
             continue
-        plain = next((words for words in _strings(track.get("titles")) if re.search(score.plain_pattern(words), title, re.I)), None)
+        plain = next((words for words in _strings(track.get("titles")) if re.search(score.title_pattern(words), title, re.I)), None)
         pattern = None if plain else next((p for p in _strings(track.get("title")) if re.search(p, title, re.I)), None)
         if plain is None and pattern is None:
             continue
@@ -396,8 +396,8 @@ def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> di
             listed_before, listed_after = discover._at_best(conn, old), discover._at_best(conn, new)
             for row in rows:
                 # Against the settings as they are, not the stored score, so what's shown is what this change does.
-                was, was_reason = discover.judge(listed_before(row), old)
-                verdict, reason = discover.judge(listed_after(row), new)
+                was, was_reason = discover.judge(conn, listed_before(row), old)
+                verdict, reason = discover.judge(conn, listed_after(row), new)
                 named = {"id": row["id"], "company": row["company"], "title": row["title"], "before": was.score,
                          "track_before": was.track}
                 if reason:

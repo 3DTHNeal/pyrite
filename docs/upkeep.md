@@ -41,7 +41,7 @@ A copy on this computer is lost with it. Under **A second folder** in the same s
 - When a drive is unplugged, some systems leave an empty folder where it goes. If your earlier copies aren't in it, Pyrite writes nothing there and says so. If you did move them, save the folder again to start over.
 - **Show what's there** lists its copies with **Put back**, and so does `pyrite restore`. After a lost disk, make a new workspace, name the same folder, and put the old workspace's newest copy back. Put back restores the database alone: stop the dashboard, unzip the newest `pyrite-…-files.zip` that has `profile/facts.md` and `applications/` in it into the new workspace, over its `profile/`, `applications/` and `data/`, and start it again. The zip has no database, so it doesn't touch the one you put back. One made by an older Pyrite has nothing for `data/`.
 
-Without a second folder, the backup is the database alone: the rest is kept by a workspace made with `pyrite init --git`, or by copying the whole workspace folder.
+Without a second folder, the backup is the database alone: the rest is kept only by committing to a workspace made with `pyrite init --git`, or by copying the whole workspace folder.
 
 ## Tidying the applications folder
 

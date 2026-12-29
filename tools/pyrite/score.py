@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from functools import lru_cache
+from itertools import pairwise
 from typing import Any
 
 from . import nearby, phrases, quality
@@ -18,15 +19,16 @@ from .util import FileStamp
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
 # The line says why it was last raised, so two branches that both raise it conflict when they merge, rather than sharing
 # one number (#831).
-VERSION = 15  # 15: a whole state under places counts every town in it
+VERSION = 16  # 16: a place that lists several towns or countries is read for each, and a plain title takes its plural
 # The first that keeps a posting naming your town with no state (names_your_town). One left out before it is read again.
 TOWN_ALONE_VERSION = 10
 # The first that counts a city as its area, keeps a preferred city's postings outside yours, and takes a title with no
 # senior word near home. One left out for its title or place before it is read again.
 AREA_VERSION = 11
 # The first that takes a town around a place of yours, named with no state, as one that may be yours, and a town's state in
-# words, or, since 15, every town in a state you list. The same is read again.
-SUBURB_VERSION = 15
+# words, or, since 15, every town in a state you list, or, since 16, each town and country a place names, and a plain title's
+# plural. The same is read again.
+SUBURB_VERSION = 16
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
@@ -437,7 +439,6 @@ def freshness(job: dict[str, Any], cfg: dict[str, Any], today: date, swept_at: s
         "is_new": age is not None and age <= rules["new_days"] and not changes and not ghost and not unconfirmed,
         # The latest full sweep didn't see it: its board failed, left the watch list, or Workday's search left it out unanswered.
         "unconfirmed": unconfirmed,
-        "scam_signs": list(quality.scam_signs(description)),
         "ghost_risk": bool(ghost),
         "ghost_reason": ", ".join(ghost),
         # Workday adds -1, -2 and so on to a link when a requisition has more than one posting. A hint, so it costs no points.
@@ -662,7 +663,41 @@ def local_patterns(loc_cfg: dict[str, Any]) -> list[str]:
 
 def title_patterns(track: dict[str, Any]) -> list[str]:
     """A [[track]]'s patterns under `title`, and its plain job-title words under `titles`, as patterns."""
-    return list(track.get("title", [])) + [plain_pattern(words) for words in _plain(track.get("titles"))]
+    return list(track.get("title", [])) + [title_pattern(words) for words in _plain(track.get("titles"))]
+
+
+# What a title's level is written as, after the job: "Software Engineer II", "Technician 3".
+_TITLE_LEVEL = re.compile(r"[IVX]+|\d+", re.I)
+
+
+@lru_cache(maxsize=4096)
+def title_pattern(phrase: str) -> str:
+    """plain_pattern for a role type's job title, with the job as one or many: "registered nurse" matches "Registered
+    Nurses - ICU" too, and "director of nursing" matches "Directors of Nursing". Only what lets a posting in is read
+    this widely. What leaves one out, such as a title you never want or a dealbreaker, is matched as you wrote it."""
+    words = _place_words(str(phrase))
+    if not words:
+        return r"(?!)"
+    job = len(words) - 1
+    while job and _TITLE_LEVEL.fullmatch(words[job]):
+        job -= 1
+    jobs = {job, *(at - 1 for at, word in enumerate(words) if at and word.lower() == "of")}
+    return rf"(?<!\w){_BETWEEN.join(_one_or_many(word) if at in jobs else re.escape(word) for at, word in enumerate(words))}(?!\w)"
+
+
+def _one_or_many(word: str) -> str:
+    """A pattern for a noun and its plural, whichever it's written as."""
+    if len(word) < 2 or not word.isalpha():
+        return re.escape(word)
+    one = re.escape(word)
+    for ending, less, more in (("[^aeiou]ies", 3, "(?:y|ies)"), ("(?:ch|sh|ss|x|z)es", 2, "(?:es)?"), ("men", 3, "m[ae]n"),
+                               ("man", 3, "m[ae]n"), ("person", 6, "(?:persons?|people)"), ("[^aeiou]y", 1, "(?:y|ies)"),
+                               ("(?:ch|sh|ss|x|z)", 0, "(?:es)?"), ("(?:us|is|ics)", 0, "")):
+        if re.search(rf"{ending}$", word, re.I):
+            return one[:len(one) - less] + more
+    if word[-1] in "sS":
+        return one[:-1] + "s?" if len(word) > 4 else one
+    return one + "s?"
 
 
 # Where one place ends and the next begins inside a place a posting lists between "|" or ";": " or ", or a slash with
@@ -916,9 +951,77 @@ def lists_your_town(location: str, places: tuple[str, ...], description: str = "
     """Whether one of the places a posting lists, read alone, is only a town of `places` with no state, as "Boston | Atlanta |
     Denver (United States)" has your Denver (#763), or of the towns `around` them (nearby.names_around). Enough to keep it,
     and less than names_your_town says of its place. The rest of the list may say it's another country's (_listed_abroad)."""
-    listed = [place for place in nearby._LISTED.split(location[:nearby.MAX_READ]) if place.strip()]
+    listed = [each for place in nearby._LISTED.split(location[:nearby.MAX_READ]) if place.strip()
+              for each in ([place] if _only_your_town(place, places, description, link, around) else _apart(place, nearby._stamp("place")))]
     yours = [place for place in listed if _only_your_town(place, places, description, link, around)]
     return bool(yours) and not _listed_abroad(yours, [place for place in listed if place not in yours], places)
+
+
+# What else stands between two towns a posting lists, and the places with an "and" in their own name.
+_ALSO_LISTED = re.compile(r"\s*/\s*|\s+(?:and|&)\s+", re.I)
+_ONE_NAME = re.compile(r"\b(?:trinidad\s+(?:and|&)\s+tobago|antigua\s+(?:and|&)\s+barbuda|bosnia\s+(?:and|&)\s+herzegovina)\b", re.I)
+
+
+@lru_cache(maxsize=20000)
+def _apart(place: str, _places: FileStamp) -> tuple[str, ...]:
+    """The towns in one place a posting lists, as "Dallas/Madison", "Dallas and Madison" and "Austin, Madison, New York City
+    (United States)" have several, or the place as it is. "Madison, Alabama" and "Madison/Ontario" are one, and so is
+    "Madison, New York", which has a Madison. A town with no state takes a later one's where that state has it too, as in
+    "Madison and Huntsville, AL"."""
+    from . import deadline  # Imported here, as it imports this module.
+    pieces = [place] if _ONE_NAME.search(place) else [piece for piece in _ALSO_LISTED.split(place) if piece.strip()]
+    alone = [said[0] if len(said := nearby._said(piece)) == 1 else "" for piece in pieces]
+    if len(pieces) > 1 and (any(_is_area(said) for said in alone if said) or any(one and two and _of_a_country(one, two) for one, two in pairwise(alone))):
+        return (place,)
+    found = [each for piece in pieces for each in _by_commas(piece)]
+    later: list[str] = []
+    for at in range(len(found) - 1, -1, -1):
+        states = [state for _town, state in nearby.towns_beside(found[at])]
+        if not states and (theirs := next((state for state in later for town in nearby.towns_alone(found[at]) if deadline.in_us(town, state)), None)):
+            found[at] = f"{found[at]}, {theirs}"
+        later += states
+    return tuple(found)
+
+
+def _is_area(part: str) -> bool:
+    """Whether a part of a place is a state, a province or a country, and not a town. New York and Washington may be either."""
+    return ((nearby._state(part) is not None and part.lower() not in ("new york", "washington"))
+            or part in PROVINCES or part.lower() in _BY_NAME or part in _BY_CODE or FOREIGN.fullmatch(part) is not None)
+
+
+# Counties and states abroad that share their names with US towns, after a town they have: "Boston, Lincolnshire". One that
+# is as well known as a US city, as Norfolk and Durham are, isn't here.
+_REGIONS_ABROAD = frozenset(("berkshire", "cheshire", "cumbria", "hampshire", "lancashire", "lincolnshire", "northumberland", "surrey", "sussex",
+                             "wiltshire", "yorkshire", "queensland", "tasmania", "victoria"))
+
+
+def _of_a_country(town: str, after: str) -> bool:
+    """Whether the name after a town is the country or the region abroad that it's in, though a US town has that name too, as in
+    "Lima, Peru" and "Melbourne, Victoria". Chicago and Lincolnshire, and Houston and Victoria, are two towns of one state."""
+    from . import deadline  # Imported here, as it imports this module.
+    if deadline._COUNTRY_NAME.fullmatch(after) or after.lower() in ("russia", "cuba"):
+        return True
+    return after.lower() in _REGIONS_ABROAD and (nearby.normalize(town), after.lower()) not in (("chicago", "lincolnshire"), ("houston", "victoria"))
+
+
+def _by_commas(piece: str) -> list[str]:
+    """The towns commas join in a place, where each part is a town Pyrite knows, or the place as it is."""
+    from . import deadline  # Imported here, as it imports this module.
+    towns = [said for part in piece.split(",") if (said := nearby._said(part))]
+    if len(towns) < 2 or any(len(said) > 1 or _is_area(said[0]) for said in towns):
+        return [piece]
+    for at, (town,) in enumerate(towns):
+        state = nearby._state(town)
+        # "Boston, New York" is two cities, as _states_said reads it, and "Madison, New York" is one, in New York, as is anything
+        # the country follows.
+        if at and state and (not nearby.have() or deadline.in_us(towns[at - 1][0], state) or (at == len(towns) - 1 and US_MARKER.search(piece))):
+            return [piece]
+        if at and _of_a_country(towns[at - 1][0], town):
+            return [piece]
+        if not (state or nearby.listed_anywhere(town) or deadline.known_abroad(nearby._town_name(town))
+                or any(deadline._known_us(town, code) for code in deadline._TOWNS_US)):
+            return [piece]
+    return [town for (town,) in towns]
 
 
 def _listed_abroad(yours: list[str], others: list[str], places: tuple[str, ...]) -> bool:
@@ -1047,8 +1150,25 @@ def names_no_town(location: str, loc_cfg: dict[str, Any]) -> bool:
     said = [nearby._said(place) for place in places]
     if not any(said):
         return not (away and US_MARKER.search(location))
+    if any(_whole_countries(place, countries, away) for place in places):
+        return True
     return any(all(MULTI_LOCATION.match(part) or nearby._state(part) in states or _BY_NAME.get(part.lower()) in countries for part in parts)
                and (bool(parts) or (not away and bool(US_MARKER.search(place)))) for place, parts in zip(places, said, strict=True))
+
+
+def _whole_countries(place: str, countries: set[str], away: bool) -> bool:
+    """Whether one place a posting lists is the US and other countries and no more, as "US/Canada" is, or North America. For
+    someone whose places are all abroad (`away`), only where one of the `countries` they're in is among them."""
+    parts = [part for part in map(nearby._clean, re.split(rf"{nearby._PARTS.pattern}|{_ALSO_LISTED.pattern}", nearby._undot(place), flags=re.I)) if part]
+    others = [part for part in parts if not nearby._COUNTRY.match(part)]
+    if [part.lower() for part in others] == ["north america"]:
+        return not away or not countries.isdisjoint({"Canada", "Mexico"})
+    named = {_BY_NAME.get(part.lower()) or (_BY_CODE.get(part) if part not in US_STATES else None) for part in others}
+    # "Peru, United States" is as likely the town in Illinois.
+    a_town = any(nearby.listed_anywhere(part) for part in others if part.lower() not in ("canada", "mexico"))
+    if not others or len(others) == len(parts) or None in named or a_town:
+        return False
+    return not away or not countries.isdisjoint(named)
 
 
 def _home_abroad(loc_cfg: dict[str, Any]) -> list[tuple[str, ...]]:

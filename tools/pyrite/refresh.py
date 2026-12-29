@@ -72,6 +72,8 @@ REFRESHABLE = ("ready", "needs_fix")
 # The copy of each file from before a run, kept in the job's folder while it runs and after.
 PREVIOUS_OF = keepdraft.PREVIOUS_OF
 PREVIOUS = PREVIOUS_OF[DRAFT]
+# Draft again writes the notes from the start too, and they may hold lines you wrote.
+PREVIOUS_AGAIN = {**PREVIOUS_OF, NOTES: "notes.previous.md"}
 ATTEMPTS = 3
 TIME_LIMIT_MINUTES = 20
 # Said while one goes, in place of a Stop: three tries at most share that time.
@@ -617,7 +619,8 @@ def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, 
     left = _on_disk(ROOT / folder, changes(which, cfg))
     # The copies from before this run, kept while it runs. A run that fails puts back the copies that were there
     # before it, so an earlier version kept there, such as the one before your own edit, isn't lost.
-    previous = {path.parent / PREVIOUS_OF[path.name]: content for path, content in kept.items() if path.name in PREVIOUS_OF}
+    copied = PREVIOUS_AGAIN if which == AGAIN_KIND else PREVIOUS_OF
+    previous = {path.parent / copied[path.name]: content for path, content in kept.items() if path.name in copied}
     earlier = {path: path.read_bytes() if path.exists() else None for path in previous}
     judged: list[dict[str, Any]] = []
     try:
@@ -649,7 +652,7 @@ def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, 
             conn.commit()
             return False
         refused = [name for name in keep.put_back() if name in left]
-        copies = [PREVIOUS_OF[name] for name in refused if name in PREVIOUS_OF]
+        copies = [copied[name] for name in refused if name in copied]
         if copies:
             # The only copies of the earlier draft now, so they stay.
             detail = f"{not_put_back(refused).lstrip()} The earlier version is in {' and '.join(copies)}, in its folder."

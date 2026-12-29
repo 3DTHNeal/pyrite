@@ -192,6 +192,7 @@ class OneJobQuestions(Spend):
                 self.assertEqual(len(found), 4)
                 self.assertIn("only if it passes the assay", found[1])
                 self.assertIn(file, found[1])
+                self.assertEqual("notes.previous.md" in found[1], which == "again")
 
     def test_what_only_this_draft_needs_said_stays(self):
         found = self.asked("startRefresh(job, 'letter', { value: 'Lead with the test rig' })", hand_edited=True)

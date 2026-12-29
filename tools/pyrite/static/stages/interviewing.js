@@ -48,6 +48,14 @@ function interviewingFirst(jobs, groups) {
   return next || (jobs.length === 1 ? jobs[0] : null);
 }
 
+// With no job at this stage, those at an earlier one with a round to come, or "": To do and their panels have the round.
+function interviewingBooked(ctx) {
+  const booked = ctx.state.jobs.filter((job) => job.round_ahead && ["applied", "responded"].includes(job.status));
+  if (!booked.length) return "";
+  if (booked.length > 1) return `${booked.length} jobs at earlier stages have a round booked: ${booked.map((job) => job.company).join(", ")}. Log Interview on each and it comes here.`;
+  return `${booked[0].company} has a round booked and is at ${statusName(booked[0].status)}. Log Interview on it and it comes here.`;
+}
+
 stagePage("interviewing", {
   lede(ctx) {
     const groups = interviewingGroups(ctx.jobs);
@@ -63,7 +71,7 @@ stagePage("interviewing", {
     }
     return ctx.jobs.length ? `${said} None has a date yet, so give each its next step.` : said;
   },
-  empty: "No interviews in progress. When an employer asks to talk, log Interview on the job and it comes here.",
+  empty: (ctx) => interviewingBooked(ctx) || "No interviews in progress. When an employer asks to talk, log Interview on the job and it comes here.",
   render(ctx) {
     const memo = ctx.memo;
     memo.open = memo.open || {};
@@ -159,9 +167,9 @@ function interviewingBriefPill(job, detail) {
   // Until the job's record comes, whether there's a brief isn't known, so say nothing rather than "No brief".
   if (!detail) return null;
   if (run && run.state === "failed") return pill("warn", "Brief failed", run.detail || "The last interview prep didn't pass");
-  // Orange only when there's something to do about it: a job with no folder has no resume to write a brief from.
+  // Orange only when there's something to do about it: with no resume in the job's folder, there's nothing to write a brief from.
   const days = daysUntil(job.next_action_date);
-  const soon = Boolean(job.app_folder) && days !== null && days >= 0 && days <= INTERVIEWING_SOON;
+  const soon = !detail.prep_blocked && days !== null && days >= 0 && days <= INTERVIEWING_SOON;
   return pill(soon ? "warn" : "muted", "No brief yet", soon ? "It's coming up soon and there's no interview prep brief for it" : "No interview prep brief for it yet");
 }
 
@@ -225,7 +233,7 @@ function interviewingBrief(ctx, job, detail) {
   if (!file) {
     return interviewingBlock("Prep brief", failed,
       h("p", {}, "What they're likely to ask and the true evidence to answer with, each gap with an honest answer, and questions to ask them. Claude writes it from the posting, the resume you sent, your notes and your fact bank."),
-      interviewingPrepButton(job, false));
+      interviewingPrepButton(job, detail, false));
   }
   const reading = Boolean(ctx.memo.reading[job.id]);
   const briefId = `interviewing-brief-${job.id}`;
@@ -239,15 +247,14 @@ function interviewingBrief(ctx, job, detail) {
   const written = run && run.state === "done" ? `Written ${ago(run.at)}. ` : "";
   return interviewingBlock("Prep brief", failed,
     h("p", { class: "muted" }, `${written}Read it against what you remember: the assay catches invented numbers and terms, not a true fact framed misleadingly.`),
-    h("div", { class: "row" }, read, fileLink(file, "Open the file"), interviewingPrepButton(job, true)),
+    h("div", { class: "row" }, read, fileLink(file, "Open the file"), interviewingPrepButton(job, detail, true)),
     reading ? interviewingBriefText(ctx, job, file, briefId) : null);
 }
 
-// Write the brief, or write it again. The demo runs no Claude, and a job with no folder has no resume to work from,
-// so the button says which up front rather than being pressed and refused.
-function interviewingPrepButton(job, again) {
-  const why = inDemo() ? DEMO_NO_RUNS
-    : !job.app_folder ? "This job has no application folder with a resume, so there's nothing to prepare from." : null;
+// Write the brief, or write it again. The demo runs no Claude, and with no resume in the job's folder there's nothing to
+// work from, so the button says which up front rather than being pressed and refused.
+function interviewingPrepButton(job, detail, again) {
+  const why = inDemo() ? DEMO_NO_RUNS : detail.prep_blocked || null;
   const kept = again ? "The new brief replaces this one only if it passes the assay." : "The brief is kept only if it passes the assay.";
   const button = stageAct(job, again ? "Write it again" : "Write the brief", { action: "interview_prep" }, {
     cls: again ? "btn" : "btn primary",

@@ -11,7 +11,7 @@ from unittest import mock
 
 from support import CFG, Base, assert_linear  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import daily, deadline, discover, pay, pipeline, score, server, signals, skillage, sources, store
+from pyrite import daily, deadline, discover, pay, pipeline, postings, score, server, signals, skillage, sources, store
 
 TODAY = date(2026, 11, 8)
 
@@ -579,6 +579,66 @@ class Pay(unittest.TestCase):
                    "description": "A territory worth $2,000,000 - $4,000,000 in revenue. Base salary $90,000 - $120,000."}
         self.assertEqual(signals.comp_for(revenue), "$90,000 - $120,000")
         self.assertEqual(signals.comp_for({**revenue, "description": "Revenue of $2,000,000 - $4,000,000."}), "")
+
+
+class PayForEachPlace(Base):
+    """A posting open in several places gives the pay for each, as some states' laws ask. The first was read whatever place
+    the job is in, so Pay at least hid one that pays enough where you are."""
+    TWO = "Salary range: $70,000 - $80,000 in Texas; $95,000 - $115,000 in Wisconsin."
+
+    def test_the_range_for_the_postings_own_place(self):
+        for text, place, want in (
+                (self.TWO, "Madison, WI", "$95,000 - $115,000"), (self.TWO, "Austin, Texas, United States", "$70,000 - $80,000"),
+                ("Pay:\nTexas: $70,000 - $80,000\nWisconsin: $95,000 - $115,000", "Madison, WI", "$95,000 - $115,000"),
+                ("$70,000 - $80,000 (TX), $95,000 - $115,000 (WI)", "US-WI-Madison", "$95,000 - $115,000"),
+                ("The range is $70,000 - $80,000 for candidates in Texas or Ohio. It is $95,000 - $115,000 for those in Iowa, Illinois and Wisconsin.",
+                 "Madison, WI", "$95,000 - $115,000"),
+                ("We pay $70,000 - $80,000 in Texas, and $95,000 - $115,000 in Wisconsin.", "Madison, WI", "$95,000 - $115,000"),
+                ("$110,000 - $140,000 in the United States; $95,000 - $115,000 in Canada", "Madison, WI", "$110,000 - $140,000"),
+                ("$110,000 - $140,000 in the United States; $95,000 - $115,000 in Canada", "Toronto, Canada", "$95,000 - $115,000"),
+                ("$110,000 - $140,000 in the US; $95,000 - $115,000 in Wisconsin", "Madison, WI", "$95,000 - $115,000"),
+                ("$70,000 - $80,000 in Seattle, Washington; $95,000 - $115,000 in Washington, D.C.", "Seattle, WA", "$70,000 - $80,000"),
+                ("$50 - $60 per hour in Texas; $70 - $80 per hour in Wisconsin", "Madison, WI", "$70 - $80 per hour")):
+            with self.subTest(text=text, place=place):
+                self.assertEqual(sources.find_comp(text, "Firmware Engineer", place), want)
+
+    def test_else_the_lowest_to_the_highest(self):
+        both = "$70,000 - $115,000"
+        for text, place, want in ((self.TWO, "Remote", both), (self.TWO, "", both), (self.TWO, "Boston, MA", both), (self.TWO, "Madison, WI | Austin, TX", both),
+                                  ("$95,000 - $115,000 in California; $70,000 - $80,000 in all other locations", "Madison, WI", both),
+                                  ("$95,000 - $115,000 in California; $70,000 - $80,000 outside California", "San Jose, CA", "$95,000 - $115,000"),
+                                  ("$50 - $60 per hour in Texas; $70 - $80 per hour in Ohio", "Madison, WI", "$50 - $80 per hour")):
+            with self.subTest(text=text, place=place):
+                self.assertEqual(sources.find_comp(text, "Firmware Engineer", place), want)
+
+    def test_what_isnt_a_range_for_each_place_reads_as_it_did(self):
+        first = "$70,000 - $80,000"
+        for text, title, want in (
+                ("Engineer: $70,000 - $80,000; Senior: $95,000 - $115,000", "Firmware Engineer", first),
+                ("Senior: $70,000 - $80,000 in Texas; Staff: $95,000 - $115,000 in Wisconsin", "Firmware Engineer", first),
+                ("Senior: $70,000 - $80,000 in Texas; Staff: $95,000 - $115,000 in Wisconsin", "Staff Engineer", "$95,000 - $115,000"),
+                ("$70,000 - $80,000 in Texas. Sign-on bonus: $10,000 - $20,000 in Wisconsin.", "Firmware Engineer", first),
+                ("$70,000 - $80,000 in Texas. Relocation stipend of $5,000 - $10,000 for Wisconsin.", "Firmware Engineer", first),
+                ("Base: $70,000 - $80,000 in Texas; with commission: $95,000 - $115,000 in Texas", "Firmware Engineer", first),
+                ("Salary: $70,000 - $80,000 in Texas. You will manage $250,000 - $400,000 in Ohio.", "Firmware Engineer", first),
+                ("$70,000 - $80,000 to start; $95,000 - $115,000 in Wisconsin", "Firmware Engineer", first),
+                ("Zone 1: $70,000 - $80,000; Zone 2: $95,000 - $115,000", "Firmware Engineer", first),
+                ("$70,000 - $80,000 in Texas; CA$95,000 - CA$115,000 in Ontario, Canada", "Firmware Engineer", first)):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text, title, "Madison, WI"), want)
+
+    def test_one_stored_with_the_first_range_reads_by_its_place_now(self):
+        job = {"title": "Firmware Engineer", "location": "Madison, WI", "description": self.TWO, "comp": "$70,000 - $80,000", "source_key": "lever:acme"}
+        self.assertEqual(signals.comp_for(job), "$95,000 - $115,000")
+        # What the board itself gave, or you put on one you added, stays.
+        self.assertEqual(signals.comp_for({**job, "comp": "$75,000 - $85,000"}), "$75,000 - $85,000")
+        self.assertEqual(signals.comp_for({**job, "source_key": "manual"}), "$70,000 - $80,000")
+
+    def test_one_you_add_keeps_its_places_pay(self):
+        job = postings.add_manual_job(self.conn, CFG, "Kestrel Controls", "Firmware Engineer", "", "Madison, WI", self.TWO)
+        self.assertEqual(store.get_job(self.conn, job)["comp"], "$95,000 - $115,000")
+        shown = next(one for one in server.build_state(self.conn, CFG)["jobs"] if one["id"] == job)
+        self.assertEqual((shown["pay_low"], shown["pay_high"]), (95_000, 115_000))
 
 
 class SkillAges(unittest.TestCase):

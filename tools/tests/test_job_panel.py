@@ -16,7 +16,7 @@ from pathlib import Path
 import support
 from support import CFG, RESUME, WORKSPACE, Base
 
-from pyrite import confirmed, drafts, market, nearfact, pipeline, server, store
+from pyrite import allowed, answers, confirmed, drafts, market, nearfact, pipeline, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -398,6 +398,25 @@ class BlockedPanel(Panel):
           note: document.querySelector("#profile-view .callout.info[role=status]").innerText })""")
 
 
+class SetAsideAnswers(Panel):
+    """What the panel says once an answers.md you edited was set aside."""
+
+    def test_its_new_name_is_said_once(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        kept = "Your edited answers.md is kept as answers.previous.md."
+        answers.save_questions(self.conn, self.job, "Why us?")
+        path = self.folder / answers.RECORD
+        path.write_text(path.read_text(encoding="utf-8").replace("## Why us?", "## Why them?"), encoding="utf-8")
+        answers.save_questions(self.conn, self.job, "Why us?\nWhat else?")
+        for failed in (False, True):
+            with self.subTest(failed=failed):
+                if failed:
+                    store.log_event(self.conn, self.job, answers.FAILED, f"0 of 2 answers passed the assay. {kept}")
+                self.conn.commit()
+                said = self.panel(lambda page, dialogs: page.locator("#drawer").inner_text())
+                self.assertEqual(said.count(kept), 1)
+
+
 class BlockedLines(BlockedPanel):
     """What the panel is given for a draft blocked for a number or a term: the fact beside each number (#584), and each
     line once with the section it fits (#585) and what the record says against it (#603)."""
@@ -549,6 +568,56 @@ class BlockedLines(BlockedPanel):
                 ("- Ran 12 services", "Resume uses an em dash, which readers now take as a sign of unedited AI text.", False)):
             with self.subTest(warning=warning):
                 self.assertEqual(drafts._contradicted(line, [warning]), warning if against else "")
+
+    PEOPLE = "People management or hiring"
+    DOUBTED = f"Your facts rule out “{PEOPLE}”. If this line is about something else and true, add it."
+
+    def ruled_out(self, rule):
+        facts = self.facts.read_text(encoding="utf-8")
+        self.facts.write_text(facts.replace("- Safety certification, including ISO 26262\n", f"- Safety certification, including ISO 26262\n- {rule}\n"),
+                              encoding="utf-8")
+
+    def test_a_line_that_only_shares_a_word_with_unsupported_can_still_be_a_fact(self):
+        self.addCleanup((WORKSPACE / "data" / "allowed-findings.json").unlink, missing_ok=True)
+        self.ruled_out(self.PEOPLE)
+        job = self.blocked("- Managed schedules with 97 teams across two shifts.")
+        line = job["blocked_lines"][0]
+        self.assertEqual((line["against"], line["ruled_out"]), ("", self.PEOPLE))
+
+        def look(page, dialogs):
+            return self.ways(page), page.locator("#drawer .not-sourced button").all_inner_texts(), self.add_facts(page)
+        for allowing in (False, True):
+            with self.subTest(allowed=allowing):
+                if allowing:
+                    [finding] = [warning for warning in job["check_result"]["warnings"] if "Managed schedules" in warning]
+                    allowed.allow(self.job, finding, "These are timetables.")
+                    self.assertEqual([row["finding"] for row in self.detail()["check_result"]["allowed"]], [finding])
+                ways, buttons, seen = self.panel(look)
+                self.assertEqual(ways, ["If it isn't true, Refresh resume rewrites it from your fact bank.", self.DOUBTED])
+                self.assertEqual(buttons, ["Add it to your fact bank", "Check again"])
+                self.assertIn("Managed schedules with 97 teams across two shifts.", [value for facts in seen["sections"].values() for value in facts])
+
+    def test_each_doubted_line_is_named_beside_one_that_isnt(self):
+        self.ruled_out(self.PEOPLE)
+        job = self.blocked("- Managed spares for 97 line groups.", "- Rebuilt 97 drive test benches.", self.WON)
+        at = job["blocked_lines"][0]["line"]
+        self.assertEqual([(line["ruled_out"], bool(line["against"])) for line in job["blocked_lines"]], [(self.PEOPLE, False), ("", False), ("", True)])
+        ways = self.panel(lambda page, dialogs: self.ways(page))
+        self.assertIn(f"If line {at + 1} is true, add it to your fact bank.", ways)
+        self.assertIn(f"Your facts rule out “{self.PEOPLE}”. If line {at} is about something else and true, add it.", ways)
+
+    def test_a_term_on_a_doubted_line_can_be_approved_and_a_ruled_out_one_cant(self):
+        self.ruled_out(self.PEOPLE)
+        self.assertEqual(self.blocked("- Managed the team's Kubernetes schedules.")["terms_asked"], ["Kubernetes"])
+        self.assertEqual(self.blocked("- Led ISO 26262 certification of the brakes.")["terms_asked"], [])
+
+    def test_a_line_a_source_contradicts_isnt_offered_whatever_it_shares_a_word_with(self):
+        doubt = "Resume may claim what you've ruled out in 'Managed 9 teams', but your sources say '- People management.' is unsupported. Take the claim out."
+        against = "Resume makes an unsupported claim: 'Managed 9 teams'"
+        for findings, expected in (([doubt], ("", "People management")), ([doubt, against], (against, "People management")), ([against, doubt], (against, "People management"))):
+            with self.subTest(findings):
+                self.assertEqual((drafts._contradicted("- Managed 9 teams", findings), drafts._ruled_out("- Managed 9 teams", findings)), expected)
+        self.assertEqual(drafts._ruled_out("- Managed 8 teams", [doubt]), "")
 
     def test_a_line_under_unsupported_or_do_not_use_is_never_offered_either(self):
         job = self.blocked("- Led ISO 26262 certification with 77 audits.", f"- Ran {support.CONFIDENTIAL} on 78 rigs.", "- Ran 79 rigs.")

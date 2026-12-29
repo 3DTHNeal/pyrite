@@ -1,6 +1,7 @@
 """A board edits its posting (#764): what a job you haven't sent takes from it, what it costs to see, and what a draft written
 before it says."""
 import dataclasses
+import json
 import shutil
 import unittest
 from datetime import date, timedelta
@@ -240,6 +241,214 @@ class OnABoardThatSendsTheText(Edits):
         # The one it follows is taken as ever.
         self.check(self.posting(text=RAISED), cfg=cfg, also=other(text=RAISED, location=FAR))
         self.assertEqual((self.job()["description"], len(self.said("posting_changed"))), (RAISED, 1))
+
+
+class WhoseTextItIs(Edits):
+    """A notice about recruitment fraud is an employer's own only in text its board sent. A posting pasted in can carry the same
+    notice and ask in words no list has, and stays pasted once Pyrite links it to a board's listing."""
+    NOTICE = "If anyone claiming to be from Acme asks you to pay a processing fee, please report it."
+    PASTED = f"Battery test instruments, and a coordinator who writes to you. {NOTICE} Interviews are held in the chat app Dana sends you."
+    # Nearly all the board's own words, so Pyrite takes the two for one text.
+    NEARLY = f"{PAID} The team is small and works closely with the lab, the plant and its suppliers on each new board. {NOTICE}"
+
+    def signs(self, job=1):
+        """What Prospects, To do, the panel and a run's queue each have of it, which is one answer."""
+        state = server.build_state(self.conn, SETTINGS)
+        shown = next(each for each in state["jobs"] if each["id"] == job).get("scam_signs", [])
+        ranked = pipeline._ranker(self.conn, SETTINGS, discover.last_full_sweep(self.conn))(self.job(job))["scam_signs"]
+        self.assertEqual(server.job_detail(self.conn, job, SETTINGS)["scam_signs"], shown)
+        self.assertEqual(list(ranked), list(shown))
+        self.assertEqual(any(order.get("job_id") == job and order["kind"] == "Possible scam" for order in state["orders"]), bool(shown))
+        return bool(shown)
+
+    def pasted(self, text):
+        job = self.add(source_key="manual", source_id="mine", company="Acme", title=TITLE, location=HOME, description=text, url="https://acme-careers.example/77")
+        self.conn.commit()
+        return job
+
+    def test_a_pasted_copy_keeps_its_mark_once_linked(self):
+        for text, listed in ((self.PASTED, PAID), (self.NEARLY, self.NEARLY.replace(self.NOTICE, "")), (self.PASTED, "")):
+            with self.subTest(text[:30], listed=listed[:30]):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                job = self.pasted(text)
+                self.assertTrue(self.signs(job))
+                for _ in range(2):
+                    self.check(self.posting(text=listed))
+                    self.assertEqual((self.job(job)["source_key"], self.job(job)["description"], self.signs(job)), ("lever:acme", text, True))
+                # As an older version left the row, before it kept a print of what the board says or the board's text apart.
+                self.conn.execute("UPDATE listings SET listed_text = NULL")
+                self.conn.execute("UPDATE jobs SET board_text = NULL")
+                self.assertTrue(self.signs(job))
+                done = discover.rescore(self.conn, SETTINGS)
+                self.assertEqual((done["held"], done["kept"], self.job(job)["status"], self.signs(job)), (1, 0, "new", True))
+                # With neither kept, a check takes the board's text in the pasted one's place, and the mark goes only with that.
+                self.check(self.posting(text=listed))
+                self.assertEqual((self.job(job)["description"], self.signs(job)), (listed, False) if listed else (text, True))
+
+    def test_the_boards_own_text_has_no_mark(self):
+        self.found(text=f"{PAID} {self.NOTICE}")
+        self.assertFalse(self.signs())
+        self.conn.execute("UPDATE listings SET listed_text = NULL")
+        self.assertFalse(self.signs())
+        self.check(self.posting(text=f"{RAISED} {self.NOTICE}"))
+        self.assertEqual((self.job()["description"], self.signs()), (f"{RAISED} {self.NOTICE}", False))
+        self.assertEqual(discover.rescore(self.conn, SETTINGS)["kept"], 1)
+
+    def test_a_scam_on_a_board_has_its_mark_whoever_wrote_it(self):
+        self.found()
+        self.conn.execute("UPDATE jobs SET description = ?", (f"{PAID} You must pay a processing fee.",))
+        self.assertTrue(self.signs())
+
+    def test_a_pasted_text_the_board_has_word_for_word_is_the_boards(self):
+        text = f"{PAID} {self.NOTICE}"
+        job = self.pasted(text)
+        self.assertTrue(self.signs(job))
+        self.check(self.posting(text=text))
+        self.assertFalse(self.signs(job))
+        # And it takes the board's next version, which is the board's too.
+        self.check(self.posting(text=f"{RAISED} {self.NOTICE}"))
+        self.assertEqual((self.job(job)["description"], self.signs(job)), (f"{RAISED} {self.NOTICE}", False))
+
+    def test_a_job_added_with_no_text_has_the_boards(self):
+        job = self.pasted("")
+        self.check(self.posting(text=f"{PAID} {self.NOTICE}"))
+        self.assertEqual((self.job(job)["description"], self.signs(job)), (f"{PAID} {self.NOTICE}", False))
+
+    def test_text_you_paste_into_a_boards_posting_is_yours_until_the_board_gives_its_own(self):
+        self.light(self.posting(), answer=OSError("no answer"))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0)
+        self.found(text="")
+        tracking.edit(self.conn, 1, {"description": self.PASTED}, SETTINGS)
+        self.conn.commit()
+        self.assertTrue(self.signs())
+        self.check(self.posting(text=f"{PAID} {self.NOTICE}"))
+        self.assertEqual((self.job()["description"], self.signs()), (self.PASTED, True))
+        # Taken out again, the board's fills it.
+        tracking.edit(self.conn, 1, {"description": ""}, SETTINGS)
+        self.conn.execute("UPDATE listings SET read_at = NULL, listed_text = NULL")
+        discover._take_text(self.conn, "lever:acme", "1", self.posting(text=f"{PAID} {self.NOTICE}"), SETTINGS, store.now())
+        self.assertEqual((self.job()["description"], self.signs()), (f"{PAID} {self.NOTICE}", False))
+
+    def test_one_left_out_stays_out_with_a_pasted_scam(self):
+        self.found(text="")
+        self.conn.execute("UPDATE jobs SET left_out = 'scam', status = 'passed'")
+        tracking.edit(self.conn, 1, {"description": f"{PAID} {self.NOTICE}"}, SETTINGS)
+        self.assertEqual(discover.rescore(self.conn, SETTINGS)["back"], 0)
+        self.assertEqual([entry["sentence"] for entry in discover.left_out_for_wording(self.conn, SETTINGS)], [self.NOTICE])
+
+
+class APlaceAnOlderVersionWroteOtherwise(Edits):
+    """An Ashby job's country was written after its last office, and is now after its first, whose it is. That's no edit."""
+    WAS, NOW = "London | Madison (United Kingdom)", "London (United Kingdom) | Madison"
+    NEAR = {**SETTINGS, "watch": {"ashby": {"acme": "Acme"}}, "location": {**SETTINGS["location"], "home": "", "places": [HOME], "local": [], "local_exact": []}}
+
+    def look(self, **kw):
+        return self.check(self.posting(board="ashby", **{"text": PAID, "location": self.NOW, "workplace": "onsite", **kw}), board="ashby", cfg=self.NEAR)
+
+    def older(self, status="new", left_out=None):
+        """The job as the older version kept it, with a score no rescore gives."""
+        self.look()
+        self.conn.execute("UPDATE jobs SET location = ?, score = 7, status = ?, left_out = ?", (self.WAS, status, left_out))
+        self.conn.execute("UPDATE listings SET location = ?, listed_location = ?", (self.WAS, self.WAS))
+        self.conn.commit()
+
+    def test_it_says_nothing_and_scores_nothing(self):
+        for status in ("new", "ready", "shortlisted"):
+            with self.subTest(status):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                self.older(status)
+                before = [tuple(row) for row in self.conn.execute("SELECT kind, detail FROM events ORDER BY id")]
+                self.look()
+                self.assertEqual((self.job()["location"], self.job()["score"], self.job()["status"]), (self.NOW, 7, status))
+                self.assertEqual(self.conn.execute("SELECT location, listed_location FROM listings").fetchone()[:], (self.NOW, self.NOW))
+                self.assertEqual([tuple(row) for row in self.conn.execute("SELECT kind, detail FROM events ORDER BY id")], before)
+
+    def test_an_edit_beside_it_is_still_said(self):
+        self.older()
+        self.look(title=f"Staff {TITLE}")
+        self.assertEqual((self.said("posting_changed"), self.job()["location"]), ([f"Title is now Staff {TITLE}"], self.NOW))
+        self.look(title=f"Staff {TITLE}", location="London (United Kingdom) | Madison | Austin")
+        self.assertEqual(self.said("posting_changed")[1:], ["Place is now London (United Kingdom) | Madison | Austin, onsite"])
+
+    def test_one_left_out_for_it_is_a_prospect(self):
+        self.older("passed", "location")
+        self.look()
+        self.assertEqual((self.job()["left_out"], self.job()["status"]), (None, "new"))
+        # And one that never became a job.
+        self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs")
+        self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) VALUES ('ashby:acme', '1', 'location', ?, 'Acme', ?, ?, 'onsite')",
+                          (store.now(), TITLE, self.WAS))
+        self.conn.commit()
+        self.assertEqual((self.look()["new"], self.left_out()), (1, {}))
+
+
+class LeftOutThenEdited(Edits):
+    """A posting the filters left out, whose title, place or workplace the employer then changes."""
+    OTHER_TITLE, BAKER = f"Senior {TITLE}", "Head Baker"
+
+    def left(self):
+        row = self.conn.execute("SELECT left_out FROM source_status").fetchone()
+        return self.left_out(), json.loads(row["left_out"])
+
+    def test_one_edited_to_what_you_asked_for_is_a_prospect(self):
+        for board in ("lever", "greenhouse"):
+            with self.subTest(board):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM rejected; DELETE FROM source_status")
+                was = [self.posting("1", FAR, board=board), self.posting("2", title=self.BAKER, board=board), self.posting("3", FAR, board=board, workplace="onsite")]
+                now_ = [dataclasses.replace(was[0], location=HOME), dataclasses.replace(was[1], title=self.OTHER_TITLE, description="Kiln firmware embedded c++ python robot hardware"),
+                        dataclasses.replace(was[2], location=REMOTE, workplace="remote", description="Loom firmware embedded c++ python robot hardware")]
+                look = (lambda *listed: self.check(*listed)) if board == "lever" else (lambda *listed: self.light(*listed))
+                look(*was)
+                self.assertEqual(self.left(), ({"1": "location", "2": "title", "3": "location"}, {"location": 2, "title": 2}))
+                asked = look(*now_)
+                self.assertEqual(self.left(), ({}, {"title": 1}))
+                self.assertEqual(sorted(row["source_id"] for row in self.conn.execute("SELECT source_id FROM jobs WHERE status = 'new'")), ["1", "2", "3"])
+                if board == "greenhouse":
+                    self.assertEqual((asked, look(*now_)), (["1", "2", "3"], []))
+
+    def test_one_that_hasnt_changed_isnt_read_again(self):
+        # The board's list names no town, and the posting itself one too far, so it's read once and left out for that.
+        for place, reason, least in ((FAR, "location", 0), (HOME, "score", 1000)):
+            with self.subTest(reason), mock.patch.dict(SETTINGS["run"], min_score=least):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM rejected; DELETE FROM source_status")
+                read = self.posting(location=place, board="greenhouse")
+                listed = dataclasses.replace(read, location="3 Locations")
+                self.assertEqual(self.light(listed, reads=[read]), ["1"])
+                self.assertEqual(self.left_out(), {"1": reason})
+                for _ in range(2):
+                    self.assertEqual(self.light(dataclasses.replace(listed, title=f" {listed.title.replace(' ', '  ')}"), reads=[read]), [])
+                # The list says something else now, so it's asked for, once.
+                moved = dataclasses.replace(listed, location="4 Locations")
+                self.assertEqual((self.light(moved, reads=[read]), self.light(moved, reads=[read]), self.left_out()), (["1"], [], {"1": reason}))
+
+    def test_one_that_couldnt_be_read_is_asked_for_again(self):
+        was = self.posting("1", FAR, board="greenhouse")
+        self.light(was)
+        now_ = dataclasses.replace(was, location=HOME)
+        self.assertEqual((self.light(now_, answer=TimeoutError("timed out")), self.left_out()), (["1"], {"1": "location"}))
+        self.assertEqual((self.light(now_), self.left_out(), self.job()["status"]), (["1"], {}, "new"))
+
+    def test_an_edit_to_another_you_dont_want_stays_out_by_what_it_says_now(self):
+        self.check(self.posting("1", FAR))
+        self.check(self.posting("1", HOME, title=self.BAKER))
+        self.assertEqual(self.left_out(), {"1": "title"})
+        self.assertEqual(self.conn.execute("SELECT title, location FROM rejected WHERE source_id = '1'").fetchone()[:], (self.BAKER, HOME))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0)
+
+    def test_rows_an_older_version_left(self):
+        # One from before titles were kept says nothing to tell a change by. One with other words than the list's may have been read
+        # whole, so it's asked for once, and so many at each check. What one left out for its score had listed was never kept.
+        listed = [self.posting(str(sid), HOME, board="greenhouse", text=f"Roses {sid}.", title=TITLE) for sid in range(1, 5)]
+        for sid, reason, title, place in (("1", "score", TITLE, "Madison"), ("2", "location", TITLE, FAR), ("3", "location", TITLE, FAR), ("4", "location", TITLE, FAR)):
+            self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) VALUES ('greenhouse:acme', ?, ?, ?, 'Acme', ?, ?, '')",
+                              (sid, reason, store.now(), title, place))
+        self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts) VALUES ('greenhouse:acme', '5', 'score', ?)", (store.now(),))
+        store.set_meta(self.conn, discover.LEFT_OUT_SETTINGS, score.settings_used(SETTINGS))
+        store.set_meta(self.conn, discover.PLACES_AGAIN, "done")
+        listed += [self.posting("5", HOME, board="greenhouse")]
+        away = [dataclasses.replace(each, location=FAR) for each in listed]
+        with mock.patch.object(discover, "TEXTS_A_DAY", 2):
+            self.assertEqual([self.light(*listed, reads=away) for _ in range(3)], [["2", "3"], ["4"], []])
 
 
 class OnABoardThatListsWithoutIt(Edits):

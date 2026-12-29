@@ -380,6 +380,25 @@ class RecordedTwice(Base):
                 recorded_twice.undo(self.conn, pair)
                 self.assertEqual(self.taken(), before)
 
+    def test_the_day_put_right_while_they_are_one_leaves_one_on_the_record(self):
+        """The one kept was off the record, and goes off it again on the day it has by then, not the day it had."""
+        first, second = self.two()
+        worksearch.remove(self.conn, f"applied-{first}")
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        tracking.edit(self.conn, first, {"applied_on": "2026-12-17"}, {**CFG, **RULE})
+        recorded_twice.undo(self.conn, [first, second])
+        self.assertEqual([item["id"] for item in worksearch.activities(self.conn, TODAY)], [f"applied-{second}"])
+        self.assertEqual(self.taken(), [(f"applied-{first}", "2026-12-17")])
+        tracking.undo(self.conn, first)
+        self.assertEqual(self.taken(), [(f"applied-{first}", "2026-12-15")])
+        # And the second record's own note stays its own.
+        worksearch.remove(self.conn, f"applied-{first}", undo=True)
+        worksearch.remove(self.conn, f"applied-{second}")
+        recorded_twice.answer(self.conn, RULE, [first, second], True, TODAY)
+        tracking.edit(self.conn, first, {"applied_on": "2026-12-18"}, {**CFG, **RULE})
+        recorded_twice.undo(self.conn, [first, second])
+        self.assertEqual([(item["id"], str(item["day"])) for item in worksearch.activities(self.conn, TODAY)], [(f"applied-{first}", "2026-12-18")])
+
     def test_the_weeks_are_named_only_with_work_search_on_and_once_past(self):
         for number, (days, rule, said) in enumerate(((("2026-12-15", "2027-01-05"), RULE, ""), (("2026-12-15", "2026-12-29"), {"work_search": {"claiming": False}}, ""),
                                  (("2025-12-15", "2025-12-23"), RULE, " This changes the week of Dec 21, 2025 on your work search record."))):

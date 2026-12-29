@@ -24,6 +24,9 @@ class Clean(unittest.TestCase):
                          {"base": 158000, "per": "year", "currency": "USD", "bonus": "10% annual target", "equity": "None",
                           "start": "2027-01-05", "answer_by": "2026-12-14"})
         self.assertEqual(offers.clean({"base": "$158k", "currency": "cad"}, "USD"), {"base": 158000, "per": "year", "currency": "CAD"})
+        for typed, base in (("98,500", 98500), ("$1,158,000.50", 1158000.5), ("12,50,000", 1250000), ("158000", 158000), ("98.5k", 98500)):
+            with self.subTest(typed=typed):
+                self.assertEqual((offers.clean({"base": typed}, "USD") or {})["base"], base)
         self.assertEqual(offers.clean({"base": 76.5, "per": "hour"}, "EUR"), {"base": 76.5, "per": "hour", "currency": "EUR"})
         # A period with no base says nothing.
         self.assertEqual(offers.clean({"equity": "4,000 RSUs", "per": "hour"}, "USD"), {"equity": "4,000 RSUs"})
@@ -34,6 +37,7 @@ class Clean(unittest.TestCase):
         for raw, said in (
             ({"base": "75"}, "looks like an hourly rate"),
             ({"base": "about 150"}, "isn't a number"),
+            *(({"base": typed, "per": per}, "isn't a number") for typed in ("98,50", "9,85", "158,00", "1,5", ",158", "158,000,") for per in ("year", "hour")),
             ({"base": -5}, "positive"),
             ({"base": 0}, "positive"),
             ({"base": True}, "should be a number"),
@@ -429,6 +433,30 @@ class OfferPage(Base):
         free, own, other = self.browse(look)
         self.assertEqual((free, own), (["Accept", "Withdraw or decline"],) * 2)
         self.assertEqual(other, ["Withdraw or decline"])
+
+    def test_withdrawing_from_all_says_how_many_have_mail_not_read(self):
+        asked = []
+        self.add(company="Wonka", source_id="w", status="accepted", applied_at=store.now(), closed_out_at=store.now())
+        jobs = {status: self.add(company=f"Co {status}", source_id=status, status=status, applied_at=store.now())
+                for status in ("applied", "responded", "interviewing", "offer", "rejected")}
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+            page.goto(f"{base}/#pipeline/offer")
+            page.click("#stage-page button:text-is('Withdraw from all 4')")
+            page.close()
+
+        for heard, said in (((), None), (("applied",), "1 of them has mail you haven't read"),
+                            (("interviewing", "rejected"), "2 of them have mail you haven't read")):
+            for status in heard:
+                store.log_event(self.conn, jobs[status], store.REPLY_DETECTED,
+                                f"From HR <hr@co.example> | Subject: About {status} | Date: 2026-12-10 16:30:00 UTC")
+            self.conn.commit()
+            with self.subTest(said=said):
+                self.browse(look)
+                self.assertIn("Record that you withdrew from all 4", asked[-1])
+                self.assertIn(said, asked[-1]) if said else self.assertNotIn("mail you haven't read", asked[-1])
 
     def test_the_answer_day_isnt_called_the_day_of_a_later_step(self):
         """With a round after it as the next step, the page said that step was tomorrow (#908)."""

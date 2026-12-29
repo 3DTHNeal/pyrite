@@ -1,25 +1,81 @@
 """An email's text made safe to show, and the rules that say whether it's a rejection, a receipt or a response."""
 import html
 import unittest
+from email.message import EmailMessage
 
 import support
 
 from mail_wordings import (
     AFTER_INTERVIEW,
+    ASKED_IN_A_RECEIPT,
     FORWARDS,
     MOVED_TALKS,
     NOT_MOVED_TALKS,
     NOT_REJECTIONS,
     NOT_SETTING_UP,
+    NOTHING_ASKED,
     RECEIPTS,
     REJECTIONS,
     RESPONSES,
+    SAYS_SOMETHING,
+    SEE_THE_HTML,
     SETTING_UP,
     STILL_REJECTIONS,
     STILL_RESPONSES,
 )
 from pyrite import inbox, mailtext
 from pyrite.mailtext import RECEIPT, REJECTION, RESPONSE, excerpt, reply_kind
+
+
+def in_parts(plain, page, encoding="base64"):
+    """A message as most senders write one: the same said in plain text, then in HTML, or with None, no plain part."""
+    message = EmailMessage()
+    message["From"], message["Subject"] = "careers@contoso.com", "Thank you for applying to Contoso"
+    if plain is not None:
+        message.set_content(plain, cte=encoding)
+        message.add_alternative(page, subtype="html")
+    else:
+        message.set_content(page, subtype="html")
+    return message.as_bytes()
+
+
+class WhichPartIsRead(unittest.TestCase):
+    PAGE = "<html><body><p>We would like to interview you.</p><p>Pick a time for a phone interview: <a href='https://x.example'>here</a></p></body></html>"
+    ITS_WORDS = "We would like to interview you.\n\nPick a time for a phone interview: here"
+
+    def test_the_html_when_the_plain_part_says_nothing(self):
+        for plain in SEE_THE_HTML:
+            with self.subTest(plain=plain):
+                text = inbox.text_of(in_parts(plain, self.PAGE))
+                self.assertEqual(text.split(), self.ITS_WORDS.split())
+                self.assertEqual(reply_kind("Thank you for applying to Contoso", text), RESPONSE)
+
+    def test_the_plain_part_when_it_says_something(self):
+        for plain in SAYS_SOMETHING:
+            with self.subTest(plain=plain):
+                self.assertEqual(inbox.text_of(in_parts(plain, self.PAGE)), mailtext.body_text(plain, html=False))
+
+    def test_the_plain_part_when_the_html_says_nothing_or_isnt_there(self):
+        plain = "This message is best viewed in HTML"
+        alone = EmailMessage()
+        alone.set_content(plain)
+        for raw in (in_parts(plain, "<html><body><img src='https://x.example/offer.png'></body></html>"), in_parts(plain, "<style>p{}</style>"), alone.as_bytes()):
+            with self.subTest(raw=raw):
+                self.assertEqual(inbox.text_of(raw), plain)
+
+    def test_with_no_plain_part_the_html_as_before(self):
+        self.assertEqual(inbox.text_of(in_parts(None, self.PAGE)).split(), self.ITS_WORDS.split())
+
+    def test_an_attached_page_isnt_the_message(self):
+        message = EmailMessage()
+        message.set_content("View in browser")
+        message.add_attachment("<p>Terms of use</p>", subtype="html", filename="terms.html")
+        self.assertEqual(inbox.text_of(message.as_bytes()), "View in browser")
+
+    def test_a_long_plain_part_is_looked_at_quickly(self):
+        for words in ("view this email ", "your email client ", "\u200b", " ", "please ", "HTML ", "if you can't "):
+            with self.subTest(words=words):
+                support.assert_linear(self, lambda size, words=words: mailtext.only_points_to_the_html(words * (size // len(words))), 40_000)
 
 
 class SafeText(unittest.TestCase):
@@ -132,6 +188,14 @@ class ReplyKind(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(reply_kind(subject, text), kind)
 
+    def test_a_receipt_that_asks_you_for_something_isnt_one(self):
+        for subject, text in ASKED_IN_A_RECEIPT:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), "")
+        for subject, text in NOTHING_ASKED:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), RECEIPT)
+
     def test_after_an_interview_only_mail_that_asks_or_offers_is_a_response(self):
         for subject, text in AFTER_INTERVIEW:
             with self.subTest(text=text):
@@ -183,6 +247,10 @@ class ReplyKind(unittest.TestCase):
 
     def test_a_long_run_of_words_is_read_quickly(self):
         support.assert_linear(self, lambda size: reply_kind("", "set up a new short quick " * (size // 25)), 40_000)
+        for words in ("please ", "please to and send ", "can you ", "your ", "optional ", "we need ", "a", "if any ", "questions? ", ", ", "click here to ",
+                      "to complete the ", "you have not ", "not go without ", "can't review ", "are you a ", "let us know ", "is your ", "link "):
+            with self.subTest(words=words):
+                support.assert_linear(self, lambda size, words=words: reply_kind("", "We received your application. " + words * (size // len(words))), 40_000)
 
     def test_a_response_in_words_a_rejection_or_receipt_also_uses(self):
         for subject, text in RESPONSES:

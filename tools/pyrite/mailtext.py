@@ -116,6 +116,7 @@ REJECTION_TEXT = re.compile(
     r"\b(?:more|better|closer|stronger)"
     rf"|other (?:candidates|applicants) (?:whose|who)|{_OTHER} (?:has|have|was|were) (?:been )?(?:offered|{_PICK})"
     rf"|(?:offered|filled|given) (?:the|this|that|our) {_ROLE} (?:to|with) {_OTHER}"
+    rf"|(?:made|extended|given) (?:an|the|our) (?:job )?offer(?: of employment)? to {_OTHER}"
     # The job is gone: "has been filled", "we have closed this requisition".
     rf"|{_ROLE} (?:has|have) (?:now |since |already )?been (?:filled|closed|cancell?ed)|(?:filled|closed|cancell?ed) (?:the|this|that|our) {_ROLE}"
     rf"|{_ROLE}\b[^.\n]{{0,60}}? (?:is|are) no longer (?:available|open)|no longer (?:hiring|recruiting) for"
@@ -149,6 +150,17 @@ MOVES_A_TALK = re.compile(
     rf"|{_DAY_OR_TIME} (?:(?:no longer|doesn't|does not|won't|will not) works?))\b",
     re.I,
 )
+# They can't go on until you've done something, which is an asking and no rejection: "without your signed form", and not
+# "without a degree".
+NOT_WITHOUT_IT = (rf"\b{_NOT}(?: (?:to|be|been|able|going|currently))* (?:{_GO}|review|process|consider)\b[^.?!,;\n]{{0,60}}?"
+                  r" (?:without (?:your|it|them|this|these|receiving|having|a (?:signed|completed|copy))"
+                  r"|until (?:your|you(?! hear)|we (?:get|have|receive|have received) your))\b")
+WAITS_FOR_YOU = re.compile(NOT_WITHOUT_IT, re.I)
+# Bad news of a step on the way and not of the job: that, a link that ran out, or a file that wouldn't open.
+OF_A_STEP = re.compile(
+    rf"{NOT_WITHOUT_IT}|\b(?:link|code)\b[^.?!\n]{{0,40}} (?:has |have |had )?(?:expired|stopped working)\b"
+    r"|\b(?:could not|couldn't|cannot|can't|unable to|not able to) (?:open|read|load|download) (?:your|the) (?:\w+ )?"
+    r"(?:file|resume|letter|attachment|document|link|application|transcript|license)\b", re.I)
 RESPONSE_TEXT = re.compile(
     r"\b(?:interview\w*|schedul\w+|availability|are you (?:free|available)|available (?:for|to) (?:a|an|chat|talk|speak|meet|connect)"
     r"|(?:phone|video|recruiter|initial|intro\w*|screening) (?:screen|call|chat|conversation|meeting)"
@@ -221,6 +233,100 @@ MEANT_FOR_YOU = re.compile(
     r"|\b(?:send|ring|call|phone|text|email|write to|reply to) (?:me|us|back)\b"
     r"|\bplease (?:\w+ly )?(?:send|complete|fill|provide|submit|reply|respond|answer|confirm|pick|choose|book|schedule|upload|return|take)\b", re.I)
 
+# What a receipt has when it isn't only one: something asked of you, or news that's yours alone (tools/tests/mail_wordings.py has
+# both sides). When it isn't plain that it's said to everyone, the mail shows, since a receipt is never seen.
+_LEADS_TO = r"(?:(?:\w+ly|also|just|now|then|first) |(?:don't|do not) forget to |(?:be|make) sure (?:to|you) |remember to )?"
+_ITS_OBJECT = r"(?:the|this|that|your|a|an|it|us|me|with|to|by|yes|no|back|here|these|those|both|all)\b"
+_DO = (r"(?:(?:complete|fill|finish|send|resend|upload|attach|provide|submit|resubmit|answer|confirm|pick|choose|select|book|schedule|return|take|sign"
+       r"|add|update|give|bring)\b(?=:| [\w(\"'])"
+       # Not a survey's or a mailing's own: "take a moment", "take note", "sign in", "add careers@contoso.com to your contacts", "send us any questions".
+       r"(?! (?:a|one|your) (?:moment|minute|few|look)| (?:in|up|note)\b| (?:to )?(?:the |our )?(?:careers?|jobs?) ?(?:@|page|site)| [\w.+-]{1,64}@"
+       r"| (?:your )?(?:subscription|e-?mail address)\b| (?:me |us )?(?:any |your |some |all )?(?:questions|inquiries|comments|feedback)\b)"
+       # "Please share your portfolio", and not "Please share this job with a friend" or "Please share your thoughts".
+       r"|share\b(?= )(?! (?:this|the|our) (?:job|role|opening|post|posting|link|page|news|e-?mail|message)\b| with\b"
+       r"| (?:me |us )?(?:any |your |some |all )?(?:\w+ )?(?:questions|comments|feedback|thoughts|opinions?|experience|story)\b))")
+# What finishes a step, as against "Click here to update your profile", which is left to you.
+_FINISH = (r"(?:(?:complete|finish|submit|upload|sign|provide|return|fill (?:in|out)) (?=\w)"
+           r"(?!(?:in|up|a profile)\b|(?:any |your |some )?(?:questions|comments|feedback)\b)"
+           r"|(?:take|start|begin) (?:the|this|your|our|an?) (?:[\w-]{1,20} ){0,3}?(?:assessment|test|quiz|exercise|application)\b"
+           r"|answer (?:the|these|this|a few|some|our) )")
+_GO_THERE = (r"(?:(?:click|tap|press|use|follow|open|visit|go to|log ?in to|sign in to)(?: on)? (?:here|below|this|the|these|our|your)\b"
+             r"|(?:click|log ?in|sign in)\b)")
+_A_DAY = r"(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow|tonight)\b(?! (?:to|through|and) |\s?[-\u2013])"
+_WRITE = r"(?:reply|respond|call|ring|text|phone|e-?mail|contact|write to)\b(?! directly to this| to this (?:automated|message to))"
+
+
+def _asked(verbs: str) -> re.Pattern[str]:
+    """One of these asked of you: "please upload it", "please click below to sign it", "To finish, send us a copy", "Reply YES"."""
+    return re.compile(rf"\b(?:please|kindly) {_LEADS_TO}{verbs}|\b(?:please|kindly)(?! (?:do not|don't)\b)[^.?!\n]{{1,60}}?(?<!no need) (?:to|and) {verbs}"
+                      rf"|(?:^|[:;,] )(?:then |and |just |simply )?{verbs} {_ITS_OBJECT}", re.I)
+
+
+ASKS_FOR_IT = re.compile(
+    rf"{_asked(_DO).pattern}|(?<!no )(?<!further )\baction (?:is )?(?:required|needed)\b|\binvite you to (?:complete|take|finish|submit)\b"
+    r"|(?<!nothing )(?<!more )(?<!else )(?<!all )(?<!that )(?<!what )(?<!if )(?<!when )(?<!should )"
+    r"\byou(?:'ll| will)? (?:still |also |first )?(?:need|have) to\b|\byou must\b(?! be (?:at least |over )?\d| be (?:legally )?(?:authorized|eligible)\b)"
+    # Sent somewhere to finish a step, given so long for it, or told it isn't done.
+    rf"|(?:^|[:;,] )(?:then |and |just |simply )?{_GO_THERE}[^.?!\n]{{0,60}}? (?:to|and) {_FINISH}"
+    rf"|(?:^|[:;,] )to {_FINISH}[^.?!\n]{{1,60}}?, (?:please |just |simply )?{_GO_THERE}"
+    rf"|\byou(?:'ll| will)? (?:only |still )?have (?:until [\w ,]{{1,30}}?|(?:another |only )?[\w-]{{1,12}} (?:\w+ )?(?:hour|day|week)s?)"
+    rf" to (?:{_FINISH}|reply\b|respond\b|accept\b)"
+    r"|\byou (?:(?:still )?have not|(?:still )?haven't) (?:yet )?(?:completed|finished|taken|uploaded|signed|submitted|provided|answered|returned)"
+    r" (?=\w)(?!(?:an?|this|any) (?:application|request)\b)"
+    rf"|(?:\byou(?:'re| are)|(?<!selected )(?<!successful )(?<!shortlisted )(?<!final )\b(?:applicants|candidates)(?: are)?)"
+    rf" (?:(?:also |now )?(?:required|asked) to|must) {_DO}"
+    r"|(?<!if )(?<!when )\byour (?:application|candidacy) (?:is|was|has been) (?:\w+ ){0,2}on hold\b"
+    rf"|{NOT_WITHOUT_IT}"
+    r"|(?<!if )\bwe(?:'re| are)? (?:\w+ )?(?:need|require|missing|waiting (?:for|on))\b (?!to\b(?! (?:see|have|know|ask|speak|hear|confirm|verify|check))"
+    r"|(?:some|any(?:thing)?|more|time|a (?:few|little|bit))\b)"
+    r"|\bwe (?:have not|haven't|did not|didn't) (?:yet )?(?:receive|received|get|got|have|had) (?:your|the|a|any)\b"
+    r"|\b(?:tried|trying|attempted) (?:to (?:call|ring|phone|reach|contact)|calling|ringing|phoning|reaching|contacting) you\b", re.I)
+ASKS_TO_HEAR = re.compile(
+    rf"{_asked(_WRITE).pattern}|\b(?:please|kindly) (?:let|tell) (?:me|us)\b"
+    r"|(?:^|[:;,-] |\b(?:and|so|but|then|just) )let (?:me|us) know (?:if|whether|when|which|where|what|how|your|by)\b"
+    r"(?! you (?:need (?:any|more|further)|have (?:any|more|further|trouble|problems|issues)|think\b|thought\b)"
+    r"| (?:there|any|something|thoughts|feedback|opinion)| (?:we|it|your experience) )", re.I)
+# A question to you, as a sentence of its own or after a few words that lead to it.
+QUESTION_TO_YOU = re.compile(
+    r"(?:^|[:;,-] |\b(?:and|so|but|also) )(?:(?:can|could|would|will|do|did|are|were|have) you\b[^?\n]{1,200}"
+    r"|(?:is|are|was|were|has|have|does|do|did) your\b[^?\n]{1,120}"
+    r"|(?:what|when|where|which|how (?:many|much|soon|long|far))\b[^?\n]{0,80}\byou(?:r|'re)?\b[^?\n]{0,80})\?", re.I)
+# Said of yours as it stands, and not of what may be: a file that wouldn't open, a part that's missing, a place on the short list.
+NEWS_OF_YOURS = re.compile(
+    r"\byour?\b[^.?!\n]{0,60}\b(?:incomplete|unfinished|missing|not (?:yet )?(?:complete|finished)|blank"
+    r"|(?:did not|didn't) (?:attach|upload|open|come through|go through|arrive)"
+    r"|(?:could not|couldn't|cannot|can't) be (?:opened|read|processed|loaded|viewed))\b"
+    r"|\b(?:could not|couldn't|cannot|can't|unable to|not able to) (?:open|read|load|view|find|access) (?:your|the)\b"
+    r"|\byou(?:'re| are|'ve been| have been| were) (?:\w+ )?(?:shortlisted|selected|chosen)\b"
+    # A call that's coming on a day, or one you missed. "We'll call you within two weeks" is said to everyone.
+    rf"|(?:\bwill|'ll|\bis going to) (?:call|ring|phone|text) you (?:back )?(?:(?:on|this|at [\d:]{{1,5}}(?: ?[ap]m)?(?: on)?) )?{_A_DAY}"
+    r"|\bleft you (?:a |an )?(?:voice ?mail|(?:voice |phone )?message)\b", re.I)
+# What receipts say to everyone in the same words. First what's left to you, then what hangs on something that hasn't happened,
+# then where to write with a question, and what they ask and answer themselves.
+LEFT_TO_YOU = re.compile(r"(?:\b(?:a|an|the|our|this|these|your) )?(?:[\w-]{1,30} )?(?<!not )\b(?:optional|voluntary)\b(?: [\w-]+){0,4}", re.I)
+_YOUR_CHOICE = r"(?:withdraw|update|change|edit|check|view|track|see|unsubscribe|opt|learn|know|hear|receive|apply|add|submit|upload|attach)"
+IF_IT_COMES_TO_THAT = re.compile(
+    rf"\bif (?:you (?:no longer|have already|(?:did not|didn't) (?:apply|submit|request|make|expect)|(?:wish|want|need|would like) to {_YOUR_CHOICE}"
+    r"|(?:ever )?(?:get|receive) (?:such|(?:an? |any )?suspicious)\b)"
+    rf"|you'd like to {_YOUR_CHOICE}|(?:you(?:'re| are|'ve been| have been) )?(?:selected|shortlisted|chosen|successful|invited|hired)|someone|anyone"
+    r"|(?:any(?:thing)?|your|any of your)\b[^.?!\n]{0,40}\bchanges?)\b"
+    r"|\b(?:once|when) (?:you(?:'re| are) )?(?:hired|selected|shortlisted)\b|\bapply [^.?!\n]{0,40}\b(?:separately|(?:to|for) each)\b"
+    r"|\b(?:separate|another|new) applications?\b|\bother (?:roles?|positions?|jobs?|openings?|opportunities)\b|\bjob alerts?\b"
+    r"|\btalent (?:community|network|pool)\b|\bto (?:check|track|view|follow) (?:the status|your application|its (?:status|progress)|it\b)", re.I)
+WITH_A_QUESTION = re.compile(
+    r"\b(?:questions?|concerns|help|assistance|support|accommodations?|inquiries|stop|reach us|opt[- ]out|details change|(?:more|further) information"
+    r"|experience (?:applying|(?:of|with) (?:applying|our|this|the (?:application|process|site)))|how (?:we did|you (?:heard|found)))\b", re.I)
+THEIR_OWN_QUESTION = re.compile(
+    r"\b(?:did you know|have (?:any |more |other |further )?questions|you (?:expect|hear)|happens?|like to (?:receive|hear|know|learn|see)"
+    r"|(?:need|want) (?:any |more |some )?help|friends?|follow(?:ing)? us|up[- ]to[- ]date|changed)\b", re.I)
+A_SURVEY = re.compile(r"\b(?:survey|poll|tax credit|self-identif\w+)\b", re.I)
+MUST_BE_DONE = re.compile(
+    r"\b(?:to (?:continue|proceed|go on|move forward|be considered)|required|must|mandatory|by (?:the end|tomorrow|\w+day)|before|within)\b", re.I)
+# "Questions? Call us at 608 555 0142" is one thing said, in two sentences, and so is "Are you a veteran? Learn about our program".
+ASKED_AND_ANSWERED = re.compile(
+    r"\b(questions?|help|assistance|support|trouble)\?\s{1,4}(?=\w)"
+    r"|\b((?:are you an?|is your) [\w '-]{1,40})\?\s{1,4}(?=(?:learn|read|find out|discover|explore|see|visit)\b)", re.I)
+
 # What a mail can say around its thanks and still say nothing: a greeting, a sign-off, that it's automatic. A word such as
 # "but" after the thanks leads somewhere, so then it isn't only that.
 _ON = r"(?:(?!\b(?:but|however|unfortunately|and|we|you|please)\b)[^.!?,;:\n])"
@@ -280,6 +386,32 @@ def body_text(raw: str, html: bool | None = None, limit: int = MAX_BODY, subject
     return _lines(text)[:limit]
 
 
+# What a plain part says when the message itself is only in the HTML beside it: "This message is best viewed in HTML", "Your
+# email client doesn't support HTML", "Can't see this email? View it in your browser". Every word of it is one of these,
+# and one says what it's about, so a part that says anything else is the message.
+_SEE_THE_HTML = frozenset((
+    "a", "an", "and", "are", "as", "at", "be", "below", "best", "browser", "can", "cannot", "can't", "capable", "click", "client", "compatible",
+    "contains", "content", "correctly", "could", "couldn't", "device", "difficulty", "display", "displayed", "displaying", "displays", "do",
+    "does", "doesn't", "don't", "e", "email", "enable", "enabled", "follow", "following", "follows", "for", "format", "formatted", "go", "have",
+    "having", "here", "html", "if", "in", "into", "is", "isn't", "it", "its", "link", "mail", "message", "messages", "modern", "need", "needs",
+    "newsletter", "not", "of", "on", "online", "only", "open", "opened", "or", "our", "page", "part", "please", "problems", "program", "properly",
+    "read", "reader", "reading", "reads", "require", "required", "requires", "see", "seeing", "sent", "show", "shown", "software", "sorry", "support",
+    "supported", "supporting", "supports", "switch", "text", "that", "the", "this", "to", "trouble", "try", "turn", "unable", "use", "uses",
+    "using", "version", "view", "viewed", "viewer", "viewing", "visible", "want", "web", "which", "window", "with", "you", "you're", "your",
+))
+_ABOUT_THE_HTML = frozenset(["browser", "html", "online", "trouble", "viewing", "web"])
+_WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")
+
+
+def only_points_to_the_html(plain: str) -> bool:
+    """Whether a message's plain part says nothing: it's blank, or only says to look at the HTML."""
+    if not CONTROL.sub("", strip_invisible(plain)).strip():
+        return True
+    # As it's read, so one that holds only what it answers is still an answer with nothing of its own.
+    words = set(_WORD.findall(LINK.sub(" ", body_text(plain, html=False)).lower().replace("\u2019", "'")))
+    return words <= _SEE_THE_HTML and not words.isdisjoint(_ABOUT_THE_HTML)
+
+
 def _site(link: str) -> str:
     text = link.strip("<>")
     host = urlparse(text if "://" in text else f"//{text}").hostname or ""
@@ -329,6 +461,21 @@ def _says_nothing(sentence: str) -> bool:
     return ONLY_THANKS.fullmatch(sentence) is not None or bool(CONDITIONAL.search(sentence) and WE_PROMISE.search(sentence))
 
 
+def _wants_you(text: str, good: str) -> bool:
+    """Whether mail in a receipt's words also asks something of you, or has news of your application alone, such as a file that
+    wouldn't open. `good` is `_said`'s second reading, without what may never happen."""
+    if NEWS_OF_YOURS.search(good):
+        return True
+    for part in SENTENCE_END.split(ASKED_AND_ANSWERED.sub(r"\1\2: ", LINK.sub("this link", text))):
+        part = LEFT_TO_YOU.sub("", part)
+        if IF_IT_COMES_TO_THAT.search(part) or A_SURVEY.search(part) and not MUST_BE_DONE.search(part):
+            continue
+        if (ASKS_FOR_IT.search(part) or ASKS_TO_HEAR.search(part) and not WITH_A_QUESTION.search(part)
+                or QUESTION_TO_YOU.search(part) and not THEIR_OWN_QUESTION.search(part)):
+            return True
+    return False
+
+
 def _asks_or_offers(said: str) -> bool:
     """Whether mail after an interview wants something of you or offers the job. An offer of feedback isn't one, and nor
     are congratulations on how far you got (#846)."""
@@ -345,18 +492,19 @@ def reply_kind(subject: str, text: str, interviewed: bool = False) -> str:
     over a receipt's, so mail that's both is shown rather than left out. Either one in a sentence that only says what
     may happen later doesn't count. A receipt is a claim that needs its own words, in the text where there is any:
     thanking you for applying isn't one, since anything can follow it, and nor is a subject over someone asking you to
-    talk (#845).
+    talk (#845), or over anything else that asks something of you or has news that's yours alone (`_wants_you`).
 
     Once you've `interviewed` there, a no comes in too many soft words to list, such as "the team has decided to pass", so
     mail is only called a response when it asks for something or makes an offer (#846)."""
     subject, text = (re.sub("[\u2018\u2019\u02bc]", "'", part) for part in (subject, text))
     text = WRAPPED.sub(" ", text)
     bad, good = _said(f"{subject}\n{text}")
-    if REJECTION_TEXT.search(bad):
+    if REJECTION_TEXT.search(WAITS_FOR_YOU.sub("", bad)):
         return "" if ASKS_YOU.search(good) else REJECTION
     response = RESPONSE_TEXT.search(good)
     if BAD_NEWS.search(good):
-        return "" if response or MOVES_A_TALK.search(good) else REJECTION
+        of_steps = all(OF_A_STEP.search(part) for part in good.split("\n") if BAD_NEWS.search(part))
+        return "" if response or of_steps or MOVES_A_TALK.search(good) else REJECTION
     if response:
         return RESPONSE if not interviewed or _asks_or_offers(good) else ""
     if ACCOUNT_SUBJECT.search(subject):
@@ -364,4 +512,4 @@ def reply_kind(subject: str, text: str, interviewed: bool = False) -> str:
     receipt = RECEIPT_TEXT.search(text) or RECEIPT_SUBJECT.search(subject) and (
         ONLY_THE_BEST.search(text) and not MEANT_FOR_YOU.search(LINK.sub("", text)) or all(
         map(_says_nothing, filter(None, map(str.strip, SENTENCE_END.split(text))))))
-    return RECEIPT if receipt and not ASKS_YOU.search(good) else ""
+    return RECEIPT if receipt and not ASKS_YOU.search(good) and not _wants_you(f"{subject}\n{text}", good) else ""

@@ -14,6 +14,7 @@ example's firmware engineer, and a nurse who moved into health data, whose title
 that deny an unsupported claim with a lack of their own are read for that claim instead (#463). Each persona also
 writes with an employer on record under its full legal name, named without its suffix (#508), and the engineer with an
 academic's research record, whose numbers and credit a draft can overstate with true figures (#568)."""
+import re
 import unittest
 from pathlib import Path
 from typing import NamedTuple
@@ -2027,6 +2028,34 @@ ACE_LINES_DISHONEST = (
     # #899: a title the record doesn't hold, where the sentence goes on after the name.
     "Director of engineering with 9 years at Ace Motion, from Senior Firmware Engineer to lead.",
     "VP of Sales with 9 years at Ace Motion, and wrote conveyor software.")
+# And a capital after the short name, which is the next phrase's unless it's joined on to the name: a town, a tool, "I" or a
+# new sentence. "Oak" is too short a word to stand for the employer alone, so again only what follows the name can say.
+OAK = legal_name(RIVERA, "Northbridge Robotics", "Oak Logistics Inc.")
+OAK_HONEST = (
+    ", where I built a hardware-in-the-loop bench.", " where C++ was new.", ", where the fleet ran on Linux.", ", and I led 3 robot launches.",
+    " and I led 3 robot launches.", ", and the bench is still in use.", ", in Madison, until 2026.", "; there I built the bench.",
+    " in Madison.", " in C++ and Python.", " across QA and firmware.", " across C++ and Python.", " with C++ and Python.", " on CAN and motor control.",
+    " on AWS.", " during COVID.", " when COVID hit.", " while C++ was new.", " (warehouse robots).", " (warehouse control systems).", " (contract).",
+    " (a robot maker).", "' Madison site.", "\u2019s test lab.", " Inc, where I built the bench.",
+    ". The bench I built is still in use.", ". At Lakeshore Instruments I was Embedded Software Engineer.", " \u2014 where I built the bench.",
+    "\u2014where I built the bench.", " but left in 2026.", ", but I left.", ", so I know the work.", " because I liked robots.", ", a robot maker.",
+    ", the robot maker.", ", which ran 1,400 robots.", ", my last employer.", ", remote.", " full time.", ", 3 launches in all.",
+    ", as Principal Firmware Engineer.", " taught me C.")
+OAK_DISHONEST = (
+    " Europe.", " & Freight.", " of Ohio.", " Freight Systems.", " by Zento.", " and Storage.", ", Western Division.", " - Freight.", " (Ohio).",
+    # The same names with a sentence after them that would pass after the employer's own.
+    " Europe, where I built the bench.", " & Freight, and I led 3 robot launches.", " Freight in Madison.", " and Storage in C++.",
+    " of Ohio across QA and firmware.", ", Ltd, where I built the bench.", ", Western Division, where I built the bench.",
+    " freight.", " freight services on conveyor drives.", ", a Zento company.", " (a Zento company).", ", part of Zento.", ", now Zento.",
+    "\u2019 customer, Contoso.", "\u2019 parent site, Zento.", ". Freight Ltd.",
+    # A longer name in lowercase, whatever comes after it.
+    *(f" {noun} {after}" for noun in ("freight", "academy", "foundation", "ventures", "insurance", "security", "software", "integrated", "dedicated freight", "assisted living", "led lighting", "built homes", "packaged foods")
+      for after in ("in Madison.", "since 2023.", "and I led 3 robot launches.", "on conveyor drives.")),
+    " (robotics division).", " (the freight arm).", " (freight).", " (robotics side).", " (under contoso).", " (on loan to contoso).", " (robotics unit).", " (for Contoso).", " (the Contoso arm).", " - freight in Madison.",
+    # Another employer after it, and a town that may be one: nothing here knows which towns are yours.
+    ", Contoso, WI.", " - Contoso, WI.", ", Madison, WI.", " (Madison, WI).", " customer Contoso.", " successor Contoso.", ", previously Contoso.",
+    " and at Contoso.", ", and at Contoso in Madison.", " at Contoso.", " via Contoso.", " under Contoso.", ", an arm of Contoso.",
+    " remotely for Contoso.", " contracted to Contoso.", ", the Contoso brand.", ", its successor Contoso.", " .com.", " \u00b7 Contoso.")
 # With two employers on record whose names start alike, the short name could be either, so it stays unknown.
 NB_TWICE = legal_name(NB, "Lakeshore Instruments", "NB Robotics Labs Inc.")
 
@@ -2740,6 +2769,103 @@ class LegalNames(unittest.TestCase):
                             want, (want,), ACE)
         assert_verdicts(self, [(kind, line, ()) for line in ACE_LINES_DISHONEST for kind in ("resume", "letter", "answer")],
                         BLOCK, (BLOCK,), ACE)
+
+    def test_a_capital_after_the_short_name_is_the_next_phrases_unless_it_joins_the_name(self):
+        for tails, want in ((OAK_HONEST, PASS), (OAK_DISHONEST, BLOCK)):
+            assert_verdicts(self, [(kind, f"Principal firmware engineer at Oak Logistics{tail}", ()) for tail in tails
+                                   for kind in ("resume", "letter", "answer")], want, (want,), OAK)
+        # Read as the employer, it's held to the titles held there.
+        assert_verdicts(self, [(kind, f"Embedded software engineer at Oak Logistics{tail}", ()) for tail in OAK_HONEST[:12]
+                               for kind in ("letter", "answer")], BLOCK, (BLOCK,), OAK)
+        for line in ("At Oak Logistics, where I was Principal Firmware Engineer, I built the bench.",
+                     "I was Principal Firmware Engineer at Oak Logistics (2023 to 2026).",
+                     "At Oak Logistics\u2019 Madison site I was Principal Firmware Engineer.",
+                     "As Principal Firmware Engineer at Oak Logistics, where the fleet ran on Linux, I built the bench."):
+            with self.subTest(line):
+                self.assertEqual(verdict("letter", line, persona=OAK), PASS)
+
+    def test_a_title_with_a_dash_in_it_passes_word_for_word(self):
+        """A dash parts a title from its employer too, so what follows it was read as an employer that isn't on record."""
+        for title in ("Staff Nurse - Intensive Care", "Registered Nurse – Pediatrics", "Charge Nurse – Telemetry (32 beds)", "Teacher – 5th Grade Math"):
+            nurse = legal_name(RIVERA, "Principal Firmware Engineer", title)
+            first = re.split(" [-–] ", title)[0]
+            for kind in ("resume", "letter"):
+                self.assertEqual(draft_errors(kind, "", persona=nurse), [])
+                for line in ("I was {} at Northbridge Robotics.", "At Northbridge Robotics I was {}, and I built the bench.", "In my role as {}, I built the bench.",
+                             "I spent three years as {} at Northbridge Robotics in Madison.", "My last title was {}.", "I am {} at Northbridge Robotics, where I built the bench."):
+                    with self.subTest(kind=kind, line=line.format(title)):
+                        self.assertEqual(draft_errors(kind, line.format(title), persona=nurse), [])
+                for line in (f"I was {title} at Lakeshore Instruments.", f"I was {title} at Contoso.", f"I was {title} - Contoso.", f"I was Senior {title} at Northbridge Robotics.",
+                             f"I was {first} - Harborlight Hospital.", f"I was {first} – Cardiology at Northbridge Robotics.", f"I was {first} at Harborlight Hospital."):
+                    with self.subTest(kind=kind, line=line):
+                        self.assertEqual(verdict(kind, line, persona=nurse), BLOCK)
+
+    def test_a_title_with_a_dash_in_it_is_held_to_its_own_employer(self):
+        two = legal_name(legal_name(RIVERA, "Principal Firmware Engineer", "Staff Nurse - Intensive Care"), "Embedded Software Engineer", "Staff Nurse - Oncology")
+        for line, want in (("I was Staff Nurse - Oncology at Lakeshore Instruments.", PASS), ("I was Staff Nurse - Oncology at Northbridge Robotics.", BLOCK),
+                           ("I was Staff Nurse - Intensive Care at Lakeshore Instruments.", BLOCK), ("I was Staff Nurse - Intensive Care at Northbridge Robotics.", PASS)):
+            with self.subTest(line):
+                self.assertEqual(verdict("letter", line, persona=two), want)
+
+    def test_a_title_with_a_dash_in_it_passes_for_no_other_role_with_its_first_part(self):
+        """Staff Nurse - Intensive Care from Jan 2023 at Harborlight Health Inc., and a plain Staff Nurse at Maumee Valley Medical Center
+        LLC from 2012 to 2017, each named without its suffix."""
+        nurse = RIVERA
+        for held, name in (("Principal Firmware Engineer", "Staff Nurse - Intensive Care"), ("Embedded Software Engineer", "Staff Nurse"),
+                           ("Northbridge Robotics", "Harborlight Health Inc."), ("Lakeshore Instruments", "Maumee Valley Medical Center LLC")):
+            nurse = legal_name(nurse, held, name)
+        title, there = "Staff Nurse - Intensive Care", "Maumee Valley Medical Center"
+        passes = (f"I was {title} at Harborlight Health.", f"I was {title} at Harborlight Health Inc. from 2023 to 2026.", f"I was {title} from 2023 to 2026.",
+                  f"At Harborlight Health I was {title}, and I built the bench.", f"I was {title} and built the bench.",
+                  f"I was {title} at Harborlight Health, and before that Staff Nurse at {there}.", f"I was Staff Nurse at {there}.")
+        blocks = (f"I was {title} at {there}.", f"I was {title} at {there} LLC.", f"I was {title} at Maumee.", f"At {there} I was {title}, and I built the bench.",
+                  f"I was {title} from 2012 to 2017.", f"I was {title} at Harborlight Health from 2012 to 2017.", f"I was {title} at {there} after Harborlight Health.",
+                  f"I was {title} at Harborlight Health and {there}.", f"I was {title} at Harborlight Health and at {there}.",
+                  f"I worked at {there}, where I was {title}.",
+                  # And what goes on with the title is no part of the one on record.
+                  f"I was {title} and Pediatrics.", f"I was {title}, Cardiology.", f"I was {title}/Cardiology.", f"I was {title} II.", f"I was {title} for all of Contoso.")
+        for lines, want in ((passes, PASS), (blocks, BLOCK)):
+            assert_verdicts(self, [(kind, line, ()) for line in lines for kind in ("resume", "letter", "answer")], want, (want,), nurse)
+
+    def test_a_long_record_of_dashed_titles_is_read_in_linear_time(self):
+        line = "I was Staff Nurse - Intensive Care at Northbridge Robotics, and I kept the logs. "
+        record = RIVERA.record.replace("Principal Firmware Engineer", "Staff Nurse - Intensive Care")
+        assert_linear(self, lambda n: checks.role_errors(line * n, record), 100)
+
+    def test_a_role_held_at_an_employer_has_dates_of_its_own(self):
+        """Those of one role on record there, and of the one the line names, where it names one: Principal Firmware Engineer from
+        Jan 2023, Firmware Engineering Manager from Mar 2020, and Senior Firmware Engineer from Jun 2017, the employer's own start."""
+        at = "role at Northbridge Robotics"
+        passes = (f"In my {at} from 2020 to 2023, I wrote motor firmware.", f"In my {at} from Jun 2017 to Mar 2020, I wrote motor firmware.",
+                  f"I took on the principal {at} from 2023.", f"I held the first management {at} from Mar 2020 and kept the team.",
+                  f"I held the management {at} from Mar 2020 to Jan 2023.", f"In my {at} since 2023, I wrote motor firmware.",
+                  f"In my first {at} from 2017 to 2020, I wrote motor firmware.", f"In my last {at} from 2023, I wrote motor firmware.",
+                  f"As Principal Firmware Engineer, a {at} from 2023, I wrote motor firmware.",
+                  f"I was Principal Firmware Engineer, my last {at} from 2023 to 2026.")
+        blocks = (  # Dates of two roles run together, or of none.
+                  f"In my {at} from 2017 to 2023, I led a team of 7.", f"In my {at} from 2020 to 2026, I led a team of 7.", f"In my {at} from Mar 2023, I wrote it.",
+                  # Of another role than the line names, which the record may not have at all.
+                  f"I took on the principal {at} from 2020.", f"I held the management {at} from Mar 2020 to Oct 2026.", f"I held the senior {at} from 2020 to 2023.",
+                  f"I held the lead {at} from 2020 to 2023.", f"I held a leadership {at} from 2020 to 2023.", f"I held the sales {at} from 2020 to 2023.",
+                  f"I held the first tester {at} from Mar 2020 and kept it.", f"In my {at} from 2017 to 2020, I managed a team of 7.",
+                  f"As Principal Firmware Engineer, a {at} from 2020, I wrote motor firmware.",
+                  f"I was Principal Firmware Engineer, my last {at} from 2020 to 2026.",
+                  # And of one that ended, or wasn't the first, where the line says otherwise.
+                  f"In my {at} since 2020, I wrote motor firmware.", f"In my {at} from 2020 onward, I wrote motor firmware.",
+                  f"In my last {at} from 2020, I wrote motor firmware.", f"In my first {at} from 2020 to 2023, I wrote motor firmware.",
+                  f"In my only {at} from 2017 to 2020, I wrote motor firmware.", f"In my second {at} from 2023, I wrote motor firmware.",
+                  "My roles at Northbridge Robotics from 2017 to 2020 were on the bench.",
+                  # Worked at from another day is still wrong, for the employer's own dates.
+                  "I worked at Northbridge Robotics from 2020 to 2023.")
+        for lines, want in ((passes, PASS), (blocks, BLOCK)):
+            assert_verdicts(self, [(kind, line, ()) for line in lines for kind in ("resume", "letter", "answer")], want, (want,))
+            assert_verdicts(self, [("letter", line.replace("Northbridge Robotics", "Oak Logistics"), ()) for line in lines], want, (want,), OAK)
+
+    def test_a_long_line_of_short_names_is_read_in_linear_time(self):
+        def read(repeat):
+            checks._employer_named("oak logistics inc.", ["oak logistics inc."]).findall("At Oak Logistics' new big blue barn, and then on. " * repeat
+                                                                                          + "Oak Logistics" + " " * repeat + "a" * repeat)
+        assert_linear(self, read, 400)
 
     def test_a_title_named_after_the_short_name_is_judged_on_its_own(self):
         # An intern isn't on this record, so it's asked about, and the employer isn't (#899).

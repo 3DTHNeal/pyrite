@@ -23,6 +23,7 @@ import re
 import sqlite3
 import ssl
 import subprocess
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
@@ -43,6 +44,7 @@ from .store import (
     SENT,
     SETTLES_NOTHING,
     STATUSES,
+    day_applied,
     day_of,
     get_meta,
     local_day,
@@ -257,6 +259,15 @@ SHOP_SUBJECT = re.compile(
     r"drop(ped)?[- ]?off)\b",
     re.I,
 )
+# What an employer's own mail about the job names in the same words: "Your offer package", "Refund of your travel costs". Beside
+# an order they say nothing, since a shop sells mugs and laptops too.
+ABOUT_THE_JOB = re.compile(
+    r"\b(?:(?:offer|benefits?|relocation|compensation|salary|pay|equity|severance|sign(?:ing|-on)|onboarding|orientation|new[- ](?:hire|starter|employee)"
+    r"|welcome) (?:package|packet|pack|letter|documents?|paperwork)"
+    r"|(?:job|employment|written|formal|revised) (?:offer|contract)"
+    r"|travel (?:costs?|expenses?|claim|receipts?|reimbursement)|expenses|mileage|reimburse\w*"
+    r"|loaner|(?:company|work|loaned)[- ](?:laptop|computer|phone|equipment|badge|property)|(?:drug|background) (?:test|check|screen\w*))\b", re.I)
+AN_ORDER = re.compile(r"\border(?:s|ed)?\b", re.I)
 UNSAFE_WHITESPACE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
 DOMAIN_SHAPE = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 # What the part of an address before the @ may hold, so an o'brien isn't dropped.
@@ -486,21 +497,54 @@ def _core_name(company: str) -> str:
     return "" if name.lower() in PLACEHOLDER_COMPANIES else name
 
 
+# Latin letters that are more than a letter and an accent, as a web address has them, and the ones it may spell in two letters.
+_PLAIN = {"ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"}
+_IN_TWO = {"ä": "ae", "ö": "oe", "ü": "ue", "ø": "oe", "å": "aa"}
+
+
+def _without_accent(char: str) -> str:
+    """A Latin letter without its accent, and any other character as it is: a letter of another alphabet that looks like one
+    never becomes it."""
+    base = unicodedata.normalize("NFD", char)[0]
+    return _PLAIN.get(char) or (base if "a" <= base <= "z" else char)
+
+
+@lru_cache(maxsize=4096)
+def unaccented(name: str) -> tuple[str, ...]:
+    """An employer's name on record, in lower case, the ways its web address may spell its accents: muller and mueller for
+    Müller. Only ever asked of the name, never of an address, where a letter that isn't the name's is a lookalike's."""
+    letters = unicodedata.normalize("NFC", name.lower())
+    return tuple(dict.fromkeys(("".join(map(_without_accent, letters)), "".join(_IN_TWO.get(char) or _without_accent(char) for char in letters))))
+
+
 def _compact(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def compacts(name: str) -> set[str]:
+    """A name in one word, each way its accents may be spelt."""
+    return {_compact(way) for way in unaccented(name)}
 
 
 def spelt(name: str) -> set[str]:
     """A name as a web address may spell it, in one word: marlowreed for Marlow-Reed, or marlow-reed with its own hyphen.
     Only one between two letters is the name's own: Halcyon - Careers has a dash, so halcyon-careers is a lookalike's."""
-    hyphened = re.sub(r"(?<![a-z0-9])-|-(?![a-z0-9])|[^a-z0-9-]", "", re.sub("[\u2010\u2011]", "-", name.lower()))
-    return {_compact(name), hyphened} - {""}
+    ways = (re.sub("[\u2010\u2011]", "-", way) for way in unaccented(name))
+    return (compacts(name) | {re.sub(r"(?<![a-z0-9])-|-(?![a-z0-9])|[^a-z0-9-]", "", way) for way in ways}) - {""}
+
+
+@lru_cache(maxsize=4096)
+def _as_written(name: str) -> str:
+    """The pattern of a name on record in a sentence, whose writer may leave its accents out or have them as marks of their own."""
+    def either(char: str) -> str:
+        ways = dict.fromkeys((char, unicodedata.normalize("NFD", char), _without_accent(char.lower()), _IN_TWO.get(char.lower(), char)))
+        return re.escape(char) if len(ways) == 1 or char.isascii() else f"(?:{'|'.join(map(re.escape, sorted(ways, key=len, reverse=True)))})"
+    return r"\s+".join("".join(map(either, unicodedata.normalize("NFC", word))) for word in name.split())
 
 
 def _names_company(text: str, core: str) -> bool:
     """A whole-word match, so "Initech" doesn't match "Applied Initechnics"."""
-    words = r"\s+".join(re.escape(word) for word in core.split())
-    return re.search(rf"(?<![^\W_]){words}(?![^\W_])", text, re.I) is not None
+    return re.search(rf"(?<![^\W_]){_as_written(core)}(?![^\W_])", text, re.I) is not None
 
 
 def employer_domains(job, cfg: dict[str, Any], contacts: dict[str, set[str]] | None = None) -> set[str]:
@@ -547,7 +591,8 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
     site = registrable(message.domain)
     label, _, suffix = site.partition(".")
     if suffix in CHEAP_ENDINGS:
-        names = {_compact(core)}  # The scam check calls the name with its hyphen a lookalike there.
+        # The scam check calls the name with its hyphen a lookalike there, and one whose accents are off earns no trust there.
+        names = {_compact(core)} if unaccented(core) == (core.lower(),) else set()
     return site in domains or not names.isdisjoint((label, label + suffix))
 
 
@@ -561,16 +606,17 @@ def own_hyphens(core: str) -> set[str]:
 def _shorter_names(core: str) -> set[str]:
     """What an employer's shorter web address may be called: the first words of its name, as tessellate is for Tessellate
     Robotics, or the name without its "The". Never one word that says little by itself."""
-    words = re.findall(r"[a-z0-9]+", core.lower())
-    whole = words[1:] if words[:1] == ["the"] else words
-    names = {"".join(whole[:count]) for count in range(1, len(whole) + (whole != words))} | own_hyphens(core)
+    names = own_hyphens(core)
+    for way in unaccented(core):
+        words = re.findall(r"[a-z0-9]+", way)
+        whole = words[1:] if words[:1] == ["the"] else words
+        names |= {"".join(whole[:count]) for count in range(1, len(whole) + (whole != words))}
     return {name for name in names if len(name) >= 3 and name not in GENERIC_WORDS}
 
 
 def _rest_of(subject: str, job) -> str:
     """A subject without the employer's name and the job's title, whose own words may be ones looked for in it."""
-    for name in (_core_name(job["company"]), job["title"] or ""):
-        words = r"\s+".join(map(re.escape, name.split()))
+    for words in (_as_written(_core_name(job["company"])), r"\s+".join(map(re.escape, (job["title"] or "").split()))):
         subject = re.sub(rf"(?<!\w){words}(?!\w)", " ", subject, flags=re.I) if words else subject
     return " ".join(subject.split())
 
@@ -640,7 +686,10 @@ def _as_utc(iso: str) -> datetime:
 
 
 def _cutoff(job) -> datetime:
-    """Mail older than your last update on a job has already been accounted for."""
+    """Mail older than your last update on a job has already been accounted for. Where that's the application itself, only its
+    day is known, whatever hour it was recorded at, so mail counts from the start of that day."""
+    if job["only_applied"]:
+        return datetime.combine(day_applied(job), time.min).astimezone(UTC)
     return max(_as_utc(stamp) for stamp in (job["applied_at"], job["updated_by_you"]) if stamp)
 
 
@@ -661,16 +710,20 @@ def tracked_jobs(conn, today: date | None = None) -> list[sqlite3.Row]:
     one that's gone quiet. `today` is the check's own, so one that runs over midnight keeps to one day.
 
     Each comes with `updated_by_you`, when you last moved it: a status the board check set isn't an update of yours, and
-    nor is Reopen (#897), so mail from before either still counts."""
+    nor is Reopen (#897), so mail from before either still counts. And with `only_applied`, whether that was recording the
+    application. Back a stage may set the same status later, and that's an update."""
     active, statuses = (", ".join("?" * len(kinds)) for kinds in (ACTIVE, STATUSES))
     rows = conn.execute(
-        f"""SELECT *, CASE WHEN COALESCE((SELECT {SETTLES_NOTHING} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
+        f"""SELECT *, COALESCE((SELECT kind = 'applied' AND id = (SELECT MIN(id) FROM events WHERE job_id = jobs.id AND kind = 'applied')
+                                FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING} ORDER BY id DESC LIMIT 1),
+                               status_changed_at <= applied_at) AS only_applied,
+                      CASE WHEN COALESCE((SELECT {SETTLES_NOTHING} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
                                           ORDER BY id DESC LIMIT 1), 0)
                       THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING}
                             ORDER BY id DESC LIMIT 1)
                       ELSE status_changed_at END AS updated_by_you
             FROM jobs WHERE {SENT} AND (status IN ({active}) OR status IN ('ghosted', ?))""",
-        (*STATUSES, *STATUSES, *ACTIVE, offers.ACCEPTED)).fetchall()
+        (*STATUSES, *STATUSES, *STATUSES, *ACTIVE, offers.ACCEPTED)).fetchall()
     today = today or date.today()
     return [row for row in rows if (ends := offer_mail_ends(row)) is None or today <= ends]
 
@@ -793,17 +846,22 @@ def colleague(sender: str, own: str = "") -> Callable[[str], bool]:
 
 def text_of(raw: bytes, subject: str = "", ours: Callable[[str], bool] | None = None) -> str:
     """The plain text of a raw message, with one it forwards from a colleague (`mailtext.body_text`), or its HTML made
-    plain where it has no plain part. "" when neither can be read, as with one cut off in the middle of its encoding."""
-    try:
-        parsed = email.message_from_bytes(raw, policy=email.policy.default)
-        part = parsed.get_body(preferencelist=("plain", "html"))
-        if part is None:
-            return ""
-        content = part.get_content()
-        html = part.get_content_subtype() == "html"
-    except (ValueError, TypeError, AttributeError, IndexError, LookupError, UnicodeError, AssertionError):
-        return ""
-    return mailtext.body_text(content, html=html, subject=subject, colleague=ours) if isinstance(content, str) else ""
+    plain where it has no plain part, or one that says nothing (`mailtext.only_points_to_the_html`). "" when neither can
+    be read, as with one cut off in the middle of its encoding."""
+    def part_of(*kinds: str) -> tuple[str, bool]:
+        """The first of `kinds` it has, and whether that's its HTML."""
+        try:
+            part = email.message_from_bytes(raw, policy=email.policy.default).get_body(preferencelist=kinds)
+            content = part.get_content() if part else ""
+            return content if isinstance(content, str) else "", bool(part and part.get_content_subtype() == "html")
+        except (ValueError, TypeError, AttributeError, IndexError, LookupError, UnicodeError, AssertionError):
+            return "", False
+
+    content, html = part_of("plain", "html")
+    text = mailtext.body_text(content, html=html, subject=subject, colleague=ours) if content else ""
+    if html or not mailtext.only_points_to_the_html(content):
+        return text
+    return mailtext.body_text(part_of("html")[0], html=True, subject=subject, colleague=ours) or text
 
 
 def read_bodies(client, messages: list[Message], own: str = "") -> list[Message]:
@@ -819,10 +877,16 @@ def read_bodies(client, messages: list[Message], own: str = "") -> list[Message]
     return newest[MAX_BODIES:]
 
 
+def from_the_shop(subject: str) -> bool:
+    """Whether a subject is an order, a delivery or a return of the employer's shop, and not about hiring or the job."""
+    return (SHOP_SUBJECT.search(subject) is not None and not HIRING_SUBJECT.search(subject)
+            and (AN_ORDER.search(subject) is not None or not ABOUT_THE_JOB.search(subject)))
+
+
 def may_answer(message: Message, jobs: list[sqlite3.Row], domains: dict[int, set[str]]) -> bool:
     """Whether a message matches an application closely enough to be worth reading: never an order from the employer's
     shop, and never one from before you last updated the job."""
-    if SHOP_SUBJECT.search(message.subject) and not HIRING_SUBJECT.search(message.subject):
+    if from_the_shop(message.subject):
         return False
     return any(message.date >= _cutoff(job) for job in senders_jobs(jobs, message, domains)[0])
 
@@ -895,6 +959,7 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
 
 # What tells a receipt apart, as a mark that changes when any of it does. One left out by older rules is then judged again.
 RECEIPT_RULES = hashlib.sha256("\n".join([Path(mailtext.__file__).read_text(encoding="utf-8"), SHOP_SUBJECT.pattern, HIRING_SUBJECT.pattern,
+                                          ABOUT_THE_JOB.pattern, AN_ORDER.pattern,
                                           A_MAILING.pattern, WRITTEN_BACK.pattern, SAID_TO_ALL.pattern, STOCK_LINES.pattern, STOCK_WORDS.pattern,
                                           NOT_A_NAME.pattern, GREETING.pattern, MEANT_FOR_ONE.pattern, WHEN_OR_NUMBER.pattern, JOB_NUMBER.pattern,
                                           A_LISTS_OWN.pattern, SENDS_TO_ALL.pattern, str(WHOLE_PREVIEW), str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
@@ -906,7 +971,7 @@ def is_receipt(message: Message, applied: Iterable[datetime]) -> bool:
     "we've received your application" doesn't. `applied` is when you applied to each job it could be about: mail that
     reads as a receipt is taken for one only near one of those, but for a password reset or a sign-in code, which come
     at any time. Mail from the employer's shop, such as an order or a delivery, is left out with them."""
-    if SHOP_SUBJECT.search(message.subject) and not HIRING_SUBJECT.search(message.subject):
+    if from_the_shop(message.subject):
         return True
     if not message.kind() == mailtext.reply_kind(message.subject, message.whole) == mailtext.RECEIPT:
         return False
@@ -1027,7 +1092,15 @@ def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite
         closed = [job for job in others if not any(_names_title(live["title"], job["title"]) for live in matched)]
         if _named_in(text, closed):
             return []
-    return _live_first(matched, have)
+    return _live_first(_sent_by_then(matched, have, message), have)
+
+
+def _sent_by_then(matched: list[sqlite3.Row], have: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
+    """Mail that names no title and came before an application was recorded, on the same day, is about one there that was
+    already sent, where there is one: it may be on that one's timeline from a check made since."""
+    early = {job["id"] for job in matched if message.date < _as_utc(job["applied_at"])}
+    others = {job["id"] for job in [*matched, *have]} - early
+    return [job for job in matched if job["id"] not in early] if others else matched
 
 
 def _live_first(matched: list[sqlite3.Row], have: list[sqlite3.Row]) -> list[sqlite3.Row]:

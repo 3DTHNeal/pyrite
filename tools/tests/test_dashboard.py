@@ -147,12 +147,27 @@ class Dashboard(Base):
         for key in ("greenhouse:sunnydale", "workday:dropped", "inbox:gmail"):
             self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) VALUES (?, ?, ?, ?, '', 1)",
                               (key, key, ts, ts))
-        listed = [row["source_key"] for row in server.build_state(self.conn, WATCHING)["sources"]]
+        listed = [row["source_key"] for row in server.build_state(self.conn, {**WATCHING, "inbox": {"source": "gmail"}})["sources"]]
         self.assertEqual(sorted(listed), ["greenhouse:sunnydale", "inbox:gmail"])
         # The demo's boards are made up, so the example's search.toml doesn't watch them, and the demo lists them all.
         with mock.patch.object(pagestate, "IS_EXAMPLE", True):
             listed = [row["source_key"] for row in server.build_state(self.conn, WATCHING)["sources"]]
         self.assertEqual(sorted(listed), ["greenhouse:sunnydale", "inbox:gmail", "workday:dropped"])
+
+    def test_only_the_way_mail_is_read_now_is_reported(self):
+        # The other way isn't used any more, so nothing would ever clear its last error, or its last good read.
+        ts = store.now()
+        for error in ("Login refused", ""):
+            self.conn.execute("DELETE FROM source_status")
+            for key, company in (("inbox:gmail", "Email replies (Gmail)"), ("inbox:imap", "Email replies")):
+                self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) VALUES (?, ?, ?, ?, ?, 1)",
+                                  (key, company, ts, ts, error))
+            for inbox, now_read in (({"source": "gmail"}, "inbox:gmail"), ({"source": "imap"}, "inbox:imap"), ({}, "inbox:imap"), (None, "inbox:imap")):
+                with self.subTest(inbox=inbox, error=error):
+                    cfg = {key: value for key, value in CFG.items() if key != "inbox"} | ({} if inbox is None else {"inbox": inbox})
+                    listed = [row["source_key"] for row in server.build_state(self.conn, cfg)["sources"]]
+                    self.assertEqual([key for key in listed if key.startswith("inbox:")], [now_read])
+                    self.assertEqual([row["source_key"] for row in pipeline.queue(self.conn, cfg)["failing"]], [now_read] if error else [])
 
     def checked(self, left_out, postings=240):
         """A board and the check that last read it, with what the filters left out of its postings."""
@@ -680,7 +695,8 @@ class Security(unittest.TestCase):
                     return [store.get_job(fresh, job)["status"] for job in jobs]
 
             status, said, _ = self.post(f"/api/job/{jobs[0]}/action", b'{"action": "status", "status": "passed"}')
-            self.assertEqual((status, json.loads(said)), (200, {"ok": True}))
+            answer = json.loads(said)
+            self.assertEqual((status, answer), (200, {"ok": True, "move": answer.get("move")}))
             self.assertEqual(statuses(), ["passed", "new", "new"])
             status, said, _ = self.post("/api/jobs/bulk", json.dumps({"action": "pass", "ids": jobs[1:]}).encode())
             self.assertEqual((status, json.loads(said)), (200, {"done": jobs[1:], "skipped": []}))

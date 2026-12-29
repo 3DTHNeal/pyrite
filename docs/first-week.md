@@ -8,7 +8,7 @@
 
 **Setup done** offers **Check the boards now**, and the status line at the top has the same button as **Check boards now**. It reads the job board of every company under **Companies to watch**, keeps the postings whose title, place and score fit what you set up, and drops the rest. Reading the boards uses no AI, and takes a minute or so.
 
-The status line then says how many postings it read, how many were new, and how many your filters left out and why, such as *1,100 by title and 60 by location*. When it keeps none, To do says so, and **Roles you want** and **Where you'll work** show what a change would let in. When no board could be read at all, as with no connection or a board's address mistyped, To do says that instead, with **Open Sources** for what went wrong with each. [Finding and ranking postings](prospects.md) has the details.
+The status line then says how many postings it read, how many were new, and how many your filters left out and why, such as *1,100 by title and 60 by location*. When it keeps none, To do says so, and **Roles you want** and **Where you'll work** show what a change would let in. When no board could be read at all, as with no connection or a board's address mistyped, To do says that instead, with **Open Sources** for what went wrong with each. When you watch no board, To do has **Add a posting** for the ones you find yourself. [Finding and ranking postings](prospects.md) has the details.
 
 ## What Prospects shows
 
@@ -34,4 +34,4 @@ Send the application yourself, on the employer's site. Pyrite never applies for 
 
 ## By the end of the week
 
-Three things make Pyrite run by itself, and **Setup done** lists them with a button to each: the morning runs on a [schedule](schedule.md), [reply detection](mail.md) so a reply moves its job on, and a backup under **Workspace and backup**. With those set, the next draft arrives the next morning without being asked for.
+Three things make Pyrite run by itself, and **Setup done** lists them with a button to each: the morning runs on a [schedule](schedule.md), [reply detection](mail.md) so a reply shows on To do for you to log, and a backup under **Workspace and backup**. With those set, the next draft arrives the next morning without being asked for.

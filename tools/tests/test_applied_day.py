@@ -178,6 +178,49 @@ class PutRight(Days):
                          dict.fromkeys(("applied_at", "response_at", "closed_out_at", "status_changed_at"), ago(50)))
         self.assertFalse(interviews.closing_known(row), "still a day that's only when it was sent")
 
+    def off_and_on(self) -> tuple[list[str], list[str]]:
+        """The days the job's application is on the work search record, and those it's noted as taken off."""
+        on = [str(item["day"]) for item in worksearch.activities(self.conn) if item["id"] == f"applied-{self.job}"]
+        return on, [row[0] for row in self.conn.execute("SELECT day FROM work_search_off WHERE activity = ?", (f"applied-{self.job}",))]
+
+    def test_one_taken_off_the_work_search_record_stays_off_on_its_new_day(self):
+        worksearch.remove(self.conn, f"applied-{self.job}")
+        self.edit(ago(3))
+        self.assertEqual(self.off_and_on(), ([], [ago(3)]))
+        self.act(action="undo")
+        self.assertEqual((self.day(), self.off_and_on()), (ago(0), ([], [ago(0)])))
+        self.edit(ago(2))
+        worksearch.remove(self.conn, f"applied-{self.job}", undo=True)
+        self.assertEqual(self.off_and_on(), ([ago(2)], []), "put back, it's on the day it has now")
+        self.act(action="undo")
+        self.assertEqual((self.day(), self.off_and_on()), (ago(0), ([ago(0)], [])))
+
+    def test_undone_and_pressed_again_it_is_on_the_record_whatever_was_taken_off_before(self):
+        for number, (steps, day) in enumerate(((("off",), 0), (("off", "on", "off"), 0), (("off", "on"), 0), (("off",), 2))):
+            with self.subTest(steps, day=day):
+                self.job = self.add(source_key="manual", source_id=f"again-{number}", company="Ternbase", title=f"Press Operator {number}")
+                self.act(action="applied_without_draft", date=ago(day))
+                for step in steps:
+                    worksearch.remove(self.conn, f"applied-{self.job}", undo=step == "on")
+                self.act(action="undo")
+                self.assertEqual(self.off_and_on(), ([], []))
+                self.act(action="applied_without_draft", date=ago(day))
+                self.assertEqual(self.off_and_on(), ([ago(day)], []))
+                # Taken off again, it stays off through the undo of anything else.
+                worksearch.remove(self.conn, f"applied-{self.job}")
+                self.act(action="heard_back", kind="rejected")
+                self.act(action="undo")
+                self.assertEqual(self.off_and_on(), ([], [ago(day)]))
+
+    def test_one_on_the_record_stays_on_it(self):
+        # A note left by a version that didn't move it is for a day this one no longer has.
+        self.conn.execute("INSERT INTO work_search_off VALUES (?, ?, ?)", (f"applied-{self.job}", ago(3), store.now()))
+        self.assertEqual(self.off_and_on()[0], [ago(0)])
+        self.edit(ago(3))
+        self.assertEqual(self.off_and_on(), ([ago(3)], []))
+        self.act(action="undo")
+        self.assertEqual(self.off_and_on(), ([ago(0)], []))
+
     def test_a_step_of_your_own_stays(self):
         self.act(action="next_action", text="Call Dana", date=ago(-2))
         self.edit(ago(3))

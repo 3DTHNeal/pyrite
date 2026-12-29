@@ -90,17 +90,26 @@ def unsaved(found: dict[str, Any], most: int = NAMED) -> str:
     return f"{plural(count, 'posting')} couldn't be saved: {_titles(found['unsaved_titles'], count, most)}." if count else ""
 
 
+def garbled(found: dict[str, Any], most: int = NAMED) -> str:
+    """The postings a board sent one check with a part missing or of the wrong kind, by title."""
+    count = found.get("garbled")
+    return (f"{plural(count, 'posting')} couldn't be read, since the board sent part of {'it' if count == 1 else 'each'} wrong: "
+            f"{_titles(found['garbled_titles'], count, most)}.") if count else ""
+
+
 def missed(found: dict[str, Any], names: int = NAMED) -> str:
     """The postings on one board a check couldn't take in: the ones that fit whose text it couldn't read
-    (discover._missed), how many and why, with up to `names` of their titles, and the ones it couldn't save."""
+    (discover._missed), how many and why, with up to `names` of their titles, the ones the board sent wrong, and the ones it
+    couldn't save."""
     if not found.get("count"):
-        return unsaved(found, names)
+        return " ".join(filter(None, (garbled(found, names), unsaved(found, names))))
     late, one = found["late"], found["of"] == 1
     said = (f"{found['count']:,} of {plural(found['of'], 'posting')} that fit{'s' if one else ''} by title and place couldn't be read. "
             f"{found['why']}")
     if late:
         said += f" The board check's time limit came before {f'{late:,} of them' if found['why'] else 'it got to them'}."
-    return " ".join(filter(None, (said.replace("  ", " ").strip(), missed_names(found, names), unsaved(found, names) if names else "")))
+    rest = (garbled(found, names), unsaved(found, names)) if names else ()
+    return " ".join(filter(None, (said.replace("  ", " ").strip(), missed_names(found, names), *rest)))
 
 
 def boards_missed(boards: list[dict[str, Any]]) -> str:

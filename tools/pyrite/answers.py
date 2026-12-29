@@ -13,9 +13,12 @@ documents when you click **I applied**.
 Pyrite still types and submits nothing on its own: the fill sheet lists the answers, and autofill offers one only
 for a Workday question worded the same way.
 """
+import hashlib
+import itertools
 import json
 import re
 import time
+from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -25,7 +28,7 @@ from .claude_code import ClaudeFailed, find_claude
 from .pipeline import write_posting
 from .store import IS_EXAMPLE, KEEP_DRAFT, ROOT, another_sent, get_job, log_event, places_listed, sent_copies
 
-DATA, RECORD = "answers.json", "answers.md"
+DATA, RECORD, PREVIOUS = "answers.json", "answers.md", "answers.previous.md"
 STARTED, DONE, FAILED = "answers_started", "answers_done", "answers_failed"
 STATE_NAMES = {STARTED: "running", DONE: "done", FAILED: "failed"}
 USAGE = "answers"
@@ -43,6 +46,7 @@ LEAVE = "LEAVE TO THE CANDIDATE"
 LEAVES_IT = re.compile(r"\b(?:leav(?:e|es|ing)|left)(?: \w+){0,3} to the candidate\b")
 LEFT_TO_YOU = ("The honest answer looks to be that you haven't used something your facts don't name, and only you know that. "
                "If you haven't, say so on the form yourself. If you have, add it to your facts and draft again.")
+OWN_ANSWER = "You wrote your own answer in answers.md, and it stays as you wrote it. Pyrite hasn't checked it."
 # What's shown under a question Claude handed nothing back for on any try, where what blocked an answer goes.
 NO_ANSWER = "Claude gave no answer to this question."
 LEGAL_LEFT = "This is a legal statement that only you can make, so Pyrite never drafts it. Answer it on the form yourself."
@@ -286,7 +290,7 @@ def questions_of(job, cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]
 
 def why_left(items: list[dict[str, Any]]) -> list[str]:
     """Why each question is left to you, or "" for one that isn't."""
-    return [(LEGAL_LEFT if only_you else LEFT_TO_YOU) if item.get("left") else ""
+    return [(OWN_ANSWER if item.get("own") else LEGAL_LEFT if only_you else LEFT_TO_YOU) if item.get("left") else ""
             for item, only_you in zip(items, legal([str(item.get("question") or "") for item in items]), strict=True)]
 
 
@@ -321,18 +325,90 @@ def _as_json(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
-def _section(item: dict[str, Any]) -> str:
-    """One question in answers.md, with its answer or why there's none."""
+# What stands in answers.md where there's no answer.
+YOURS_TO_WRITE, NOT_DRAFTED = PLACEHOLDERS = ("*Left for you to write.*", "*Not drafted yet, or no draft passed the assay.*")
+
+
+def _section(item: dict[str, Any], own: str = "") -> str:
+    """One question in answers.md, with its answer or why there's none, or `own`, what you wrote there yourself."""
     limit = f"*{limit_text(item['limit']).capitalize()}.*\n\n" if item.get("limit") else ""
-    said = (item["answer"] if item.get("ok") and item.get("answer") else "*Left for you to write.*" if item.get("left")
-            else "*Not drafted yet, or no draft passed the assay.*")
+    said = own or (item["answer"] if item.get("ok") and item.get("answer") else YOURS_TO_WRITE if item.get("left") else NOT_DRAFTED)
     return f"## {item['question']}\n\n{limit}{said}\n"
 
 
+def _digest(section: str) -> str:
+    """A section of answers.md as it's compared: an editor's line endings and spaces at the ends of lines are no change."""
+    return hashlib.sha256("\n".join(line.rstrip() for line in section.strip().splitlines()).encode("utf-8")).hexdigest()[:16]
+
+
+def _yours(folder: Path) -> tuple[dict[str, str], bool]:
+    """What you wrote in answers.md yourself: each answer that isn't as Pyrite last wrote it, by its question, and whether
+    there's anything else of yours in the file, which can't be told apart from an answer. Those are never checked, so they're
+    kept in that file alone."""
+    data = load(folder)
+    try:
+        text = (folder / RECORD).read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
+    except FileNotFoundError:
+        return {}, False
+    except UnicodeDecodeError:
+        return {}, True
+    items = data["questions"]
+    known = {f"## {item['question']}": item for item in items}
+    # What Pyrite wrote, now or the time before: a stop between the two files leaves the older one in place.
+    written = {*map(_digest, map(_section, items)), *map(str, data.get("sections") or [])}
+    rows = text.split("\n")
+    starts = [at for at, row in enumerate(rows) if row.rstrip() in known]
+    repeated = Counter(rows[at].rstrip() for at in starts)
+    found: dict[str, str] = {}
+    title = "\n".join(rows[:starts[0]] if starts else rows).strip()
+    lost = "\n" in title or bool(title) and not title.startswith("# Application questions: ")
+    for at, end in itertools.pairwise([*starts, len(rows)]):
+        section = "\n".join(rows[at:end])
+        if _digest(section) in written:
+            continue
+        if repeated[rows[at].rstrip()] > 1 or any(row.startswith("## ") for row in rows[at + 1:end]):
+            lost = True  # One question's heading twice, or one Pyrite never wrote, so whose answer this is can't be told.
+            continue
+        item = known[rows[at].rstrip()]
+        body = "\n".join(rows[at + 1:end]).strip()
+        limit = f"*{limit_text(item['limit']).capitalize()}.*" if item.get("limit") else ""
+        body = body.removeprefix(limit).strip()
+        for none in PLACEHOLDERS:
+            body = body.removeprefix(none).strip()
+        if body:
+            found[_key(item["question"])] = body
+    return found, lost
+
+
+def _set_aside(folder: Path) -> str:
+    """Keep answers.md as it is under a name of its own, never over an earlier copy, and give that name."""
+    content = (folder / RECORD).read_bytes()
+    path, number = folder / PREVIOUS, 2
+    while path.exists() and path.read_bytes() != content:
+        path, number = folder / f"answers ({number}).previous.md", number + 1
+    util.write_bytes_atomic(path, content)
+    return path.name
+
+
+def kept_said(data: dict[str, Any]) -> str:
+    """What's said when your edited answers.md was set aside, or "" when it wasn't."""
+    return f"Your edited {RECORD} is kept as {data['set_aside']}." if data.get("set_aside") else ""
+
+
 def _write(folder: Path, data: dict[str, Any], job) -> None:
-    (folder / DATA).write_text(_as_json(data), encoding="utf-8", newline="\n")
-    sections = "\n".join([f"# Application questions: {job['company']}: {job['title']}\n", *map(_section, data["questions"])])
-    (folder / RECORD).write_text(sections.rstrip() + "\n", encoding="utf-8", newline="\n")
+    """Save the questions, and answers.md with them. An answer you wrote or changed there stays word for word under its question,
+    and where the file has anything of yours that can't be placed, the whole of it is set aside first."""
+    yours, lost = _yours(folder)
+    asked = {_key(item["question"]) for item in data["questions"]}
+    if lost or not yours.keys() <= asked:
+        data["set_aside"] = _set_aside(folder)
+    before = load(folder)
+    sections = [_section(item) for item in data["questions"]]
+    data["sections"] = list(dict.fromkeys([*map(_digest, sections), *map(_digest, map(_section, before["questions"]))]))
+    util.write_atomic(folder / DATA, _as_json(data))
+    shown = [_section(item, yours[_key(item["question"])]) if _key(item["question"]) in yours else section
+             for item, section in zip(data["questions"], sections, strict=True)]
+    util.write_atomic(folder / RECORD, "\n".join([f"# Application questions: {job['company']}: {job['title']}\n", *shown]).rstrip() + "\n")
 
 
 def refusal(conn, job) -> str | None:
@@ -508,9 +584,14 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
     folder = ROOT / folder_rel
     write_posting(folder, job, overwrite=False)
     data = load(folder)
+    own = _yours(folder)[0]
     for item in data["questions"]:
         item.pop("left", None)  # Asked again, since your facts may have changed.
+        item.pop("own", None)
     items = data["questions"] = as_named(as_shown(data["questions"]), job, cfg)
+    for item in items:
+        if not item.get("ok") and _key(item["question"]) in own:
+            item.update(left=True, own=True, answer="", errors=[], warnings=[])
     feedback: dict[int, list[str]] = {}
     summary = ""
     try:
@@ -559,14 +640,17 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
         return False
     passed, left = sum(bool(item.get("ok")) for item in items), sum(bool(item.get("left")) for item in items)
     blocked = len(items) - passed - left
-    yours = f" {left} left for you to write; why is shown under it." if left else ""
+    wrote = sum(bool(item.get("own")) for item in items)
+    yours = "".join((f" {left - wrote} left for you to write; why is shown under it." if left > wrote else "",
+                     f" {wrote} you wrote yourself in {RECORD}, kept as you wrote it." if wrote else "",
+                     f" {kept_said(data)}" if kept_said(data) else ""))
     if blocked:
         log_event(conn, job_id, FAILED, f"{passed} of {len(items)} answers passed the assay. "
                   f"No answer to {blocked} passed after {ATTEMPTS} tries; what blocked each is shown under it.{yours}")
     elif left:
         log_event(conn, job_id, DONE, f"{passed} of {len(items)} answers drafted, each passing the assay.{yours}")
     else:
-        log_event(conn, job_id, DONE, summary[:500] or f"Drafted {len(items)} answers, each passing the assay.")
+        log_event(conn, job_id, DONE, (summary[:500] or f"Drafted {len(items)} answers, each passing the assay.") + yours)
     conn.commit()
     return not blocked
 
@@ -591,7 +675,7 @@ def panel(job, cfg: dict[str, Any] | None = None) -> dict[str, Any] | None:
                            "answer": item["answer"] if item.get("ok") else "", "ok": bool(item.get("ok")),
                            "left": why, "errors": item.get("errors") or [],
                            "warnings": item.get("warnings") or []} for item, why in zip(items, why_left(items), strict=True)],
-            "file": f"{job['app_folder']}/{RECORD}" if (folder / RECORD).exists() else "", "stale": bool(changed)}
+            "kept": kept_said(load(folder)), "file": f"{job['app_folder']}/{RECORD}" if (folder / RECORD).exists() else "", "stale": bool(changed)}
 
 
 def sheet_lines(folder: Path, job: Any = None) -> list[str]:
