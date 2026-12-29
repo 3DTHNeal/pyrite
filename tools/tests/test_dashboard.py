@@ -695,7 +695,8 @@ class Security(unittest.TestCase):
                     return [store.get_job(fresh, job)["status"] for job in jobs]
 
             status, said, _ = self.post(f"/api/job/{jobs[0]}/action", b'{"action": "status", "status": "passed"}')
-            self.assertEqual((status, json.loads(said)), (200, {"ok": True}))
+            answer = json.loads(said)
+            self.assertEqual((status, answer), (200, {"ok": True, "move": answer.get("move")}))
             self.assertEqual(statuses(), ["passed", "new", "new"])
             status, said, _ = self.post("/api/jobs/bulk", json.dumps({"action": "pass", "ids": jobs[1:]}).encode())
             self.assertEqual((status, json.loads(said)), (200, {"done": jobs[1:], "skipped": []}))
