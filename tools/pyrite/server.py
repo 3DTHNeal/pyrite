@@ -415,6 +415,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # The draft's own text, so it can be read against the posting here, and edited while it's still a draft.
     job["draft_text"] = drafts.shown(get_job(conn, job_id))
     job["draft_hash"] = drafts.hashes(job["draft_text"])
+    job["written_with"] = myroles.written_with(conn, job)
     job["can_edit"] = drafts.refusal(conn, job) is None
     # Why a rewrite waits, for a ready draft a run is still writing, which the page can't tell for itself (#616).
     job["rewrite_waits"] = refresh.run_writing(conn, job_id, "Rewrite it") or ""

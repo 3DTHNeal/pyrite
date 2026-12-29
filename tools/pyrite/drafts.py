@@ -14,7 +14,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, keepdraft, nearfact, refresh, tasks, util
+from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, keepdraft, myroles, nearfact, refresh, tasks, util
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, JUDGED_ON, finish_job, forget_no_job, no_posting, no_posting_said
 from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, UnreadableFile, get_job, log_event, places_listed, sent_copies, shorten
@@ -638,8 +638,11 @@ def _save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[
             conn.execute("BEGIN IMMEDIATE")
             if get_job(conn, job_id)["applied_at"]:
                 raise ValueError(SENT)
+        resume = ROOT / job["app_folder"] / FILES["resume"]
+        before = resume.read_bytes() if resume in files and resume.exists() else None
         with util.written_together(files):
             if changed:
+                myroles.edited(conn, job_id, before, files.get(resume))
                 log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
                 handedit.remember(conn, job, changed)
             if no_posting(job) == "changed" and (changed or hand_edited(conn, job_id)) and forget_no_job(ROOT / job["app_folder"]):

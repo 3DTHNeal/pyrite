@@ -252,7 +252,7 @@ def _track_body(body: str, old: dict[str, Any] | None, new: dict[str, Any]) -> s
     was = old or {}
     if new["name"] != was.get("name"):
         body = tomledit.set_value(body, (), "name", new["name"])
-    for key, literal in (("titles", False), ("title", True), ("industries", False)):
+    for key, literal in (("titles", False), ("title", True), ("industries", False), ("renamed_from", False)):
         before, want = _strings(was.get(key)), new[key]
         if want == before:
             continue
@@ -300,7 +300,6 @@ def _track_form(raws, old_tracks: list[Any], industries: list[str]) -> list[dict
             raise ValueError(f"There are two role types called “{name}”.")
         if not titles and not patterns:
             raise ValueError(f"{name} needs at least one job title, or it takes no postings at all.")
-        lead = raw.get("emphasis")
         had = _strings(old.get("industries"))
         limited = _track_industries(raw["industries"], had, industries) if "industries" in raw else had
         if index is not None:
@@ -312,8 +311,13 @@ def _track_form(raws, old_tracks: list[Any], industries: list[str]) -> list[dict
             "industries": _ordered(had, limited),
             "needs_level": bool(raw.get("needs_level", old.get("needs_level", False))),
             "local_only": bool(raw.get("local_only", old.get("local_only", False))),
-            "emphasis": None if lead is None else _one_line(lead, f"What {name} drafts lead with"),
         })
+    for w in wanted:
+        # A job already drafted keeps the name its role type had, so that's kept beside the new one for myroles.type_now(),
+        # until a role type has it again (#774).
+        old = old_tracks[w["index"]] if w["index"] is not None else {}
+        had = [*_strings(old.get("renamed_from")), *([str(old["name"])] if old.get("name") else [])]
+        w["renamed_from"] = [each for each in dict.fromkeys(had) if each.lower() not in names]
     # Taking off the last one would drop every posting. A new workspace starts with none, which is no change of yours.
     if not wanted and old_tracks:
         raise ValueError("Keep at least one role type. With none, every posting is dropped.")
@@ -352,7 +356,7 @@ def _write_tracks(text: str, cfg: dict[str, Any], raws) -> tuple[str, int, list[
         pieces.append(lead + entry["header"] + _track_body(entry["body"], old, w))
         track = dict(old or {})
         track["name"] = w["name"]
-        for key in ("titles", "title", "industries"):
+        for key in ("titles", "title", "industries", "renamed_from"):
             if w[key] != _strings(track.get(key)):
                 if w[key]:
                     track[key] = w[key]
@@ -467,20 +471,16 @@ def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> di
 
 
 def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
-    """The role types and [scoring] lists as the section edits them, with each track's emphasis and the Roles so far
-    line from run-notes.md, and the industries a role type can be limited to."""
-    found = runnotes.emphasis(texts["run_notes"])
-    leads = found["tracks"]
+    """The role types and [scoring] lists as the section edits them, with the Roles so far line from run-notes.md, and
+    the industries a role type can be limited to."""
     scoring = _table(cfg, "scoring")
     tracks = []
     for index, track in enumerate(_tracks(cfg)):
         if isinstance(track, dict):
-            name = str(track.get("name", ""))
-            tracks.append({"index": index, "name": name, "titles": _strings(track.get("titles")),
+            tracks.append({"index": index, "name": str(track.get("name", "")), "titles": _strings(track.get("titles")),
                            "patterns": _strings(track.get("title")), "needs_level": bool(track.get("needs_level")),
                            "local_only": bool(track.get("local_only")),
-                           "industries": _strings(track.get("industries")),
-                           "emphasis": leads[name][1] if name in leads else ""})
+                           "industries": _strings(track.get("industries"))})
     return {
         "tracks": tracks,
         **{key: _strings(scoring.get(key)) for key in TITLE_LISTS},
@@ -496,7 +496,6 @@ def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
         "tailor_min_score": (cfg.get("run") or {}).get("tailor_min_score", 0),
         "relocate_min_score": (cfg.get("run") or {}).get("relocate_min_score"),
         "moving_margin": score.MOVING_MARGIN,
-        "emphasis_found": found["line"] is not None,
         "industry_names": _track_industry_names(cfg),
         "roles_so_far": _roles_so_far(texts["run_notes"]),
     }
@@ -581,7 +580,9 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     if "tracks" in edits:
         config, count, wanted, removed = _write_tracks(config, cfg, edits["tracks"])
         old_names = {i: str(t.get("name", "")) for i, t in enumerate(_tracks(cfg)) if isinstance(t, dict)}
-        moves = [(old_names.get(w["index"]) if w["index"] is not None else None, w["name"], w["emphasis"]) for w in wanted]
+        # Each role type's line under Emphasis by track follows its name. What it says is My roles' to edit.
+        moves: list[tuple[str | None, str, str | None]] = [
+            (old_names.get(w["index"]) if w["index"] is not None else None, w["name"], None) for w in wanted]
         out["run_notes"], said = _set_emphasis(texts["run_notes"], moves, removed)
         out["run_notes"], clash = myroles.renamed(out["run_notes"], {old: new for old, new, _ in moves if old and old != new})
         notes += clash
