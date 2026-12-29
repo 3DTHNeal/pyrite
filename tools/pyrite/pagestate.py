@@ -41,6 +41,7 @@ from . import (
     pay,
     prep,
     profile,
+    quality,
     recheck,
     recorded_twice,
     refresh,
@@ -420,6 +421,23 @@ def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     return orders
 
 
+def _scam_orders(marked: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What postings you haven't sent say that a scam would: one item for each sentence an employer's postings share, since
+    a notice of recruitment fraud is on every one. What only may be a scam's word goes last (quality.MAYBE)."""
+    alike: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for job in marked:
+        alike.setdefault((employer_key(job["company"]), job["scam_said"]), []).append(job)
+    orders = []
+    for (_, said), jobs in alike.items():
+        one, many = jobs[0], len(jobs) > 1
+        orders.append({"rank": TODO_URGENT if any(quality.sure(job["scam_signs"]) for job in jobs) else TODO_LATER, "kind": "Possible scam",
+                       "job_id": None if many else one["id"], "text": f"{one['company']}: {f'{len(jobs)} postings' if many else one['title']}",
+                       "detail": f"{'Each' if many else 'Its posting'} says “{said}” Unless that's a warning, check {'them' if many else 'it'} on the "
+                                 f"company's own site before you apply, or pass on {'them' if many else 'it'}.",
+                       **({"jobs": [{key: job[key] for key in ("id", "company", "title", "applied_at")} for job in jobs]} if many else {})})
+    return orders
+
+
 def _attach_runs(job: dict[str, Any], replies: dict[int, dict[str, Any]], refreshes: dict[int, dict[str, Any]],
                  preps: dict[int, dict[str, Any]], tries: dict[int, int], scams: dict[int, dict[str, Any]] | None = None) -> None:
     job["possible_reply"] = replies.get(job["id"])
@@ -531,12 +549,9 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        "detail": joined(alert["check"], f"{'; '.join(alert['reasons'])}.", "" if alert["check"] else advice, "Dismiss this if it's genuine."),
                        "mail_text": alert.get("excerpt") or ""})
     orders += _reply_orders({job["id"]: job["possible_reply"] for job in jobs if job["possible_reply"]})
+    orders += _scam_orders([job for job in jobs if job["scam_signs"] and job["status"] in NOT_SENT])
     for job in jobs:
         name = f"{job['company']}: {job['title']}"
-        if job["scam_signs"] and job["status"] in NOT_SENT:
-            orders.append({"rank": TODO_URGENT, "kind": "Possible scam", "job_id": job["id"], "text": name,
-                           "detail": f"Its posting says “{job['scam_said']}” Unless that's a warning, "
-                                     "check it on the company's own site before you apply, or pass on it."})
         # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
         # is still ahead or over (#535), so it isn't said again here. Nor is an offer's answer-by day (offers.answer_orders).
         stepped = job["follow_up_due"] and not job["round_step"] and not offers.only_answer(job)

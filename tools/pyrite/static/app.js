@@ -1149,7 +1149,7 @@ async function openOrder(o, sluiceIds) {
 
 // An item on To do, the same from one drawing of the list to the next, so focus can find it again.
 // A possible reply is one email, whichever jobs it's still on.
-const orderKey = (o) => (o.pair ? `${o.kind}|${o.pair.join("|")}` : o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
+const orderKey = (o) => (o.pair ? `${o.kind}|${o.pair.join("|")}` : o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || (o.jobs ? o.jobs[0].id : ""), o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
 
 // Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
 function focusInOrders() {
