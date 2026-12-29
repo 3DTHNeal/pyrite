@@ -267,6 +267,11 @@ SELLS = re.compile(
     r"(?<!b)orders?(?![a-z])|(?<!b)order(?=confirm|status|update|track|desk|service|info|s)|(?<!bi)shop(?!e)|store(?![yr])|pharmacy"
     r"|(?<![a-z])(?:auto|orders?|shop|store|sales|ship|shipping|shipments?|delivery|deliveries|tracking|returns?|refunds?|billing|invoices?|receipts?"
     r"|payments?|accounts?|confirm(?:ations?)?|support|service|customer(?:service|care|support)?|help)(?![a-z])")
+# An address nobody reads.
+NOBODYS = re.compile(r"no[._-]?(?:reply|response)|do[._-]?not[._-]?(?:reply|respond)|dont[._-]?reply|(?<![a-z])auto(?:mated|mail|reply|responder"
+                     r"|confirm)?(?![a-z])|mailer|daemon")
+_OFFICE_HOURS = re.compile(r"\b(?:\d{1,2}(?::\d\d)?\s?(?:[ap]\.?m\.?)?\s?(?:-|\u2013|to)\s?\d{1,2}(?::\d\d)?\s?[ap]\.?m\b\.?)", re.I)
+_A_CLOCK_TIME = re.compile(r"\b(?:(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)|(?:1[0-2]|[1-9])\s?[ap]\.?m\b|noon\b)", re.I)
 GREETING = re.compile(r"\s*(?:hi|hello|hey|dear)(?: (?:there|all|everyone|(?-i:[A-Z])[\w'.-]*)){0,3}\s*[,!:\n]\s*", re.I)
 # Gmail's preview is cut at about 200 characters. One shorter than this is all there is.
 WHOLE_PREVIEW = 100
@@ -1303,7 +1308,8 @@ RECEIPT_RULES = hashlib.sha256("\n".join([Path(mailtext.__file__).read_text(enco
                                           ABOUT_THE_JOB.pattern, AN_ORDER.pattern,
                                           A_MAILING.pattern, WRITTEN_BACK.pattern, SAID_TO_ALL.pattern, STOCK_LINES.pattern, STOCK_WORDS.pattern,
                                           NOT_A_NAME.pattern, GREETING.pattern, MEANT_FOR_ONE.pattern, WHEN_OR_NUMBER.pattern, JOB_NUMBER.pattern,
-                                          A_LISTS_OWN.pattern, SENDS_TO_ALL.pattern, HIRES.pattern, SELLS.pattern,
+                                          A_LISTS_OWN.pattern, SENDS_TO_ALL.pattern,
+                                          NOBODYS.pattern, _OFFICE_HOURS.pattern, _A_CLOCK_TIME.pattern, HIRES.pattern, SELLS.pattern,
                                           A_RELAY.pattern, NOT_AN_ANSWER.pattern,
                                           NOT_YOUR_APPLICATION.pattern, YOUR_APPLICATION.pattern, AN_APPLICATION.pattern,
                                           str(WHOLE_PREVIEW), str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
@@ -1320,11 +1326,34 @@ def is_receipt(message: Message, applied: Iterable[datetime], about: Sequence[sq
     answer with "we got your application" and then say when to come. `about` are the jobs whose names may be in it."""
     if from_the_shop(message, about):
         return True
-    if not message.kind() == mailtext.reply_kind(message.subject, message.whole) == mailtext.RECEIPT:
-        return False
-    if mailtext.ACCOUNT_SUBJECT.search(message.subject):
+    reads_as_one = message.kind() == mailtext.reply_kind(message.subject, message.whole) == mailtext.RECEIPT
+    if reads_as_one and mailtext.ACCOUNT_SUBJECT.search(message.subject):
         return True
-    return any(abs(message.date - when) <= RECEIPT_WINDOW for when in applied) and (not _one_persons(message) or _only_a_receipt(message, about))
+    if not any(abs(message.date - when) <= RECEIPT_WINDOW for when in applied):
+        return False
+    if _a_machines(message):
+        return _a_machines_receipt(message, about, reads_as_one)
+    return reads_as_one and (not _one_persons(message) or _only_a_receipt(message, about))
+
+
+def _a_machines(message: Message) -> bool:
+    """Whether no person reads or writes from a message's address: no-reply@, or a hiring system's."""
+    return NOBODYS.search(message.local) is not None or _within(message.domain, ATS_DOMAINS + hosts.OTHER_SYSTEMS + hosts.PAYROLL_AND_SMALLER)
+
+
+def _a_machines_receipt(message: Message, about: Sequence[sqlite3.Row], reads_as_one: bool) -> bool:
+    """Whether mail from a machine's address is a receipt: one in whatever words, where all of its text is at hand."""
+    subject, text = message.subject, message.body or message.snippet
+    for job in about:
+        subject, text = _without_names(subject, job), _without_names(text, job)
+    sent = message.date.date()
+
+    def to_come(part: str) -> bool:
+        days = [when for _start, _end, when in (*deadline._dates(part), *deadline._guessed(part, sent))]
+        return any(day > sent for day in days) or not days and _A_CLOCK_TIME.search(_OFFICE_HOURS.sub(" ", part)) is not None
+    if not reads_as_one and (not message.body and len(message.snippet) >= WHOLE_PREVIEW or message.kind() == mailtext.REJECTION):
+        return False
+    return mailtext.a_machines_receipt(subject, text, to_come, reads_as_one)
 
 
 def _only_a_receipt(message: Message, about: Sequence[sqlite3.Row]) -> bool:
@@ -1366,7 +1395,6 @@ _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _A_WEEKDAY = re.compile(r"(?<!black )(?<!cyber )(?<!happy )(?<!every )"
                         r"\b(mon|tue(?:s)?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\b(?!['\u2019]?s\b)", re.I)
 _A_NEAR_DAY = re.compile(r"\b(?:(today|tonight|this (?:morning|afternoon|evening))|(tomorrow))\b", re.I)
-_A_CLOCK_TIME = re.compile(r"\b(?:(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)|(?:1[0-2]|[1-9])\s?[ap]\.?m\b|noon\b)", re.I)
 _MONTH_AND_DAY = re.compile(r"(?<![\w/.,$-])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\w/%])")
 
 

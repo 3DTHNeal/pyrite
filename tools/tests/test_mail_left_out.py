@@ -4,8 +4,9 @@ import unittest.mock as mock
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 
-from support import CFG
+from support import CFG, assert_linear
 
+from mail_wordings import A_MACHINES_ANSWERS, A_MACHINES_RECEIPTS
 from pyrite import hosts, inbox, interviews, server, store, words
 from pyrite import mail as mailcheck
 from test_inbox import FAR_FUTURE_LOOKBACK, FakeImap, InboxBase, MailBase, exported, mail
@@ -100,6 +101,49 @@ class APersonsAnswer(BothWays):
         body = "Thank you for applying to Contoso. We received your application and will review it. Thank you for applying to Contoso. We received"
         self.prompts = []
         self.assertEqual(len(MailBase.scan(self, exported("sam@contoso.com", "Your application", snippet=body))["found"]), 1)
+
+
+class AMachinesReceipt(BothWays):
+    JOB = {"id": 1, "company": "Contoso", "title": "Shift Welder", "url": "", "source_key": "manual"}
+    SENT = datetime(2027, 1, 4, 20, tzinfo=UTC)
+
+    def left_out(self, subject, body, sender="no-reply@contoso.com", applied=SENT):
+        local, _, domain = sender.partition("@")
+        return inbox.is_receipt(inbox.Message(name="Contoso", local=local, domain=domain, subject=subject, date=self.SENT, body=body), [applied], [self.JOB])
+
+    def test_it_is_one_in_whatever_words(self):
+        for subject, body in A_MACHINES_RECEIPTS:
+            for sender in ("no-reply@contoso.com", "contoso@myworkday.com", "notifications@icims.com"):
+                self.assertTrue(self.left_out(subject, body, sender), (sender, subject, body))
+
+    def test_an_answer_from_the_same_address_shows(self):
+        for subject, body in A_MACHINES_ANSWERS:
+            self.assertFalse(self.left_out(subject, body), (subject, body))
+
+    def test_a_persons_address_and_a_shared_one_are_read_as_they_were(self):
+        subject, body = "Application Received", "Hi Jordan, your application for Shift Welder reached us. Our recruiting team looks at every one."
+        self.assertTrue(self.left_out(subject, body))
+        for sender in ("dana@contoso.com", "hr@contoso.com", "careers@contoso.com"):
+            self.assertFalse(self.left_out(subject, body, sender), sender)
+
+    def test_only_near_the_day_you_applied_and_with_its_text_at_hand(self):
+        subject, body = A_MACHINES_RECEIPTS[0]
+        self.assertFalse(self.left_out(subject, body, applied=self.SENT - timedelta(days=5)))
+        cut = inbox.Message(name="Contoso", local="no-reply", domain="contoso.com", subject=subject, date=self.SENT, snippet=(body * 3)[:200])
+        self.assertFalse(inbox.is_receipt(cut, [self.SENT], [self.JOB]))
+
+    def test_its_line_says_so_both_ways_and_an_answer_is_on_to_do(self):
+        job = self.applied(title="Shift Welder")
+        subject, body = A_MACHINES_RECEIPTS[0]
+        for shown, result in self.both(("Contoso <no-reply@contoso.com>", subject, body)):
+            self.assertEqual((shown, self.said(job)), ([], [("read_as_receipt", subject)]))
+            self.assertIn("Left out: 1 receipt.", mailcheck.summary(result))
+        for shown, _ in self.both(("Contoso <no-reply@contoso.com>", *A_MACHINES_ANSWERS[0])):
+            self.assertEqual(len(shown), 1)
+
+    def test_its_time_grows_with_its_length(self):
+        for said in ("your application ", "please and we ", "how we ", "the team - ", "monday to ", "1/4 "):
+            assert_linear(self, lambda n, said=said: self.left_out("Your application", f"Your application has been received. {said * n}"), 500)
 
 
 class NotAnOrder(BothWays):

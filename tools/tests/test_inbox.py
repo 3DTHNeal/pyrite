@@ -1346,7 +1346,7 @@ class ReplyMailboxAccess(InboxBase):
             for read in ([1], []):
                 self.scan(*box)
                 self.assertEqual(self.read(), read)
-        with mock.patch.object(inbox.Message, "kind", lambda message, interviewed=False: ""):
+        with mock.patch.object(inbox, "is_receipt", lambda *_: False):
             self.scan(*box)
         self.assertEqual((self.read(), len(self.replies(job))), ([1], 1))
 
