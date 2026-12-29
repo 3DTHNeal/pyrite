@@ -579,15 +579,10 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], p
         return {"move": tracking.keep_undo(conn, job_id, before)}
     elif action == "edit_draft":
         return {"draft_hash": drafts.save(conn, cfg, job_id, body)["draft_hash"]}
-    had = tracking.last_move(get_job(conn, job_id))
     answer = _apply_action(conn, job_id, body, cfg) or {}
-    fields = body.get("fields")
-    if (action == "edit" and isinstance(fields, dict) and "applied_on" in fields) \
-            or (action == "add_round" and tracking.undo_takes_round(get_job(conn, job_id))):
-        # A day put right has an Undo of its own, unless it was that day already, and the round asked for after Interview goes
-        # with that move's.
-        move = tracking.last_move(get_job(conn, job_id))
-        answer["move"] = None if action == "edit" and move == had else move
+    if action == "add_round" and tracking.undo_takes_round(get_job(conn, job_id)):
+        # The round asked for after Interview goes with that move's Undo.
+        answer["move"] = tracking.last_move(get_job(conn, job_id))
     return answer
 
 
@@ -783,7 +778,12 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
             _unchanged(conn, job_id, lambda row: all(_as_shown(row, key) in (value, _edited(key, value), _edited(key, fields.get(key, value)))
                                                      for key, value in was.items()),
                        "This job changed after you opened Edit")
+        had = tracking.last_move(get_job(conn, job_id))
         tracking.edit(conn, job_id, fields, cfg, body.get("anyway"))
+        if tracking.APPLIED_ON in fields:
+            # A day put right has an Undo of its own, unless it was that day already.
+            move = tracking.last_move(get_job(conn, job_id))
+            return {"move": None if move == had else move}
     elif action == "remove":
         tracking.remove(conn, job_id)
     elif action == "applied_without_draft":
