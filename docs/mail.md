@@ -6,6 +6,8 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 
 `pyrite inbox` runs after each morning board check. It reads the sender, subject and date of recent mail and compares them with every active job you've applied to, and with those marked ghosted, by you or by a board check, since an answer can still come. A match appears as **Possible reply** on the job's card, in the to-do list and on its timeline.
 
+Mail counts from the start of the day you applied, so an answer that came before you pressed **I applied** is found.
+
 A match never changes a status, so a wrong one can't affect the response rate. Read the email, then use the usual buttons if it's real, or **Dismiss** if it isn't. With several on one job, a message that reads as an answer shows before one that doesn't, then the newest, and **Dismiss** settles only the one shown. **Dismiss** is beside each possible reply on To do, on its stage's page and in the job's panel, above the email's text.
 
 Mail from an employer whose offer you accepted is read too, since it may take the offer back or move the start. It shows on the job's panel and the Offer page until 30 days after your start date, or 90 days after you accepted when the terms give none, and on To do until the day you start. It never moves the job, and **Dismiss** is all it offers: if the offer fell through, press **Reopen**. The mail still waits after that. While it waits, **Wrap up** on To do and on the Offer page starts by saying to read it first.

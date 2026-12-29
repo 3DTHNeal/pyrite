@@ -4,3 +4,4 @@
 - "Your offer package", "Your benefits package" and "Refund of your travel costs" from an employer now show as possible replies. They were left out as orders from its shop.
 - Mail from an employer with an accent in its name, such as Montré writing from montre.com, now shows as a possible reply. It was missed, or called a possible scam. An address with the accented letter left out, such as montr.com, was taken for the employer's and is now a lookalike.
 - **Reopen as an offer** leaves the employer's unread mail waiting on To do and the Offer page. It took away the email that said the offer fell through.
+- A reply that came on the day you applied, before you pressed **I applied** or **I applied without a draft**, now shows as a possible reply. It was passed over for good.

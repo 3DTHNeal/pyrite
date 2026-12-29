@@ -2211,10 +2211,15 @@ MAIL_BACK_DAYS = 90
 
 
 def read_mail_back(conn, day: date) -> None:
+    """Have the next check read back to `day`. For today, only when a check has passed today's mail over already."""
     today = local_day(now())
     day = max(day, today - timedelta(days=MAIL_BACK_DAYS))
     held = mail_read_back(conn)
-    if day < today and (held is None or day < held):
+    if day == today:
+        last = conn.execute("SELECT MAX(last_ok) FROM source_status WHERE source_key LIKE 'inbox:%'").fetchone()[0]
+        if not last or local_day(last) < today:
+            return
+    if day <= today and (held is None or day < held):
         set_meta(conn, MAIL_READ_BACK, day.isoformat())
 
 
@@ -2303,8 +2308,8 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
         offers.step_again(conn, job_id)
     if at or day != today:
         conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
-        if status == "applied":
-            read_mail_back(conn, day)
+    if status == "applied" and (day != today or not job["applied_at"]):
+        read_mail_back(conn, day)
     if status == "applied" and not job["applied_at"]:
         # From here on the documents are the record of what was sent, so keep a copy and freeze the draft.
         try:

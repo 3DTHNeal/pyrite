@@ -44,6 +44,7 @@ from .store import (
     SENT,
     SETTLES_NOTHING,
     STATUSES,
+    day_applied,
     day_of,
     get_meta,
     local_day,
@@ -685,7 +686,10 @@ def _as_utc(iso: str) -> datetime:
 
 
 def _cutoff(job) -> datetime:
-    """Mail older than your last update on a job has already been accounted for."""
+    """Mail older than your last update on a job has already been accounted for. Where that's the application itself, only its
+    day is known, whatever hour it was recorded at, so mail counts from the start of that day."""
+    if job["only_applied"]:
+        return datetime.combine(day_applied(job), time.min).astimezone(UTC)
     return max(_as_utc(stamp) for stamp in (job["applied_at"], job["updated_by_you"]) if stamp)
 
 
@@ -706,16 +710,20 @@ def tracked_jobs(conn, today: date | None = None) -> list[sqlite3.Row]:
     one that's gone quiet. `today` is the check's own, so one that runs over midnight keeps to one day.
 
     Each comes with `updated_by_you`, when you last moved it: a status the board check set isn't an update of yours, and
-    nor is Reopen (#897), so mail from before either still counts."""
+    nor is Reopen (#897), so mail from before either still counts. And with `only_applied`, whether that was recording the
+    application. Back a stage may set the same status later, and that's an update."""
     active, statuses = (", ".join("?" * len(kinds)) for kinds in (ACTIVE, STATUSES))
     rows = conn.execute(
-        f"""SELECT *, CASE WHEN COALESCE((SELECT {SETTLES_NOTHING} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
+        f"""SELECT *, COALESCE((SELECT kind = 'applied' AND id = (SELECT MIN(id) FROM events WHERE job_id = jobs.id AND kind = 'applied')
+                                FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING} ORDER BY id DESC LIMIT 1),
+                               status_changed_at <= applied_at) AS only_applied,
+                      CASE WHEN COALESCE((SELECT {SETTLES_NOTHING} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
                                           ORDER BY id DESC LIMIT 1), 0)
                       THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING}
                             ORDER BY id DESC LIMIT 1)
                       ELSE status_changed_at END AS updated_by_you
             FROM jobs WHERE {SENT} AND (status IN ({active}) OR status IN ('ghosted', ?))""",
-        (*STATUSES, *STATUSES, *ACTIVE, offers.ACCEPTED)).fetchall()
+        (*STATUSES, *STATUSES, *STATUSES, *ACTIVE, offers.ACCEPTED)).fetchall()
     today = today or date.today()
     return [row for row in rows if (ends := offer_mail_ends(row)) is None or today <= ends]
 
@@ -1079,7 +1087,15 @@ def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite
         closed = [job for job in others if not any(_names_title(live["title"], job["title"]) for live in matched)]
         if _named_in(text, closed):
             return []
-    return _live_first(matched, have)
+    return _live_first(_sent_by_then(matched, have, message), have)
+
+
+def _sent_by_then(matched: list[sqlite3.Row], have: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
+    """Mail that names no title and came before an application was recorded, on the same day, is about one there that was
+    already sent, where there is one: it may be on that one's timeline from a check made since."""
+    early = {job["id"] for job in matched if message.date < _as_utc(job["applied_at"])}
+    others = {job["id"] for job in [*matched, *have]} - early
+    return [job for job in matched if job["id"] not in early] if others else matched
 
 
 def _live_first(matched: list[sqlite3.Row], have: list[sqlite3.Row]) -> list[sqlite3.Row]:

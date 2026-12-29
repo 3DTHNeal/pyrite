@@ -910,6 +910,79 @@ class AfterTakingAnOffer(InboxBase):
         self.assertEqual(len(self.replies(job)), 1)
 
 
+class TheDayYouApplied(InboxBase):
+    """Only the day an application went is known, not when: it's recorded when you press, so mail that came earlier that day
+    may be an answer to it."""
+
+    def setUp(self):
+        super().setUp()
+        self.midnight = datetime.combine(date.today(), datetime.min.time()).astimezone()
+        self.earlier = self.midnight + (datetime.now().astimezone() - self.midnight) / 2
+
+    def came(self, at, subject="Next step for Controls Engineer", body="We'd like to talk with you. Pick a time for a phone screen this week.",
+             sender="Dana Lee <dana@contoso.com>"):
+        return mail(sender, subject, format_datetime(at), body=body)
+
+    def press(self, job, button="applied_without_draft"):
+        server.apply_action(self.conn, job, {"action": "status", "status": "applied"} if button == "status" else {"action": button}, CFG)
+
+    def test_mail_that_came_before_the_press_is_found_and_yesterdays_isnt(self):
+        for button in ("status", "applied_without_draft"):
+            for checked in (False, True):
+                with self.subTest(button=button, checked=checked):
+                    for table in ("events", "reply_mail", "jobs", "meta", "source_status"):
+                        self.conn.execute(f"DELETE FROM {table}")
+                    self.applied("Fabrikam")  # So a check has something to read for.
+                    job = self.add(company="Contoso", title="Controls Engineer", source_id="one")
+                    letters = (self.came(self.midnight - timedelta(minutes=1), "Yesterday"), self.came(self.earlier),
+                               self.came(self.earlier, "Thank you for applying to Contoso", "We have received your application."))
+                    if checked:
+                        self.assertEqual(self.scan(*letters)["found"], [])
+                    self.press(job, button)
+                    self.scan(*letters)
+                    self.scan(*letters)
+                    self.assertEqual([inbox.subject_of(line) for line in self.replies(job)], ["Next step for Controls Engineer"])
+
+    def test_a_second_update_that_day_settles_what_came_before_it(self):
+        reply, no = ({"action": "heard_back", "kind": kind} for kind in ("reply", "rejected"))
+        for updates in ((reply,), ({"action": "status", "status": "ghosted"},), (reply, {"action": "back_a_stage"}), (no, {"action": "reopen"})):
+            with self.subTest(updates):
+                job = self.add(company="Contoso", title="Controls Engineer")
+                self.press(job)
+                for body in updates:
+                    server.apply_action(self.conn, job, body, CFG)
+                self.scan(self.came(self.earlier))
+                self.assertEqual(self.replies(job), [])
+                for table in ("events", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_an_earlier_day_given_counts_from_its_start(self):
+        job, day = self.add(company="Contoso", title="Controls Engineer"), date.today() - timedelta(days=3)
+        server.apply_action(self.conn, job, {"action": "applied_without_draft", "date": day.isoformat()}, CFG)
+        start = datetime.combine(day, datetime.min.time()).astimezone()
+        self.scan(self.came(start - timedelta(minutes=1), "The day before"), self.came(start + timedelta(minutes=1)))
+        self.assertEqual(len(self.replies(job)), 1)
+
+    def test_mail_an_older_application_there_was_waiting_for_isnt_put_on_the_new_one(self):
+        old = self.applied(title="Test Technician")
+        vague, named = self.came(self.earlier, "Hello"), self.came(self.earlier)
+        self.scan(vague)
+        self.assertEqual(len(self.replies(old)), 1)
+        new = self.add(company="Contoso", title="Controls Engineer", source_id="new")
+        self.press(new)
+        self.scan(vague, named)
+        self.assertEqual([[inbox.subject_of(line) for line in self.replies(job)] for job in (old, new)], [["Hello"], ["Next step for Controls Engineer"]])
+
+    def test_a_long_thread_read_that_day_is_read_again(self):
+        job = self.add(company="Contoso", title="Controls Engineer")
+        self.press(job)
+        self.assertIsNone(store.mail_read_back(self.conn), "no check has passed its mail over")
+        server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+        inbox._record_status(self.conn, source_key=mailcheck.SOURCE_KEY)
+        self.press(job)
+        self.assertEqual(store.mail_read_back(self.conn), date.today())
+
+
 class EmployersMailings(InboxBase):
     """#944, #915: more jobs, a job alert or a profile to fill in, from the employer's own full address."""
 
@@ -3914,11 +3987,12 @@ class GmailsOwnResults(GmailRun):
         self.conn.execute("UPDATE source_status SET last_ok = ?", (days(40).isoformat(),))
         # With no application waiting, nothing from so long ago can be a reply.
         self.assertAlmostEqual(mailcheck.window(self.conn, cfg), days(7), delta=timedelta(minutes=1))
-        for applied, reads_back in ((60, 42), (30, 31), (2, 7)):
+        start = datetime.combine(store.local_day(days(30).isoformat()), datetime.min.time()).astimezone()  # Of the day it went.
+        for applied, reads_back in ((60, days(42)), (30, start - timedelta(days=1)), (2, days(7))):
             with self.subTest(applied=applied):
                 self.conn.execute("DELETE FROM jobs")
                 self.applied(applied_at=days(applied).isoformat(), status_changed_at=days(applied).isoformat())
-                self.assertAlmostEqual(mailcheck.window(self.conn, cfg), days(reads_back), delta=timedelta(minutes=1))
+                self.assertAlmostEqual(mailcheck.window(self.conn, cfg), reads_back, delta=timedelta(minutes=1))
         # A last check by a clock that ran ahead doesn't hide what's come since.
         self.conn.execute("UPDATE source_status SET last_ok = ?", ((now + timedelta(days=9)).isoformat(),))
         self.assertAlmostEqual(mailcheck.window(self.conn, cfg), days(2), delta=timedelta(minutes=1))
