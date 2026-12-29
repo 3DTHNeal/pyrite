@@ -195,6 +195,23 @@ class PutRight(Days):
         self.act(action="undo")
         self.assertEqual((self.day(), self.off_and_on()), (ago(0), ([ago(0)], [])))
 
+    def test_undone_and_pressed_again_it_is_on_the_record_whatever_was_taken_off_before(self):
+        for number, (steps, day) in enumerate(((("off",), 0), (("off", "on", "off"), 0), (("off", "on"), 0), (("off",), 2))):
+            with self.subTest(steps, day=day):
+                self.job = self.add(source_key="manual", source_id=f"again-{number}", company="Ternbase", title=f"Press Operator {number}")
+                self.act(action="applied_without_draft", date=ago(day))
+                for step in steps:
+                    worksearch.remove(self.conn, f"applied-{self.job}", undo=step == "on")
+                self.act(action="undo")
+                self.assertEqual(self.off_and_on(), ([], []))
+                self.act(action="applied_without_draft", date=ago(day))
+                self.assertEqual(self.off_and_on(), ([ago(day)], []))
+                # Taken off again, it stays off through the undo of anything else.
+                worksearch.remove(self.conn, f"applied-{self.job}")
+                self.act(action="heard_back", kind="rejected")
+                self.act(action="undo")
+                self.assertEqual(self.off_and_on(), ([], [ago(day)]))
+
     def test_one_on_the_record_stays_on_it(self):
         # A note left by a version that didn't move it is for a day this one no longer has.
         self.conn.execute("INSERT INTO work_search_off VALUES (?, ?, ?)", (f"applied-{self.job}", ago(3), store.now()))

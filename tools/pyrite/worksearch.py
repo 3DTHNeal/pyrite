@@ -277,11 +277,13 @@ def _round_activities(conn, today: date, now: datetime) -> list[dict[str, Any]]:
     for row in conn.execute(f"SELECT activity, day, removed_at FROM {TAKEN_OFF_TABLE} WHERE activity LIKE 'round-%'"):
         off.setdefault(row["day"], {})[int(row["activity"].removeprefix("round-"))] = row["removed_at"]
     by_day: dict[tuple[str, date], list[Any]] = {}
+    of_day: dict[tuple[str, date], list[Any]] = {}
     employer_on = _employer_on(conn)
     for row in conn.execute(interviews.WITH_JOBS):
         day = _day(str(row["at"])[:10])
         if day is None or day > today:
             continue
+        of_day.setdefault((employer_on(row["company"], day), day), []).append(row)
         state = interviews.round_state(row, now)
         # One today with no time counts, since it may have been at any time today.
         if state == interviews.CALLED_OFF or (state == interviews.AHEAD and "T" in row["at"]):
@@ -289,7 +291,8 @@ def _round_activities(conn, today: date, now: datetime) -> list[dict[str, Any]]:
         by_day.setdefault((employer_on(row["company"], day), day), []).append(row)
     found = []
     for (employer, on), held in by_day.items():
-        gone = interviews.off_with(held, off.get(on.isoformat(), {}))
+        # By every round of that day: the one you took it off under may have been put later today, or called off, since.
+        gone = interviews.off_with(of_day[employer, on], off.get(on.isoformat(), {}))
         rows = [row for row in held if row["id"] not in gone]
         if not rows:
             continue
@@ -499,13 +502,21 @@ def after_action(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -
     return {"logged_too": said} if said else {}
 
 
-def redated(conn, job_id: int, was: date, day: date) -> None:
+def goes_with(conn, cfg: dict[str, Any], job_id: int) -> bool:
+    """Whether removing a job takes anything off the record: its application, a contact, or an interview no other job's
+    round that day keeps there. Not while Work search is off, when there's no record to see."""
+    own = {row[0] for row in conn.execute("SELECT id FROM rounds WHERE job_id = ?", (job_id,))}
+    return on(cfg) and any(own.issuperset(item["rounds"]) if "rounds" in item else item["job_id"] == job_id for item in _from_jobs(conn))
+
+
+def redated(conn, job_id: int, was: date, day: date | None) -> None:
     """An application taken off the record stays off when the day it was sent is put right, and one on it stays on: the note
-    is by the day (_from_jobs), so it goes to the new one, and any left from another day goes."""
+    is by the day (_from_jobs), so it goes to the new one, and any left from another day goes. With no `day`, as once
+    I applied is undone, none is left."""
     name = f"applied-{job_id}"
     off = conn.execute(f"SELECT removed_at FROM {TAKEN_OFF_TABLE} WHERE activity = ? AND day = ?", (name, was.isoformat())).fetchone()
     conn.execute(f"DELETE FROM {TAKEN_OFF_TABLE} WHERE activity = ?", (name,))
-    if off is not None:
+    if off is not None and day is not None:
         conn.execute(f"INSERT INTO {TAKEN_OFF_TABLE} (activity, day, removed_at) VALUES (?, ?, ?)", (name, day.isoformat(), off["removed_at"]))
 
 
@@ -655,7 +666,8 @@ def _claim(held: dict[str, Any], today: date) -> date | None:
 
 def weeks(conn, cfg: dict[str, Any], today: date | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
     """Each week from the start of your claim to this one, newest first, with its activities and whether it meets the
-    rule. Without a claim_start, or before the week it's in, the last few weeks."""
+    rule. Without a claim_start, or before the week it's in, the last few weeks. What you did in the claim's first week
+    before its first day is under `before_claim`, shown and not counted."""
     today, now = _clock(today, now)
     held = rule(cfg)
     starts = held["week_starts"]
@@ -672,7 +684,9 @@ def weeks(conn, cfg: dict[str, Any], today: date | None = None, now: datetime | 
     found = []
     at = current
     while at >= first:
-        items = [item for item in by_week.get(at, []) if not claim or item["day"] >= claim]
+        held_items = by_week.get(at, [])
+        items = [item for item in held_items if not claim or item["day"] >= claim]
+        before = [item for item in held_items if claim and item["day"] < claim]
         count, contacts = len(items), sum(item["with_employer"] for item in items)
         needed, contacts_needed, others_needed = held["per_week"], held["employer_contacts"], held["other_activities"]
         short = max(0, (needed or 0) - count)
@@ -683,6 +697,7 @@ def weeks(conn, cfg: dict[str, Any], today: date | None = None, now: datetime | 
             "start": at.isoformat(), "end": end.isoformat(), "current": at == current,
             "days_left": (end - today).days if at == current else 0,
             "activities": [{**item, "day": item["day"].isoformat()} for item in items],
+            "before_claim": [{**item, "day": item["day"].isoformat()} for item in before],
             "count": count, "contacts": contacts, "others": count - contacts,
             "needed": needed, "contacts_needed": contacts_needed, "others_needed": others_needed,
             "short": short, "contacts_short": contacts_short, "others_short": others_short,
@@ -815,7 +830,8 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
     claim = _claim(held, today)
     first = claim or date.fromisoformat(found[-1]["start"])
     return {
-        "rule": held, "claim_began": claim is not None, "weeks": found, "version": _version(cfg), "editable": not store.IS_EXAMPLE, "on": on(cfg),
+        "rule": held, "claim_began": claim is not None and claim <= today, "weeks": found, "version": _version(cfg),
+        "editable": not store.IS_EXAMPLE, "on": on(cfg),
         "kinds": [{"id": kind, "label": label, "with_employer": employer} for kind, (label, employer) in KINDS.items()],
         "methods": METHODS, "weekdays": WEEKDAYS, "today": today.isoformat(), "states": sorted(score.US_STATES.values()),
         "totals": {"activities": sum(week["count"] for week in found), "met": sum(week["met"] for week in counted),
