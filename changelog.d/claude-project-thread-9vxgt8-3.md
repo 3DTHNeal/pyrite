@@ -1,0 +1,3 @@
+### Fixed
+
+- An employer's mail that says it received your application and also asks something of you, such as an assessment to complete, a file to send again or a question to answer, now shows as a possible reply with no mark. It was left out as a receipt. So does one that says your application is incomplete or that you're shortlisted.

@@ -6,11 +6,13 @@ import support
 
 from mail_wordings import (
     AFTER_INTERVIEW,
+    ASKED_IN_A_RECEIPT,
     FORWARDS,
     MOVED_TALKS,
     NOT_MOVED_TALKS,
     NOT_REJECTIONS,
     NOT_SETTING_UP,
+    NOTHING_ASKED,
     RECEIPTS,
     REJECTIONS,
     RESPONSES,
@@ -132,6 +134,14 @@ class ReplyKind(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(reply_kind(subject, text), kind)
 
+    def test_a_receipt_that_asks_you_for_something_isnt_one(self):
+        for subject, text in ASKED_IN_A_RECEIPT:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), "")
+        for subject, text in NOTHING_ASKED:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), RECEIPT)
+
     def test_after_an_interview_only_mail_that_asks_or_offers_is_a_response(self):
         for subject, text in AFTER_INTERVIEW:
             with self.subTest(text=text):
@@ -183,6 +193,9 @@ class ReplyKind(unittest.TestCase):
 
     def test_a_long_run_of_words_is_read_quickly(self):
         support.assert_linear(self, lambda size: reply_kind("", "set up a new short quick " * (size // 25)), 40_000)
+        for words in ("please ", "please to and send ", "can you ", "your ", "optional ", "we need ", "a", "if any ", "questions? ", ", "):
+            with self.subTest(words=words):
+                support.assert_linear(self, lambda size, words=words: reply_kind("", "We received your application. " + words * (size // len(words))), 40_000)
 
     def test_a_response_in_words_a_rejection_or_receipt_also_uses(self):
         for subject, text in RESPONSES:

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from support import CFG, Base, assert_linear
 
-from mail_wordings import CANDIDATE, COLLEAGUE, FORWARDS, REJECTIONS
+from mail_wordings import ASKED_IN_A_RECEIPT, CANDIDATE, COLLEAGUE, FORWARDS, NOTHING_ASKED, REJECTIONS
 from pyrite import claude_code, cli, discover, hosts, inbox, interviews, mailtext, server, sources, store, tasks
 from pyrite import mail as mailcheck
 
@@ -418,6 +418,16 @@ class ReplyMatching(InboxBase):
                 self.conn.execute("DELETE FROM meta")
                 self.scan(mail("Contoso <jobs@contoso.com>", "Thank you for applying to Contoso", soon, body=text))
                 self.assertEqual(len(self.replies(job)), 1 if text in shown else 0)
+
+    def test_a_receipt_that_asks_you_for_something_is_shown_with_no_label(self):
+        job = self.applied()
+        for shown, mails in ((1, ASKED_IN_A_RECEIPT), (0, NOTHING_ASKED)):
+            for subject, text in mails:
+                with self.subTest(text):
+                    self.conn.execute("DELETE FROM events")
+                    self.conn.execute("DELETE FROM meta")
+                    found = self.scan(mail("Contoso Careers <careers@contoso.com>", subject, body=text))["found"]
+                    self.assertEqual([(hit["job_id"], hit["kind"]) for hit in found], [(job, "")] * shown)
 
     def test_a_second_application_doesnt_make_a_receipt_of_mail_about_the_first(self):
         first, second = datetime(2026, 10, 20, 12, tzinfo=UTC), datetime(2026, 11, 5, 12, tzinfo=UTC)

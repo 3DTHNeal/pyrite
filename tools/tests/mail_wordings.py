@@ -110,6 +110,53 @@ RECEIPTS = (
      "an automated message. For better understanding of how Contoso conducts interviews on a global scale, take a look at this handbook page.", RECEIPT),
 )
 
+# A receipt's own words with something asked of you beside them, or with news that's yours alone: shown, with no label, since
+# a receipt is never seen.
+RECEIVED = "Thank you for applying. We received your application for Line Lead."
+ASKED_IN_A_RECEIPT = (
+    ("Thank you for applying to Larkspur Foods", f"{RECEIVED} To continue, please complete the online assessment at https://tests.example/9f2 by "
+                                                 "Friday, January 1. Applications without it are not reviewed."),
+    *((YOURS, f"{RECEIVED} {asked}") for asked in (
+        "Your application is incomplete: we still need two references. Please reply with their names and phone numbers.",
+        "Please upload your nursing license.", "Your resume file could not be opened. Please send it again.", "Can you work weekends? Reply YES or NO.",
+        "You're shortlisted.", "You've been shortlisted for this role.",
+        # The same asked in other words.
+        "Please reply by Friday if you still want to be considered.", "Please don't forget to sign the attached form.", "Kindly send us your certificate.",
+        "Your resume didn't attach.", "We couldn't open your cover letter.", "Your application is missing your license number.",
+        "We still need your transcript.", "We need to know your start date.", "We are waiting for your references.", "Action required: your work history.",
+        "Reply YES to confirm you can work nights.", "Upload your license by Monday.", "To finish, send us a copy of your permit.",
+        "You need to complete a skills check.", "You must submit a writing sample.", "We invite you to complete an online assessment.",
+        "Are you legally authorized to work in the United States?", "What are your salary expectations?", "How soon could you start?",
+        "Do you have a forklift license?", "We tried to call you this morning.", "Please call Dana on 608 555 0142.", "Please complete the survey to continue.",
+        "This step is not optional: please complete the form.", "Please click the link below to complete your assessment.",
+        "Please let us know if you can work weekends.", "Please answer the questions below.", "Have a question for you: can you drive?",
+        "Please complete the assessment, and call me with any questions.", "Please complete https://tests.example/9f2 by Friday.",
+        "Please complete the assessment and the optional survey.", "Please send us:\n- your license\n- two references",
+        "Please confirm that you can start on Monday. If you have any questions, call 608 555 0142.",
+    )),
+)
+# The other side of those: what receipts say to everyone, with nothing asked of you.
+NOTHING_ASKED = tuple((YOURS, f"{RECEIVED} {said}") for said in (
+    "We'll reach out within two weeks.", "We will review it and reach out within 10 business days.", "Questions? Call us at 608 555 0142.",
+    "For questions about your application, please call 608 555 0142.", "If you have any questions, please contact us at 608 555 0142.",
+    "Need help? Email us at help@larkspurfoods.com.", "If you need an accommodation, please call 608 555 0142.",
+    "Please take a moment to complete our optional survey.", "We'd value your feedback: please complete this short survey.",
+    "Please complete the voluntary self-identification form.", "Please tell us about your experience of applying.",
+    "Please do not reply to this email.", "Please don't respond to this message, which isn't monitored.", "Please note that we don't take calls.",
+    "Please allow two weeks for a reply.", "Please keep this email for your records.", "Please add careers@larkspurfoods.com to your contacts.",
+    "Please check your spam folder for our messages.", "No further action is required.", "There's nothing more you need to do.", "You don't need to do anything else.",
+    "Please let us know if you have any questions.", "If you did not apply, please let us know.", "If your details change, please update your application.",
+    "If you are selected for an interview, you will need to complete a background check.", "If you are shortlisted, please bring your license.",
+    "What happens next? We read each application.", "Did you know we have 12 plants?", "When will you hear from us? Within two weeks.",
+    "You can check the status of your application at any time.", "Please log in to check your application.", "If you no longer wish to be considered, please reply to this email.",
+    "Please submit a separate application for each role.", "Want to hear about other jobs? Join our talent community.", "Follow us to see what we do.",
+    "If anything is missing, we'll let you know.", "Should you need to make changes, please log in to your profile.",
+    "Reply STOP to opt out.", "If someone asks you to send money, please contact us at once.", "Here is what you need to know: we hire in stages.",
+    "We need time to read every application, so please bear with us.", "Please wait to hear from us; there is no need to call.",
+    "Please take a few minutes to complete the Work Opportunity Tax Credit survey.", "Would you like to receive job alerts? Sign up here.",
+    "If you'd like to withdraw, please sign in and select Withdraw.", "Please contact us at 608 555 0142 only if your details change.", "Candidates we shortlist will be contacted.", "Whether or not you're shortlisted, we'll write to you.",
+))
+
 # After an interview (#846): turned down in softer words, which no rule could list. Read as "" or as a rejection, never as a
 # response, once an interview is logged.
 AFTER_INTERVIEW = (
