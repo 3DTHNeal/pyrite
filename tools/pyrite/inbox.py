@@ -166,7 +166,12 @@ A_RELAY = re.compile(
     r"\b(?:messages?|messaged|repl(?:y|ies|ied)|respond(?:ed|s)?|response|answered|invit\w+|interviews?|contacted|reached out|wants? to|would like to"
     r"|sent you|follow(?:ing|ed)? up|questions?|schedule|offer|updates? (?:on|to|about) your)\b|^\s*re\s*:", re.I)
 NOT_AN_ANSWER = re.compile(r"\b(?:viewed|was sent|you applied|submitted|received your application|similar|recommended|alerts?|digest|weekly|more jobs"
-                           r"|people also|reviews?|salar(?:y|ies)|follow(?:ing)? (?:compan|employ)\w+)\b", re.I)
+                           r"|(?:is|are) looking for|people also|reviews?|salar(?:y|ies)|follow(?:ing)? (?:compan|employ)\w+)\b", re.I)
+# What nobody hiring for a job calls their mail that names it: advice, talk and what you paid.
+TALK = re.compile(r"\b(?:how (?:to|long|much|many|do|does|i)|become|becoming|best|top \d+|r/\w+|courses?|fans|payment (?:to|from)|paid|transaction|tickets?"
+                  r"|recipes?|posted (?:an? |in )|trending)\b", re.I)
+TALKED_ON = ("facebookmail.com", "facebook.com", "instagram.com", "nextdoor.com", "reddit.com", "redditmail.com", "quora.com", "medium.com",
+             "substack.com", "youtube.com", "pinterest.com", "meetup.com", "coursera.org", "udemy.com", "x.com", "twitter.com")
 WRITTEN_BACK = re.compile(r"\s*(?:re|fwd?|fw)\s*:", re.I)
 # What such mail says to everyone, and an answer needn't: where the openings are, or what a profile is for.
 SAID_TO_ALL = re.compile(
@@ -224,7 +229,8 @@ WHEN_OR_NUMBER = re.compile(
     rf"|\b(?:noon|midday)\b|\b{_WEEKDAY}\b[.,]?\s(?:[01]?\d|2[0-3])(?!\d|(?:st|nd|rd)\sshift)|(?<!full[ -])(?<!part[ -])\btime:\s?\d"
     r"|(?m:^[ \t]*(?:[01]?\d|2[0-3])\.[0-5]\d[ \t]*$)|\b(?:zoom|webex|teams)\s(?:id|link|code|passcode)\b", re.I)
 # What a job is numbered by, which can have as many digits as a phone number written without gaps.
-JOB_NUMBER = re.compile(r"\b(?:job|req|requisition|reference|ref|posting|position)\b\.?(?: (?:id|number|no\.?))?[ \t]?[:#]?[ \t]?#?[a-z]{0,4}-?\d{5,}\b", re.I)
+JOB_NUMBER = re.compile(r"\b(?:job|req|requisition|reference|ref|posting|position)\b\.?(?: (?:id|number"
+                        r"|no\.?))?[ \t]?[:#]?[ \t]?#?[a-z]{0,4}-?\d{5,}\b", re.I)
 
 
 def _day(mark: str) -> str:
@@ -248,14 +254,16 @@ A_LISTS_OWN = re.compile(
 _HR = r"(?<![a-z])hr(?:(?![a-z])|(?=dept|depart|team|desk|office|admin|support|services?|info|help|mail|ops|operations|connect|systems?|global))"
 _HIRING = r"career|job|talent|recruit|hiring|candidate|staffing|employment|applica|human[._-]?res|personnel|workday|onboard|resumes?(?![a-z])|" + _HR
 SENDS_TO_ALL = re.compile(
-    rf"{_HIRING}|reply|respon[ds]|alert|notif|news|update|market|automat|system|portal(?!es)|support|service|submission|confirmation|do[._-]?not|webmaster|enquir|inquir"
+    rf"{_HIRING}|reply|respon[ds]|alert|notif|news|update|market|automat|system|portal(?!es)|support|service|submission|confirmation|do[._-]?not"
+    rf"|webmaster|enquir|inquir"
     r"|(?<![a-z])(?:info|team|mail(?:er|box)?|people|apply|hello|admin(?:istration)?|office|contact(?:us)?|reception|ats|auto|welcome|web|bot)(?![a-z])")
 # Of those, the ones that write about jobs, such as hr@. An employer's shop sends no order from one.
 HIRES = re.compile(rf"{_HIRING}|(?<![a-z])(?:people|apply)(?![a-z])")
 # What an employer's shop writes from, beside the addresses above that aren't one person's, such as no-reply@.
 # Order, store and shop count inside a word too, as in onlineorders@ and webstore@, though not in a Bishop, a Storey or a Border.
 SELLS = re.compile(
-    r"(?<!b)orders?(?![a-z])|(?<!b)order(?=confirm|status|update|track|desk|service|info|s)|(?<!bi)shop(?!e)|store(?![yr])|pharmacy|(?<![a-z])(?:auto|orders?|shop|store|sales|ship|shipping|shipments?|delivery|deliveries|tracking|returns?|refunds?|billing|invoices?|receipts?"
+    r"(?<!b)orders?(?![a-z])|(?<!b)order(?=confirm|status|update|track|desk|service|info|s)|(?<!bi)shop(?!e)|store(?![yr])|pharmacy"
+    r"|(?<![a-z])(?:auto|orders?|shop|store|sales|ship|shipping|shipments?|delivery|deliveries|tracking|returns?|refunds?|billing|invoices?|receipts?"
     r"|payments?|accounts?|confirm(?:ations?)?|support|service|customer(?:service|care|support)?|help)(?![a-z])")
 GREETING = re.compile(r"\s*(?:hi|hello|hey|dear)(?: (?:there|all|everyone|(?-i:[A-Z])[\w'.-]*)){0,3}\s*[,!:\n]\s*", re.I)
 # Gmail's preview is cut at about 200 characters. One shorter than this is all there is.
@@ -818,7 +826,10 @@ def may_concern(job, message: Message) -> bool:
     headers = f"{message.name}\n{message.subject}"
     named, titled = _names_it(headers, core), _names_title(message.subject, title)
     if _within(message.domain, JOB_BOARDS):
-        return named and titled and not NOT_AN_ANSWER.search(rest)
+        answered = A_RELAY.search(rest) is not None or YOUR_APPLICATION.search(rest) is not None
+        return (named and titled or (named or titled) and answered) and not NOT_AN_ANSWER.search(rest)
+    if TALK.search(rest) or (_within(message.domain, TALKED_ON) and not A_RELAY.search(rest)):
+        return False
     first = next((name for name in sorted(_shorter_names(core) | {_compact(core)}, key=len) if len(name) >= FIRST_WORD), "")
     starts = bool(first) and (registrable(message.domain).startswith(first) or message.local.startswith(first))
     hiring, system = HIRING_SUBJECT.search(rest) is not None, _a_system(message.domain)
@@ -826,8 +837,18 @@ def may_concern(job, message: Message) -> bool:
     short = next((word for word in re.findall(r"[^\W_]+", core) if _compact(word) == first and word[:1].isupper()), "")
     brief = TITLES_REST.split(title, maxsplit=1)[0].strip()
     titled = (titled and (" " in title.strip() or hiring)) or (" " in brief and _names_title(message.subject, brief))
-    return (starts or named or titled or (system and _names_it(message.whole, core))
-            or bool(short) and (hiring or system) and _names_it(message.whole if system else headers, short))
+    if starts or named or titled or (system and _names_it(message.whole, core)):
+        return True
+    said = f"{headers}\n{message.whole}" if system else headers
+    if short and ((hiring or system) and _names_it(said, short) or WRITTEN_BACK.sub("", message.subject).strip() == short):
+        return True
+    # "Contoso Metal", of Contoso Metal Works, and "Welder job" for a Shift Welder, from a person.
+    two = " ".join(core.split()[:2])
+    head = brief.split()[-1] if len(brief) > FIRST_WORD else ""
+    if len(core.split()) > 2 and two.istitle() and _names_it(headers, two):
+        return True
+    its_job = rf"\b{re.escape(head)}\s+(?:jobs?|positions?|roles?|openings?|spot|interview|work)\b"
+    return bool(head) and _one_persons(message) and re.search(its_job, message.subject, re.I) is not None
 
 
 def worth_reading(jobs: Iterable[sqlite3.Row], message: Message) -> bool:
