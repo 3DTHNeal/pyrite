@@ -395,8 +395,10 @@ class OnThePageToo(OnThePage):
             pills = page.locator("#radar tbody .pill").all_inner_texts()
             page.evaluate("() => openJob(1)")
             page.wait_for_function("() => document.querySelector('#drawer .drawer-title').textContent.includes('Job 1')")
-            return pills, page.inner_text("#drawer")
+            held = page.evaluate("() => readyHolds(DATA.jobs[0]).filter((hold) => hold.kind === 'deadline').map((hold) => hold.text)")
+            return pills, page.inner_text("#drawer"), held
 
-        pills, panel = self.on_page(look, "#radar")
+        pills, panel, held = self.on_page(look, "#radar")
         self.assertIn("Has a date that's passed (Mar 3, 2025)", pills)
         self.assertIn(f"Has a date that's passed (Mar 3, 2025): check it's still open. “{TEXT} {long_ago}”".replace(f"{TEXT} ", ""), panel)
+        self.assertEqual([text.split(" “")[0] for text in held], ["Has a date that's passed (Mar 3, 2025): check it's still open."])
