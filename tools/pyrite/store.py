@@ -172,6 +172,9 @@ REPLY_DETECTED = "reply_detected"
 SENT = "applied_at IS NOT NULL AND joined_to IS NULL"
 EVER_SENT = "applied_at IS NOT NULL"
 REPLY_DISMISSED = "reply_dismissed"
+# Mail from the employer that a check left out, on the timeline by its sender, subject and date alone. Neither is a reply, so
+# nothing counts them and To do never shows them.
+READ_AS_RECEIPT, CAME_BEFORE = "read_as_receipt", "came_before"
 # How the two statuses the board check sets on a sent application are noted, by which they're told from yours: the
 # start of the line that marks one ghosted, and the whole of the one that puts it back once its posting is up again.
 AUTO_GHOSTED = "The posting came down"
@@ -183,8 +186,11 @@ BY_BOARD_CHECK = (f"((kind = 'ghosted' AND detail LIKE '{AUTO_GHOSTED} on %nothi
 # How Reopen notes its status. It logs nothing the mail said, so it settles none either: on a job marked ghosted with an
 # invitation waiting, it's the first button there, and on an offer you took, the one to press when mail takes it back.
 REOPENED = "Reopened"
+# How Back a stage notes its status, which takes back a move made by mistake, and so all that move settled (`taken_back`).
+MOVED_BACK = "Moved back a stage"
 # A status line neither you nor the mail had a say in, which settles no mail. One with no detail is a plain status.
-SETTLES_NOTHING = f"COALESCE({BY_BOARD_CHECK} OR kind IN ('applied', 'offer') AND detail = '{REOPENED}', 0)"
+SETTLES_NOTHING = (f"COALESCE({BY_BOARD_CHECK} OR kind IN ('applied', 'offer') AND detail = '{REOPENED}' "
+                   f"OR kind IN ('applied', 'responded', 'interviewing') AND detail = '{MOVED_BACK}', 0)")
 # Logged when you reach out about an application, such as a note to the hiring manager. It doesn't change the status.
 REACHED_OUT = "reached_out"
 # Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
@@ -2223,6 +2229,14 @@ def read_mail_back(conn, day: date) -> None:
         set_meta(conn, MAIL_READ_BACK, day.isoformat())
 
 
+def _read_what_came_before(conn, job_id: int) -> None:
+    """Have the next check read back to the first mail left out as from before an update of yours, once Back a stage has taken
+    one back. Any from before one that still stands is left out again."""
+    lines = conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = ?", (job_id, CAME_BEFORE)).fetchall()
+    if sent := [reply_date(row["detail"]).replace(" UTC", "+00:00") for row in lines]:
+        read_mail_back(conn, local_day(min(sent)))
+
+
 def mail_read_back(conn) -> date | None:
     try:
         return date.fromisoformat(get_meta(conn, MAIL_READ_BACK) or "")
@@ -2310,6 +2324,8 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
         conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
     if status == "applied" and (day != today or not job["applied_at"]):
         read_mail_back(conn, day)
+    if note == MOVED_BACK:
+        _read_what_came_before(conn, job_id)
     if status == "applied" and not job["applied_at"]:
         first_sent(conn, job_id)
         # From here on the documents are the record of what was sent, so keep a copy and freeze the draft.
@@ -2388,6 +2404,30 @@ def outreach(conn) -> set[int]:
     return {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind = ?", (REACHED_OUT,))}
 
 
+def taken_back(conn) -> set[int]:
+    """The status lines Back a stage has taken back, by their ids: those since the stage it went back to, which then settle no
+    mail. It goes back to the last line of that stage before it (`tracking.back_a_stage`), or where the timeline has none, past
+    those of a later one."""
+    marks = ", ".join("?" * len(STATUSES))
+    rows = conn.execute(
+        f"""SELECT id, job_id, kind, detail FROM events WHERE kind IN ({marks})
+            AND job_id IN (SELECT job_id FROM events WHERE detail = ? AND kind IN ({marks})) ORDER BY id""",
+        (*STATUSES, MOVED_BACK, *STATUSES)).fetchall()
+    back: set[int] = set()
+    standing: dict[int, list[tuple[int, str]]] = {}
+    for row in rows:
+        lines = standing.setdefault(row["job_id"], [])
+        if row["detail"] == MOVED_BACK:
+            to = next((place + 1 for place in reversed(range(len(lines))) if lines[place][1] == row["kind"]), None)
+            if to is None:
+                later = ACTIVE[ACTIVE.index(row["kind"]) + 1:] if row["kind"] in ACTIVE else ()
+                to = next((place + 1 for place in reversed(range(len(lines))) if lines[place][1] not in later), 0)
+            back.update(number for number, _ in lines[to:])
+            del lines[to:]
+        lines.append((row["id"], row["kind"]))
+    return back
+
+
 WAITING, DISMISSED = 0, -1
 
 
@@ -2395,7 +2435,8 @@ def mail_by_job(conn) -> dict[int, dict[str, int]]:
     """Each job's detected mail, by its timeline line in the order it came, and what became of it: WAITING, DISMISSED, or
     the id of the status event that settled it.
 
-    A status you log settles all the mail before it, and one the board check or Reopen sets none of it. A dismissal
+    A status you log settles all the mail before it, and one the board check or Reopen sets none of it, nor does one Back a
+    stage has taken back. A dismissal
     settles the one message its line names, and one that names none, as every one did before #861, all the mail before
     it."""
     rows = conn.execute(
@@ -2406,7 +2447,10 @@ def mail_by_job(conn) -> dict[int, dict[str, int]]:
         (REPLY_DETECTED, REPLY_DISMISSED, *STATUSES, REPLY_DETECTED),
     ).fetchall()
     jobs: dict[int, dict[str, int]] = {}
+    undone = taken_back(conn) if rows else set()
     for row in rows:
+        if row["id"] in undone:
+            continue
         mail = jobs.setdefault(row["job_id"], {})
         if row["kind"] == REPLY_DETECTED:
             mail[row["detail"]] = WAITING

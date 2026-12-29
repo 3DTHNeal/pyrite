@@ -99,6 +99,8 @@ MAX_THREADS = 20
 THREADS_META = "gmail_threads"
 # What the last check that read mail couldn't read of it, as Sources says it, or "".
 PARTLY_META = "gmail_partly"
+# The marks of the mail the last check left out, so the next, which reads the same last days again, doesn't count it twice.
+LEFT_OUT_META = "gmail_left_out"
 
 JOB_WORDS = ("apply", "career", "careers", "hiring", "hr", "job", "jobs", "recruit", "recruiter", "recruiting", "recruitment", "talent", "team")
 # What a young company puts around its name when the plain one was taken: getacme.com, joinacme.com, acmehq.com.
@@ -765,22 +767,40 @@ def ground(items: list[Item], results: list[str], reads: list[tuple[dict[str, An
     return kept, unproven
 
 
+class Known(set[str]):
+    """The domains known to be a company's. Beside them, its whole names on record, Inc or Corp and all (inbox.whole_names),
+    which an address of its own may have."""
+
+    def __init__(self, domains: Iterable[str] = (), names: Iterable[str] = ()) -> None:
+        super().__init__(domains)
+        self.names = set(names)
+
+
 def known_companies(conn, cfg: dict[str, Any], applied: bool = False) -> dict[str, set[str]]:
     """Every company Pyrite has seen, with the domains known to be theirs. Scams borrow big names, applied to or not.
 
     With `applied`, only the companies you've applied to, and those listed under [inbox.domains]. That's what the mail
     run is told: a company a board listed is named by whoever wrote the listing, and that run can read your mail.
     """
-    companies: dict[str, set[str]] = {}
+    companies: dict[str, Known] = {}
     for job in conn.execute("SELECT company, url, source_key FROM jobs" + (f" WHERE {SENT}" if applied else "")):
         core = inbox._core_name(job["company"])
         if core:
-            companies.setdefault(core, set()).update(inbox.employer_domains(job, cfg))
+            known = companies.setdefault(core, Known())
+            known.update(inbox.employer_domains(job, cfg))
+            known.names |= inbox.whole_names(job["company"])
     for company, domains in cfg.get("inbox", {}).get("domains", {}).items():
         core = inbox._core_name(company)
         if core and isinstance(domains, list):
-            companies.setdefault(core, set()).update(registrable(str(d)) for d in domains)
-    return companies
+            known = companies.setdefault(core, Known())
+            known.update(registrable(str(d)) for d in domains)
+            known.names |= inbox.whole_names(company)
+    return dict(companies)
+
+
+def _names(core: str, domains: set[str]) -> set[str]:
+    """What a company's own address may be called, in one word."""
+    return inbox.spelt(core) | (domains.names if isinstance(domains, Known) else set())
 
 
 def _cheap(site: str) -> bool:
@@ -788,13 +808,14 @@ def _cheap(site: str) -> bool:
 
 
 def _own_domain(site: str, core: str, domains: set[str]) -> bool:
-    """Whether mail from `site` is the company's own: a domain known to be theirs, or their plain name at an ending a
-    company uses. Northwind posts on northwind.jobs but mails from northwind.com and northwind.dev, and those are Northwind too.
-    Anyone can register contoso.top for a few cents, so the name at an ending like that is a lookalike, not Contoso."""
+    """Whether mail from `site` is the company's own: a domain known to be theirs, or their plain name, or their whole one
+    as it's on record with its Inc or Corp, at an ending a company uses. Northwind posts on northwind.jobs but mails from
+    northwind.com and northwind.dev, and those are Northwind too. Anyone can register contoso.top for a few cents, so the
+    name at an ending like that is a lookalike, not Contoso."""
     if site in domains:
         return True
     label, _, suffix = site.partition(".")
-    return not _cheap(site) and not inbox.spelt(core).isdisjoint((label, label + suffix))
+    return not _cheap(site) and not _names(core, domains).isdisjoint((label, label + suffix))
 
 
 def _signed_for(text: str) -> list[str]:
@@ -884,12 +905,14 @@ def _in_front(host: str, site: str, core: str, domains: set[str]) -> bool:
     glance at the start of the address reads Contoso. A company's name alone in front, as in contoso.zendesk.com, is
     how help desks and other services name their customers, so isn't counted."""
     prefix = f".{host[:-len(site)]}"
-    return any(f".{domain}." in prefix for domain in domains | {f"{name}.com" for name in inbox.spelt(core)})
+    return any(f".{domain}." in prefix for domain in domains | {f"{name}.com" for name in _names(core, domains)})
 
 
 def _borrows_hiring_brand(site: str) -> str:
     """The hiring system or job board whose name a sender's domain borrows, as greenhouse-careers.example or lnkedin.com
     do, or nothing. Their own domains are known, so anything else built on their name is a lookalike."""
+    if inbox._within(site, hosts.UNPROVEN):
+        return ""  # It may well be the brand's own.
     label = site.partition(".")[0]
     parts = [part for part in label.split("-") if part]
     joined = "".join(parts)
@@ -914,7 +937,7 @@ def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
 def _answers_to_employer(item: Item, companies: dict[str, set[str]]) -> bool:
     """Whether a reply would go to a company the mail names, at an address of its own, or stay with a service or hiring
     system. Mail that gives no address to reply to goes back to its sender."""
-    return all(inbox._within(domain, hosts.SERVICES + hosts.TRUSTED) or
+    return all(inbox._within(domain, hosts.SERVICES + hosts.TRUSTED + hosts.UNPROVEN) or
                any(_own_domain(registrable(domain), core, known) for core, known in companies.items()
                    if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core)) for domain in item.reply_domains)
 
@@ -954,7 +977,7 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     text = f"{item.subject} {item.whole}"
     named = [core for core in companies if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core)]
     hiring = HIRING_SUBJECT.search(text) is not None or OUTREACH.search(text) is not None
-    if not hiring and (not named or inbox.from_the_shop(item.subject) or inbox.RECEIPT_SUBJECT.search(item.subject)):
+    if not hiring and (not named or inbox.a_shops_subject(item.subject) or inbox.RECEIPT_SUBJECT.search(item.subject)):
         return [], []
     for_employer = _through_a_service(item, named, companies)  # Before anyone the sender only signs for is named.
     signed: list[str] = []
@@ -978,6 +1001,8 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
             continue
         if foreign:
             strong.append(f"Says it's from {core} but was sent from {item.domain}, a domain spelled with letters from another alphabet")
+        elif inbox._within(site, hosts.UNPROVEN):
+            weak.append(f"Names {core} but was sent from {site}")
         elif _looks_like(site, core):
             strong.append(f"Sent from {site}, which looks like {core} but isn't its domain")
         elif _misspells(site.partition(".")[0], core, companies[core], any_slip=True):
@@ -1147,7 +1172,8 @@ def background_check(alert: dict[str, Any], offered: list[sqlite3.Row]) -> tuple
 def _fits(reason: str, job) -> bool:
     """Whether a real background check for this job's employer may bear a sign, its own address to reply to among them."""
     if answers := ANSWERS_GO_TO.fullmatch(reason):
-        return _own_domain(registrable(answers[1]), inbox._core_name(job["company"]), inbox.employer_domains(job, {}))
+        return _own_domain(registrable(answers[1]), inbox._core_name(job["company"]),
+                           Known(inbox.employer_domains(job, {}), inbox.whole_names(job["company"])))
     return FITS_A_BACKGROUND_CHECK.fullmatch(reason) is not None
 
 
@@ -1362,6 +1388,14 @@ def failed(conn, cfg: dict[str, Any], message: str) -> dict[str, Any]:
     return {"state": "error", "message": message[:300]}
 
 
+def _marks(conn) -> list[str]:
+    try:
+        marks = json.loads(get_meta(conn, LEFT_OUT_META) or "[]")
+    except ValueError:
+        return []
+    return [mark for mark in marks if isinstance(mark, str)] if isinstance(marks, list) else []
+
+
 def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unproven: int = 0,
            refused: Collection[str] = (), trouble: str = "", back: date | None = None, today: date | None = None) -> dict[str, Any]:
     """Judge exported messages: possible replies to tracked jobs, and warnings about likely scams. `left_out` counts
@@ -1378,14 +1412,17 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
     companies = known_companies(conn, cfg)
 
     def scam(item: Message) -> bool:
-        """Whether a warning takes the place of a possible reply. What a service sends for an employer often bears two
-        weak signs, its own address and the employer's to reply to, so only a strong one does there, unless the answer
+        """Whether a warning takes the place of a possible reply. What a service or an unproven hiring system's address sends
+        for an employer often bears two weak signs, its own address and the employer's to reply to, so only a strong one does there, unless the answer
         would go to someone else."""
         if not isinstance(item, Item):
             return False
-        service = inbox._within(item.domain, hosts.SERVICES) and _answers_to_employer(item, companies)
+        service = inbox._within(item.domain, hosts.SERVICES + hosts.UNPROVEN) and _answers_to_employer(item, companies)
         return bool(_signs(item, companies)[0] if service else assess(item, companies))
-    found = inbox.record_matches(conn, jobs, items, cfg, contacts, scam=scam)
+    left = inbox.LeftOut(set(_marks(conn)))
+    found = inbox.record_matches(conn, jobs, items, cfg, contacts, left=left, scam=scam)
+    left.marks.pop(inbox.SCAMS, None)  # Each has a warning of its own.
+    set_meta(conn, LEFT_OUT_META, json.dumps(sorted(left.met)))
     # Only one new to a timeline counts, since one there already is seen, and Gmail may refuse the same one every time.
     unread = len({item.message_id for item in items if item.message_id in refused} & {hit["message_id"] for hit in found})
     if unread:
@@ -1399,7 +1436,7 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
         mail_was_read_back(conn, back)
     conn.commit()
     return {"state": "error" if trouble else "ok", "message": trouble, "jobs": len(jobs), "messages": len(items), "found": found,
-            "alerts": alerts, "left_out": left_out, "unproven": unproven}
+            "alerts": alerts, "left_out": left_out, "unproven": unproven, "not_shown": left.counts()}
 
 
 def ingest_file(conn, cfg: dict[str, Any], path: Path) -> dict[str, Any]:
@@ -1503,7 +1540,29 @@ def check(conn, cfg: dict[str, Any]) -> dict[str, Any]:
         return run(conn, cfg)
     companies = known_companies(conn, cfg)
     # A strong sign only, since no warning says what was left out.
-    return inbox.run(conn, cfg, scam=lambda message: bool(_signs(Item(**vars(message)), companies)[0]))
+    return inbox.run(conn, cfg, scam=lambda message: bool(_signs(Item(**vars(message)), companies)[0]),
+                     lookalike=lambda message, jobs: only_looks_like(message, jobs, companies))
+
+
+def only_looks_like(message: Message, jobs: Iterable[sqlite3.Row], companies: dict[str, set[str]]) -> bool:
+    """Whether mail that came since you applied is from an address that only looks like that employer's, which IMAP leaves out
+    with no warning: its name letter for letter but for a hyphen or a cheap ending, or one that borrows or misspells the name
+    in mail that says it. Not for a mailing list's news or a shop's order."""
+    site = registrable(message.domain)
+    if (free_mail(message.domain) or inbox._within(message.domain, ATS_DOMAINS + JOB_BOARDS + hosts.SERVICES) or inbox.a_shops_subject(message.subject)
+            or message.bulk and not HIRING_SUBJECT.search(message.subject)):
+        return False
+    label = site.partition(".")[0]
+    for job in jobs:
+        core = inbox._core_name(job["company"])
+        domains = companies.get(core, set())
+        if not core or message.date < inbox._day_sent(job) or site in domains:
+            continue
+        if label.replace("-", "") in _names(core, domains) or (
+                (inbox._names_company(message.name, core) or inbox._names_company(message.subject, core))
+                and (_looks_like(site, core) or _misspells(label, core, domains, any_slip=True))):
+            return True
+    return False
 
 
 def unread_said(conn, cfg: dict[str, Any], since: str | None) -> str:
@@ -1528,12 +1587,29 @@ def unread_said(conn, cfg: dict[str, Any], since: str | None) -> str:
     return f"Mail was last read on {day:%b} {day.day}."
 
 
+# How a check's report counts each kind of mail it left out (inbox.LeftOut), one of it and more.
+NOT_SHOWN = {
+    inbox.RECEIPTS: ("receipt", "receipts"), inbox.BEFORE: ("from before your last update",) * 2, inbox.ORDERS: ("order or delivery", "orders or deliveries"),
+    inbox.MAILINGS: ("mailing", "mailings"),
+    inbox.LOOKALIKES: ("from an address that only looks like the employer's", "from addresses that only look like the employer's"),
+    inbox.SCAMS: ("with signs of a scam",) * 2,
+}
+
+
+def _not_shown(result: dict[str, Any]) -> str:
+    """What a check left out, as " Left out: 1 receipt, 1 from before your last update.", or ""."""
+    counts = result.get("not_shown") or {}
+    said = [f"{counts[why]} {words[counts[why] != 1]}" for why, words in NOT_SHOWN.items() if counts.get(why)]
+    return f" Left out: {', '.join(said)}." if said else ""
+
+
 def summary(result: dict[str, Any]) -> str:
-    """One sentence for the sweep's report."""
+    """One sentence for the sweep's report, and what was left out."""
     if result["state"] == "ok":
         replies, alerts = inbox.emails(result["found"]), len(result.get("alerts", []))
         said = f"Mail checked: {replies} possible repl{'y' if replies == 1 else 'ies'}"
         said += f", {alerts} possible scam{'' if alerts == 1 else 's'}." if alerts else "."
+        said += _not_shown(result)
         left_out = result.get("left_out", 0)
         left = result.get("left", 0)
         if left:
@@ -1549,6 +1625,8 @@ def summary(result: dict[str, Any]) -> str:
     if result["state"] == "error":
         replies = inbox.emails(result.get("found", []))
         if replies:
-            return f"Mail was checked only in part: {replies} possible repl{'y' if replies == 1 else 'ies'}. See the Sources tab."
-        return "Some mail couldn't be read: see the Sources tab." if "found" in result else "Mail couldn't be checked: see the Sources tab."
+            return f"Mail was checked only in part: {replies} possible repl{'y' if replies == 1 else 'ies'}.{_not_shown(result)} See the Sources tab."
+        if "found" in result:
+            return f"Some mail couldn't be read: see the Sources tab.{_not_shown(result)}"
+        return "Mail couldn't be checked: see the Sources tab."
     return "Reply detection isn't set up, so no mail was checked."

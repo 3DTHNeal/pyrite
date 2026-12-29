@@ -10,7 +10,7 @@ Kind is read by plain rules, not by a model: a rejection, a receipt that an appl
 someone. It's a guess to read beside the text, and it never changes a job by itself.
 """
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from urllib.parse import urlparse
 
 from .sources import html_to_text, strip_invisible
@@ -340,6 +340,20 @@ ONLY_THANKS = re.compile(
     re.I,
 )
 
+# All a receipt from one person's address may be made of (only_a_receipt), once these are said the one way. Nothing here can say a
+# day, a place, a price, a yes or a no, and it's kept short: with any other word in it, the mail shows, and a receipt that shows
+# is one press to dismiss.
+SAID_ONE_WAY = (
+    (re.compile(r"\bthank you\b"), "thanks"), (re.compile(r"\bfor\s+(?:the|our|this|a|an)\s+(?:position|role|job)\b"), "for"),
+    (re.compile(r"\bbeing reviewed\b"), "under review"), (re.compile(r"\bsuccessfully (?=received|submitted)"), ""),
+)
+RECEIPTS_OWN_WORDS = re.compile(
+    r"a|an|and|application|applying|are|as|at|be|been|by|carefully|currently|for|from|got|has|have|in|interest|is|it|its|ll|much|of|on|our|re"
+    r"|received|resume|review|reviewing|s|shortly|so|soon|submission|submitted|submitting|team|thanks|that|the|this|to|touch|under|us|ve|very"
+    r"|was|we|will|with|your")
+SIGNS_OFF = re.compile(
+    r"(?:(?:(?:best|kind|warm|many) )?(?:regards|wishes|thanks)|best|sincerely|cheers|(?:the )?(?:(?:hiring|recruiting|talent|careers|hr) )?team)[.,!]*", re.I)
+
 
 def _lines(text: str) -> str:
     """Line breaks kept, at most one blank line in a row, and runs of spaces made one."""
@@ -459,6 +473,23 @@ def _said(text: str) -> tuple[str, str]:
 def _says_nothing(sentence: str) -> bool:
     """Whether a sentence could stand in any receipt: thanks and good manners, or a promise that hangs on an "if"."""
     return ONLY_THANKS.fullmatch(sentence) is not None or bool(CONDITIONAL.search(sentence) and WE_PROMISE.search(sentence))
+
+
+def only_a_receipt(subject: str, text: str, signed: Iterable[str] = ()) -> bool:
+    """Whether mail says what a receipt does and nothing else, sentence by sentence, for mail one person may have written:
+    theirs shows unless all of it is plainly a receipt's. `subject` and `text` come without the names of the employer and the
+    job, whose words could be anything, and `signed` is what the sender may sign with. With no text, there's no telling."""
+    names = {word.lower() for name in signed for word in re.findall(r"[^\W_]+", name)}
+
+    def plain(part: str) -> bool:
+        said = part.lower()
+        for way, one in SAID_ONE_WAY:
+            said = way.sub(one, said)
+        words = re.findall(r"[^\W_]+", said)
+        return SIGNS_OFF.fullmatch(part.strip()) is not None or all(map(RECEIPTS_OWN_WORDS.fullmatch, words)) or names.issuperset(words)
+
+    subject, text = (re.sub("[\u2018\u2019\u02bc]", "'", part) for part in (subject, text))
+    return bool(text.strip()) and "?" not in f"{subject}{text}" and plain(subject) and all(map(plain, SENTENCE_END.split(WRAPPED.sub(" ", text))))
 
 
 def _wants_you(text: str, good: str) -> bool:

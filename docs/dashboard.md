@@ -409,7 +409,7 @@ What a run says as it ends waits until the message with **Undo** has had its tim
 
 A double-click, or Enter held down, acts on the job it was pressed on and never on the one that takes its place.
 
-After that, **Back a stage** under **More**, on a job that has heard back, moves it to the stage it came from, such as Waiting to hear for one marked Interviewing by mistake. A closed job has **Reopen**.
+After that, **Back a stage** under **More**, on a job that has heard back, moves it to the stage it came from, such as Waiting to hear for one marked Interviewing by mistake. An email that move had settled waits on To do again. A closed job has **Reopen**.
 
 **Edit** under **More** corrects a posting you added: its company, title, location, link, description, pay and closing date, each change a line in its timeline. The company is what reply detection and the count of applications to an employer go by, so a typo there is worth putting right.
 
