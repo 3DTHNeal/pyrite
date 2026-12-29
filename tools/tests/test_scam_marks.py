@@ -105,7 +105,14 @@ class OnThePageToo(OnThePage, ClaudeRun):
             titles = page.locator("#radar tbody .pill", has_text="Possible scam").evaluate_all("all => all.map((pill) => pill.title)")
             page.evaluate("""() => { const show = document.getElementById("radar-show"); show.value = "no-ghost"; show.dispatchEvent(new Event("input", { bubbles: true })); }""")
             settled(page)
-            return rows, titles, page.inner_text("#radar tbody")
+            real = page.inner_text("#radar tbody")
+            panel = []
+            for number in self.pasted[1:]:
+                page.evaluate("(number) => openJob(number)", number)
+                page.wait_for_function("(number) => document.querySelector('#drawer .drawer-title').textContent.includes(`Job ${number}`)", arg=number)
+                panel.append("Text the hiring manager on WhatsApp to apply." in page.inner_text("#drawer"))
+            self.assertEqual(panel, [True, False])  # On its first tab, where To do's item opens it.
+            return rows, titles, real
 
         rows, titles, real = self.on_page(look, "#radar")
         self.assertEqual(sum("Possible scam" in row for row in rows), 2, rows)

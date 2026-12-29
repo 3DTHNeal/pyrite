@@ -5327,6 +5327,7 @@ async function triageNow(job, action, fromPanel, note, left = null) {
 function beforeApplyBlock(job) {
   if (!NOT_SENT.includes(job.status)) return null;
   const lines = [];
+  const scam = (job.scam_signs || []).length ? h("li", {}, h("b", {}, "Possible scam."), ` ${postingScam(job)}`) : null;
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined) {
     const on = dayName(job.deadline);
@@ -5347,12 +5348,12 @@ function beforeApplyBlock(job) {
   const flags = job.flag_warns || [];
   const ruledOut = heldByFlags(job) ? flags.filter((flag) => job.dealbreakers.some((hit) => (hit.flags || []).includes(flag))) : [];
   const held = ruledOut.length > 0 && !job.priority;
-  if (!lines.length && !flags.length && !blockers.length) return null;
+  if (!scam && !lines.length && !flags.length && !blockers.length) return null;
   const urgent = (days !== null && days !== undefined && days >= 0 && days <= 2 && job.deadline_firm !== false) || blockers.length || same;
   const flagItem = (flag) => h("li", {}, h("b", {}, `${flag}.`), (job.flag_quotes || {})[flag] ? ` “${job.flag_quotes[flag]}”` : "");
-  return h("div", { class: `callout${urgent || held ? " bad" : ""}` },
+  return h("div", { class: `callout${scam || urgent || held ? " bad" : ""}` },
     h("strong", {}, held ? "Held back by your dealbreakers" : "Before you apply"),
-    h("ul", {}, ruledOut.map(flagItem), lines.map((line) => h("li", {}, line)), flags.filter((flag) => !ruledOut.includes(flag)).map(flagItem), blockers.map((line) => {
+    h("ul", {}, scam, ruledOut.map(flagItem), lines.map((line) => h("li", {}, line)), flags.filter((flag) => !ruledOut.includes(flag)).map(flagItem), blockers.map((line) => {
       // The label in bold, then the reason. A label written as the reason's own opening isn't said twice.
       // A label cut short with … is the reason's own start, so the reason alone says it.
       const label = blockerLabel(job, line);
