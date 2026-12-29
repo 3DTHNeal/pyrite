@@ -3,7 +3,7 @@ The lines are written every which way on purpose. One missed belongs in a table 
 import unittest
 from datetime import date
 
-from support import CFG, Base, OnThePage, assert_linear, settled
+from support import CFG, Base, ClaudeRun, OnThePage, assert_linear, settled
 
 from pyrite import closehint, deadline, discover, signals, store
 
@@ -443,18 +443,19 @@ class ItOnlyShows(Base):
 TEXT = "You will test pumps."
 
 
-class OnThePageToo(OnThePage):
+class OnThePageToo(ClaudeRun, OnThePage):
     def test_its_card_its_panel_and_to_do_say_so(self):
         long_ago = "Email your resume by March 3, 2025 to jobs@contoso.example."
-        self.add(company="Contoso", title="Pump Tester", description=f"{TEXT} {long_ago}", status="new", location="Remote - US", location_kind="remote", score=60)
+        job = self.add(company="Contoso", title="Pump Tester", description=f"{TEXT} {long_ago}", status="new", location="Remote - US", location_kind="remote",
+                       score=60, source_id="2")
         self.conn.commit()
 
         def look(page, _dialogs):
             settled(page)
             pills = page.locator("#radar tbody .pill").all_inner_texts()
-            page.evaluate("() => openJob(1)")
-            page.wait_for_function("() => document.querySelector('#drawer .drawer-title').textContent.includes('Job 1')")
-            held = page.evaluate("() => readyHolds(DATA.jobs[0]).filter((hold) => hold.kind === 'deadline').map((hold) => hold.text)")
+            page.evaluate(f"() => openJob({job})")
+            page.wait_for_function("() => document.querySelector('#drawer').textContent.includes('Pump Tester')")
+            held = page.evaluate(f"() => readyHolds(state.jobs.find((one) => one.id === {job})).filter((hold) => hold.kind === 'deadline').map((hold) => hold.text)")
             return pills, page.inner_text("#drawer"), held
 
         pills, panel, held = self.on_page(look, "#radar")
