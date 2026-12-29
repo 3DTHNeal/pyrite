@@ -88,7 +88,7 @@ SCAM_TEXT = (
     # Only a check sent to you counts. Depositing checks is ordinary work in accounts payable, and a check you get for a
     # referral or a home office is a benefit, unless you're to deposit it or spend it.
     ("Sends you a check to deposit", re.compile(
-        r"\b(?:we(?:['’]ll| will)? (?:send|mail|issue|overnight) you a (?:check|cheque)"
+        r"\b(?:we(?:['’]ll| will)? (?:send|mail|issue|overnight) you a (?:check|cheque)(?! (?:each|every|once a)\b)"
         r"|you(?:['’]ll| will) (?:receive|get) a (?:check|cheque) (?=(?:to|for|that you)\b)"
         r"(?=[^.!?\n]{0,120}\b(?:(?<!direct )deposit|cash|purchase|buy|wire|forward|transfer)"
         # Or the sentence after it says what to do with it: "Deposit it and send the rest".
@@ -164,8 +164,8 @@ def _of_frauds(text: str, match: re.Match[str]) -> bool:
 
 
 # On any posting: how to reach whoever's hiring over a chat app, with a number or a name to write to, or somebody to write to.
-_CHAT_NAMES = r"(?:whats ?app|telegram|signal app|signal messenger|wechat)"
-_HANDLE = r"(?:(?<!\w)\+?\d[\d ().-]{5,}\d|(?<![\w.])@\w{3,}|\b(?:wa|t)\.me/)"
+_CHAT_NAMES = r"(?:whats ?app|telegram|signal app|signal messenger|signal chat|wechat)"
+_HANDLE = r"(?:(?<!\w)\+?\d[\d ().-]{5,20}\d|(?<![\w.])@\w{3,}|\b(?:wa|t)\.me/)"
 _CHAT_AT = re.compile(rf"\b{_CHAT_NAMES}\b[^.;\n]{{0,60}}?{_HANDLE}|{_HANDLE}[^.;\n]{{0,30}}?\b{_CHAT_NAMES}\b", re.I)
 _HIRER = (r"(?:us|me|him|her|them|hr|(?:mr|mrs|ms|dr)\.? \w+|(?-i:[A-Z])\w+(?: (?-i:[A-Z])\w+)?|(?:(?:the|our|your|a) )?(?:[\w-]+ ){0,3}?(?:hr"
           r"|recruit\w+|manager|coordinator|desk|clerk|officer"
@@ -177,6 +177,8 @@ _WRITE_TO = re.compile(
     rf"|\b(?:get in touch|reach out|apply|write|we (?:only )?(?:hire|recruit|interview)|hiring|applications? (?:is|are))\b[^.;\n]{{0,30}}?\b(?:on"
     rf"|via|through|over|using|by|in) (?:the |our )?{_CHAT_NAMES}\b"
     r"|\binterview\w*\b[^.;\n]{0,40}?\b(?:on|via|through|over|using|by) google (?:chat|hangouts)\b", re.I)
+_INTERVIEWS_THERE = re.compile(rf"\binterviews?\b(?= (?:is|are|will|takes?|by|on|over|via|held|conducted|done|through|using|chat)\b"
+    rf"|[:,-])[^.;\n]{{0,60}}?\b(?:on|via|through|over|using|by) (?:the )?{_CHAT_NAMES}\b", re.I)
 _INTERVIEW_CHAT = re.compile(r"\binterview\w*\b[^.;\n]{0,60}?\b(?:on|via|through|over|using|by) (?:google )?(?:chat|hangouts)\b", re.I)
 
 # In a text you paste in, the mail check's own words for chat apps and money count too (mail.CHAT_APPS and mail.MONEY). Alone
@@ -202,6 +204,8 @@ _PAID_IN_IT = re.compile(r"\b(?:paid|pay(?:ment|out)?s?|salary|wages?|earnings|w
 _OTHER_MEANS = re.compile(r"\b(?:phone|video|person|zoom|teams|onsite|on-site)\b", re.I)
 # What puts one of the words between you and them, whatever trade the rest of the sentence is about.
 _APPROACH = re.compile(rf"\b(?:reach out|get in touch|contact|message|write|apply|inquire|enquire|join)\b[^.;\n]{{0,25}}?\b{_CHAT_NAMES}\b", re.I)
+# What someone is paid by, and what the state charges: "Tips are paid out by Venmo", "Pay contractors by Zelle".
+_PAID_THAT_WAY = re.compile(r"\bpaid\b|\bpayouts?\b|\b(?:pay|pays) (?!for\b|your?\b|us\b|me\b|an?\b|the\b|by\b|with\b|[$€£\d])\w", re.I)
 _FOR_YOUR_KIT = re.compile(r"\b(?:equipment|starter kit|kit|training|badge|laptop)\b", re.I)
 
 
@@ -218,10 +222,14 @@ def _a_warning_at(text: str, match: re.Match[str], before: str, after: str) -> b
 
 def _by_chat(text: str) -> re.Match[str] | None:
     """Where a posting has you write to whoever's hiring over a chat app."""
-    for pattern in (_WRITE_TO, _CHAT_AT):
+    for pattern in (_WRITE_TO, _INTERVIEWS_THERE, _CHAT_AT):
         for match in pattern.finditer(text):
             before, after, clear = _clear(text, match)
-            if pattern is _CHAT_AT and _HANDLE_FOR_WORK.search(before + match.group(0) + after):
+            if pattern is not _WRITE_TO and _HANDLE_FOR_WORK.search(before + match.group(0) + after):
+                continue
+            if re.search(r"\b(?:them|him|her)\b", match.group(0), re.I) and _HANDLE_FOR_WORK.search(before):
+                continue  # "You'll text customers and chat with them on WhatsApp."
+            if pattern is _INTERVIEWS_THERE and _of_frauds(text, match):
                 continue
             within = re.sub(rf"{_CHAT_NAMES}\Z", "", match.group(0), flags=re.I)  # "Our hiring team will never message you on".
             if not (clear or asks.denied(before + within) or _a_warning_at(text, match, before, after)):
@@ -229,7 +237,7 @@ def _by_chat(text: str) -> re.Match[str] | None:
     return None
 
 
-_HANDLE_FOR_WORK = re.compile(r"\b(?:customers|clients|users|followers|guests|patients|leads|parents|newsletters?|partners|drivers|crews?)\b", re.I)
+_HANDLE_FOR_WORK = re.compile(r"\b(?:customers|clients|users|followers|follow us|guests|patients|leads|parents|newsletters?|partners|drivers|crews?)\b", re.I)
 
 
 def _in_pasted(pattern: re.Pattern[str], text: str) -> re.Match[str] | None:
@@ -242,6 +250,8 @@ def _in_pasted(pattern: re.Pattern[str], text: str) -> re.Match[str] | None:
             continue
         if (_APPROACH.search(said) and not _HANDLE_FOR_WORK.search(said)) or _PAID_IN_IT.search(said) or _INTERVIEW_CHAT.search(said):
             return match
+        if (_PAID_THAT_WAY.search(said) and re.match(r"zelle|venmo|cash ?app|wire", word)) or (word.endswith("fee") and asks.PUBLIC.search(said)):
+            continue
         kit = _FOR_YOUR_KIT.search(said) and re.match(r"zelle|venmo|cash ?app|checks? ", word)
         if kit or not (_ORDINARY.match(word) or _WORK.search(said)):
             return match
@@ -299,16 +309,17 @@ def _tells(text: str, watched: bool) -> list[tuple[str, tuple[int, int]]]:
     found = {label: match.span() for label, pattern in SCAM_TEXT if (match := _tell(pattern, text, watched))}
     for ask in asks.asked(text):
         if ask.what != asks.MONEY or not found.keys() & {FEE, CHECK}:
-            found[ask.what] = ask.start, ask.end
+            found[ask.what if ask.sure else MAYBE[1]] = ask.start, ask.end
     if CHAT not in found and (match := _by_chat(text)):
         found[CHAT] = match.span()
-    if not watched:
-        from . import mail  # Here, since the mail check is built on much that reads postings.
+    from . import mail  # Here, since the mail check is built on much that reads postings.
 
-        for label, pattern, known in ((MAYBE[0], mail.CHAT_APPS, {CHAT}), (MAYBE[1], mail.MONEY, {FEE, CHECK, asks.MONEY})):
-            if not found.keys() & known and (match := _in_pasted(pattern, text)):
-                found[label] = match.span()
-    order = (FEE, CHAT, CHECK, asks.MONEY, asks.PAPERS, *MAYBE)
+    words = {label: match.span() for label, pattern, known in ((MAYBE[0], mail.CHAT_APPS, {CHAT}), (MAYBE[1], mail.MONEY, {FEE, CHECK, asks.MONEY}))
+             if not found.keys() & {*known, label} and (match := _in_pasted(pattern, text))}
+    # On a board you watch, one such word says too little. A chat and money together are how a scam goes.
+    if not watched or len(words) == 2 or (words and found.keys() & {CHAT, FEE, CHECK, asks.MONEY, asks.PAPERS}):
+        found |= words
+    order = (FEE, CHAT, CHECK, asks.MONEY, asks.PAPERS, asks.PASSED_ON, *MAYBE)
     return sorted(found.items(), key=lambda tell: order.index(tell[0]))
 
 
