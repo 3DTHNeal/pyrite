@@ -204,6 +204,28 @@ class Figures(unittest.TestCase):
             with self.subTest(line, fact=fact):
                 self.assertEqual(len([warning for warning in warned(line, [fact]) if SAYS in warning]), 1)
 
+    def test_a_share_two_dates_or_a_row_of_sizes_divide_to_is_given_by_neither(self):
+        third, half = "I cut scrap at Northbridge Robotics by nearly a third.", "I cut scrap at Northbridge Robotics by more than half."
+        dates, sizes = "Ran the pilot from Nov 8 to Dec 24, 2025", "Tested builds on 8/16/32 GB controllers"
+        elsewhere = ("Cut boot time by 33% on the test rig", "Used half of the bench space for the drive tests")
+        for line, facts in (*((line, facts) for line in (third, half) for facts in ((dates,), (sizes,), elsewhere)),
+                            ("I cut waiting time by about a third.", ("Cared for 2 to 3 patients a shift",)), (third, ("Rebuilt 7 of 21 lines",)),
+                            ("Three quarters of the fleet runs it.", ("Cut overshoot by 75%",)), ("Made it three times faster.", (dates,)),
+                            ("I took over the boot code and cut it by nearly a third.", ("Cut scrap on the line by 33%",))):
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, facts=facts, kind=kind):
+                    self.assertEqual(len([warning for warning in warned(line, facts, kind) if SAYS in warning]), 1)
+        self.assertIn("gives it for that. They have it for something else: 'Cut boot time by 33% on the test rig'.",
+                      next(warning for warning in warned(third, elsewhere) if SAYS in warning))
+        self.assertTrue(blocked("I cut scrap by a third.", (dates,)))
+
+    def test_a_part_of_a_whole_and_a_before_and_after_still_give_one(self):
+        for line, fact in (("Three quarters of the lines were rebuilt.", "Rebuilt 9 of 12 lines"), ("I cut scrap by nearly a third.", "Cut scrap from 9% to 6%"),
+                           ("I cut the build time by about two-thirds.", "The build went from 40 minutes to 14 on Mar 3"),
+                           ("I cut scrap at Northbridge Robotics by nearly a third.", "Scrap down 31% at Lakeshore Instruments")):
+            with self.subTest(line, fact=fact):
+                self.assertEqual([warning for warning in warned(line, [fact]) if SAYS in warning], [])
+
     def test_the_plain_form_still_blocks(self):
         for line in ("Cut the build time by half.", "Cut the build time by a third.", "Made the build 3 times faster."):
             for kind in ("resume", "letter", "answer"):

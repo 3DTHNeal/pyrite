@@ -4019,7 +4019,7 @@ def _figures_given(sources: str) -> figures.Given:
     """The figures the sources give, with each small number they write in words read as digits too."""
     def digits(m: re.Match[str]) -> str:
         return next(iter(_worded(m[0])), m[0])
-    return figures.given(f"{sources}\n{IN_WORDS.sub(digits, sources)}")
+    return figures.given(f"{sources}\n{IN_WORDS.sub(digits, sources)}", IN_DATE)
 
 
 @functools.lru_cache(maxsize=16)
@@ -4028,13 +4028,36 @@ def _figures_by_sentence(sources: str) -> tuple[tuple[str, figures.Given], ...]:
     return tuple((sentence, _figures_given(sentence)) for sentence, _evidence in _sentences_given(sources))
 
 
-def _roughly_given(figure: figures.Figure, row: str, sources: str) -> bool:
-    """Whether the sources give what a share said to be more than, nearly or about its amount says, for what the line says it of:
-    "cut overshoot by more than half" where they have overshoot down 55%."""
-    if not figures.about(_figures_given(sources), figure):
-        return False
-    quotes = tuple(said for said, given in _figures_by_sentence(sources) if figures.about(given, figure))
-    return _of_the_same(row, figure.start, figure.end, "", quotes, sources)
+# An employer named as the place something was done, "cut scrap at Contoso Foods by a third", which says nothing of what was measured.
+_AT_A_NAME = re.compile(r"\bat\s+(?:the\s+)?[A-Z][\w&.'’-]*(?:\s+[A-Z][\w&.'’-]*)*")
+
+
+def _share_lines(figure: figures.Figure, sources: str) -> list[str]:
+    """The lines of the sources that give the amount of a share, or one that makes "nearly", "about" or "more than" it true, of anything,
+    those with the amount itself first."""
+    def gives(given: figures.Given) -> bool:
+        return figures.holds(given, figure) or figures.about(given, figure)
+    found = [(said, given) for said, given in _figures_by_sentence(sources) if gives(given)] if gives(_figures_given(sources)) else []
+    return [said for said, _given in sorted(found, key=lambda one: not figures.holds(one[1], figure))]
+
+
+def _roughly_given(figure: figures.Figure, row: str, sources: str, quotes: list[str]) -> bool:
+    """Whether one of `quotes`, the lines that give a share, gives it for what the row says it of: "cut overshoot by more than half"
+    where they have overshoot down 55%. That something was cut by a third says nothing of anything else."""
+    def bare(text: str) -> str:
+        return _AT_A_NAME.sub(lambda m: " " * len(m[0]), text)
+
+    def measured(said: str) -> str:
+        """What a line says of its own share: the clause that gives it, less that it changed and where. Two cuts are no more alike for that."""
+        for part in (*(clause for clause in MEASURE_BREAK.split(said) if _share_lines(figure, clause)), said):
+            named = re.sub(rf"\b(?:{MEASURE_CHANGED.pattern})\b", " ", bare(part), flags=re.I)
+            for left in (MEASURED_AT.sub(" ", named), named):
+                if _measure_stems(_MEASURE_WORD.findall(left)):
+                    return left
+        return said
+    start = max(0, figure.start - MEASURE_REACH)
+    around, end = bare(row[start:figure.end + MEASURE_REACH]), figure.end - start
+    return bool(quotes) and _of_the_same(around, figure.start - start, end, "", tuple(map(measured, quotes)), sources)
 
 
 @functools.lru_cache(maxsize=16)
@@ -4055,10 +4078,12 @@ def figure_warnings(body: str, sources: str, label: str) -> tuple[list[str], str
             continue
         found = figures.unread(row)
         for figure in found:
-            if not figures.holds(_figures_given(sources), figure) and not _roughly_given(figure, row, sources):
+            quotes = _share_lines(figure, sources) if figure.kind == figures.SHARE else []
+            if not (_roughly_given(figure, row, sources, quotes) if figure.kind == figures.SHARE else figures.holds(_figures_given(sources), figure)):
                 sentence = next((said for said in _sentences(row) if row[figure.start:figure.end] in said), row)
                 quoted = " ".join(_BULLET.sub("", sentence, count=1).replace("\u2044", "/").split())[:160]
-                warnings.append(f"{label} gives {figure.said}, {figure.read()}, in {quoted!r}, and no line of your sources gives that. "
+                other = f" for that. They have it for something else: {quotes[0][:LIMIT_QUOTE]!r}. " if quotes else " that. "
+                warnings.append(f"{label} gives {figure.said}, {figure.read()}, in {quoted!r}, and no line of your sources gives{' it' if quotes else ''}{other}"
                                 "If it's true, add it to your fact bank; if not, change the line.")
         for q in figures.respelled(row):
             if _gives(_numbers_given(sources), q):  # So "9.000" is asked about as 9,000, and not as 9.
