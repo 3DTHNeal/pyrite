@@ -832,7 +832,7 @@ class StillThere(unittest.TestCase):
         """The first word of each bullet in the example's resume, and every irregular past the checks know."""
         opens = {m[1].lower() for m in re.finditer(r"^- ([A-Z][a-z-]+) (?!lead\b)", corpus.RIVERA.record.split("## Education")[0], re.M)}
         self.assertGreater(len(opens), 4)
-        for verb in sorted(opens | set(checks.PAST) | checks._IRREGULAR_PAST - {"been", "gone", "seen", "known", "broken", "fallen", "rewritten"}):
+        for verb in sorted(opens | {"demo'd", "demo’d"} | set(checks.PAST) | checks._IRREGULAR_PAST - {"been", "gone", "seen", "known", "broken", "fallen", "rewritten"}):
             for line in (f"I {verb} the bench at Northbridge Robotics.", f"At Northbridge Robotics, I {verb} the bench."):
                 with self.subTest(line):
                     self.assertEqual(self.found(line), [])

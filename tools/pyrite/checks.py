@@ -5906,7 +5906,7 @@ _IRREGULAR_PAST = frozenset({
     "bore", "forgot", "undertook", "undid", "redid", "rewrote", "rewritten", "rebuilt", "reran", "remade", "retaught", "resold", "withdrew", "overcame",
     "became", "foresaw", "mistook", "retook", "shook", "strove", "wove", "wound", "bound", "ground", "slept", "swept", "crept", "leapt", "burnt", "lit",
     "fed", "fled", "bred", "slid", "hid", "rode", "ate", "fell", "fallen", "upheld", "withheld", "outran", "outgrew", "overran", "underwent", "clung",
-    "sprang", "shrank", "drank", "swam", "misled", "offset", "reset", "broadcast", "forecast", "typeset", "oversold", "outsold", "underwrote", "cowrote",
+    "sprang", "shrank", "drank", "swam", "misled", "offset", "reset", "broadcast", "forecast", "typeset", "fit", "oversold", "outsold", "underwrote", "cowrote",
     "coled", "co-led", "co-wrote", "co-ran", "co-built", "re-ran", "re-built", "re-wrote", "hand-built"})
 # A verb that says what you might do, or did, and none that's work: what you think, want, bring or owe.
 _MIGHT = frozenset({"would", "could", "should", "might", "may", "can", "will", "shall", "must", "cannot", "can't", "do", "don't", "did", "didn't",
@@ -5929,7 +5929,8 @@ _NOW_NOBODY = re.compile(r"(?P<who>(?:^|[,;:—–]|\b(?:and|but))[^,;:—–]{0
 def _past(verb: str) -> bool:
     """Whether a verb is in the past: one of the irregular, or one that ends as the rest do, which "need" and "succeed" don't."""
     verb = verb.lower()
-    return verb in _IRREGULAR_PAST or verb.endswith("ed") and (not verb.endswith("eed") or verb in ("agreed", "freed", "guaranteed")) and verb != "embed"
+    return verb in _IRREGULAR_PAST or verb.endswith(("'d", "’d")) or (
+        verb.endswith("ed") and (not verb.endswith("eed") or verb in ("agreed", "freed", "guaranteed")) and verb != "embed")
 
 
 def _of_then(what: str) -> bool:
