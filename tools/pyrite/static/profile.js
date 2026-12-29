@@ -1573,6 +1573,18 @@ function profilePickResume() {
   profilePicker.click();
 }
 
+// What was read, to hold against the resume: each job, each degree, and each line with a date or a school that's in neither.
+function profileListed({ jobs, schools, left, other }) {
+  const list = (rows) => h("ul", {}, rows.map((row) => h("li", {}, row)));
+  return h("div", { class: "profile-import-listed" },
+    h("div", {},
+      h("b", {}, jobs.length ? `${profileCount(jobs.length, "job")} read` : "No jobs read"), list(jobs),
+      h("b", {}, schools.length ? "Education read" : "No education read"), list(schools),
+      other.length ? [h("b", {}, "In other sections, not read as jobs"), list(other)] : null),
+    left.length ? h("div", { class: "callout warn" }, h("b", {}, "Not read as a job or a degree"),
+      h("p", {}, "Each has a date, a length of time, a school or a degree. If one is a job or a degree that was missed, add it under Work history after saving."), list(left)) : null);
+}
+
 function profileImporter() {
   const box = h("section", { class: "panel profile-import", "aria-label": "Start with your resume" });
   const picker = h("input", { type: "file", accept: PROFILE_IMPORT_TYPES, hidden: true });
@@ -1622,7 +1634,9 @@ function profileImporter() {
     draw(read, read.names.length ? read.names[0] : { ...read, text: read.read.text });
     const rows = (read.read.text.split(/^## /m).find((part) => part.startsWith("Experience")) || "").split("\n");
     const many = (mark, what) => profileCount(rows.filter((row) => row.startsWith(mark)).length, what);
-    announce(`Read ${read.read.file}: ${many("#### ", "job")}, ${many("- ", "bullet")}. Review it below.`);
+    const left = read.read.listed.left.length;
+    announce(`Read ${read.read.file}: ${many("#### ", "job")}, ${many("- ", "bullet")}. ${left ? `${profileCount(left, "line")} with a date or a school ${
+      left === 1 ? "isn't" : "aren't"} in a job or a degree. ` : ""}Review it below.`);
     box.querySelector("h3").focus();
   };
   // Which name goes on your documents, when the resume's isn't the one Pyrite has: every draft must open with it, so
@@ -1686,6 +1700,7 @@ function profileImporter() {
     fill(box,
       h("h3", { tabindex: "-1" }, `What Pyrite read from ${read.file}`),
       askName({ read, names, versions }, found),
+      profileListed(read.listed),
       h("div", { class: "prose markdown profile-import-read" }, resumeDrawn(found.text, { below: 2 })),
       read.notes.length ? h("div", { class: "callout warn" }, h("b", {}, "Check these lines, which it wasn't sure of"),
         h("ul", {}, read.notes.map((note) => h("li", {}, note)))) : null,

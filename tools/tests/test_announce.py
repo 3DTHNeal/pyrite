@@ -688,10 +688,10 @@ class KeysList(unittest.TestCase):
     def test_t_names_every_button_it_stands_for(self):
         labels = set(re.findall(r'triageButton\("([^"]+)", "tailor_next", "[^"]*", "T"\)', APP))
         labels |= set(re.findall(r'"([^"]+)"', re.search(r"const tailorFirstLabel = (.*);", APP)[1]))
-        self.assertEqual(labels - {"dealbreaker", "expired"},
+        self.assertEqual(labels - {"dealbreaker", "expired", "scam"},
                          {"Tailor a resume next", "Tailor this one first", "Tailor it anyway", "Retry on the next run"})
         row = next(line for line in self.keys().splitlines() if line.startswith("| **T**"))
-        for label in labels - {"dealbreaker", "expired"}:
+        for label in labels - {"dealbreaker", "expired", "scam"}:
             self.assertIn(f"**{label}**", row)
         self.assertIn("never spends a Claude call", row)
 

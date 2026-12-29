@@ -1149,7 +1149,7 @@ async function openOrder(o, sluiceIds) {
 
 // An item on To do, the same from one drawing of the list to the next, so focus can find it again.
 // A possible reply is one email, whichever jobs it's still on.
-const orderKey = (o) => (o.pair ? `${o.kind}|${o.pair.join("|")}` : o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
+const orderKey = (o) => (o.pair ? `${o.kind}|${o.pair.join("|")}` : o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || (o.jobs ? o.jobs[0].id : ""), o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
 
 // Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
 function focusInOrders() {
@@ -1201,9 +1201,9 @@ function renderOrders() {
   const item = (o, grouped) => {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
-    const why = refused || (o.kind === "Possible reply" ? replyDetailShown(o.detail) : grouped && o.own !== undefined ? o.own : o.detail);
+    const why = refused || (o.reply ? replyDetailShown(o.detail) : grouped && o.own !== undefined ? o.own : o.detail);
     // A Send item with nothing of its place to open has its few words whole at any width, since nothing would open them.
-    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || o.kind === "Possible reply" || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
+    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || o.reply || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
         : o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
@@ -1440,7 +1440,7 @@ const COLUMNS = [
 function freshnessPills(job, hints = true) {
   const pills = [];
   if (job.they_want && !job.applied_at) pills.push(pill("info", "Interested in you", `You logged that ${job.company} is interested in you. It raises priority, not the score.`));
-  if ((job.scam_signs || []).length && !job.applied_at) pills.push(pill("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't.`));
+  if ((job.scam_signs || []).length && !job.applied_at) pills.push(pill("bad", "Possible scam", postingScam(job)));
   if (job.is_new && !job.applied_at) pills.push(pill("good", "New", `Posted ${daysAgo(job.age_days)}`));
   if (!job.applied_at) for (const name of job.promoted) pills.push(pill("info", name, "A city or industry you asked to rank higher. It raises priority, not the score."));
   if (job.reposts) pills.push(pill(job.reposts > 1 ? "bad" : "warn", `Reposted ${job.reposts}×`, "The same job came back under a new listing, or after being taken down"));
@@ -1490,15 +1490,21 @@ const bothDaysGone = (job) => Boolean(job.deadline_later) && job.deadline_later_
 const bothDays = (job) => `The posting took applications until ${dayName(job.deadline)}, then until ${dayName(job.deadline_later)}, and both have passed.`;
 const firstDayGone = (job) => `${job.deadline_put_off ? "its deadline was" : "it took applications at least until"} ${dayName(job.deadline)}, and it also says it takes applications until ${dayName(job.deadline_later)}`;
 
+// What the next board check does about a firm closing date gone by: nothing while a board you watch still lists the job, as the
+// server says (discover.kept_past), or passes on it.
+const pastNext = (job) => (job.deadline_kept ? "You kept it anyway, so no board check passes on it."
+  : job.kept_past || "The next board check passes on it for that. Undo the pass if it's still up.");
+
 // When the posting stops taking applications. Only worth showing until you've sent one.
 function deadlinePill(job) {
   const days = job.days_to_deadline;
-  if (days === null || days === undefined || !NOT_SENT.includes(job.status)) return null;
+  if (!NOT_SENT.includes(job.status)) return null;
+  // No date read, though its words may give one (closehint.py).
+  if (job.deadline_hint) return pill("warn", job.deadline_hint.short, job.deadline_hint.text);
+  if (days === null || days === undefined) return null;
   const on = shortDate(job.deadline);
   if (bothDaysGone(job)) {
-    const next = job.deadline_firm === false ? "No board check passes on it for that. Check it's still up."
-      : job.deadline_kept ? "You kept it anyway, so no board check passes on it."
-        : "The next board check passes on it for that. Undo the pass if it's still up.";
+    const next = job.deadline_firm === false ? "No board check passes on it for that. Check it's still up." : pastNext(job);
     return pill("muted", `Deadline ${shortDate(job.deadline_later)} passed`, `${bothDays(job)} ${next}`);
   }
   if (days < 0 && job.deadline_later) return pill(job.decide_soon ? "warn" : "muted", "May close any day", `${capitalized(firstDayGone(job))}.`);
@@ -1509,8 +1515,7 @@ function deadlinePill(job) {
   if (days < 0 && job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
   }
-  if (days < 0 && job.deadline_kept) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed. You kept it anyway, so no board check passes on it.");
-  if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next board check passes on it. Undo the pass if it's still up.");
+  if (days < 0) return pill("muted", `Deadline ${on} passed`, `The posting's stated deadline has passed. ${pastNext(job)}`);
   // A floor to come, such as a priority date, isn't when it closes, so it isn't "Apply by" and never turns red.
   if (job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", `Open until at least ${on}`,
@@ -1616,11 +1621,11 @@ const outsidePills = (job) => flagPills(job, (job.flags || []).filter((flag) => 
 const TAILOR_NEXT = ["Being rewritten", "Next run", "Later run", "In line", "Held by your limit", "Held back", "Left to you",
   "Stopped retrying", "Deadline passed"];
 const TAILOR_SKIPPED = { dealbreaker: "Held back", edited: "Left to you", build: "Left to you", check: "In line", stuck: "Stopped retrying",
-  expired: "Deadline passed" };
-// What Tailor this one first is called on a job with no line to be first in: one your dealbreakers or its passed deadline
-// hold back, which it has written anyway. A panel's own record has no place in line, so it's read from the state's.
+  expired: "Deadline passed", scam: "Held back" };
+// What Tailor this one first is called on a job with no line to be first in: one your dealbreakers, its passed deadline
+// or a scam's tells hold back, which it has written anyway. A panel's own record has no place in line, so it's read from the state's.
 const inLine = (job) => state.jobs.find((j) => j.id === job.id) || job;
-const tailorFirstLabel = (job) => (["dealbreaker", "expired"].includes(inLine(job).queue_skip) ? "Tailor it anyway" : "Tailor this one first");
+const tailorFirstLabel = (job) => (["dealbreaker", "expired", "scam"].includes(inLine(job).queue_skip) ? "Tailor it anyway" : "Tailor this one first");
 // The first in line has nothing to go ahead of, so nothing offers to put it first.
 const firstInLine = (job) => inLine(job).queue_place === 1;
 function tailorNext(job) {
@@ -2761,11 +2766,14 @@ function localTaxPanel() {
   const search = h("input", { type: "search", placeholder: "A city, county or state", "aria-label": "Search Pyrite's local taxes" });
   const place = h("input", { type: "text", placeholder: "Town or county, ST", "aria-label": "Where you live, for the lookup", autocomplete: "off" });
 
+  const save = async (named, own) => {
+    view = await api("/api/settings/local-taxes", { version: view.version, home_local_taxes: named, own_local_taxes: own });
+    draw();
+  };
   const send = async (named, own) => {
     error.textContent = "";
     try {
-      view = await api("/api/settings/local-taxes", { version: view.version, home_local_taxes: named, own_local_taxes: own });
-      draw();
+      await save(named, own);
     } catch (err) {
       error.textContent = err.message;
     }
@@ -2800,6 +2808,7 @@ function localTaxPanel() {
   };
   search.addEventListener("input", () => view && drawResults());
 
+  // Made once for the panel, and what's in it is kept as every unsaved box's is, so nothing drawn round it empties it.
   const ownForm = () => {
     const name = h("input", { type: "text", placeholder: "Transit district tax", maxlength: "100" });
     const rate = h("input", { type: "number", min: "0", max: String(view.max_rate), step: "0.01", placeholder: "1.5" });
@@ -2807,29 +2816,41 @@ function localTaxPanel() {
     const married = h("input", { type: "number", min: "0", step: "1", placeholder: "Same as single" });
     const base = h("select", {}, Object.entries(view.bases).map(([value, label]) => h("option", { value }, `Charged on ${label}`)));
     const number = (input) => (input.value === "" ? null : Number(input.value));
+    const boxes = { name, rate, over, married, base };
+    Object.entries(boxes).forEach(([field, el]) => keepDraft("local-tax", field, el, field === "base" ? el.value : ""));
+    const add = async () => {
+      error.textContent = "";
+      try {
+        await saveDrafts("local-tax", Object.keys(boxes), () => save(named(), [...own(),
+          { name: name.value, rate: number(rate), over: number(over), over_married: number(married), base: base.value }]));
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    };
     return h("div", {},
       h("div", { class: "option-fields" },
         h("label", {}, "Name", name), h("label", {}, "Rate, percent", rate),
         h("label", {}, "Over, in dollars", over, h("span", { class: "muted hint" }, "Where it starts, for a single filer. 0 for the first dollar.")),
         h("label", {}, "Over, married", married), h("label", {}, "On", base)),
-      h("div", { class: "part-actions" }, button("Add my own", () => send(named(), [...own(),
-        { name: name.value, rate: number(rate), over: number(over), over_married: number(married), base: base.value }]))),
+      h("div", { class: "part-actions" }, button("Add my own", add)),
       h("p", { class: "muted hint" }, "A tax with two rates is two entries: the second is what it adds over its own threshold."));
   };
 
+  const start = h("button", { class: "btn small", type: "button", onclick: async () => {
+    error.textContent = "";
+    try {
+      view = await api("/api/settings/local-taxes/research", { place: place.value });
+      draw();
+    } catch (err) {
+      error.textContent = err.message;
+    }
+  } });
   const research = () => {
     const r = view.research || {};
     const report = r.report;
     const running = r.state === "running";
-    const start = button(running ? "Looking…" : "Look up with Claude", async () => {
-      error.textContent = "";
-      try {
-        view = await api("/api/settings/local-taxes/research", { place: place.value });
-        draw();
-      } catch (err) {
-        error.textContent = err.message;
-      }
-    }, { disabled: !view.editable || running });
+    start.textContent = running ? "Looking…" : "Look up with Claude";
+    start.disabled = !view.editable || running;
     const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
     const cite = (n) => {
       const source = sources.get(n);
@@ -2843,7 +2864,7 @@ function localTaxPanel() {
     else if (r.state === "failed") line = h("span", { class: "alert" }, `The last lookup didn't finish: ${r.detail}`);
     else if (report) line = `Looked up for ${report.place} ${ago(report.generated_at)}. Open each source before you add one.`;
     return h("div", {},
-      h("div", { class: "part-actions" }, place, start), h("p", { class: "muted hint" }, line),
+      h("p", { class: "muted hint" }, line),
       report && report.none_found ? h("p", {}, `Claude found no local tax on wages or income in ${report.place}.`) : null,
       report && report.taxes.length ? h("ul", { class: "local-list" }, report.taxes.map((tax) => h("li", {},
         h("strong", {}, tax.name), ` · ${tax.said}${tax.year ? ` (${tax.year})` : ""}`,
@@ -2857,15 +2878,22 @@ function localTaxPanel() {
           safeHref(s.url) ? h("a", { href: safeHref(s.url), target: "_blank", rel: "noopener noreferrer" }, s.title) : s.title)))) : null);
   };
 
+  // The boxes stay where they are while the lists round them are drawn again, so typing goes on in them.
+  const home = h("div", {});
+  const lookup = h("div", {});
   const draw = () => {
     clearTimeout(watch);
-    fill(box,
-      view.editable ? null : h("p", { class: "muted" }, "This is the demo, so local taxes can't be saved or looked up here."),
-      h("h3", {}, "Where you live"), homeList(),
-      h("h3", {}, "Search Pyrite's table"), search, results,
-      h("h3", {}, "Add your own"), ownForm(),
-      h("h3", {}, "Look up where you live"), research(),
-      error);
+    if (!box.contains(home)) {
+      fill(box,
+        view.editable ? null : h("p", { class: "muted" }, "This is the demo, so local taxes can't be saved or looked up here."),
+        h("h3", {}, "Where you live"), home,
+        h("h3", {}, "Search Pyrite's table"), search, results,
+        h("h3", {}, "Add your own"), ownForm(),
+        h("h3", {}, "Look up where you live"), h("div", { class: "part-actions" }, place, start), lookup,
+        error);
+    }
+    fill(home, homeList());
+    fill(lookup, research());
     drawResults();
     // A lookup in progress is checked on until it's done, while this panel is still on the page.
     if (view.research && view.research.state === "running") watch = setTimeout(() => box.isConnected && load(), 5000);
@@ -4024,7 +4052,9 @@ let pageCode = null;
 // Whether anything typed and not saved would go with the page: closing the tab asks, and a restart waits for it (#783).
 // Text in Work search's forms waits for it to be turned on again, and holds nothing up while no page shows it.
 const draftsOnShow = () => [...drafts.keys()].some((id) => !(state && state.work_search_on === false && String(id).startsWith("work-")));
-const unsavedWork = () => Boolean(dirtyParts.size || draftsOnShow() || profileTextOpen() || profilePending || profileTyping() || profileAnswersHeld());
+// A posting typed or pasted into Add a posting counts while its dialog is closed too, since it's there when you open it again.
+const addTyped = () => ["url", "company", "title", "location", "description"].some((name) => $(`add-${name}`).value.trim());
+const unsavedWork = () => Boolean(dirtyParts.size || draftsOnShow() || addTyped() || profileTextOpen() || profilePending || profileTyping() || profileAnswersHeld());
 
 // Whether the page is reloading onto a restarted dashboard. Not while you have changes you haven't saved or a dialog
 // open, which a reload would lose: the next refresh tries again. Nor while the page follows a restart of its own.
@@ -4222,7 +4252,7 @@ const savesLanded = new Map(); // How many of each job's have.
 
 // Boxes for something to log or to ask for, which are empty again once it's sent. The rest hold what's on file.
 const SENT_BOXES = /^(update|acceptNote|rewriteAsk|outreach\w+|person\w+|round(Day|Time|Kind|Who))$/;
-const SENT_FORMS = /^(work-log$|company-add$|company:)/;
+const SENT_FORMS = /^(work-log$|company-add$|company:|local-tax$)/;
 
 // Does `send`, which stores what's in the boxes of `fields`, and drops what it stored from what's unsaved. A second save
 // of the same box waits for the first, so they land in the order you pressed them and neither is taken for a clash.
@@ -5300,18 +5330,20 @@ async function triageNow(job, action, fromPanel, note, left = null) {
 function beforeApplyBlock(job) {
   if (!NOT_SENT.includes(job.status)) return null;
   const lines = [];
+  const scam = (job.scam_signs || []).length ? h("li", {}, h("b", {}, "Possible scam."), ` ${postingScam(job)}`) : null;
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined) {
     const on = dayName(job.deadline);
-    lines.push(bothDaysGone(job) ? `${bothDays(job)} Check it's still up before you spend time on it.` : days < 0 && job.deadline_later ? `${capitalized(firstDayGone(job))}.`
+    lines.push(bothDaysGone(job) ? `${bothDays(job)} ${job.kept_past ? `${job.kept_past} ` : ""}Check it's still up before you spend time on it.` : days < 0 && job.deadline_later ? `${capitalized(firstDayGone(job))}.`
       : (days < 0 && job.deadline_firm === false && !job.deadline_gone ? `It took applications at least until ${on}, so it may close any day.`
       : days < 0 && job.deadline_unsure ? tookUntil(job)
-      : days < 0 ? `The posting's stated deadline, ${on}, has passed. Check it's still up before you spend time on it.`
+      : days < 0 ? `The posting's stated deadline, ${on}, has passed. ${job.kept_past ? `${job.kept_past} ` : ""}Check it's still up before you spend time on it.`
         : job.deadline_firm === false ? `It takes applications at least until ${on}${days === 0 ? ", today" : days === 1 ? ", tomorrow" : `, in ${days} days`}. That's a floor, not a closing date, so applying by then is safest.`
         : days === 0 ? `Apply today. The posting gives ${on} as its deadline.`
           : `Apply by ${on}${days === 1 ? ", tomorrow" : `, in ${days} days`}.`)
       + laterDay(job));
   }
+  if (job.deadline_hint) lines.push(job.deadline_hint.text);
   const same = job.same_title_applied;
   if (same) lines.push(`You applied for ${same.title} here on ${shortDate(appliedDay(same))}. This may be another listing of the same job.`);
   if (job.over_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
@@ -5320,12 +5352,12 @@ function beforeApplyBlock(job) {
   const flags = job.flag_warns || [];
   const ruledOut = heldByFlags(job) ? flags.filter((flag) => job.dealbreakers.some((hit) => (hit.flags || []).includes(flag))) : [];
   const held = ruledOut.length > 0 && !job.priority;
-  if (!lines.length && !flags.length && !blockers.length) return null;
+  if (!scam && !lines.length && !flags.length && !blockers.length) return null;
   const urgent = (days !== null && days !== undefined && days >= 0 && days <= 2 && job.deadline_firm !== false) || blockers.length || same;
   const flagItem = (flag) => h("li", {}, h("b", {}, `${flag}.`), (job.flag_quotes || {})[flag] ? ` “${job.flag_quotes[flag]}”` : "");
-  return h("div", { class: `callout${urgent || held ? " bad" : ""}` },
+  return h("div", { class: `callout${scam || urgent || held ? " bad" : ""}` },
     h("strong", {}, held ? "Held back by your dealbreakers" : "Before you apply"),
-    h("ul", {}, ruledOut.map(flagItem), lines.map((line) => h("li", {}, line)), flags.filter((flag) => !ruledOut.includes(flag)).map(flagItem), blockers.map((line) => {
+    h("ul", {}, scam, ruledOut.map(flagItem), lines.map((line) => h("li", {}, line)), flags.filter((flag) => !ruledOut.includes(flag)).map(flagItem), blockers.map((line) => {
       // The label in bold, then the reason. A label written as the reason's own opening isn't said twice.
       // A label cut short with … is the reason's own start, so the reason alone says it.
       const label = blockerLabel(job, line);
@@ -5759,6 +5791,9 @@ function replyStrip(job) {
     h("div", { class: "row reply-actions" }, replyDismiss(job), reply.count > 1 ? h("span", { class: "muted" }, REPLY_MORE(reply)) : null),
     reply.excerpt ? keptFold(job.id, "reply", {}, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null);
 }
+
+// A scam's signs in the posting's own words, with the sentence, since an employer's warning about fraud can read like one.
+const postingScam = (job) => `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}.${job.scam_said ? ` “${job.scam_said}”` : ""} Real employers don't, though some warn of it.`;
 
 // Mail naming the company that looked like a scam, at the top of the panel on every tab, whether or not there's a possible
 // reply to read: what it warns of matters most when you're about to act on the job.
@@ -7100,7 +7135,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, eventDay(e), dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
+        h("time", {}, eventWhen(e, eventDay(e), dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed", "read_as_receipt", "came_before", "may_be_about", "may_be_about_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
         e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };

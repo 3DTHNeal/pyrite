@@ -328,7 +328,9 @@ EVENT_NAMES = {
     "ready": "Ready to send", "applied": "Applied", "responded": "Replied", "interviewing": "Interviewing", "offer": "Offer",
     "accepted": "Accepted", "rejected": "Rejected", "ghosted": "Ghosted", "withdrawn": "Withdrew", "passed": "Passed",
     "closed": "Closed", "sent_copy": "Sent copy", "sent_changes_acknowledged": "Said the changed files are fine",
-    "reply_detected": "Possible reply in your mail", "reply_dismissed": "Dismissed a possible reply", "reached_out": "Reached out",
+    "reply_detected": "Possible reply in your mail", "reply_dismissed": "Dismissed a possible reply",
+    "read_as_receipt": "Read as a receipt", "came_before": "Came before you logged this", "may_be_about": "Mail that may be about this",
+    "may_be_about_dismissed": "Dismissed mail that may be about this", "reached_out": "Reached out",
     "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
     "listing_moved": "Follows another listing of it", "closing_moved": "Closing date moved", "posting_changed": "The posting changed",
     "other_spelling": "Employer's name spelled two ways",
@@ -486,6 +488,7 @@ def generic(found: dict[str, Any]) -> str:
         for item in found["made"]:
             lean = plain(item["label"]) if item["label"] else "no lean"
             lines.append(f"  {plain(item['folder'])}  {lean}, {GENERIC_VERDICTS.get(item['verdict'], item['verdict'])}")
+            lines += [f"    Worth a look: {plain(warning)}" for warning in item["warnings"] if item["verdict"] == "passed"]
     return "\n".join(lines)
 
 

@@ -449,6 +449,117 @@ class TwoStints(support.ProfileSection):
         self.assertIn("#### Staff Engineer", self.experience(result))
 
 
+class Moved(support.ProfileSection):
+    """A role taken off and added elsewhere with the same dates keeps what was done in it."""
+
+    NEW, MIDDLE, OLD, TIMELINE = TwoStints.NEW, TwoStints.MIDDLE, TwoStints.OLD, TwoStints.TIMELINE
+    write, experience = TwoStints.write, TwoStints.experience
+
+    def moved(self, index, at, **changed):
+        """The form with one role taken off and added again: at the employer numbered `at` once it's off, or at a new one."""
+        employers = self.employers()
+        role = {**employers[index]["roles"].pop(), "line": None, **changed}
+        if not employers[index]["roles"]:
+            del employers[index]
+        if isinstance(at, int):
+            employers[at]["roles"].append(role)
+        else:
+            employers.append({"line": None, "name": at, "roles": [role]})
+        return self.draft("history", {"employers": employers})
+
+    def test_a_role_moved_to_another_employer_keeps_its_lines(self):
+        self.write(self.NEW, self.MIDDLE, self.OLD)
+        head = "#### Technician | Milwaukee, WI | Jun 2010 – Dec 2012\n- Repaired probes\n"
+        for at, above in ((1, "- Wrote firmware\n"), ("Quillmesh", "### Quillmesh | Jun 2010 – Dec 2012\n")):
+            with self.subTest(at=at):
+                result = self.moved(2, at)
+                after = self.experience(result)
+                self.assertIn(above + head, after)
+                self.assertEqual(after.count("Repaired probes"), 1)
+                self.assertEqual([note[:40] for note in result["notes"]], ["Kept 1 line from “Technician” under “Tec"])
+
+    def test_a_whole_job_moved_keeps_its_lines(self):
+        self.write(self.NEW, self.MIDDLE, self.OLD)
+        after = self.experience(self.moved(1, "Quillmesh", title="Lead Engineer"))
+        self.assertNotIn("Northbridge", after)
+        self.assertIn("### Quillmesh | Jan 2016 – Dec 2019\n#### Lead Engineer | Madison, WI | Jan 2016 – Dec 2019\n- Wrote firmware\n", after)
+
+    def test_a_role_with_other_dates_takes_nothing_with_it(self):
+        self.write(self.NEW, self.MIDDLE, self.OLD)
+        result = self.moved(2, 1, start="Jun 2011")
+        self.assertIn("#### Technician | Milwaukee, WI | Jun 2011 – Dec 2012\n", self.experience(result))
+        self.assertNotIn("Repaired probes", self.experience(result))
+        self.assertEqual(result["notes"], [])
+
+    def test_of_two_roles_with_the_same_dates_each_keeps_its_own_lines_or_it_says_so(self):
+        timeline = "## Timeline\n- **Contoso,** Cook, Reno, NV, 2015 – 2018\n- **Fabrikam,** Driver, Reno, NV, 2015 – 2018\n"
+        jobs = ("### Contoso\n#### Cook | Reno, NV | 2015 – 2018\n- Cooked\n", "### Fabrikam\n#### Driver | Reno, NV | 2015 – 2018\n- Drove\n")
+        self.write(*jobs, timeline=timeline)
+        role = {"line": None, "place": "Reno, NV", "start": "2015", "end": "2018"}
+        for titles, kept in ((("Driver", "Cook"), True), (("Courier", "Chef"), False)):
+            with self.subTest(titles):
+                result = self.draft("history", {"employers": [{"line": None, "name": "Quillmesh", "roles": [{**role, "title": title} for title in titles]}]})
+                after = self.experience(result)
+                self.assertEqual("#### Driver | Reno, NV | 2015 – 2018\n- Drove\n#### Cook | Reno, NV | 2015 – 2018\n- Cooked" in after, kept, after)
+                self.assertEqual(sum(note.startswith("More than one role has the dates of") for note in result["notes"]), 0 if kept else 2)
+                self.assertEqual("Cooked" in after, kept)
+
+    def test_the_page_is_told_what_each_role_has_under_it(self):
+        self.write(self.NEW, self.MIDDLE.replace("- Wrote firmware\n", "Ran the lab.\n\n- Wrote firmware\n"), self.OLD)
+        lines = {e["name"] + e["start"]: self.view["resume_lines"][str(e["line"])] for e in self.view["timeline"]["employers"]}
+        self.assertEqual([(found["all"], list(found["roles"].values())) for found in lines.values()],
+                         [(["- Leads the bench"], [["- Leads the bench"]]), (["Ran the lab.", "- Wrote firmware"], [["Ran the lab.", "- Wrote firmware"]]),
+                          (["- Built probes", "- Repaired probes"], [["- Built probes"], ["- Repaired probes"]])])
+        (self.root / "profile" / "resume.md").unlink()
+        self.load()
+        self.assertEqual(self.view["resume_lines"], {})
+
+
+class AskedFirst(OnProfile):
+    """The ✕ beside a role with lines under it in the master resume asks first, by keyboard."""
+
+    def test_a_role_with_lines_under_it_asks_before_it_goes(self):
+        resume = ("# Jordan Lee\n\n## Experience\n### Quillmesh\n#### Technician | | Jan 2018 – Mar 2020\n- Built probes\n- Kept the bench\n"
+                  "#### Trainee | | Jan 2017 – Dec 2017\n### Ternbase\n#### Clerk | | Jan 2015 – Dec 2016\n- Filed\n\n## Education\n- B.S., 2015\n")
+        facts = ("# Fact bank\n\n## Timeline\n- **Quillmesh, Jan 2017 – Mar 2020**\n  - Technician, Jan 2018 – Mar 2020\n  - Trainee, Jan 2017 – Dec 2017\n"
+                 "- **Ternbase,** Clerk, Jan 2015 – Dec 2016\n")
+        for key, text in (("resume", resume), ("facts", facts)):
+            (self.root / profile.FILES[key]).write_bytes(text.encode())
+
+        def look(page, go):
+            said = []
+            for width in (1400, 390):
+                page.set_viewport_size({"width": width, "height": 900})
+                go("history")
+                box = page.locator("dialog[open]")
+                page.get_by_role("button", name="Remove Technician").focus()
+                page.keyboard.press("Enter")
+                said.append((box.locator("h2").inner_text(), box.locator("li").all_inner_texts(), box.get_by_role("button").all_inner_texts(),
+                             page.evaluate("() => document.activeElement.innerText"), page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")))
+                for key in ("Enter", "Escape"):  # Keep the role, then the same by Escape.
+                    page.keyboard.press(key)
+                    box.wait_for(state="detached")
+                    self.assertEqual(page.evaluate("() => document.activeElement.getAttribute('aria-label')"), "Remove Technician")
+                    page.keyboard.press("Enter")
+                    box.wait_for()
+                page.get_by_role("button", name="Keep the role").click()
+                box.wait_for(state="detached")
+            page.get_by_role("button", name="Remove Trainee").click()  # With nothing under it, it goes at once.
+            said.append((box.count(), page.evaluate("() => document.activeElement.innerText")))
+            page.get_by_role("button", name="Remove Ternbase").click()
+            said.append((box.locator("h2").inner_text(), box.get_by_role("button").all_inner_texts()))
+            page.get_by_role("button", name="Keep the employer").click()
+            page.get_by_role("button", name="Remove Technician").click()
+            page.get_by_role("button", name="Remove them").click()
+            box.wait_for(state="detached")
+            said.append((page.get_by_role("button", name="Remove Technician").count(), page.evaluate("() => document.activeElement.innerText")))
+            return said
+
+        asked = ("This also takes 2 lines out of your master resume.", ["Built probes", "Kept the bench"], ["Remove them", "Keep the role"], "Keep the role", True)
+        self.assertEqual(self.browse(look), [asked, asked, (0, "+ Add a role"),
+                                             ("This also takes 1 line out of your master resume.", ["Remove them", "Keep the employer"]), (0, "+ Add a role")])
+
+
 class NoJob(support.ProfileSection):
     """A ### heading with no job under it, such as a career break's, listed by its words and taken off on the page."""
 

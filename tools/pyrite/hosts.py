@@ -4,7 +4,12 @@ An address on one of these says nothing of whose it is. Greenhouse, say, posts a
 link there doesn't make Greenhouse the employer, and mail from it is about a job only when it names the company. A
 board Pyrite learns to read goes in BOARDS, and a test fails until it does.
 """
+import re
+from functools import lru_cache
 
+# Oracle Recruiting mails from <pod>.fa.sender@workflow.mail.<data center>.cloud.oracle.com, as Oracle's own page on its mail's
+# security gives it. A "*" is any one part of a name. The rest of oracle.com is the company's own.
+ORACLE_MAIL = "workflow.mail.*.cloud.oracle.com"
 # Each kind of board Pyrite reads, as `discover.BOARD_KINDS` names it, with the domains it posts and mails from.
 BOARDS = {
     "greenhouse": ("greenhouse.io", "greenhouse-mail.io"),
@@ -16,7 +21,7 @@ BOARDS = {
     "teamtailor": ("teamtailor.com",),
     "workable": ("workable.com",),
     "workday": ("myworkday.com", "myworkdayjobs.com", "myworkdaysite.com", "workday.com"),
-    "oracle": ("oraclecloud.com",),
+    "oracle": ("oraclecloud.com", ORACLE_MAIL),
 }
 # Applicant tracking systems whose boards Pyrite doesn't read.
 OTHER_SYSTEMS = (
@@ -30,6 +35,11 @@ PAYROLL_AND_SMALLER = (
     "csod.com", "isolvedhire.com", "jobscore.com", "paycomonline.net", "paylocity.com", "pinpointhq.com",
     "recruitingbypaycor.com", "ultipro.com",
 )
+# Addresses a hiring system's mail comes from, with less to go by than its own pages naming the very one it sends from. Workable's
+# help says to allow workablemail.com and gives no address on it. greenhouse-jobs.com isn't among the senders Greenhouse's help
+# lists, though its mail is signed as its own. So neither is called a fake and neither is trusted: mail from one shows only
+# where it names an employer you applied to, and with no label.
+UNPROVEN = ("greenhouse-jobs.com", "workablemail.com")
 # Services an employer sends an interview's day, a test or an offer through: scheduling, assessments and signatures. Anyone
 # may have an account on one, so mail from it is never surely an employer's, and one earns no trust as a hiring system does.
 SCHEDULING = ("calendly.com", "cronofy.com", "goodtime.io", "modernloop.io")
@@ -46,9 +56,23 @@ SCREENING = {
     "checkr.com": "Checkr", "fadv.com": "First Advantage", "goodhire.com": "GoodHire", "hireright.com": "HireRight", "sterlingcheck.com": "Sterling",
 }
 TRUSTED = tuple(sorted({domain for domains in BOARDS.values() for domain in domains} | set(OTHER_SYSTEMS)))
-SHARED = tuple(sorted({*TRUSTED, *PAYROLL_AND_SMALLER}))
+# Those whose address never says whose mail it is, so only the employer's name in the mail does.
+SAY_NO_NAME = (ORACLE_MAIL, *UNPROVEN)
+SHARED = tuple(sorted({*TRUSTED, *PAYROLL_AND_SMALLER, *UNPROVEN}))
+
+
+@lru_cache(maxsize=64)
+def _pattern(domain: str) -> re.Pattern[str]:
+    return re.compile(rf"(?:.*\.)?{re.escape(domain).replace(re.escape('*'), '[a-z0-9-]+')}")
 
 
 def within(host: str, domains) -> bool:
-    """Whether a host is one of these domains or under one."""
-    return any(host == domain or host.endswith(f".{domain}") for domain in domains)
+    """Whether a host is one of these domains or under one. A "*" in a domain is any one part of a name."""
+    return _within(host, tuple(domains))
+
+
+@lru_cache(maxsize=8192)
+def _within(host: str, domains: tuple[str, ...]) -> bool:
+    """`within`, kept, since a mail check asks the same of each message for every application."""
+    return any(host == domain or host.endswith(f".{domain}") or "*" in domain and _pattern(domain).fullmatch(host) is not None
+               for domain in domains)

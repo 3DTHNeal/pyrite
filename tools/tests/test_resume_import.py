@@ -591,6 +591,194 @@ class PlainText(Tmp):
             self.assertIn(f"= {headline}\n", found.text)
 
 
+class EveryJob(Tmp):
+    """Each job of the Experience section ends up a job of its own, or its first line is named with what to check."""
+
+    TOP, draft = PlainText.TOP, PlainText.draft
+    FIRST = "Shift Supervisor     June 2018 – May 2021\nKestrel Mall, Toledo, OH\n- Walked the night shift.\n"
+    FIRST_READ = "### Kestrel Mall\n#### Shift Supervisor | Toledo, OH | Jun 2018 – May 2021\n- Walked the night shift."
+
+    def read_jobs(self, experience: str, **more) -> tuple[str, list[str]]:
+        found = self.draft(experience, **more)
+        return found.text.split("## Experience\n")[1].split("\n## Education")[0].strip(), found.notes
+
+    def test_a_word_for_your_own_work_on_a_title_is_its_employer(self):
+        for title, employer in (("Self-Employed Electrician", "Self-Employed"), ("Self Employed Electrician", "Self Employed"), ("Freelance Electrician", "Freelance"),
+                                ("Electrician (self-employed)", "Self-employed"), ("Electrician, Freelance", "Freelance"), ("Independent Electrician", "Independent")):
+            with self.subTest(title):
+                found, notes = self.read_jobs(f"{self.FIRST}\n{title}     2016 – 2018\n- Rewired 30 houses.\n")
+                self.assertIn(f"### {employer}\n#### ", found)
+                self.assertTrue(found.startswith(self.FIRST_READ + "\n### "), found)
+                self.assertEqual(found.count("### Kestrel Mall"), 1)
+                self.assertIn("| 2016 – 2018\n- Rewired 30 houses.", found)
+        found, _ = self.read_jobs(f"{self.FIRST}\nFreelance Electrician, Reno, NV     2016 – 2018\n- Rewired 30 houses.\n")
+        self.assertIn("### Freelance\n#### Freelance Electrician | Reno, NV | 2016 – 2018", found)
+
+    def test_a_word_for_your_own_work_leaves_a_named_employer_alone(self):
+        for job, read in (("Freelance Editor, Contoso, Reno, NV     2016 – 2018", "### Contoso\n#### Freelance Editor | Reno, NV | 2016 – 2018"),
+                          ("Contoso, Reno, NV\nFreelance Editor     2016 – 2018", "### Contoso\n#### Freelance Editor | Reno, NV | 2016 – 2018"),
+                          ("Independent Living Aide     2016 – 2018\nContoso, Reno, NV", "### Contoso\n#### Independent Living Aide | Reno, NV | 2016 – 2018"),
+                          ("Cashier     2016 – 2018\nIndependent Bank, Reno, NV", "### Independent Bank\n#### Cashier | Reno, NV | 2016 – 2018"),
+                          ("Self-Employed, Reno, NV\nElectrician     2016 – 2018", "### Self-Employed\n#### Electrician | Reno, NV | 2016 – 2018")):
+            with self.subTest(job):
+                self.assertEqual(self.read_jobs(f"{self.FIRST}\n{job}\n- Did the work.\n")[0], f"{self.FIRST_READ}\n{read}\n- Did the work.")
+
+    def test_a_job_after_your_own_work_that_names_no_employer_says_so(self):
+        _, notes = self.read_jobs(f"{self.FIRST}\nFreelance Electrician     2016 – 2018\n- Rewired 30 houses.\n\nWelder     2014 – 2016\n- Welded.\n")
+        self.assertTrue(any(note.startswith("Read 'Welder' as at 'Freelance', the job over it.") for note in notes), notes)
+
+    def test_a_job_whose_dates_arent_read_is_named(self):
+        for job in ("Solar Installer     Summer 2012\nSunridge Solar, Reno, NV", "Solar Installer     2015\nSunridge Solar, Reno, NV",
+                    "Solar Installer     06/13 - 02/18\nSunridge Solar, Reno, NV", "Solar Installer\nSunridge Solar, Reno, NV",
+                    "Solar Installer, Sunridge Solar, Reno, NV     Summer 2012", "Sunridge Solar, Reno, NV\nSolar Installer", "Sunridge Solar\nSolar Installer\n2015"):
+            for full_stop in (".", ""):
+                for gap in ("\n", ""):
+                    with self.subTest(job=job, full_stop=full_stop, gap=gap):
+                        found, notes = self.read_jobs(f"{self.FIRST.replace('shift.', 'shift' + full_stop)}{gap}{job}\n- Mounted 45 roofs\n")
+                        first = " ".join(job.splitlines()[0].split())
+                        self.assertTrue(any(" ".join(note.split()).startswith(f"Kept {first!r}") and "add it under Work history" in note for note in notes),
+                                        (found, notes))
+                        for row in job.splitlines():
+                            self.assertIn(row, found)
+
+    def test_every_job_is_named_where_none_has_dates_this_reads(self):
+        _, notes = self.read_jobs("Electrician, Contoso, Reno, NV     03/18 - Present\n- Wired.\n\nWelder, Fabrikam, Reno, NV     06/13 - 02/18\n- Welded.\n")
+        for employer in ("Contoso", "Fabrikam"):
+            self.assertTrue(any(note.startswith("Kept") and employer in note for note in notes), notes)
+
+    def test_a_jobs_own_paragraph_isnt_taken_for_another_job(self):
+        for opening in ("Commissioning crew of 6 for food plants across two states", "Ran the floor and the yard.", "A regional mall with 90 stores",
+                        "Night shift, 90 stores", "Reported to the General Manager", "Hired as Guard in 2015"):
+            with self.subTest(opening):
+                found, notes = self.read_jobs(f"Shift Supervisor     June 2018 – May 2021\nKestrel Mall, Toledo, OH\n{opening}\n- Walked the night shift.\n")
+                self.assertIn(opening, found)
+                self.assertEqual(notes, [])
+
+    def test_two_titles_at_one_employer_gain_no_note(self):
+        for rows in ("Contoso, Reno, NV     2013 – 2021\nLead Guard     2018 – 2021\n- Led 4.\nGuard     2013 – 2018\n- Walked.\n",
+                     "Contoso, Reno, NV\nLead Guard     2018 – 2021\n- Led 4.\nGuard     2013 – 2018\n- Walked.\n",
+                     "Contoso, Reno, NV\nLead Guard     2018 – 2021\nLed a crew of 4.\n\nGuard     2013 – 2018\nWalked the floor at night.\n"):
+            with self.subTest(rows):
+                found, notes = self.read_jobs(rows)
+                self.assertEqual((found.count("### Contoso"), found.count("#### ")), (1, 2), found)
+                self.assertEqual([note for note in notes if not note.startswith("Kept as written under")], [])
+
+    LABELLED = ("Case Manager     2016 – 2021\nContoso, Reno, NV\n- Carried 40 cases.\n{0}\n- Cut waits by 3 weeks.\n\n"
+                "Social Worker     2013 – 2016\nFabrikam, Reno, NV\n- Ran groups.\n{0}\n- Won a grant.\n\nIntake Aide     2012 – 2013\nQuillmesh, Reno, NV\n- Met families.\n")
+
+    def test_a_sections_word_inside_a_job_is_a_label_there(self):
+        for word in ("Key Achievements:", "Key Achievements", "Achievements", "Projects:", "Awards", "Skills:", "Technologies", "Training"):
+            with self.subTest(word):
+                found, notes = self.read_jobs(self.LABELLED.format(word))
+                self.assertEqual([row for row in found.splitlines() if row.startswith("### ")], ["### Contoso", "### Fabrikam", "### Quillmesh"])
+                self.assertIn(f"- Carried 40 cases.\n{word}\n- Cut waits by 3 weeks.\n### Fabrikam", found)
+                self.assertNotIn("## Key", found.replace("### ", ""))
+                self.assertEqual(notes, [])
+        found, notes = self.read_jobs(self.LABELLED.format("KEY ACHIEVEMENTS"))
+        self.assertIn("### Quillmesh", found)
+        self.assertTrue(any(note.startswith("Read 'KEY ACHIEVEMENTS' as a part of the job over it") for note in notes), notes)
+
+    def test_a_sections_word_after_the_last_job_is_a_section(self):
+        for after in ("Key Achievements\n- Won a grant.\n", "Projects\nWeather App, Lead Developer     2015 – 2016\n- Built it.\nRobot Arm     2013 – 2014\n- Built it.\n",
+                      "Awards\n- Employee of the Year, 2017\n\nTraining\n- CPR, 2016\n"):
+            with self.subTest(after):
+                text = self.draft(f"{self.FIRST}\n{after}").text
+                self.assertIn(f"\n## {after.splitlines()[0]}\n- ", text)
+                self.assertEqual(text.count("\n### "), 1)
+
+    def test_a_job_under_another_section_is_named(self):
+        text = f"{self.FIRST}\nLanguages\n- Spanish\n\nGuard     2013 – 2016\nFabrikam, Reno, NV\n- Walked.\n"
+        self.assertEqual(self.draft(text).listed.left, ["Guard 2013 – 2016 / Fabrikam, Reno, NV (under Languages)"])
+
+    def test_a_line_over_a_job_that_names_another_employer_stays_the_employer_and_is_named(self):
+        for heading in ("FIELD PLACEMENT", "Field Placement", "Other Employment", "State University", "Zebra Quartz"):
+            for job in ("MSW Intern     Aug 2011 – May 2012\nFabrikam Clinic, Reno, NV", "MSW Intern, Fabrikam Clinic, Reno, NV     Aug 2011 – May 2012",
+                        "Fabrikam Clinic, Reno, NV\nMSW Intern     Aug 2011 – May 2012", "Fabrikam Clinic, Reno, NV     Aug 2011 – May 2012\nMSW Intern"):
+                with self.subTest(heading=heading, job=job):
+                    found, notes = self.read_jobs(f"{self.FIRST}\n{heading}\n{job}\n- Ran intake.\n")
+                    self.assertIn(f"### {heading}\n#### ", found)
+                    self.assertIn("Fabrikam Clinic", found)
+                    self.assertIn("MSW Intern", found)
+                    self.assertTrue(any(repr(heading) in note and "Fabrikam Clinic" in note for note in notes), notes)
+
+    def test_a_branch_a_lab_or_a_store_never_takes_its_employers_place(self):
+        for employer, title, at, second in (("Fabrikam Health", "Registered Nurse", "Quillmesh Clinic", "Emergency Department"),
+                                            ("State University", "Research Assistant", "Okafor Lab", "Biology Department"),
+                                            ("Contoso Foods", "Store Manager", "Riverside Store", "Northside Store")):
+            for above in ("", f"{self.FIRST}\n"):
+                with self.subTest(employer=employer, above=above):
+                    found, notes = self.read_jobs(f"{above}{employer}\n{title}, {at}, Dayton, OH     Jan 2019 – Present\n- Led.\n"
+                                                  f"{title}, {second}     Jan 2018 – Dec 2018\n- Helped.\n")
+                    self.assertIn(f"### {employer}\n#### {title}, {at} | Dayton, OH | Jan 2019 – Present", found)
+                    for name in (at, second):
+                        self.assertTrue(any(name in note for note in notes), notes)
+
+    def test_a_line_after_a_jobs_bullets_stays_in_that_job(self):
+        for row in ("Technologies: Python, Django, AWS", "Tools: Excel, SAP", "Environment: Linux", "Employee of the Month", "Selected Clients"):
+            for full_stop in ("", "."):
+                for job in ("Fabrikam Mills, Reno, NV\nDeveloper     2015 – 2018", "Developer, Fabrikam Mills, Reno, NV     2015 – 2018",
+                            "Developer     2015 – 2018\nFabrikam Mills, Reno, NV"):
+                    with self.subTest(row=row, full_stop=full_stop, job=job):
+                        found, notes = self.read_jobs(f"{self.FIRST.replace('shift.', 'shift' + full_stop)}{row}\n\n{job}\n- Built tools.\n")
+                        self.assertIn(f"{row}\n### Fabrikam Mills\n#### Developer | Reno, NV | 2015 – 2018", found)
+                        # With no full stop over it, a line with small letters in it can be the end of the bullet, as it was read before.
+                        if f"shift {row}" not in found:
+                            self.assertTrue(any(note.startswith(f"Kept {row!r} under 'Shift Supervisor'") for note in notes), notes)
+
+    def test_an_employers_line_after_a_blank_one_isnt_the_job_aboves(self):
+        for gap in ("\n", ""):
+            found, _ = self.read_jobs(f"{self.FIRST}{gap}Fabrikam Mills\nDeveloper     2015 – 2018\n- Built tools.\n")
+            self.assertIn("### Fabrikam Mills\n#### Developer | | 2015 – 2018", found)
+        found, _ = self.read_jobs("\n\n".join(self.FIRST.splitlines()) + "\n\nFabrikam Mills\n\nDeveloper     2015 – 2018\n\n- Built tools.\n")
+        self.assertIn("### Fabrikam Mills\n#### Developer | | 2015 – 2018", found)
+
+    def test_an_employer_with_no_place_keeps_its_jobs(self):
+        for rows, employers in (
+                ("Contoso\nGuard     2016 – 2018\n- Walked.\nFabrikam\nCook     2013 – 2016\n- Cooked.\n", ["Contoso", "Fabrikam"]),
+                ("Contoso\nGuard     2016 – 2018\n\nFabrikam, Reno, NV\nCook     2013 – 2016\n", ["Contoso", "Fabrikam"]),
+                ("Contoso\nGuard\n2016 – 2018\n\nFabrikam\nCook\n2013 – 2016\n", ["Contoso", "Fabrikam"]),
+                ("Contoso\nStaff Nurse, Telemetry     2016 – 2018\n- Nursed.\n", ["Contoso"])):
+            with self.subTest(rows):
+                found, notes = self.read_jobs(rows)
+                self.assertEqual([row[4:] for row in found.splitlines() if row.startswith("### ")], employers)
+                self.assertFalse(any("heading over more jobs" in note for note in notes), notes)
+
+    def test_a_title_in_words_this_doesnt_know_isnt_the_employer(self):
+        found, notes = self.read_jobs("Welder/Fabricator\nContoso Iron, Reno, NV\n2016 – 2018\n- Welded.\n")
+        self.assertEqual(found, "### Contoso Iron\n#### Welder/Fabricator | Reno, NV | 2016 – 2018\n- Welded.")
+        self.assertTrue(any(note.startswith("Guessed 'Welder/Fabricator' is the title at") for note in notes), notes)
+        # A place on the line with the dates can be the title's as well, so the line over it stays the employer, and the guess is named.
+        found, notes = self.read_jobs("Contoso Iron\nWelder/Fabricator, Reno, NV     2016 – 2018\n- Welded.\n")
+        self.assertEqual(found, "### Contoso Iron\n#### Welder/Fabricator | Reno, NV | 2016 – 2018\n- Welded.")
+        self.assertTrue(any("Swap them if not" in note for note in notes), notes)
+
+    def test_many_labels_and_stray_jobs_take_time_in_step_with_their_number(self):
+        head = "EXPERIENCE\nGuard     2016 – 2018\nContoso, Reno, NV\n- Walked.\n"
+
+        def read(times):
+            for rows in ("Awards:\n- Won.\n" * times + "Cook     2013 – 2016\nFabrikam, Reno, NV\n", "Solar Installer\nSunridge Solar, Reno, NV\n- Mounted.\n" * times):
+                resumeimport.convert(resumeimport._wrapped(self.TOP + head + rows))
+        support.assert_linear(self, read, 300)
+
+    def test_text_that_isnt_utf_8_is_read_as_windows_1252(self):
+        text = f"{self.TOP}Experience\nChef     June 2018 – May 2021\nCafé Kestrel, Toledo, OH\n• Ran the night shift’s 3 lines\n\nEducation\nDiploma, 2009\n"
+        path = self.dir / "old.txt"
+        path.write_bytes(text.encode("cp1252"))
+        found = resumeimport.draft(path)
+        self.assertEqual(found.text, resumeimport.draft(self.write("new.txt", text)).text)
+        self.assertIn("### Café Kestrel\n#### Chef | Toledo, OH | Jun 2018 – May 2021\n- Ran the night shift’s 3 lines\n", found.text)
+        self.assertEqual([note for note in found.notes if "Windows-1252" in note],
+                         ["This file isn't in UTF-8, so it was read as Windows-1252. Check its dashes, quotes and accented letters."])
+        for raw in (text.encode("utf-8"), text.encode("utf-8-sig"), text.encode("utf-16")):
+            path.write_bytes(raw)
+            self.assertFalse(any("Windows-1252" in note for note in resumeimport.draft(path).notes), raw[:4])
+        path.write_bytes(text.encode("utf-8").replace("Café".encode(), "Caf\xe9".encode("cp1252")))  # One old word pasted into a file in UTF-8.
+        self.assertEqual(resumeimport.draft(path).text, found.text)
+        path.write_bytes(text.encode("cp1252") + b"\0")
+        with self.assertRaisesRegex(resumeimport.Refused, "NUL characters"):
+            resumeimport.draft(path)
+
+
 class Files(Tmp):
     def test_a_pdf_is_read_with_pdftotext(self):
         done = subprocess.CompletedProcess([], 0, MESSY.encode("utf-8"), b"")
@@ -992,7 +1180,9 @@ class Columns(Tmp):
                 self.assertEqual([row for row in found.text.splitlines() if row.startswith(("### ", "#### "))], jobs)
                 self.assertIn("- Kept the forklift logs for a fleet of 8.\n", found.text)
                 self.assertIn("- Forklift certified\n" if name != "strip" else "Forklift certified, SQL and Excel", found.text)
-                self.assertEqual([note for note in found.notes if "two columns" not in note and "in capitals" not in note], [])
+                # "TOOLS" is no section this knows, so its lines are in the job over it, and the first of them is named.
+                kept = ["Kept 'TOOLS' under 'Warehouse Associate', after its bullets. If it's another job, add it under Work history."] if name == "signs" else []
+                self.assertEqual([note for note in found.notes if "two columns" not in note and "in capitals" not in note], kept)
 
     def test_the_sections_beside_your_jobs_come_after_them_whole(self):
         found = self.read("left").text

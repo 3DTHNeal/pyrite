@@ -90,7 +90,7 @@ The colours mean the same thing everywhere, on the to-do list's tags, on cards a
 |---|---|---|
 | Brass | Something to act on | The main button, the view you're on, the count of things to do, a key number that needs you |
 | Red | It stops you or is urgent | **Blocked**, **Possible ghost**, a deadline within two days |
-| Orange | Worth acting on soon | **Follow up**, **Upcoming**, **Work search**, **Recorded twice**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days`, a [flag](prospects.md#flags) that costs points or is a dealbreaker |
+| Orange | Worth acting on soon | **Follow up**, **Upcoming**, **Work search**, **Recorded twice**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days`, **Has a date that's passed**, a [flag](prospects.md#flags) that costs points or is a dealbreaker |
 | Teal | Information | **New listing**, **Your call**, **Reach out**, **How it went**, **Gaps to answer**, **Your pick**, a preferred city or industry, **Rare near you** |
 | Green | Good news | **Send**, **New**, a strong or good fit |
 | Grey | For reference | A deadline still weeks away, **May be a repost**, **Added by you**, a flag at 0 points |
@@ -147,7 +147,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 
 | Item | When it shows |
 |---|---|
-| **Possible scam** | A posting you haven't sent has a scam's tells, or mail about hiring has them ([Reply detection](mail.md)) |
+| **Possible scam** | A posting you haven't sent has a scam's tells, with the sentence, or mail about hiring has them ([Reply detection](mail.md)) |
 | **Possible reply** | Mail that looks like a reply to an application, marked as a likely rejection or response, with **Read its text** to see its start. Each email is listed once, with every job it may be about, and **Dismiss** settles it on all the jobs named. A job opens at Overview, where the mail and its other buttons are. Only your buttons change its status. Until you log what it says or dismiss it, the job isn't also listed under **Follow up**, **Posting down**, **Gone quiet** or **Reach out**, since the mail may be the answer |
 | **Act now** | An interview round is today and hasn't started yet, with its time and where its prep brief is. Or you're interviewing or have an offer, and the date on a **Next step** of your own has come. Or a file under `profile/` can't be read, which leads the list and opens Profile, where it says what to do ([Profile](profile.md)) |
 | **Send** | A draft passed the assay as it is now and its posting is still up. Every one, in [the order to send them](#the-order-to-send-them). One that passed with warnings is tagged **Worth a look** with how many. It opens the job at Documents, on the draft, with the posting and the files to upload at its end |
@@ -171,6 +171,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **New listing** | The three best postings from the last 7 days with no repost on record |
 | **Reach out** | Applications one to three days old with no note to the hiring manager logged, as one item |
 | **Gaps to answer** | A requirement has come up as a gap in three applications or more |
+| **Other mail** | Mail since you applied that may be about an application, by its sender and subject ([Reply detection](mail.md)). However much there is, it adds one to the number beside To do |
 
 ### Recorded twice
 
@@ -256,11 +257,11 @@ Each card under **Being tailored** says what happens to it next, and the column 
 | **Later run** | It's in line, past the number of drafts one run writes |
 | **In line** | It has a place, but the daily run is set to write no drafts |
 | **Held by your limit** | Your [limit on Claude calls](schedule.md#your-limits-on-claude-calls) would stop a run before it writes one |
-| **Held back** | One of your dealbreakers keeps it from being written: **Tailor it anyway** has it written |
+| **Held back** | One of your dealbreakers or a scam's signs keep it from being written: **Tailor it anyway** has it written |
 | **Left to you** | You edited the draft by hand, or its documents couldn't be built |
 | **Stopped retrying** | It used up its tries at the fact check |
 | **Being rewritten** | A refresh is running |
-| **Deadline passed** | The next check of the boards passes on it, unless you pick it |
+| **Deadline passed** | Its closing date has gone by, so no run writes it unless you pick it. It stays while its board still lists it |
 
 ### Being tailored
 
@@ -278,7 +279,7 @@ One you edited by hand is yours to finish, since a run would write over the edit
 
 One whose every finding is on a line you could confirm as honest says so first, with **See the line to confirm**, which opens it in the job's panel, so you can settle that before you spend a refresh.
 
-**Held back** ends the same list with what no run writes by itself: jobs your [dealbreakers](prospects.md#dealbreakers) hold back and postings whose deadline has passed, each with why. **Tailor it anyway** has one written.
+**Held back** ends the same list with what no run writes by itself: jobs your [dealbreakers](prospects.md#dealbreakers) hold back, postings with a scam's signs and postings whose deadline has passed, each with why. **Tailor it anyway** has one written.
 
 A posting that may close before its turn is named at the top, and its pill says **Closes before its turn**; one whose date is only a floor to come, such as a priority date, says **Date passes before its turn** instead, since the posting may stay open after it. Each job has **Pass** beside it, and **Tailor this one first** unless it's first already.
 
@@ -286,7 +287,7 @@ A posting that may close before its turn is named at the top, and its pill says 
 
 A desk for applying one draft at a time on the employer's own site, with every draft at the stage listed beside it.
 
-**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score. One Claude never judged goes with the good fits, and its line says **Not judged**. One whose notes say your record is under a minimum the posting states is marked **Below a stated minimum**. Any whose place is closed to you go last.
+**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score. One whose closing date has gone by goes after those. One Claude never judged goes with the good fits, and its line says **Not judged**. One whose notes say your record is under a minimum the posting states is marked **Below a stated minimum**. Any whose place is closed to you go last.
 
 A draft whose resume is being refreshed waits at the end until its new verdict is in. The column on the Pipeline board, the **Send** items on To do and the field report's "send first" go by the same order.
 
@@ -409,7 +410,7 @@ What a run says as it ends waits until the message with **Undo** has had its tim
 
 A double-click, or Enter held down, acts on the job it was pressed on and never on the one that takes its place.
 
-After that, **Back a stage** under **More**, on a job that has heard back, moves it to the stage it came from, such as Waiting to hear for one marked Interviewing by mistake. A closed job has **Reopen**.
+After that, **Back a stage** under **More**, on a job that has heard back, moves it to the stage it came from, such as Waiting to hear for one marked Interviewing by mistake. An email that move had settled waits on To do again. A closed job has **Reopen**.
 
 **Edit** under **More** corrects a posting you added: its company, title, location, link, description, pay and closing date, each change a line in its timeline. The company is what reply detection and the count of applications to an employer go by, so a typo there is worth putting right.
 
@@ -427,7 +428,7 @@ Four tabs hold the rest: Overview, Documents, Posting and Activity. The one you 
 
 In the order you'd apply:
 
-- **Before you apply**, when there's something to settle, such as a deadline or what the posting says that costs it points, a note if the posting came down or may be a ghost job, and what dealbreakers it has. When those are all flags, one red box, **Held back by your dealbreakers**, says both.
+- **Before you apply**, when there's something to settle, such as a scam's signs in its posting, a deadline or what the posting says that costs it points, a note if the posting came down or may be a ghost job, and what dealbreakers it has. When those are all flags, one red box, **Held back by your dealbreakers**, says both.
 - What came back.
 - The posting's link and the files to upload, and **Fill Workday form** where it applies ([Applying and after](applying.md)). Once you've applied, the files are the copies kept of what you sent.
 - Files changed since the assay passed them, a draft the run has stopped retrying, and **Before you send**.

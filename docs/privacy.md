@@ -82,7 +82,7 @@ Claude Code is Anthropic's program, run on your computer under your own sign-in.
 
 ## Other people's information
 
-Recruiter and employer mail can include other people's names and email addresses. Pyrite stores only the sender, subject and date, and for 30 days the start of the text, of mail that looks like a reply to one of your applications, or that a scam rule flagged, and uses it only to show you that timeline. Delete what you don't want kept. Your notes on a job's interviews, with who each was with, go to Anthropic when you have an interview brief written. The people you add to a job, and their email addresses, never do. If someone asks you to remove their details, remove the rows from your database.
+Recruiter and employer mail can include other people's names and email addresses. Pyrite stores only the sender, subject and date, and for 30 days the start of the text, of mail that looks like a reply to one of your applications, or that a scam rule flagged, and uses it only to show you that timeline. An application's receipts, and an employer's mail from before you last updated the job, leave their sender, subject and date there too, and none of their text. Delete what you don't want kept. Your notes on a job's interviews, with who each was with, go to Anthropic when you have an interview brief written. The people you add to a job, and their email addresses, never do. If someone asks you to remove their details, remove the rows from your database.
 
 ## Your choices
 

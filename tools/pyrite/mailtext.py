@@ -10,7 +10,7 @@ Kind is read by plain rules, not by a model: a rejection, a receipt that an appl
 someone. It's a guess to read beside the text, and it never changes a job by itself.
 """
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from urllib.parse import urlparse
 
 from .sources import html_to_text, strip_invisible
@@ -144,7 +144,8 @@ _SET_UP = (rf"(?:set(?:ting)? up|arrang(?:e|ing)|organi[sz](?:e|ing)|book(?:ing)
 _THEIR_TALK = rf"(?:our|your|the|this|today's|tomorrow's) (?:(?!(?:to|for|with|and|or|of|on|at|by|the|that)\b)[\w'-]{{1,30}} ){{0,3}}{_CALL}"
 _DAY_OR_TIME = r"(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|today|(?:the|that|this|our) (?:[\w:]{1,10} )?(?:time|slot|day))"
 MOVES_A_TALK = re.compile(
-    rf"\b(?:reschedul\w+|(?:mov(?:e|ing)|push(?:ing)?|shift(?:ing)?|postpon(?:e|ing)|delay(?:ing)?|cancel(?:l?ing)?|chang(?:e|ing)|bump(?:ing)?) {_THEIR_TALK}"
+    rf"\b(?:reschedul\w+|(?:mov(?:e|ing)|push(?:ing)?|shift(?:ing)?|postpon(?:e|ing)|delay(?:ing)?|cancel(?:l?ing)?|chang(?:e|ing)"
+    rf"|bump(?:ing)?) {_THEIR_TALK}"
     rf"|{_NOT}(?: be able to| able to)? (?:make|attend|join|do) (?:it to )?{_THEIR_TALK}"
     rf"|{_THEIR_TALK}\b[^.\n]{{0,40}}\b(?:be|been|is|was) (?:moved|pushed|shifted|postponed|delayed|cancell?ed|changed)"
     rf"|{_DAY_OR_TIME} (?:(?:no longer|doesn't|does not|won't|will not) works?))\b",
@@ -340,6 +341,21 @@ ONLY_THANKS = re.compile(
     re.I,
 )
 
+# All a receipt from one person's address may be made of (only_a_receipt), once these are said the one way. Nothing here can say a
+# day, a place, a price, a yes or a no, and it's kept short: with any other word in it, the mail shows, and a receipt that shows
+# is one press to dismiss.
+SAID_ONE_WAY = (
+    (re.compile(r"\bthank you\b"), "thanks"), (re.compile(r"\bfor\s+(?:the|our|this|a|an)\s+(?:position|role|job)\b"), "for"),
+    (re.compile(r"\bbeing reviewed\b"), "under review"), (re.compile(r"\bsuccessfully (?=received|submitted)"), ""),
+)
+RECEIPTS_OWN_WORDS = re.compile(
+    r"a|an|and|application|applying|are|as|at|be|been|by|carefully|currently|for|from|got|has|have|in|interest|is|it|its|ll|much|of|on|our|re"
+    r"|received|resume|review|reviewing|s|shortly|so|soon|submission|submitted|submitting|team|thanks|that|the|this|to|touch|under|us|ve|very"
+    r"|was|we|will|with|your")
+SIGNS_OFF = re.compile(
+    r"(?:(?:(?:best|kind|warm|many) )?(?:regards|wishes|thanks)|best|sincerely|cheers|(?:the )?(?:(?:hiring|recruiting|talent|careers"
+    r"|hr) )?team)[.,!]*", re.I)
+
 
 def _lines(text: str) -> str:
     """Line breaks kept, at most one blank line in a row, and runs of spaces made one."""
@@ -459,6 +475,178 @@ def _said(text: str) -> tuple[str, str]:
 def _says_nothing(sentence: str) -> bool:
     """Whether a sentence could stand in any receipt: thanks and good manners, or a promise that hangs on an "if"."""
     return ONLY_THANKS.fullmatch(sentence) is not None or bool(CONDITIONAL.search(sentence) and WE_PROMISE.search(sentence))
+
+
+def only_a_receipt(subject: str, text: str, signed: Iterable[str] = ()) -> bool:
+    """Whether mail says what a receipt does and nothing else, sentence by sentence, for mail one person may have written:
+    theirs shows unless all of it is plainly a receipt's. `subject` and `text` come without the names of the employer and the
+    job, whose words could be anything, and `signed` is what the sender may sign with. With no text, there's no telling."""
+    names = {word.lower() for name in signed for word in re.findall(r"[^\W_]+", name)}
+
+    def plain(part: str) -> bool:
+        said = part.lower()
+        for way, one in SAID_ONE_WAY:
+            said = way.sub(one, said)
+        words = re.findall(r"[^\W_]+", said)
+        return SIGNS_OFF.fullmatch(part.strip()) is not None or all(map(RECEIPTS_OWN_WORDS.fullmatch, words)) or names.issuperset(words)
+
+    subject, text = (re.sub("[\u2018\u2019\u02bc]", "'", part) for part in (subject, text))
+    return bool(text.strip()) and "?" not in f"{subject}{text}" and plain(subject) and all(map(plain, SENTENCE_END.split(WRAPPED.sub(" ", text))))
+
+
+# What a machine's receipt says in whatever words (a_machines_receipt): that an application came in, or thanks for one.
+_SENT = r"(?:application|resume|r\u00e9sum\u00e9|cv|submission|materials|profile|information|details)"
+CAME_IN = re.compile(
+    rf"\byour (?:[\w-]+ ){{0,3}}?{_SENT}\b[^.?!\n]{{0,60}}\b(?:received|submitted|complete|in|landed|arrived|on its way|under review|looked at"
+    rf"|delivered|entered|reached"
+    rf"|made it|transmitted|processed"
+    r"|with (?:us|our|the)|on file|sent|passed (?:on )?to|shared with|forwarded|added|logged|recorded|safely)\b"
+    r"|\breceipt for (?:your )?application\b|\bapplication (?:status: |#?\d[\w-]* (?:was |has been )?)?(?:received|submitted|complete"
+    r"|confirmation|acknowledge?ment)\b"
+    r"|\b(?:have|has|got|received|receipt of|copy of|added|logged|recorded|confirm\w*|acknowledg\w+(?: of)?|review(?:ing)?)"
+    rf" (?:that )?(?:we (?:have|got|received) )?your (?:[\w-]+ ){{0,3}}?{_SENT}\b"
+    r"|\byou(?:'ve| have)? (?:just |successfully |recently )?(?:applied (?:to|for|on|at)|completed your application)\b"
+    r"|\b(?:thank you|thanks)\b[^.?!\n]{0,60}\b(?:appl(?:y|ying|ied)|considering|submitting|sending|filling (?:out|in)|completing|hat in(?:to)? the ring"
+    rf"|your (?:[\w-]+ ){{0,2}}?{_SENT}|interest in (?:the|this|our|a|joining|working))\b", re.I)
+# A sentence of it that hangs on what may come, or that says how they go about it, says nothing of yours.
+_MAY_COME = re.compile(
+    r"\bif (?:there(?:'s| is)|it(?:'s| is)|we (?:feel|think|believe|decide|find|see|need|have)|your|not\b|you (?:have|haven't) (?:not )?(?:yet )?hear\w*"
+    r"|you(?:'re| are| meet| match| qualify| have been| (?:do not|don't) hear| wish\b| want\b| would like\b|'d like\b)|(?:any(?:thing|one)?|an|a|one) )"
+    r"|\bwhether (?:or not|you)\b|(?:^|[,;] )should (?:you|your|we|there)\b"
+    r"|\b(?:once|when|after|until) (?:we|our|the|a|all|there(?:'s| is)|your status)\b"
+    r"|\b(?:you|we|they|candidates|applicants|some|finalists|recruiters?|managers?) (?:may|might|could)\b(?! not\b)"
+    r"|\b(?:only|those|candidates|applicants|finalists|anyone|people|everyone|hires)\b[^.?!\n]{0,60}"
+    r"\b(?:required|must|selected|hired|invited|contacted|chosen|shortlisted|interviewed|hear)\b"
+    r"|\b(?:our|the) (?:[\w-]+ ){0,2}?(?:process|steps)\b[^.?!\n]{0,40}\b(?:usually|typically|normally|often|generally|has|includes?|takes?|involves?)\b"
+    r"|\b(?:interviews?|assessments?|tests?) (?:usually |typically |normally )?(?:begin|start|take place|are held|will (?:begin|start))\b"
+    r"|\bhow (?:[\w-]+ ){0,3}?(?:conducts?|runs?|holds?) interviews\b[^.?!\n]{0,60}\b(?:page|article|handbook|website)\b|\bnever (?:ask|request"
+    r"|charge|interview|send|make|conduct|offer)\b", re.I)
+_FOR_HELP = re.compile(
+    r"\bif you (?:have|need|require|run into|experience|did not|didn't)\b|\bany (?:questions|concerns|issues|problems)\b|\baccommodations?\b"
+    r"|\b(?:for|need) (?:help|support|questions|assistance)\b|^(?:questions?|help|assistance|support|trouble):", re.I)
+# What isn't said to everyone who applied: a step to take, a yes or a no, or somebody who wants something.
+_SAYS_MORE = re.compile(
+    r"\b(?:interviews?|assessments?|quiz(?:zes)?|questionnaires?|exam|(?:skills?|drug|typing|coding|road|aptitude|online|video) (?:test"
+    r"|screen(?:ing)?|exercise)"
+    r"|phone screen|orientation|background check|hiring event|(?:job|career) fair|open house|consent|transcripts?|start date"
+    r"|references(?! (?:number|no|id))|(?:job|an|the|our) offer|offer you"
+    r"|unfortunately|regret|sorry|no longer|on hold|paused?|cancell?ed|withdrawn|declined|unable|unsuccessful"
+    r"|not (?:be )?(?:selected|moving|meet|proceed\w*|chosen|pass|hiring|continu\w+|a (?:fit|match)|able)"
+    r"|(?:did|do|does|is|are|was|were|will|could|can)(?: not|n't) (?:meet|match|qualify|move|proceed|advance|be moving|selected|a (?:fit|match)"
+    r"|open|read|find|verify)"
+    r"|(?:another|other|different|stronger|internal) (?:candidates?|applicants?|direction)|someone else|(?:been|is|was|are|already) (?:filled"
+    r"|closed|taken down)"
+    r"|however|impress(?:ed|ive)|selected|shortlisted|chosen|approved|moved|advanced|moving you|hired|went with|decided|(?:good|great|strong"
+    r"|perfect) (?:fit|match|candidate)"
+    r"|(?:like|love|want|wants|hope|hoping|ready|need|needs|eager) (?:you )?to (?:meet|talk|speak|see|know|hear|chat|connect|ask|interview"
+    r"|discuss|learn more about you|offer)"
+    r"(?! (?:with |to |from )?(?:everyone|everybody|all|each|every)\b)"
+    r"|(?:would|'d) (?:really |also )?(?:like|love) (?!to\b)|we(?:'d| would) rather"
+    r"|(?:call|ring|phone|text|meet) (?:me|you\b(?! (?:if|when|should)))|(?:is|are) waiting|expires?|deadline|due (?:by|on)"
+    r"|missing|incomplete|unfinished|almost (?:done|there|finished)|finish (?:it|your|the)|(?:one|a few|some) more (?:thing|step|question|detail)s?"
+    r"|still (?:need|missing|waiting)|part of your|tell (?:us|me)|(?-i:(?:[Tt]ext|[Rr]eply|[Aa]nswer) (?!STOP|HELP|UNSUB|CANCEL|END)[A-Z]{2,})"
+    r"|reply(?=:| with\b| to (?:me|us)\b)|(?:pick|choose|book|schedule|select) (?:a|an|your|one|the)\b|join (?:us|me) (?:on|at|for)\b"
+    r"|invit(?:ed|ation|e(?! you to (?:visit|explore|browse|follow|learn|read|check)))|stop by|come (?:in|by|see)|walk[- ]?ins?|bring"
+    r"|(?<!to )join us|have you on|your references|enclosed|attached for you"
+    r"|flagged|wants to|can (?:you )?start|your (?:\w+ )?(?:score|seat|visit)|a couple of questions|(?:a few|some|two|three"
+    r"|several) (?:\w+ )?questions|once you(?:'ve| have)? (?:sen[dt]|complete|finish|provide|upload|sign|submit|take)|record (?:a|an|your)"
+    r"|(?:won't|will not) be (?:reviewed|considered|processed)|turned down|sent back|made the cut|(?:job|role|position|spot) is yours|new message"
+    r"|reopened|look at you"
+    r"|closed the|we(?:'ve| have)? (?:filled|chose|picked|hired"
+    r"|took)|candidate (?:who|with|whose)|(?:a|the|your) call with|(?:first|next),? (?:take|part|do)|hold off|knowledge check|not eligible"
+    r"|ineligible|only able|only (?:hire"
+    r"|consider|take)|told no|(?:has|have) (?:a|one) question|let's talk|eligible for|(?:is|are|was|were) (?:offered|given) to|accepted (?:this"
+    r"|the)|needs? (?:a|your) |did not (?:save|go through|come)|like to move ahead|(?:shift|job|role|position) (?:\w+ ){0,4}(?:is|was) (?:taken"
+    r"|filled|gone))\b", re.I)
+_PLEASE = re.compile(
+    r"\b(?:please|kindly)\b(?! (?:do not|don't|note|be (?:aware|patient|advised|assured|sure to check)|allow|keep|save|retain|know|remember"
+    r"|check (?:your|back)|add"
+    r"|visit|see|find|watch|refer|wait|bear with|review our|read our|take note|(?:share|forward) (?:this|the) (?:job|link|posting|page)|disregard"
+    r"|ignore|print"
+    r"|feel free|log in to your|sign in to your|verify that e-?mails|understand|consider the|expect|give us|continue|follow))", re.I)
+# A day to come. "Monday through Friday" are office hours.
+_WEEKDAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+_MONTHS = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_OFFICE_DAYS = re.compile(rf"\b{_WEEKDAY}s?\s?(?:to|through|thru|and|-|\u2013|\u2014)\s?{_WEEKDAY}s?\b", re.I)
+_DATED = re.compile(rf"\b{_WEEKDAY},? (?=(?:{_MONTHS}) \d|\d)", re.I)  # Whose date says whether it's to come.
+_COMING_DAY = re.compile(rf"\b{_WEEKDAY}\b|\btomorrow\b|\btonight\b", re.I)
+_ASKED_OF_THEMSELVES = re.compile(
+    r"\b(?:what(?:'s| is| happens|) (?:next|now|to expect)|happens? (?:next|now)|(?:want|like) to (?:know|learn|see|hear|improve)|questions"
+    r"|curious|need help|need to (?:change|update|withdraw|make)|how did we do|(?:are you an?|is your|has your)\b"
+    r"|(?:not|wasn't) you|did(?:n't| not) (?:apply|you apply)|changed your mind|trouble (?:viewing|seeing)|can't see)\b[^?\n]{0,60}\?", re.I)
+# What a receipt's sentences are about, whatever their words. One about none of it may be for you alone, and the mail shows.
+_EVERYONES = re.compile(
+    r"\b(?:thanks?|appreciate|excited|glad|pleased to (?:inform|let|confirm|tell) you that|welcome|greetings|hello|hi|hey|dear|good (?:day|luck"
+    r"|morning|afternoon)"
+    r"|best|cheers|regards|sincerely|congratulations|congrats|great news|(?:sit|hang) tight|patien\w+|your interest|interested in"
+    r"|(?:will|'ll|to|be|been|is|are|can|we|we're|currently|carefully|now|team|recruiters?|human|each|every|and) (?:[\w-]+ ){0,3}?(?:review\w*|read\w*"
+    r"|looking|look(?:s|ed)? (?:at|over|it over)|consider\w*|evaluat\w+|assess(?:ed|ing)?|screen(?:ed|ing)?|process(?:ed|ing)?|forwarded to|sent to"
+    r"|get back|in touch|reach out"
+    r"|contact\w*|notif\w+|e-?mail you|let you know|follow up|respond|reply|update you|hear)"
+    r"|hear (?:from us|back)|allow (?:us )?(?:\w+ ){0,4}(?:days?|weeks?)|days|weeks|queue|rolling basis|as soon as|shortly|every(?:one| person"
+    r"| applicant| application)|either way|stored|look forward|on it|respond|good luck|kept|keep|on file|(?:remain"
+    r"|stay)s? (?:on|active|open)"
+    r"|active for|volume|number of app\w+|status|portal|account|log ?in|sign in|password|track|withdraw|update your|view your|you can (?:view|see"
+    r"|check|log|sign|update|track|withdraw|find)|time you|confirmation|confirms?|receipt"
+    r"|acknowledg\w+|copy of (?:your|what you)|for your records|application (?:id|number|no)|no further action|nothing (?:else|more)|(?:need"
+    r"|have) to do (?:any\w*|nothing)"
+    r"|(?:do not|don't|not|no) (?:need to )?(?:reply|respond)|auto(?:mated|matic\w*)|unmonitored|monitored|inbox|spam|equal|regardless"
+    r"|without regard|accommodations?"
+    r"|disabilit\w+|privacy|scams?|fraud\w*|follow us|learn (?:more|about)|read (?:about|our)|visit|website|careers page|see (?:all|other|more)"
+    r"|(?:other|more|all|similar) (?:jobs|openings|roles|opportunities)|might also like|about us|office hours|benefits|unsubscribe|copyright|rights reserved"
+    r"|(?:our|the) (?:[\w-]+ ){0,3}?process|next step|no further|field of applicants|you(?:'ll| will) (?:like|love)|no need|won't need"
+    r"|to go through|confirmed|submitted your"
+    r"|checked|workplace|employer|blog|gone through|go to your|no need to"
+    r"|year[- ]round)\b|\u00a9|@"
+    r"|^(?:- ?)?(?:your |the |our )?(?:[\w-]+ ){0,4}(?:team|crew|department|resources)[.!]*$"
+    r"|\b(?:job|requisition|req|position|date|location|department|name|candidate|title|id|number|submitted|received|applied|company|type)(?: \w+)?\s?:", re.I)
+# Where one sentence says two things: "We got your application and would like to see you".
+_TWO_THINGS = re.compile(r"[,;]?(?<!\s)\s+(?:and|but|so|yet)\s+(?=(?:we|you|would|are|our|the|your|it|they|i|need|want|please|can|have|had|is|was)\b)"
+                         r"|(?<!\s)\s+[-\u2013\u2014]\s+", re.I)
+# What asks nothing for all its words: a survey's, what every applicant is told, and how to stop.
+_NOTHING_ASKED = re.compile(
+    r"\b(?:let us know (?:what you think|how (?:we|it))|tell us (?:about|how) (?:your experience|we)|your (?:feedback|opinion)|how did we do"
+    r"|voluntary|optional|survey|poll"
+    r"|here(?:'s| is) what you (?:need|have) to know|we need (?:some )?time|must be (?:at least )?\d\d|to be hired|not required"
+    r"|(?:will|'ll) call you (?:within|in the next)|(?:do not|don't) (?:take|accept) (?:phone )?calls|call you (?:on weekdays"
+    r"|monday to friday))\b|(?-i:\b(?:STOP|HELP|UNSUBSCRIBE)\b)", re.I)
+# What an odd sentence has where it may be about you or the job, and one about the employer has not.
+_ABOUT_YOU = re.compile(r"\byou(?:r|rs)?\b|\$|\b(?:this|the) (?:job|role|position|opening|link)\b|\b(?:pay|shifts?|tests?|visit)\b", re.I)
+
+
+def a_machines_receipt(subject: str, text: str, to_come: Callable[[str], bool], reads_as_one: bool = False) -> bool:
+    """Whether mail that no person sent is a receipt in whatever words: it says an application came in, and nothing that may be
+    for you alone: nothing asked, no day or time `to_come`, no yes and no no. A sentence on what may come isn't that, as "if
+    you're selected, we'll call you" isn't. One about you or the job in none of a receipt's words (`_EVERYONES`) may be, so then
+    the mail shows. Mail that `reads_as_one` by `reply_kind` has said it came in, and may name a day that hangs on an "if"."""
+    said = LINK.sub("this link", _straight(f"{subject}\n{text}"))
+    if not reads_as_one and (not CAME_IN.search(said) or _wants_you(said, _said(said)[1])):
+        return False
+    return not any(_may_be_yours(part, to_come, reads_as_one) for part in map(_without_their_page, _parts(ASKED_AND_ANSWERED.sub(r"\1\2: ", said))))
+
+
+def _straight(text: str) -> str:
+    return WRAPPED.sub(" ", re.sub("[\u2018\u2019\u02bc]", "'", text))
+
+
+def _parts(text: str) -> list[str]:
+    """Each thing a text says, where a sentence that says two is cut in two."""
+    return [" ".join(part.split()) for sentence in SENTENCE_END.split(text) for part in _TWO_THINGS.split(sentence) if part.strip()]
+
+
+def _may_be_yours(part: str, to_come: Callable[[str], bool], known: bool) -> bool:
+    if _NOTHING_ASKED.search(part):
+        return False
+    hangs = _MAY_COME.search(part) and not _PLEASE.search(part)
+    if (_COMING_DAY.search(_DATED.sub(" ", _OFFICE_DAYS.sub(" ", part))) or to_come(part)) and not (known and hangs):
+        return True
+    if hangs or any(everyones.search(part) for everyones in (ABOUT_EVERYONE, IF_IT_COMES_TO_THAT, _FOR_HELP)):
+        return False
+    theirs = "?" in part and (_ASKED_OF_THEMSELVES.search(part) or THEIR_OWN_QUESTION.search(part))
+    if _SAYS_MORE.search(part) or ASKS_YOU.search(CONGRATULATED.sub("", part)) or _PLEASE.search(part) or "?" in part and not theirs:
+        return True
+    odd = len(part.split()) > 3 and not (theirs or "please" in part.lower() or _EVERYONES.search(part) or CAME_IN.search(part))
+    return odd and _ABOUT_YOU.search(part) is not None
 
 
 def _wants_you(text: str, good: str) -> bool:

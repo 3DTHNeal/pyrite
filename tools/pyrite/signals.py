@@ -33,7 +33,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import companies, deadline, nearby, outcomes, pay, score, skillage
+from . import closehint, companies, deadline, nearby, outcomes, pay, score, skillage
 from .sources import find_comp
 from .util import PER_POSTING
 
@@ -178,6 +178,7 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
     found = deadline.for_stored(job, folder, ctx.today, deadline.your_places(cfg))
     found["deadline_expired"] = deadline.expired(found)
     found["decide_soon"] = deadline.decide_soon(found, ctx.decide_days)
+    found["deadline_hint"] = closehint.for_job(job, found, ctx.today, deadline.your_places(cfg))
     skills = copy.deepcopy(skillage.signals(description, ctx.today))  # Cached, so each job gets its own.
     # A note that only restates an ask nobody could meet isn't something to settle before applying.
     found["impossible_blockers"] = [b for b in found["blockers"] if skillage.only_restates(b, ctx.today)]
@@ -338,6 +339,9 @@ def markings(job: dict[str, Any], cfg: dict[str, Any] | None = None) -> list[str
             lines.append(f"- Deadline: applications accepted at least until {when}, a floor rather than a closing date{also}")
         elif days is not None and days >= 0:
             lines.append(f"- Deadline: {when}, " + ("today" if days == 0 else f"in {days} day{'' if days == 1 else 's'}") + also)
+    if hint := job.get("deadline_hint"):  # Its sentence is the posting's, which is there to read.
+        short = hint["short"]
+        lines.append(f"- Deadline: {'' if job.get('deadline') else 'none read. '}{short}{', in a sentence about applying or closing' if '(' in short else ''}")
     for sign in job.get("pay_signs") or []:
         lines.append(f"- Pay: {sign['label']}. {sign['detail']}")
     if job.get("rare"):

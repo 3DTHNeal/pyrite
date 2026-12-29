@@ -20,7 +20,7 @@ import unicodedata
 import urllib.parse
 from bisect import bisect_left
 from collections.abc import Callable, Iterator
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
@@ -39,6 +39,9 @@ _DAY_FIRST = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH},?\
 _NUMBERED = re.compile(r"\b(\d{1,2})([/.-])(\d{1,2})\2(20\d\d)\b")
 # 11/30/26, with two digits for its year: only between slashes, since "1.8.27" is as often a version.
 _SHORT_YEAR = re.compile(r"\b(\d{1,2})(/)(\d{1,2})/(2[4-9]|3\d)\b(?!/)")
+# 12-Jan-2027 and 12-Jan-27, as many systems write a day: day first, whatever the country.
+_DASHED = re.compile(r"\b(\d{1,2})-((?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)|(?:january|february|march|april|june|july|august|september"
+                     r"|october|november|december))-(20\d\d|2[4-9]|3\d)\b(?!-)", re.I)
 # What says a posting writes 02/04/2027 for 2 April: pay in euros or pounds, when its place doesn't say.
 _DAY_FIRST_MONEY = re.compile(r"[€£]|\b(?:EUR|GBP)\b")
 # A place's country, written as its two-letter code (ISO 3166), as in "Lyon, FR" or "Remote - NL", with UK and EU as
@@ -291,24 +294,27 @@ _SUBMITTER = (r"\b(?:applicants?|candidates?)\s+(?:should|must|need to"
 # Friday," and "by" do. The cues below that say little by themselves count only right before one.
 _ANY_DATE = (r"(?:20\d\d-\d\d-\d\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?\b"
              r"|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b"
+             r"|\d{1,2}-(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*-(?:20)?\d\d\b"
              r"|\d{1,2}[/.-]\d{1,2}[/.-](?:20)?\d\d\b)")
 _DATE_NEXT = (r"(?=[\s:]+(?:(?:at least|at|on|the|end of|close of|business|by|before|until|no later than|midnight|noon|day"
-              r"|\d{1,2}(?::\d\d)?\s?[ap]\.?m\b\.?|(?-i:[A-Z]{2,4})|(?:mon|tues|wednes|thurs|fri|satur|sun)day),?\s+){0,8}" + _ANY_DATE + ")")
+              r"|\d{1,2}(?::\d\d)?\s?[ap]\.?m\b\.?|\d{1,2}:\d\d|(?-i:[A-Z]{2,4})|(?:mon|tues|wednes|thurs|fri|satur|sun)day),?\s+){0,8}" + _ANY_DATE + ")")
 # What a posting says just before its closing date. The date has to follow within a few words. "No later than", "by"
 # and "must be received by" count only about applying, as "relocate no later than March 1", "submit our 510(k) by June
-# 30" and "invoices must be received by" aren't closing dates. A bare "Deadline:", "Closing:", "Closes:" or "Expiry
+# 30" and "invoices must be received by" aren't closing dates. A bare "Deadline:", "Closes:" or "Expiry
 # date:" counts as a label of its own, at the start of a line or a sentence, so "project deadline: April 2" doesn't,
 # and so do "Priority deadline:" and "Final deadline:".
 # "The deadline is" (`loose`) says nothing of what's due, so `_closing_dates` asks more of it.
 # Only these can leave a job out or pass on it, so a wording is added here only where its date can be no other. Any other
 # goes in _SHOWN_CUE.
 _CUE = re.compile(
-    r"accepted (?:at least )?until|(?:expected|anticipated|scheduled|planned) to close|will close|clos(?:es?|ing) on"
+    r"accepted (?:at least )?until|(?:expected|anticipated|scheduled|planned) to close|clos(?:es?|ing) on"
+    # "You will close the books by November 15" is the job's work.
+    r"|will close(?!\s+(?:out|deals|sales|(?:the|our|your|all|an?)\s+(?:books?|deals?|sales?|accounts?|loans?|tickets?|registers?|year|month|quarter))\b)"
     r"|closing date|application deadline|deadline (?:to apply|for (?:applications?|applying|submissions?))|(?P<loose>\bthe deadline (?:is|will be)\b)"
     r"|apply (?:by|before)|applications? (?:will )?closes?\b|last (?:date|day) (?:to apply|(?:of|for) (?:applications?|applying))"
     r"|(?:vacancy|vacancies|posting|advert|role|position|job) (?:will )?closes?\b"
     r"|(?:applications?|vacancy|position|role|posting|job)\b[^.\n]{0,20}?\bopen until|accepting applications until"
-    r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:(?:priority|final)\s+)?(?:deadline|closing|closes|expiry date|expiration date)\s*:"
+    r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:(?:priority|final)\s+)?(?:deadline|closes|expiry date|expiration date)\s*:"
     rf"|\b(?:apply|{_APPLYING})\b[^.\n]{{0,40}}?no later than"
     rf"|\bsubmit\b[^.\n]{{0,40}}?\b(?:{_APPLYING})\b[^.\n]{{0,100}}?\b(?:by|before)\b"
     rf"|(?:\bto (?:apply|be considered),?\s+(?:please\s+)?|{_SUBMITTER}\s+)submit\b[^.\n]{{0,100}}?\b(?:by|before|no later than)\b"
@@ -329,6 +335,8 @@ _SHOWN_CUE = re.compile(
     r"|\b(?:extend(?:ed|ing)?|moved|moving|pushed|pushing|postpon(?:ed|ing))\s+(?:back\s+)?(?:the|our|this)\s+(?:deadline|application\s+(?:window|period))"
     r"(?=\s+(?:back\s+)?(?:to|until|till|through|thru|by)\b))"
     r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:new|revised|extended)\s+(?:deadline|closing|closes|expiry date|expiration date)\s*:"
+    # A play's last night is its closing too (_LAST_NIGHT).
+    r"|(?P<bare>(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:(?:priority|final)\s+)?closing\s*:)"
     rf"|(?P<told>(?:{_WHOSE}(?:{_APPLYING}|submissions?)\b[^.\n]{{0,60}}?\b(?:accepted|open)|\baccepting applications) (?:through|thru){_DATE_NEXT}"
     rf"|{_WHOSE}(?:{_APPLYING})(?:\s+(?:materials?|packages?|packets?))?{_FOR_THIS}?"
     rf"\s+(?:(?:is|are|must be|will be)\s+)?due(?:\s+date)?{_DATE_NEXT}"
@@ -336,6 +344,9 @@ _SHOWN_CUE = re.compile(
     rf"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:closes(?!\s+on\b)|open until){_DATE_NEXT}))",
     re.I | re.M,
 )
+_LAST_NIGHT = re.compile(r"\bopen(?:ing|s)(?: night)?\s*:|\b(?:performances?|rehears\w+|matin[eé]es?|curtain|previews?|exhibit\w*|festival|gala"
+                         r"|tech week)\b", re.I)
+_NIGHT_NEAR = 200  # How far either side of the label those are looked for.
 # What else is applied for: a `told` cue in a sentence that names one isn't read at all.
 _SOMETHING_ELSE = re.compile(
     r"\b(?:grants?|scholarships?|bursar(?:y|ies)|stipends?|tuition|fellowships?|internships?|apprenticeships?|residenc(?:y|ies)|programs?|programmes?"
@@ -401,7 +412,8 @@ _THEN_MOVED = re.compile(
     r"(?:(?:this|it|(?:the\s+|this\s+)?(?:(?:application|closing)\s+)?(?:deadline|date|posting|window|period)|applications?)\s+)?"
     r"(?:(?:has|have|is|was|been|now)\s+){0,3}(?:extended|moved|pushed|postponed|rescheduled)\b"
     # "We've extended it to", "Good news: we are extending the deadline to". Not "We have moved to a new office".
-    r"|[\s.!?;)*•-]*(?:[^.!?\n]{0,60}?[:,–—-]\s*)?we(?:\s+(?:have|are|will)|['’](?:ve|re|ll))\s+(?:(?:now|just|also|again|decided|chosen|been able|to)\s+){0,4}"
+    r"|[\s.!?;)*•-]*(?:[^.!?\n]{0,60}?[:,–—-]\s*)?we(?:\s+(?:have|are|will)|['’](?:ve|re|ll))\s+(?:(?:now|just|also|again|decided|chosen"
+    r"|been able|to)\s+){0,4}"
     r"(?:extend(?:ed|ing)?|moved?|moving|push(?:ed|ing)?|postpon(?:e|ed|ing))\s+(?:back\s+)?"
     r"(?:it|this|(?:(?:the|our|this)\s+)?(?:(?:application|closing|submission)\s+)?(?:deadline|date|window|period|applications?))\b"
     r"(?=[^.\n]{0,60}?\b(?:to|until|till|through|thru|by)\b)"
@@ -425,7 +437,8 @@ _TAKEN = re.compile(
 # The same right before a day, for the day a posting says it still takes applications until, beside its closing date
 # (_later_day). It's shown as a second day, so it has to be about this job's applications, and plain.
 _STILL_TAKEN = re.compile(
-    rf"(?:\b(?:tak(?:es?|ing)|accept(?:s|ing)?|consider(?:s|ing)?|receiv(?:es?|ing)|welcom(?:es?|ing))\b[^.;\n]{{0,40}}?\b(?:{_APPLYING}|applicants?|submissions?|them)\b"
+    rf"(?:\b(?:tak(?:es?|ing)|accept(?:s|ing)?|consider(?:s|ing)?|receiv(?:es?|ing)|welcom(?:es?|ing))\b[^.;\n]{{0,40}}?\b(?:{_APPLYING}"
+    rf"|applicants?|submissions?|them)\b"
     rf"|\bapply(?:ing)?\b|\b(?:{_APPLYING}|submissions?)\b[^.;\n]{{0,30}}?\b(?:taken|accepted|considered|received|welcomed?|open)\b"
     r"|\b(?:posting|vacancy|role|position|job|listing|advert|application (?:window|period))\b[^.;\n]{0,40}?\bopen\b)"
     r"[^.;\n]{0,60}?\b(?:until|till|through|thru|up to)\b"
@@ -447,6 +460,8 @@ _WHO = r"(?:(?:our|the|all|any|an?|qualified|eligible|interested)\s+){0,3}"
 _FOR_INSIDERS = re.compile(
     rf"^\W*(?:(?:(?:please\s+)?note(?:\s+that)?|reminder)\b\W*)?(?:(?:if\s+you(?:\s+are|['’]re)|for|as)\s+)?{_WHO}{_INSIDERS}"
     rf"|\b(?:for|from|by|of)\s+{_WHO}{_INSIDERS}"
+    r"|^\W*(?:(?:our|all|current)\s+)*(?:staff|employees|team members|associates)\s+(?:may|can|must|should|need to|get to|have until|who|wishing"
+    r"|interested|apply)\b"
     r"|\binternal\s+(?:(?:application|closing|submission|job)\s+)?(?:deadline|date|posting|vacancy)\b", re.I)
 _THEN_INSIDERS = re.compile(rf"^[\s,–—-]*(?:for|from|if\s+you(?:\s+are|['’]re))\s+{_WHO}{_INSIDERS}", re.I)
 # A bracket after it does only where whose it is is all it says: "(internal applicants only)", "(current employees of Contoso)".
@@ -525,6 +540,18 @@ _STAYS_OPEN = re.compile(r"\b(?:accept(?:s|ed|ing)?|applications?|apply|applying
 # "for 30 days or until filled", "until filled or the closing date" or "Open until filled: No".
 _OPEN_UNTIL_FILLED = re.compile(r"(?<!\bor )\buntil (?:(?:the )?(?:position|role|job|opening|vacancy|post) (?:is|has been) |it is |it's )?filled\b"
                                 r"(?!\s*[:?]\s*(?:no|n|false)\b)", re.I)
+# That it goes on past its date, in the sentence after it: "After that we're still hiring", "Later applications are welcome".
+_ITS_HIRING = r"(?:hir(?:e|ing)|recruit(?:ing)?|(?:(?:accept|tak|read|consider|review|look)\w*|open)\b(?! (?:to|for) (?!appl|all)))"
+_GOES_ON = re.compile(
+    rf"\b(?:still|keep|continue(?:s|d)?(?: to)?|go on|carry on)\b[^.;\n]{{0,25}}?\b{_ITS_HIRING}"
+    rf"|\b(?:after|past|beyond)\s+(?:that|this|then|it|the\s+(?:date|deadline))\b[^.;\n]{{0,60}}?\b(?:{_ITS_HIRING}|welcomed?|(?:accept|consider|review)ed)"
+    r"|\b(?:open|up)\s+(?:\w+\s+){0,2}?(?:after|past|beyond)\s+(?:that|this|then|it|the\s+(?:date|deadline))\b"
+    rf"|\b(?:late|later)\s+(?:{_APPLYING}|applicants?|submissions?)\b[^.;\n]{{0,40}}?\b(?:welcomed?|considered|accepted|taken|read|reviewed)\b", re.I)
+_STOPS_THEN = re.compile(r"\b(?:not?|never|cannot|none|other|another|elsewhere|separate|different|clos(?:e|es|ed|ing)|until)\b|n['’]t\b", re.I)
+# A date to have a bonus by, which leaves the job open after it: "Apply by January 15 to get a $2,000 sign-on bonus".
+_BONUS_BEFORE = re.compile(r"\bbonus(?:es)?\b(?:(?!\b(?:and|but|plus|while)\b)(?:[^.;,\n]|,(?=\d))){0,60}$", re.I)
+_BONUS_AFTER = re.compile(r"^[^.;\n]{0,30}?\b(?:for|to|and)\s+(?:(?:you(?:['’]ll| will| can)?|also|be)\s+){0,3}"
+                          r"(?:get|receive|earn|qualify|eligible|claim|collect|have|an?|our|the|your)\b(?:[^.;,\n]|,(?=\d)){0,40}\bbonus\b", re.I)
 _NOT_PAST = re.compile(r"\b(?:whichever|not|never|filled,? or)\b|n['’]t\b", re.I)
 # A posting that may close before its date once it's filled, which leaves the date the last day: "This vacancy may close
 # early once filled", "We reserve the right to close the vacancy early once it is filled".
@@ -1138,6 +1165,9 @@ def _dates(text: str, days_first: bool = False, short: bool = True) -> list[tupl
         found.append((match.start(), match.end(), int(match[3]), _MONTHS.index(match[1][:3].lower()) + 1, int(match[2])))
     for match in _DAY_FIRST.finditer(text):
         found.append((match.start(), match.end(), int(match[3]), _MONTHS.index(match[2][:3].lower()) + 1, int(match[1])))
+    for match in _DASHED.finditer(text):
+        if short or len(match[3]) == 4:
+            found.append((match.start(), match.end(), int(match[3]) % 100 + 2000, _MONTHS.index(match[2][:3].lower()) + 1, int(match[1])))
     for match in (*_NUMBERED.finditer(text), *(_SHORT_YEAR.finditer(text) if short else ())):
         first, second = int(match[1]), int(match[3])
         by_day = days_first or match[2] == "."
@@ -1162,7 +1192,8 @@ def first_date(text: str, days_first: bool = False, short: bool = False) -> date
 
 def _date_end(text: str, short: bool = True) -> int:
     """Where the first date written in the text ends, with or without its year, or 0 when it has none."""
-    found = [match for pattern in (_ISO, _MONTH_FIRST, _DAY_FIRST, _NUMBERED, _NO_YEAR, *((_SHORT_YEAR,) if short else ())) if (match := pattern.search(text))]
+    patterns = (_ISO, _MONTH_FIRST, _DAY_FIRST, _DASHED, _NUMBERED, _NO_YEAR, *((_SHORT_YEAR,) if short else ()))
+    found = [match for pattern in patterns if (match := pattern.search(text))]
     return min(found, key=lambda match: match.start()).end() if found else 0
 
 
@@ -1423,6 +1454,9 @@ def _closing_dates(description: str, today: date | None, place: str, yours: tupl
                 if re.search(r"\w", rest):
                     continue  # "The deadline is 15 October for phase one" names what it's for, and it isn't applying.
                 unsure = len(sentences) < 2 or not _APPLY_WORD.search(sentences[-2])
+        elif named.get("bare"):
+            if _LAST_NIGHT.search(description, max(0, cue.start() - _NIGHT_NEAR), cue.end() + _NIGHT_NEAR):
+                continue
         elif named.get("told") is not None:
             if _SOMETHING_ELSE.search(re.split(r"[|•·]", sentences[-1])[-1] + cue.group(0)):
                 continue
@@ -1438,7 +1472,8 @@ def _closing_dates(description: str, today: date | None, place: str, yours: tupl
         soft = bool(_SOFT.search(f"{sentences[-1]} {cue.group(0)} {near}")) or bool(named.get("received") and not _MUST.search(cue.group(0)))
         # "Or until the position is filled" sits past the stop, so the floor test reads the whole sentence.
         worded = (soft or bool(_FLOOR.search(_CLOSES_EARLY.sub(" ", cue.group(0) + own)))
-                  or bool(_AT_LEAST.search(after)) or _stays_open(following) or _open_until_filled(sentences))
+                  or bool(_AT_LEAST.search(after)) or _stays_open(following) or _open_until_filled(sentences)
+                  or bool(_BONUS_BEFORE.search(sentences[-1]) or _BONUS_AFTER.match(own[_date_end(own, short=not stated):])))
         floor = unsure or doubted or worded or theirs is None
         # "The office closes on December 24" says nothing of the posting, so the floor stands, and with no floor it's no
         # closing date either (#474). Anything else that closes, as "This opportunity closes on 3 February", or nothing
@@ -1460,9 +1495,27 @@ def _closing_dates(description: str, today: date | None, place: str, yours: tupl
                     and (before or _NOT_THE_POSTING.search(_LABEL_BREAK.split(sentences[-1])[-1]))):
                 continue
         before, ended = True, cue.end() + _date_end(near)
+        if not moved and not doubted and comes_before(cue.group(0) + near[:_date_end(near, short=not stated)], own[end:]):
+            when -= timedelta(days=1)
         gone = not floor and guessed and today is not None and when < today
         yield _Reading(when, not floor and not gone, gone, (cue.start(), cue.end() + end),
                        moved or bool(_NEW_LABEL.search(sentences[-1])), bool(_OLD_LABEL.search(sentences[-1])), cue.re is _SHOWN_CUE, worded)
+
+
+_IN_NUMBERS = re.compile(r"(?<![\d/])\d{1,2}/\d{1,2}(?!\d)")
+_BEFORE_A_DAY = re.compile(r"(?<!or )(?<!not )\bbefore\s+(?:the\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?(?:the\s+)?$", re.I)
+
+
+def comes_before(dated: str, after: str) -> bool:
+    """Whether the date that ends `dated` is said to be the day after the last one: "Apply before January 20" ends on the 19th. Not
+    "on or before January 20", nor where a time follows, since "before January 20 at noon" leaves that morning."""
+    dated = dated[-120:]
+    patterns = (_IN_NUMBERS, _ISO, _MONTH_FIRST, _DAY_FIRST, _DASHED, _NUMBERED, _SHORT_YEAR, _NO_YEAR)
+    starts = [match.start() for pattern in patterns for match in pattern.finditer(dated)
+              if match.end() == len(dated)]
+    if not starts or not _BEFORE_A_DAY.search(dated[:min(starts)]):
+        return False
+    return not re.search(r"\w", time[0] if (time := _TIME_AFTER.match(after)) else "")
 
 
 def _own_and_next(rest: str) -> tuple[str, str]:
@@ -1477,9 +1530,11 @@ def _own_and_next(rest: str) -> tuple[str, str]:
 
 def _stays_open(sentence: str) -> bool:
     """Whether a sentence says applications are taken, or the posting stays open, until it's filled: "Applications will be
-    accepted until the position is filled", "Open until filled". Not "Interviews will be held until the role is filled"
-    or "This vacancy may close early once filled"."""
+    accepted until the position is filled", "Open until filled", or that hiring goes on past the date before it. Not
+    "Interviews will be held until the role is filled" or "This vacancy may close early once filled"."""
     sentence = _CLOSES_EARLY.sub(" ", sentence)
+    if _GOES_ON.search(sentence) and not _STOPS_THEN.search(sentence):
+        return True
     return bool(_FILLED.search(sentence)) and bool(_STAYS_OPEN.search(_FILLED.sub(" ", sentence)))
 
 
@@ -1734,6 +1789,14 @@ def expired(info: dict[str, Any]) -> bool:
     date of a posting you kept in spite of what it says."""
     days = info.get("days_to_deadline")
     return days is not None and days < 0 and bool(info.get("deadline_firm", True)) and not info.get("deadline_kept")
+
+
+def past(info: dict[str, Any]) -> bool:
+    """Whether a posting's closing date has gone by, sure or not, so it's never put forward: what `expired` says, and one you
+    kept anyway or whose year is a guess. A floor gone by isn't, nor a day in words that may be about something else."""
+    days = info.get("days_to_deadline")
+    return (days is not None and days < 0 and not info.get("deadline_unsure")
+            and bool(info.get("deadline_firm", True) or (info.get("deadline_gone") and not info.get("deadline_put_off"))))
 
 
 def decide_soon(info: dict[str, Any], window: int = DECIDE_DAYS) -> bool:

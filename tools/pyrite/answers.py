@@ -13,6 +13,7 @@ documents when you click **I applied**.
 Pyrite still types and submits nothing on its own: the fill sheet lists the answers, and autofill offers one only
 for a Workday question worded the same way.
 """
+import functools
 import hashlib
 import itertools
 import json
@@ -23,7 +24,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, checks, claude_code, employer_forms, prompts, util
+from . import aiusage, checks, claude_code, employer_forms, prompts, toolnames, util
 from .claude_code import ClaudeFailed, find_claude
 from .pipeline import write_posting
 from .store import IS_EXAMPLE, KEEP_DRAFT, ROOT, another_sent, get_job, log_event, places_listed, sent_copies
@@ -158,6 +159,18 @@ _FOLLOWS = re.compile(r"\W*if\s+(?:yes|no|so|not|applicable|you\s+(?:answered|se
 # An answer that opens by saying yes. A closed list: the ones that also open an ordinary sentence count only alone.
 _YES = re.compile(r"[\W_]*(?:(?:yes|yep|yeah|yup)\b|(?:absolutely|certainly|definitely|of\s+course|sure|correct|both|all\s+of\s+them"
                   r"|I\s+(?:have|do|did|am|can))(?=\s*(?:[.,;:!–—]|-\s|$)))", re.I)
+# A yes said with "it" or "one" for what was asked, "I have used it daily for years." and "I am one.". It names nothing, so the question does.
+_HAVE_IT = re.compile(r"\W*(?:Well,?\s+)?I(?:['’](?:ve|m))?\s+(?!.*(?:\b(?:not|never|no|none|cannot|would|could|should|might|may|will|shall|hope|want|plan|"
+                      r"wish|like|prefer|learning|heard|read|if|but|without)\b|n['’]t\b|['’](?:d|ll)\b))"
+                      r"(?:[\w'’-]+[\s,]+){0,5}?(?:it|one|them|that|those|these|this|so|both)\b(?!\s+(?:is|was|are|were)\b)(?P<more>.*)", re.I)
+# A question that yes or no answers, and one that asks for an account, which no yes does: "How did you hear about us?", "Tell us about a mistake."
+_YES_OR_NO = re.compile(r"(?:^|[,;:.?!)–—-]\s*|\b(?:and|or|so|please|also)\s+)(?:(?:if\s+so|currently|please)\W+)?(?:do|does|did|have|has|are|is|were|"
+                        r"was|can|could|would|will|may)(?:n['’]t)?\s+"
+                        r"(?:you|your|yours|there|this|that|it|the|we|any)\b|\bwhether\b|\b(?:confirm|certify|acknowledge|agree)\b|\byes\s*(?:/|or)\s*no\b"
+                        r"|^\W*(?:any|ever|valid|current)\b", re.I)
+_OPEN = re.compile(r"\W*(?:(?:please|briefly|in\s+[^,.?]{1,40},)\W*)*(?:how|what|which|why|where|when|who|whom|whose|tell|describe|explain|share|list|"
+                   r"give|walk|name|provide|"
+                   r"summari[sz]e|discuss|outline)\b", re.I)
 # The plainest ways a form asks whether you've used a tool, up to its name (#925). A closed list that doesn't grow: a yes to
 # a question in any other words has a warning, since "Are you comfortable with Saturday shifts?" may well be true.
 _USED = re.compile(r"\b(?i:have\s+you\s+(?:\w+\s+)?(?:used|worked\s+with)|do\s+you\s+(?:\w+\s+)?(?:use|know)"
@@ -165,6 +178,19 @@ _USED = re.compile(r"\b(?i:have\s+you\s+(?:\w+\s+)?(?:used|worked\s+with)|do\s+y
                    r"|\byour\s+(?:\w+\s+)?experience\s+(?:with|using)|are\s+you\s+(?:\w+\s+)?proficient\s+(?:in|with))\s+(?=[A-Z])(?!.*\b(?:willing|interest))")
 # A number that's yours: not a year, or how many years, which only say for how long.
 _AMOUNT = re.compile(r"(?<![\w.,])(?!(?:19|20)\d\d\b)\d[\d.,]*+(?!\+?\s*(?:years?|yrs?|months?)\b)")
+# What a yes can't be held to your record for, though it names all the rest: each as a warning says it, and how a question asks it. A number
+# in a name, "ISO 9001", is part of the name.
+_ASKS_FOR = (
+    ("a number", re.compile(r"(?<![\w.,-])(?<!\b[A-Z]{3} )\d[\d,.]*(?!\w)|\b(?:two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|dozens?|hundreds?|"
+                            r"thousands?|millions?|decades?|years?|months?)\b", re.I)),
+    ("a degree", re.compile(r"\b(?:degrees?|diploma|bachelor\w*|master['’]?s|ph\.?\s?d|doctor\w*|graduated?|gpa|mba|b\.?sc?|m\.?sc?)\b", re.I)),
+    ("a licence", re.compile(r"\b(?:un)?licen[cs]\w*|\bcertif\w*|\bcredential\w*|\bpermits?\b|\baccredit\w*|\bregist(?:ered|ration)\b", re.I)),
+    ("a job you have now", re.compile(r"\b(?:currently|current|presently|now|today|still|employed)\b|\bat\s+present\b", re.I)))
+# The words a question asks with, whatever it asks about.
+_ASKING = checks.COUNT_STOP | checks._FORM_WORDS | frozenset((
+    "you", "your", "yourself", "you've", "any", "some", "what", "how", "where", "whether", "if", "there", "used", "use", "using", "work", "worked", "working",
+    "experience", "experienced", "familiar", "know", "knowledge", "proficient", "skilled", "comfortable", "hands-on", "similar", "etc", "one", "following"))
+NOTHING_SHOWS = "Pyrite can't find it on your record. Make sure the yes is true."
 ANSWER = re.compile(r"""<answer\s+n\s*=\s*["']?(\d+)["']?\s*>(.*?)</answer\s*>""", re.I | re.S)
 
 
@@ -289,8 +315,9 @@ def questions_of(job, cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]
 
 
 def why_left(items: list[dict[str, Any]]) -> list[str]:
-    """Why each question is left to you, or "" for one that isn't."""
-    return [(OWN_ANSWER if item.get("own") else LEGAL_LEFT if only_you else LEFT_TO_YOU) if item.get("left") else ""
+    """Why each question is left to you, or "" for one that isn't. A yes of your own that your record doesn't show is said with it."""
+    return [(" ".join(filter(None, (OWN_ANSWER, item.get("own_yes")))) if item.get("own") else LEGAL_LEFT if only_you else LEFT_TO_YOU)
+            if item.get("left") else ""
             for item, only_you in zip(items, legal([str(item.get("question") or "") for item in items]), strict=True)]
 
 
@@ -306,9 +333,10 @@ def load(folder: Path) -> dict[str, Any]:
 
 
 def stale(data: dict[str, Any], cfg: dict[str, Any] | None = None) -> list[str]:
-    """The sources or rules that changed since the answers were checked, so a pass no longer vouches for them."""
+    """The sources or rules that changed since the answers were checked, so a pass no longer vouches for them. A month gone by isn't
+    among them: an answer isn't checked again by itself, only drafted again."""
     from .store import load_config
-    return checks.sources_changed(cfg or load_config(), data.get("checked_sources"))
+    return [name for name in checks.sources_changed(cfg or load_config(), data.get("checked_sources")) if name != checks.MONTH_KEY]
 
 
 def passing(folder: Path, cfg: dict[str, Any] | None = None, job: Any = None) -> dict[str, str]:
@@ -511,22 +539,81 @@ def _words(text: str) -> str:
     return " ".join(re.sub(r"[\W_]+", " ", checks.printed(text)).lower().split())
 
 
+@functools.lru_cache(maxsize=16)
+def _record_roots(sources: str) -> frozenset[str]:
+    """The roots of what your sources say with no limit on it: "no Rust" is no record of Rust."""
+    said = [sources, sources.replace("-", " ")]
+    return frozenset().union(*(checks._limits(checks._sources_text(text))[2] for text in said))
+
+
+def _says_yes(answer: str, question: str) -> bool:
+    """Whether an answer opens by saying yes to its question, as "Yes" or with "it" for what was asked and nothing else named. "I saw it
+    online" says no yes to "How did you hear about us?"."""
+    said = checks.matchable(checks.printed(answer)).strip()
+    if _YES.match(said):
+        return bool(not _OPEN.match(question) or _YES_OR_NO.search(question) or _USED.search(question))
+    if not _YES_OR_NO.search(question):
+        return False
+    first = next(iter(checks._sentences(" ".join(said.split()))), "").strip(" .!")
+    found = _HAVE_IT.fullmatch(first)
+    return bool(found) and len(first.split()) <= 16 and not re.search(r"\b(?!I\b)[A-Z]", first[re.match(r"\W*\w+", first).end():])  # type: ignore[union-attr]
+
+
+_LICENCE = re.compile(r"\blicen[cs]e[sd]?\b|\bcertifi(?:ed|cates?|cations?)\b", re.I)
+_LAPSED = re.compile(r"\b(?:not?|never|without|lapsed|expired|suspended|revoked|former(?:ly)?|until|pending|working\s+toward)\b|n['’]t\b", re.I)
+
+
+def _licence_held(asked: str, sources: str) -> bool:
+    """Whether a question asks only for a licence or a certificate that one line of the sources gives, with nothing that says it's over."""
+    if not _LICENCE.search(asked) or _ASKS_FOR[0][1].search(asked):
+        return False
+
+    def roots(text: str) -> set[str]:
+        plain = re.sub(r"\blicence", "license", text.replace("’", "'").replace("/", " "), flags=re.I)
+        return {checks._root(checks._stem(word)) for word in checks._LIMIT_WORD.findall(plain)
+                if word.lower() not in _ASKING | {"valid", "current", "currently", "active", "hold", "possess"}}
+    words = roots(asked)
+    return any(words <= roots(row) and not _LAPSED.search(row) for row in checks._sources_text(sources).splitlines() if _LICENCE.search(row))
+
+
+def _yes_unshown(answer: str, question: str, sources: str, posting: str) -> str:
+    """What to say of an answer that says yes where your record doesn't show it's so, or "". A yes is only as true as what it was asked, so
+    each has a warning unless all the question names is on your record, and it asks for nothing a record of work can't settle."""
+    asked = checks.matchable(question)
+    asked = " ".join(said for said in checks._sentences(asked) if "?" in said) or asked  # Not what's said before it: "Our team runs Python."
+    if not checks.WORD.search(asked) or not _says_yes(answer, asked):
+        return ""
+    if _licence_held(asked, sources):
+        return ""
+    held = _record_roots(sources)
+    words = [word for part in checks._LIMIT_WORD.findall(asked.replace("/", " "))
+             if not _ASKS_FOR[0][1].fullmatch(part)
+             for word in ([part] if checks._root(checks._stem(part)) in held else part.split("-")) if word and word.lower() not in _ASKING]
+    line = [(asked, False)]
+    if not words or not all(checks._root(checks._stem(word)) in held for word in words) or next(
+            itertools.chain(toolnames.marked(line, sources), toolnames.worded(line, sources, posting)), None):
+        return f"Answer says yes, and {NOTHING_SHOWS}"
+    what = [said for said, pattern in _ASKS_FOR if pattern.search(asked)]
+    return f"Answer says yes to a question that asks for {what[0]}, which Pyrite can't hold to your record. Make sure the yes is true." if what else ""
+
+
 def _question_findings(answer: str, question: str, cfg: dict[str, Any], sources: str, job, posting: str,
                        places: str, written_from: str = "") -> tuple[list[tuple[str, str]], list[str]]:
     """What an answer claims by the question it answers, which it needn't name (#925): what blocks it, each with the
     sentence it's in, and what's worth a look. Only a yes with nothing of yours beside it blocks, to a plain question about
     a tool the posting names or your facts rule out, and so does such a tool's name in lowercase. Anything else may be true."""
     asked = checks.names_asked(question, cfg, sources, job["company"], job["title"], posting, places, written_from)
+    unshown = _yes_unshown(answer, question, sources, posting)
     if not asked.names and not asked.ruled_out:
-        return [], []
+        return [], [unshown] if unshown else []
     said = checks.matchable(checks.printed(answer)).strip()
     sentences = [sentence.strip() for row in said.splitlines() for sentence in checks._sentences(row)]
     used = _USED.search(checks.matchable(question))
     claimed = [*asked.ruled_out, *asked.tools]
     errors: list[tuple[str, str]] = []
     warnings: list[str] = []
-    if _YES.match(said):
-        if used and claimed and not asked.known and not _AMOUNT.search(said) and not checks.names_yours(said, cfg, sources):
+    if _says_yes(answer, checks.matchable(question)):
+        if _YES.match(said) and used and claimed and not asked.known and not _AMOUNT.search(said) and not checks.names_yours(said, cfg, sources):
             errors.append((f"Answer says yes to a question about {', '.join(claimed)}, which your sources don't show, so it claims "
                            f"{'them' if len(claimed) > 1 else 'it'}. Say what your sources do show, without the yes.", sentences[0]))
         else:
@@ -588,6 +675,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
     for item in data["questions"]:
         item.pop("left", None)  # Asked again, since your facts may have changed.
         item.pop("own", None)
+        item.pop("own_yes", None)
     items = data["questions"] = as_named(as_shown(data["questions"]), job, cfg)
     for item in items:
         if not item.get("ok") and _key(item["question"]) in own:
@@ -600,6 +688,11 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
         called, places = checks.review_called_for(job["title"], posting), places_listed(conn, job)
         sources, record, prints = checks._sealed_sources(cfg, ai=called)
         data["checked_sources"] = prints
+        wrote_your_own = [item for item in items if item.get("own")]
+        for item in wrote_your_own:  # Each stays as you wrote it, and only a yes is said anything of.
+            item["own_yes"] = _yes_unshown(own[_key(item["question"])], item["question"], sources, posting).replace("Answer says", "It says", 1)
+        if wrote_your_own:
+            _write(folder, data, job)  # They may be all there are, with nothing to ask.
         deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
         for _ in range(ATTEMPTS):
             todo = [(number, item) for number, item in enumerate(items, 1) if not item.get("ok") and not item.get("left")]

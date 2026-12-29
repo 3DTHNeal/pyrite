@@ -167,5 +167,107 @@ class Education(unittest.TestCase):
                                                             education.claims(f"I hold {piece * n}", RIVERA.sources)), 200)
 
 
+class Standing(unittest.TestCase):
+    """Whether you may work somewhere, and hold a clearance: only you know, so a draft that says so where no source does warns."""
+
+    ONLY_YOU = "Only you can say that."
+    # (the line, what it's said to say)
+    CLAIMED = (
+        ("I am a US citizen and do not need sponsorship.", "you're a US citizen and you don't need sponsorship"), ("I hold a green card.", "you have a green card"),
+        ("I am legally authorized to work in the US.", "you're authorized to work"), ("I am a permanent resident.", "you're a permanent resident"),
+        ("I'm a citizen of Canada and would need sponsorship.", "you're a citizen and you need sponsorship"),
+        ("I am on an H-1B visa.", "you're on a visa or need one"), ("I became an American citizen in 2020.", "you're an American citizen"),
+        ("No sponsorship needed.", "you don't need sponsorship"), ("I will not require visa sponsorship now or in the future.", "you don't need sponsorship"),
+        ("I have the right to work in the UK.", "you're authorized to work"), ("I am eligible to work in the United States.", "you're authorized to work"),
+        ("I graduated in 2012, am a US citizen, and write firmware.", "you're a US citizen"), ("I hold dual citizenship.", "you're a citizen"),
+        ("Firmware engineer, U.S. citizen, authorized to work in the United States without sponsorship.",
+         "you're a U.S. citizen, you don't need sponsorship and you're authorized to work"))
+    CLEARED = ("I have an active clearance.", "I am cleared at the secret level.", "I hold a secret clearance.", "US citizen with an active clearance.")
+    # Somebody else's, work done on it, or the word for another thing.
+    NOT_YOURS = (
+        "I like your visa sponsorship program.", "I helped 40 nurses with green card applications.",
+        "I processed visa sponsorship cases and led sponsorship of the hackathon.", "I set clearance between the gears to 0.2 mm.",
+        "You ask for a US citizen, and I can answer that on the form.", "I built Visa payments for citizen developers.", "I have no security clearance.",
+        "I am authorized to work on live circuits.", "I am eager to work with you.", "Cleared a backlog of 60 defects.",
+        "I am eligible for a security clearance.", "The clearance process is familiar to me.", "I would welcome a security clearance process.")
+
+    def said(self, line, kind="letter", fact=""):
+        errors, warnings = checks.check_text(line, kind, CFG, f"{RIVERA.sources}\n- {fact}", record=RIVERA.record)
+        self.assertEqual([error for error in errors if self.ONLY_YOU in error], [])
+        return [warning for warning in warnings if self.ONLY_YOU in warning]
+
+    def test_what_no_source_says_of_you_warns_in_every_draft(self):
+        for line, says in self.CLAIMED:
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    found = self.said(line, kind)
+                    self.assertEqual(len(found), 1, found)
+                    self.assertIn(f" says {says} in ", found[0])
+        self.assertEqual(self.said("I hold a green card."), [
+            "Cover letter says you have a green card in 'I hold a green card.', and no line of your sources does. Only you can say that."])
+
+    def test_a_clearance_is_said_once_however_its_put(self):
+        for line in self.CLEARED:
+            with self.subTest(line):
+                warnings = checks.check_text(line, "letter", CFG, RIVERA.sources, record=RIVERA.record)[1]
+                self.assertEqual(len([w for w in warnings if "clearance, and" in w or "a clearance in" in w or "a security clearance in" in w]), 1, warnings)
+
+    def test_somebody_elses_or_another_thing_by_the_name_doesnt(self):
+        for line in self.NOT_YOURS:
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    self.assertEqual(self.said(line, kind), [])
+
+    def test_a_source_that_has_it_settles_it_and_one_that_says_the_opposite_doesnt(self):
+        for line, fact, count in (
+                ("I am a US citizen and need no sponsorship.", "US citizen", 0),
+                ("I am authorized to work in the US.", "Work authorization: US citizen, no sponsorship needed", 0),
+                ("I have an active clearance.", "Secret clearance, active", 0), ("I hold a green card.", "Permanent resident since 2019", 0),
+                ("I do not need sponsorship.", "Needs H-1B sponsorship", 1), ("I am a US citizen.", "Permanent resident since 2019", 1),
+                ("I am a US citizen.", "Not a US citizen", 1), ("I hold a green card.", "Helped 40 nurses with green card applications", 1)):
+            with self.subTest(line, fact=fact):
+                self.assertEqual(len(self.said(line, fact=fact)), count)
+
+    def test_another_countrys_another_levels_or_somebody_elses_doesnt_settle_it(self):
+        for fact, line, count in (
+                ("Canadian citizen", "I am a U.S. citizen.", 1), ("Citizen of Canada", "I am an American citizen.", 1),
+                ("Canadian citizen", "I am authorized to work in the United States and need no sponsorship.", 1),
+                ("Authorized to work in Canada", "I am authorized to work in the United States.", 1), ("Right to work in the UK", "I may be new, and I am eligible to work in the US.", 1),
+                ("Canadian citizen", "I need no sponsorship.", 1), ("US citizen", "I am authorized to work in the US and Canada.", 1),
+                ("Checked each customer's U.S. citizen status", "I am a U.S. citizen.", 1), ("Processed Secret clearance renewals", "I hold a Secret clearance.", 1),
+                ("Secret clearance, lapsed in 2019", "I hold an active Top Secret clearance.", 1), ("Secret clearance, lapsed in 2019", "I hold an active Secret clearance.", 1),
+                ("Secret clearance", "I hold a Top Secret clearance.", 1), ("Top Secret clearance", "I hold a TS/SCI clearance.", 1),
+                ("Work permit expired in 2019", "I have a work permit.", 1), ("CPT and ICD-10 coding", "I have a work visa.", 1),
+                ("Citizenship: Canada", "I am a US citizen.", 1), ("Dual citizen of Canada and France", "I am a U.S. citizen.", 1),
+                ("US citizen", "I am a citizen of the US and Canada.", 1), ("Helped each H-1B visa holder with forms", "I am on an H-1B visa.", 1),
+                # A label or a noun that says it.
+                ("Citizenship: United States", "I am a US citizen.", 0), ("Citizenship: Canadian", "I am a Canadian citizen.", 0),
+                ("Citizenship: U.S. and Canada", "I am a US citizen.", 0), ("Dual citizen of Canada and the United States", "I am a U.S. citizen.", 0),
+                ("Dual citizen of the United States and Canada", "I am a Canadian citizen.", 0), ("H-1B visa holder", "I am on an H-1B visa.", 0),
+                ("Visa status: H-1B", "I am on an H-1B visa.", 0), ("H-1B visa", "I am on an H-1B visa.", 0),
+                # The same thing in other words, less of it, or with a part neither side gives.
+                ("Canadian citizen", "I am a citizen of Canada.", 0), ("Canadian citizen", "I am authorized to work in Canada.", 0),
+                ("United States citizen", "I'm a US citizen and can work in the United States without sponsorship.", 0),
+                ("Citizen of the United States", "As an American citizen, I need no sponsorship.", 0), ("Authorized to work in the U.S.", "I am authorized to work in Ohio.", 0),
+                ("Authorized to work without sponsorship", "I am authorized to work in the United States without sponsorship.", 0),
+                ("US and Canadian citizen", "I am authorized to work in Canada.", 0), ("US and Canadian citizen", "I am a US citizen.", 0),
+                ("US citizen", "I'm a US citizen and moved to Astoria for the harbour work.", 0),
+                ("US citizen", "Based in Astoria as a US citizen, I can start in May.", 0), ("US citizen", "I am a US citizen living in Portugal.", 0),
+                ("US citizen", "I am authorized to work in the US for any employer in Salem.", 0),
+                ("US citizen", "I am authorized to work in the US and in Canada.", 1),
+                ("British citizen", "I have the right to work in the UK.", 0),
+                ("Top Secret clearance, active", "I hold a Secret clearance.", 0), ("Held a Secret clearance until 2019", "I held a Secret clearance until 2019.", 0),
+                ("Maintained an active TS/SCI clearance", "I have a Top Secret clearance.", 0), ("Secret clearance (active)", "I have an active security clearance.", 0),
+                ("Lawful permanent resident", "I am a permanent resident of the United States.", 0), ("Green card holder", "I am a permanent resident.", 0),
+                ("Nurse", "I have CPT and ICD-10 experience.", 0), ("Nurse", "I have 6 years with CPT coding and billing.", 0)):
+            with self.subTest(line, fact=fact):
+                self.assertEqual(len(self.said(line, fact=fact)), count)
+
+    def test_a_long_line_takes_linear_time(self):
+        for piece in ("US citizen ", "no visa ", "need ", "secret top secret ", "authorized to ", "not a permanent ", "and cleared at the "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: education.standing(f"I am {piece * n}", f"{RIVERA.sources}\n- {piece * n}"), 200)
+
+
 if __name__ == "__main__":
     unittest.main()

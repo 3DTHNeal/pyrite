@@ -20,6 +20,7 @@ import traceback
 import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, closing, contextmanager, suppress
+from dataclasses import asdict
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -362,7 +363,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     last_run = last_full_sweep(conn)
     job = _enrich(get_job(conn, job_id), cfg, date.today().isoformat(), include_description=True,
                   swept_at=last_run["started_at"] if last_run else None, context=signals.context(conn, cfg, date.today()))
-    job["scam_signs"] = discover.scam_signs(conn, get_job(conn, job_id))
+    job.update(discover.marks(conn, get_job(conn, job_id), job, cfg))
     _attach_runs(job, _replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn),
                  _scam_alerts(mail.open_alerts(conn)))
     _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY),
@@ -2095,7 +2096,7 @@ def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
             names.reverse()
         text = names[0]["text"]
     first = {key: value for key, value in names[0].items() if key not in ("name", "whose", "text")} if names else review()
-    return {"read": {"file": file, "text": text, "notes": found.notes, "problems": problems}, "names": names, **first}
+    return {"read": {"file": file, "text": text, "notes": found.notes, "problems": problems, "listed": asdict(found.listed)}, "names": names, **first}
 
 
 def _draft_profile(body: dict[str, Any]) -> dict[str, Any]:

@@ -17,7 +17,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, blocked, checks, deadline, dealbreakers, discover, drafthold, handedit, nearby, places, score, signals, store, util
+from . import aiusage, blocked, checks, deadline, dealbreakers, discover, drafthold, handedit, nearby, places, quality, score, signals, store, util
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status, shorten
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -124,7 +124,8 @@ def _yours(job: dict[str, Any]) -> bool:
 
 
 def _current(job: dict[str, Any]) -> bool:
-    """Not past a firm deadline, which the sweep passes on, unless you picked it or added it."""
+    """Not past a firm deadline, unless you picked it or added it: the sweep passes on one no board you watch lists, and any
+    other stays with its date marked, and costs no Claude call."""
     return bool(_yours(job) or not job["deadline_expired"])
 
 
@@ -193,8 +194,8 @@ def yours_to_judge(job: dict[str, Any]) -> bool:
 
 
 def worth_judging(job: dict[str, Any]) -> bool:
-    """Whether a run would judge this prospect, ranked as queue() ranks it: one whose firm deadline has passed waits for
-    the sweep to pass on it, and one paying too little for the role to bother with, or with one of your dealbreakers,
+    """Whether a run would judge this prospect, ranked as queue() ranks it: one whose firm deadline has passed isn't,
+    and one paying too little for the role to bother with, or with one of your dealbreakers,
     isn't judged, unless you picked it, or added it for pay. Nor is one no run can judge (judge_skip), which would only
     keep another's place. To do counts the same ones as waiting to be judged (#527)."""
     return not job.get("judge_skip") and _would_judge(job)
@@ -328,12 +329,13 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
     `fix_attempts` times, which takes no place until you ask for it again; "edited", a blocked draft in `edited`, one
     that still holds an edit you made by hand, which a run would write over (#569); "build", a draft whose documents
     couldn't be built, which no rewrite fixes (#406), until you ask for it again after that failure (#428); "expired", a
-    firm deadline that has passed, which waits for the sweep to pass on it; "dealbreaker", one of yours under
-    [dealbreakers]; "text", a posting with no text to tailor to, picked or not; "posting", one whose last draft found no
-    job in it, until its text changes or you ask for it again (no_posting); or "check", a blocked draft in `unchecked`,
-    one an update to the fact check may pass as it stands, which is checked again before a run spends a Claude call on
-    writing it anew (#895). A job you picked is never left out for a deadline or a dealbreaker, and one you added isn't
-    for its deadline (#539). The daily run takes the first `tailor_per_day`, so every place it counts is one it writes.
+    firm deadline that has passed; "scam", a posting with a scam's tells, and more than one that may be ordinary
+    (quality.MAYBE), which a run spends no Claude call on; "dealbreaker", one of yours under [dealbreakers]; "text", a
+    posting with no text to tailor to, picked or not; "posting", one whose last draft found no job in it, until its
+    text changes or you ask for it again (no_posting); or "check", a blocked draft in `unchecked`, one an update to
+    the fact check may pass as it stands, which is checked again before a run spends a Claude call on
+    writing it anew (#895). A job you picked is never left out for a deadline, a scam's tells or a dealbreaker, and one you
+    added isn't for its deadline (#539). The daily run takes the first `tailor_per_day`, so every place it counts is one it writes.
     Tailor these now takes them all."""
     run_cfg = cfg["run"]
     fix_limit = run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
@@ -350,6 +352,8 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
             left[job["id"]] = "build"
         elif not _yours(job) and job["deadline_expired"]:
             left[job["id"]] = "expired"
+        elif quality.sure(job.get("scam_signs") or ()) and not job["priority"]:
+            left[job["id"]] = "scam"
         elif dealbreakers.holds(job):
             left[job["id"]] = "dealbreaker"
         elif job["id"] in unchecked:
@@ -383,17 +387,18 @@ def _doubt(job: dict[str, Any], name: str) -> tuple[int, str]:
 def send_order(jobs) -> list[dict[str, Any]]:
     """Drafts ready to send, in the order to send them, from jobs ranked as queue() ranks them (#526). Those closing
     within `decide_days`, or whose floor date has just gone by, come first, the one closing soonest first among them, so
-    a deadline is never lost behind a better fit. One whose place is closed to you (place_now) goes after every other, however
-    soon it closes, since you can't take the job. Then postings that look live before those that may not be open
-    (_doubt, #865), so the first to send isn't a likely ghost. Then strong fits before good or unjudged ones before stretch, and the best
+    a deadline is never lost behind a better fit. One whose place is closed to you (place_now) goes after every other,
+    however soon it closes, since you can't take the job, and before those one whose closing date has gone by
+    (deadline.past). Then postings that look live before those that may not be open (_doubt, #865), so the first to send
+    isn't a likely ghost. Then strong fits before good or unjudged ones before stretch, and the best
     priority first within each. The field report's "send first" is the first of these, and To do, the Ready to send column and
     its page list them in this order, so all of them name the same draft. The callers pass the drafts in different
     orders, so a tie goes to the higher score, then to the draft waiting longer, then to the older row: never to the
     order they came in."""
-    def key(job: dict[str, Any]) -> tuple[bool, bool, int, int, int, float, float, str, int]:
+    def key(job: dict[str, Any]) -> tuple[bool, bool, bool, int, int, int, float, float, str, int]:
         soon = bool(job.get("decide_soon"))
         days = max(job.get("days_to_deadline") or 0, 0) if soon else 0
-        return (bool(job.get("out_of_reach")), not soon, days, _doubt(job, "")[0], _fit_place(job),
+        return (bool(job.get("out_of_reach")), deadline.past(job), not soon, days, _doubt(job, "")[0], _fit_place(job),
                 -(job.get("rank") or 0), -(job.get("score") or 0), job.get("first_seen") or "", job.get("id") or 0)
     return sorted(jobs, key=key)
 
@@ -485,6 +490,8 @@ def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str
         place = shorten(behind.get("location") or "", PLACE_SAID)
         return (f"{lead}: you'd move for {a}, not for {b} ({place})." if ahead.get("location_kind") == score.ELSEWHERE
                 else f"{lead}: {b} is outside your area ({place}).")
+    if deadline.past(behind) and not deadline.past(ahead):
+        return f"{lead}: the deadline for {b} has passed."
     soon_a, soon_b = bool(ahead.get("decide_soon")), bool(behind.get("decide_soon"))
     if soon_a and (not soon_b or max(ahead.get("days_to_deadline") or 0, 0) < max(behind.get("days_to_deadline") or 0, 0)):
         return f"{lead}: {a} {_closes(ahead)}" + (f"; {b} {_closes(behind)}." if soon_b else ".")
@@ -578,12 +585,12 @@ def changed_since_check(job: dict[str, Any], cfg: dict[str, Any], root: Path) ->
 
 def changed_said(changed: list[str]) -> str:
     """What changed_since_check() found, in a sentence, for To do, the panel and the Ready to send page: the checker's own
-    update is no change to a file of yours, so it's said as what it is (#705)."""
-    files = [name for name in changed if name != checks.CHECKER_KEY]
+    update is no change to a file of yours, so it's said as what it is (#705), and so is a month gone by."""
+    files = [name for name in changed if name not in checks.OF_THE_CHECK]
     named = " and ".join(part for part in (", ".join(files[:-1]), *files[-1:]) if part)
     if len(files) == len(changed):
         return f"{named} changed after the assay passed it." if files else ""
-    updated = "The assay was updated since it passed this."
+    updated = "The assay was updated since it passed this." if checks.CHECKER_KEY in changed else "The assay passed this in an earlier month."
     return f"{updated} {named} changed after that pass." if files else updated
 
 
@@ -1170,7 +1177,7 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source:
     they are now, and keeps the new verdict: a draft stays ready only by passing it, and one that doesn't goes back to
     blocked, as Check again would leave it. Nothing is rebuilt, since none of its own files changed.
 
-    Only a draft whose pass was current until this change, or until an update to the check just before it (#900), is
+    Only a draft whose pass was current until this change, or until an update to the check or a new month just before it (#900), is
     checked: one passed against `before`, the fact bank as it was, with nothing else changed since, neither its files, the
     other sources nor the [guard] rules. Any other is left marked, as is every ready draft after an edit or a removal in
     facts.md: those are for you to look at."""
@@ -1194,7 +1201,7 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source:
             continue
         folder = store.ROOT / row["app_folder"]
         if not folder.is_dir() or checks.changed_since(folder, checked) or checks.posting_changed(folder, result) \
-                or set(checks.sources_changed(cfg, recorded)) - {checks.CHECKER_KEY} != {source}:
+                or set(checks.sources_changed(cfg, recorded)) - checks.OF_THE_CHECK != {source}:
             continue
         if seconds is not None and found["checked"] and time.monotonic() - begun >= seconds:
             found["left"] = found.get("left", 0) + 1

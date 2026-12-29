@@ -222,6 +222,52 @@ httpd.server_close()
 """
 
 
+def never_run(sources):
+    """The classes with a test of their own that unittest passes over in silence: no TestCase, and no part of one. `sources` are
+    the modules' texts by name. A class a module imports is the one of that name in the module it names."""
+    trees = {name: ast.parse(text) for name, text in sources.items()}
+    classes = {(name, node.name): node for name, tree in trees.items() for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
+    from_where = {(name, alias.asname or alias.name): (node.module, alias.name) for name, tree in trees.items() for node in ast.walk(tree)
+                  if isinstance(node, ast.ImportFrom) for alias in node.names}
+    modules = {(name, alias.asname or alias.name): alias.name for name, tree in trees.items() for node in ast.walk(tree)
+               if isinstance(node, ast.Import) for alias in node.names}
+
+    def bases(name, node):
+        for base in node.bases:
+            if isinstance(base, ast.Name):
+                yield (name, base.id) if (name, base.id) in classes else from_where.get((name, base.id), (name, base.id))
+            elif isinstance(base, ast.Attribute) and isinstance(base.value, ast.Name):
+                yield modules.get((name, base.value.id), base.value.id), base.attr
+
+    def behind(key, seen):
+        """Every class one is made of, itself among them."""
+        if key not in seen:
+            seen.add(key)
+            for base in bases(key[0], classes[key]) if key in classes else ():
+                behind(base, seen)
+        return seen
+    made_of = {key: behind(key, set()) for key in classes}
+    run = set().union(*(parts for parts in made_of.values() if any(part[1] in ("TestCase", "IsolatedAsyncioTestCase") for part in parts)))
+    return sorted(key for key, node in classes.items() if key not in run
+                  and any(isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef) and item.name.startswith("test") for item in node.body))
+
+
+class EveryTestRuns(unittest.TestCase):
+    def test_no_class_with_tests_is_passed_over(self):
+        here = Path(__file__).parent
+        self.assertEqual(never_run({path.stem: path.read_text(encoding="utf-8") for path in here.glob("*.py")}), [])
+
+    def test_which_classes_are(self):
+        helpers = "import unittest\nclass Base(unittest.TestCase): pass\nclass Page:\n    def look(self): pass\nclass Mixed:\n    def test_a(self): pass\n"
+        self.assertEqual(never_run({"helpers": helpers, "test_one": (
+            "import unittest as u\nimport helpers as h\nfrom helpers import Base, Page as P, Mixed\n"
+            "class Runs(Base):\n    def test_a(self): pass\nclass RunsToo(P, u.TestCase):\n    def test_a(self): pass\n"
+            "class AndThis(Runs):\n    def test_b(self): pass\nclass Both(Mixed, h.Base): pass\n"
+            "class Never(P):\n    def test_a(self): pass\nclass NorThis(h.Page):\n    async def test_a(self): pass\n"
+            "class Alone:\n    def test_a(self): pass\nclass Helper:\n    def look(self): pass\n")}),
+            [("test_one", "Alone"), ("test_one", "Never"), ("test_one", "NorThis")])
+
+
 class Servers(unittest.TestCase):
     def test_slow_answers_hold_back_what_a_page_asks_for(self):
         for seconds, held in (("", "[]"), ("0.6", "[0.6]")):

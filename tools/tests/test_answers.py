@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 import threading
 import unittest
@@ -735,6 +736,20 @@ class DraftAnswers(ClaudeRun):
         self.assertNotIn("What's the largest team you've managed?", answers.passing(self.folder, CFG))
         self.assertNotIn(self.MINE, "\n".join(answers.sheet_lines(self.folder)) + (self.folder / answers.DATA).read_text(encoding="utf-8"))
         self.assertFalse((self.folder / answers.PREVIOUS).exists())
+
+    def test_a_yes_of_your_own_that_your_record_doesnt_show_is_said_and_never_changed(self):
+        for wrote, says in (("Yes, every week.", " It says yes, and Pyrite can't find it on your record. Make sure the yes is true."), ("No, never.", "")):
+            with self.subTest(wrote):
+                (self.folder / answers.RECORD).unlink(missing_ok=True)
+                self.fake(answers.LEAVE)
+                answers.save_questions(self.conn, self.job, "Have you run a night shift?")
+                self.edited(lambda text, wrote=wrote: re.sub(r"\n\n\*[^\n]*\*\n?$", lambda _m: f"\n\n{wrote}\n", text))
+                answers.begin(self.conn, self.job, "Have you run a night shift?")
+                self.assertTrue(answers.run(self.conn, CFG, self.job, claude="claude"))
+                self.assertIn(f"\n\n{wrote}\n", self.record())
+                shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"][0]
+                self.assertEqual((shown["left"], shown["warnings"]), (answers.OWN_ANSWER + says, []))
+                self.assertNotIn(wrote, (self.folder / answers.DATA).read_text(encoding="utf-8"))
 
     def test_an_answer_of_pyrites_that_you_changed_stays_as_you_changed_it(self):
         self.fake(answered("I like robots.", "A team of 7."), '<answer n="3">\nThe drive firmware.\n</answer>\nDone.')

@@ -231,17 +231,17 @@ def _names(jobs: list[dict[str, Any]], given: str) -> list[str]:
 
 
 def _touched(conn) -> tuple[set[int], dict[int, str]]:
-    """The jobs with an interview, held or booked, and the last day each job had one, or you reached out: the day the note
+    """The jobs with an interview, held or booked, and the last day each job had one that wasn't called off, or you reached out: the day the note
     names, as Work search has it, which may be before the day it was logged."""
     days: dict[int, str] = {}
     for job_id, ts, detail in conn.execute("SELECT job_id, ts, detail FROM events WHERE kind = ?", (store.REACHED_OUT,)):
         logged = store.local_day(ts)
         named = worksearch._outreach(detail, logged)
         days[job_id] = max(days.get(job_id, ""), (named[0] if named else logged).isoformat())
-    today = datetime.now().astimezone().date().isoformat()
-    for job_id, at in conn.execute("SELECT job_id, at FROM rounds"):
-        if at[:10] <= today:
-            days[job_id] = max(days.get(job_id, ""), at[:10])
+    moment = datetime.now()
+    for row in interviews.with_jobs(conn):
+        if (day := row["at"][:10]) <= moment.date().isoformat() and interviews.round_state(row, moment) != interviews.CALLED_OFF:
+            days[row["job_id"]] = max(days.get(row["job_id"], ""), day)
     return interviews.interviewed(conn, booked=True), days
 
 

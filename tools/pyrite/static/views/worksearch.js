@@ -158,12 +158,12 @@ function workUndated(data) {
       ` ${job.employer}${job.position ? `, ${job.position}` : ""}`))));
 }
 
-// Rounds dated after the job was rejected or withdrawn, which were booked by then, so most likely never held (#766).
+// Rounds set for after the job was rejected or withdrawn or an offer taken, booked by then, so most likely never held (#766).
 function workCalledOff(data) {
   const rounds = data.called_off || [];
   if (!rounds.length) return null;
   return h("div", { class: "callout", id: "work-called-off" },
-    h("p", {}, `${rounds.length === 1 ? "A round dated after its job closed isn't" : `${rounds.length} rounds dated after their jobs closed aren't`} counted. `
+    h("p", {}, `${rounds.length === 1 ? "A round set for after its job closed isn't" : `${rounds.length} rounds set for after their jobs closed aren't`} counted. `
       + "If one was held, take it off the job and add it again."),
     h("ul", {}, rounds.map((round) => h("li", {},
       h("button", { class: "linkish", type: "button", title: "Open the job this round is on", onclick: () => openJob(round.job_id) }, `Job ${round.job_id}`),
@@ -324,13 +324,19 @@ function workResearch(data) {
   const use = found && found.sources.length ? h("button", { class: "btn primary", type: "button", disabled: !data.editable, onclick: async () => {
     use.disabled = true;
     try {
-      const first = sources.get(found.sources[0]);
-      await api("/api/work-search/rule", { version: data.version, state: report.state, per_week: found.per_week ?? "",
-        employer_contacts: found.employer_contacts || "", other_activities: found.other_activities || "",
-        week_starts: found.week_starts || "", source: first ? first.url : "",
-        checked: localDay(toDate(report.generated_at)) });  // The day here, as worksearch.use_found has it.
-      // The first day of your claim is yours to set, so one you've typed stays to be saved.
-      forgetDraft("work-rule", ["state", "perWeek", "contacts", "others", "starts"]);
+      // As worksearch.use_found has it: what the lookup couldn't tell isn't sent, so yours stays, and with no number a week
+      // no source is named.
+      const told = { per_week: "perWeek", employer_contacts: "contacts", other_activities: "others", week_starts: "starts" };
+      const gives = Object.keys(told).filter((key) => found[key] !== null && found[key] !== undefined);
+      const rule = { version: data.version, state: report.state };
+      for (const key of gives) rule[key] = key === "per_week" ? found[key] : found[key] || "";
+      if (gives.includes("per_week")) {
+        const first = sources.get(found.sources[0]);
+        Object.assign(rule, { source: first ? first.url : "", checked: localDay(toDate(report.generated_at)) });  // The day here.
+      }
+      await api("/api/work-search/rule", rule);
+      // The first day of your claim is yours to set, so one you've typed stays to be saved, and so does what wasn't told.
+      forgetDraft("work-rule", ["state", ...gives.map((key) => told[key])]);
       workRuleFrom = null;
       await workSearchChanged();
     } catch (err) {
@@ -341,7 +347,7 @@ function workResearch(data) {
   const ruleLine = found && found.sources.length ? h("p", { class: "work-found" },
     h("strong", {}, found.per_week === null ? "No set number a week" : `${activities(found.per_week)} a week`),
     ruleMix(found.employer_contacts, found.other_activities),
-    found.week_starts ? `, weeks starting ${capitalized(found.week_starts)}` : "", ". ", found.sources.map(cite), " ", use)
+    found.week_starts ? `, weeks starting ${capitalized(found.week_starts)}` : "", ". ", found.sources.map(cite), " ", use, data.found_stays ? ` ${data.found_stays}` : "")
     : report ? h("p", { class: "muted" }, "No weekly number came with a source Claude had opened, so none was kept. The points below may say why.") : null;
   return h("div", { class: "outlook" },
     h("h3", { class: "info-heading" }, "Look it up"),

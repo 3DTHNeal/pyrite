@@ -41,6 +41,7 @@ from . import (
     pay,
     prep,
     profile,
+    quality,
     recheck,
     recorded_twice,
     refresh,
@@ -289,17 +290,22 @@ def _closing_notes(conn) -> dict[int, str]:
 
 def _deadline_text(job: dict[str, Any]) -> str:
     """When a job's posting stops taking applications, for To do, with the later day it gives beside that, where it does."""
-    if job["days_to_deadline"] is None:
-        return ""
+    if job["days_to_deadline"] is None or job.get("deadline_hint"):  # Beside a date, only a word that it's closed.
+        return (job.get("deadline_hint") or {}).get("text", "")
     if not job.get("deadline_later"):
         return _first_day_text(job)
     first, later = deadline.label(job["deadline"]), deadline.label(job["deadline_later"])
     if deadline.both_gone(job):
-        return f"It took applications until {first}, then until {later}, and both have passed: check the posting is still open."
+        return f"It took applications until {first}, then until {later}, and both have passed{_kept_or_check(job)}"
     if job["days_to_deadline"] < 0:
         was = f"Its deadline was {first}" if job.get("deadline_put_off") else f"It took applications at least until {first}"
         return f"{was}, and it also says it takes applications until {later}."
     return f"{_first_day_text(job)} It also says it takes applications until {later}."
+
+
+def _kept_or_check(job: dict[str, Any]) -> str:
+    """What follows a closing date gone by: why the job is still here (discover.kept_past), or to look for yourself."""
+    return f". {job['kept_past']}" if job.get("kept_past") else ": check the posting is still open."
 
 
 def _first_day_text(job: dict[str, Any]) -> str:
@@ -308,7 +314,7 @@ def _first_day_text(job: dict[str, Any]) -> str:
     if days < 0 and not job.get("deadline_firm", True) and not job.get("deadline_gone"):
         return f"It took applications at least until {label}, so it may close any day."
     if days < 0:
-        return f"Its stated deadline, {label}, has passed: check the posting is still open."
+        return f"Its stated deadline, {label}, has passed{_kept_or_check(job)}"
     if not job.get("deadline_firm", True):
         # A floor, such as a priority date, isn't when it closes: it may stay open after it.
         when = "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"
@@ -386,10 +392,20 @@ def _replies(conn) -> dict[int, dict[str, Any]]:
                      "waiting": [with_others(job_id, message) for message in reply["waiting"]]} for job_id, reply in found.items()}
 
 
-def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Each email that may be a reply, once, with every job it still waits on: what reads as an answer or may be about a
-    job you've interviewed for, then the rest, then what has no label and a mailing's subject, each newest first. Pyrite
-    never picks which of several it's about. Mail that is only about a job you've started at isn't here."""
+def _says_soon(line: str, today: date) -> bool:
+    """Whether the subject of an email's timeline line has a day or a time soon in it."""
+    try:
+        sent = store.local_day(store.reply_date(line).replace(" UTC", "+00:00"))
+    except ValueError:  # An old line without its date.
+        return False
+    return inbox.soon(inbox.subject_of(line), sent, today)
+
+
+def _reply_orders(replies: dict[int, dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """Each email that may be a reply, once, with every job it still waits on: what has a day or a time soon in its subject, then
+    what reads as an answer or may be about a job you've interviewed for, then the rest, then what has no label and a mailing's
+    subject, each newest first. Pyrite never picks which of several it's about. Mail that is only about a job you've started at
+    isn't here."""
     emails: dict[str, dict[str, Any]] = {}
     for reply in replies.values():
         if not reply["to_do"]:
@@ -400,7 +416,8 @@ def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
                 emails[message["detail"]] = {**message, "jobs": sorted(jobs, key=lambda job: (not job["interviewed"], job["id"]))}
 
     def place(one):
-        first = 2 if one["kind"] else 0 if inbox.has_a_mailings_subject(inbox.subject_of(one["detail"]), one["jobs"]) else 1 + one["jobs"][0]["interviewed"]
+        mailing = not one["kind"] and inbox.has_a_mailings_subject(inbox.subject_of(one["detail"]), one["jobs"])
+        first = 0 if mailing else 3 if _says_soon(one["detail"], today) else 2 if one["kind"] else 1 + one["jobs"][0]["interviewed"]
         return first, store.reply_date(one["detail"])
     orders = []
     for mail_ in sorted(emails.values(), key=place, reverse=True):
@@ -412,6 +429,40 @@ def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
                        "text": f"{one['company']}: {one['title']}" if one else f"{who}: may be about {len(jobs)} jobs",
                        "detail": _joined(looks and f"{looks}.", mail_["detail"]), "reply": mail_["detail"], "jobs": jobs,
                        "reply_kind": mail_["kind"], "mail_text": mail_["excerpt"]})
+    return orders
+
+
+def _mention_orders(mentions: dict[str, list[int]], jobs: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """Each email that may be about an application and couldn't be matched to one, once, by its sender and subject. They go last,
+    but for one with a day or a time soon in its subject, which is among what's urgent."""
+    by_id, orders = {job["id"]: job for job in jobs}, []
+    for line, ids in mentions.items():
+        about = [{key: by_id[number][key] for key in ("id", "company", "title", "applied_at")} for number in ids if number in by_id]
+        if not about:
+            continue
+        names = list(dict.fromkeys(job["company"] for job in about))
+        orders.append({"rank": TODO_URGENT if _says_soon(line, today) else TODO_LATER, "kind": "Other mail", "drawer": "overview",
+                       "job_id": about[0]["id"] if len(about) == 1 else None,
+                       "text": f"May be about {about[0]['company']}: {about[0]['title']}" if len(about) == 1
+                       else f"May be about {' or '.join(names) if len(names) < 4 else f'{len(names)} employers'}",
+                       "detail": line, "reply": line, "jobs": about})
+    return orders
+
+
+def _scam_orders(marked: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What postings you haven't sent say that a scam would: one item for each sentence an employer's postings share, since
+    a notice of recruitment fraud is on every one. What only may be a scam's word goes last (quality.MAYBE)."""
+    alike: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for job in marked:
+        alike.setdefault((employer_key(job["company"]), job["scam_said"]), []).append(job)
+    orders = []
+    for (_, said), jobs in alike.items():
+        one, many = jobs[0], len(jobs) > 1
+        orders.append({"rank": TODO_URGENT if any(quality.sure(job["scam_signs"]) for job in jobs) else TODO_LATER, "kind": "Possible scam",
+                       "job_id": None if many else one["id"], "text": f"{one['company']}: {f'{len(jobs)} postings' if many else one['title']}",
+                       "detail": f"{'Each' if many else 'Its posting'} says “{said}” Unless that's a warning, check {'them' if many else 'it'} on the "
+                                 f"company's own site before you apply, or pass on {'them' if many else 'it'}.",
+                       **({"jobs": [{key: job[key] for key in ("id", "company", "title", "applied_at")} for job in jobs]} if many else {})})
     return orders
 
 
@@ -525,13 +576,10 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        # What to ask the employer goes first, since a narrow window shows only the start.
                        "detail": joined(alert["check"], f"{'; '.join(alert['reasons'])}.", "" if alert["check"] else advice, "Dismiss this if it's genuine."),
                        "mail_text": alert.get("excerpt") or ""})
-    orders += _reply_orders({job["id"]: job["possible_reply"] for job in jobs if job["possible_reply"]})
+    orders += _reply_orders({job["id"]: job["possible_reply"] for job in jobs if job["possible_reply"]}, date.today())
+    orders += _scam_orders([job for job in jobs if job["scam_signs"] and job["status"] in NOT_SENT])
     for job in jobs:
         name = f"{job['company']}: {job['title']}"
-        if job["scam_signs"] and job["status"] in NOT_SENT:
-            orders.append({"rank": TODO_URGENT, "kind": "Possible scam", "job_id": job["id"], "text": name,
-                           "detail": "The posting itself: " + "; ".join(job["scam_signs"]).lower()
-                           + ". Real employers don't. Check it on the company's own site before you apply, or pass on it."})
         # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
         # is still ahead or over (#535), so it isn't said again here. Nor is an offer's answer-by day (offers.answer_orders).
         stepped = job["follow_up_due"] and not job["round_step"] and not offers.only_answer(job)
@@ -563,14 +611,19 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         elif job["status"] == "needs_fix":
             # One edit can make it a draft to send today, so it sits right after them (#589). This is the job's one item,
             # so a deadline that's close leads it, as it would lead Closing soon, unless a dealbreaker holds it back.
-            closes = _deadline_text(job) if job.get("decide_soon") and not dealbreakers.holds(job) else ""
+            late = deadline.past(job)
+            closes = _deadline_text(job) if (job.get("decide_soon") or late) and not dealbreakers.holds(job) else ""
             # As its card says, and as a draft to send does (#908).
-            orders.append({"rank": TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
+            orders.append({"rank": TODO_FIX if late else TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
                            "text": name, "drawer": "documents",
                            "detail": joined(_outside(job), closes, _blocked_words(job, fix_limit))})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
     # deadline is never cut off the end of the list, then strong fits before good or unjudged ones before stretch. Every one is listed,
-    # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
+    # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525). One past its
+    # closing date, which its board may list by mistake, goes after what can still be answered.
+    def send_rank(job: dict[str, Any]) -> int:
+        return TODO_CLOSING if soon(job) else TODO_FIX if deadline.past(job) else TODO_SEND
+
     ready = send_order(j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"])
     before_ready = len(orders)
     for job in ready:
@@ -593,11 +646,11 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                 what = " and ".join(part for part in (f"your {what} from before you changed it" if what else "",
                                                       " and ".join(f"“{words}”, which the job isn't called any more" for words in renamed)) if part)
                 old = f"It still has {what}, which Check again doesn't change, so change it with Edit on the job, or Draft again."
-                orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"],
+                orders.append({"rank": send_rank(job), "kind": "Check again", "job_id": job["id"],
                                "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), old, first),
                                "detail": joined(_deadline_text(job), old, first)})
                 continue
-            orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"], "action": "recheck",
+            orders.append({"rank": send_rank(job), "kind": "Check again", "job_id": job["id"], "action": "recheck",
                            "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), first),
                            "detail": joined(_deadline_text(job), job["changed_said"], "Check it again before you send it.", first)})
             continue
@@ -607,7 +660,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         # is tagged Send first, and the one after it says the comparison (#635).
         why = job.get("send_why", "") if any(order["kind"] == "Send" for order in orders) else ""
         detail = joined(outside, detail, why)
-        orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
+        orders.append({"rank": send_rank(job), "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job),
                        "whole": bool(why)})  # Its reason is shown whole, not cut to two lines (#609).
     # One written before you answered a gap it lists is marked on the item it has, with Got it beside it (#875). That leads,
@@ -622,7 +675,8 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         if said := kept.get(order["job_id"]):
             order.update(detail=joined(said, order["detail"]), whole=True, **({"own": joined(said, order["own"])} if "own" in order else {}))
     sends = [order for order in orders if order["kind"] == "Send"]
-    if len(sends) > 1:
+    past = {job["id"] for job in ready if deadline.past(job)}
+    if len(sends) > 1 and sends[0]["job_id"] not in past:
         # The one to send first, which the field report names too, and what to read before it goes. One alone is no choice.
         sends[0].update(first=True, read_first=read_first(sends[0]["worth_a_look"]))
     listed = {o["job_id"] for o in orders} | {job["id"] for o in orders for job in o.get("jobs", ())}
@@ -650,7 +704,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         orders.append({"rank": TODO_JUDGE, "kind": "Your call", "job_id": job["id"], "text": f"{job['company']}: {job['title']}",
                        "detail": job["judge_said"]})
         listed.add(job["id"])
-    fresh = sorted((j for j in jobs if j["status"] == "new" and j["is_new"] and not j.get("pay_too_low") and j["id"] not in listed
+    fresh = sorted((j for j in jobs if j["status"] == "new" and j["is_new"] and not j.get("pay_too_low") and not deadline.past(j) and j["id"] not in listed
                     and not dealbreakers.holds(j)), key=lambda j: -j["rank"])
     for job in fresh[:3]:
         posted = {0: "today", 1: "yesterday"}.get(job["age_days"], f"{job['age_days']} days ago")
@@ -695,6 +749,8 @@ INBOX_CAUSES = {
     "Finish setup": "What Pyrite needs before it can find jobs and write your resumes. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
     "Possible reply": "Mail that may answer an application of yours, each email once. Open the job it's about to log what it says, or dismiss it.",
+    "Other mail": "Mail since you applied that has something of an application's, and that no address ties to one. "
+                  "Read each where your mail is, or dismiss it.",
     "Act now": "Interviews today, interviews and offers with a next step that's due, and anything that stops Pyrite working.",
     "Upcoming": "What's coming in the next week. An interview opens the job's Documents, where its prep brief is.",
     "Set a day": "They're in touch, and nothing is dated next. Give each a day, so it comes up here before then.",
@@ -738,6 +794,9 @@ def _inbox(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # A first run's one step that fills most of setup is on show, however many follow it (#634).
         if "pick-resume" in actions:
             group["open_up_to"] = len(group["orders"])
+        # One with a day or a time soon is on show, not folded away with the rest.
+        if group["kind"] == "Other mail" and group["orders"][0]["rank"] == TODO_URGENT:
+            group["open_up_to"] = INBOX_OPEN_UP_TO["Possible reply"]
         group["action"] = actions.pop() if len(actions) == 1 else None
         # Send says how many of its drafts have something worth a look, which each one's tag names (#582).
         warned = sum(bool(order.get("worth_a_look")) for order in group["orders"])
@@ -989,11 +1048,14 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
 def _badges(orders: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> None:
     """Mark how the rail's To do badge counts each item (#559): "now" in its number, which is what needs a decision now,
     "setup" in a mark of its own beside it, or None for an item that only says what's going on, such as a run under
-    way. Setup is told apart once any draft exists: before the first, finishing it is what there is to do, so it's
-    counted in the number. Every item stays on the list either way."""
+    way. Mail that only may be about an application counts as one, however much there is. Setup is told apart once any
+    draft exists: before the first, finishing it is what there is to do, so it's counted in the number. Every item stays
+    on the list either way."""
     drafted = any(job["ready_at"] or job["status"] in ("ready", "needs_fix") for job in jobs)
+    other_mail = False
     for order in orders:
-        order["badge"] = None if order.get("busy") else "setup" if drafted and order["kind"] == "Finish setup" else "now"
+        again, other_mail = other_mail and order["kind"] == "Other mail", other_mail or order["kind"] == "Other mail"
+        order["badge"] = None if order.get("busy") or again else "setup" if drafted and order["kind"] == "Finish setup" else "now"
 
 
 def _round_orders(conn, preps: dict[int, dict[str, Any]], jobs: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
@@ -1071,7 +1133,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     closing = _closing_notes(conn)
     whole = {*replies, *booked}
     jobs = [_short_row(r, closing) if _is_short(r, whole) else {
-        **_enrich(r, cfg, today, swept_at=swept_at, context=context), "scam_signs": discover.scam_signs(conn, r)} for r in rows]
+        **(job := _enrich(r, cfg, today, swept_at=swept_at, context=context)), **discover.marks(conn, r, job, cfg)} for r in rows]
     # Every job but the closed ones never sent, which have only what SHORT_ROW lists.
     live = [job for job in jobs if not job.get("short")]
     noted, unclear = outreach.states(conn), store.unclear_verdicts(conn)
@@ -1261,7 +1323,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _orders(live, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
                     + _unread_order(cfg) + (_gaps_order(gaps.view(conn, ROOT)) if _facts_now() is not None else [])
                     + worksearch.reminders(conn, cfg) + recorded_twice.orders(conn) + interviews.orders(conn)
-                    + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn),
+                    + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn)
+                    + _mention_orders(store.open_mentions(conn), live, date.fromisoformat(today)),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     # The to-do list has them all. A job says only the one it shows, so each email's text isn't sent once for every job.

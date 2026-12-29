@@ -80,6 +80,9 @@ LINK_MINUTES_AGAIN = 2
 # Days a job closed for a dead link is still asked about, in case the site was only having a bad morning. One its board
 # still lists is asked about for as long as it does.
 LINK_ASKED_AGAIN_DAYS = 14
+# Days after its closing date a job its board still lists has its text read at each check, in case the date moved. After
+# that, only where the board's list says something else of it.
+PAST_ASKED_DAYS = 30
 # Who can say a listing's page is gone.
 GONE_BY = (store.BY_YOU, store.BY_LINK)
 # How many of a board's jobs have to say their page is gone, every one asked about, before that says something about the
@@ -122,7 +125,8 @@ EDITED = "posting_changed"  # Its board changed what the posting says, other tha
 # The best place first: a job open in several is the one nearest what you want.
 BEST_PLACE = ("local", "remote", "unknown", scoring.ELSEWHERE)
 UNPROMPTED_EVENTS = ("found", LEFT_OUT, LET_IN, MOVED, CLOSING_MOVED, EDITED, OTHER_SPELLING, "linked", "reposted", "redated", "posting_down",
-                     "posting_up", "seen", REPLY_DETECTED, "triage_failed", "tailor_failed", "limit_cut", store.NO_VERDICT, store.NO_TEXT)
+                     "posting_up", "seen", REPLY_DETECTED, "triage_failed", "tailor_failed", "limit_cut", store.NO_VERDICT, store.NO_TEXT,
+                     store.READ_AS_RECEIPT, store.CAME_BEFORE, store.MAY_BE_ABOUT)
 
 
 # How many postings stored or left out without their text a day's board checks ask for, and where they keep their place:
@@ -921,7 +925,7 @@ def _note_left_out(conn, key: str, result: dict[str, Any]) -> None:
 
 
 def _read_texts(source_ids: Iterable[str], read: Callable[[str], sources.Posting], deadline: float) -> dict[str, sources.Posting]:
-    """Postings read again: those of jobs stored with no text, about to be passed for a closing date gone by, or that their
+    """Postings read again: those of jobs stored with no text, whose closing date has gone by, or that their
     board may have edited."""
     found = {}
     for source_id in source_ids:
@@ -1032,8 +1036,9 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             known.setdefault(row["source_key"], set()).add(row["source_id"])
         textless, unread = _without_text(conn, cfg, {f"{kind}:{ident}" for kind, ident, _ in boards}, started)
         overdue: dict[str, list[str]] = {}
-        for job, _ in _overdue(conn, date.today(), cfg):
-            if not job["closes_on"]:  # The date you set needs no asking.
+        for job, info in _overdue(conn, date.today(), cfg):
+            # The date you set needs no asking, and a board that has left an old one up for weeks isn't asked at every check.
+            if not job["closes_on"] and info["days_to_deadline"] >= -PAST_ASKED_DAYS:
                 overdue.setdefault(job["source_key"], []).append(job["source_id"])
         followed: dict[str, dict[str, Any]] = {}
         for row in conn.execute(f"SELECT listings.* FROM listings JOIN jobs ON jobs.id = listings.job_id WHERE {_UNSENT} "
@@ -1711,14 +1716,18 @@ def _overdue(conn, today: date, cfg: dict[str, Any]) -> list[tuple[Any, dict[str
     places, found = deadline.your_places(cfg), []
     for job in conn.execute(f"SELECT * FROM jobs WHERE status IN ({','.join('?' * len(NOT_SENT))}) AND applied_at IS NULL", NOT_SENT).fetchall():
         info = deadline.for_stored(dict(job), ROOT / job["app_folder"] if job["app_folder"] else None, today, places)
-        if deadline.expired(info) and not conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'passed' AND detail LIKE ?",
-                                                       (job["id"], AUTO_PASSED + "%")).fetchone():
+        if deadline.expired(info) and not _passed_once(conn, job):
             found.append((job, info))
     return found
 
 
-def _may_have_moved(conn, job, cfg: dict[str, Any]) -> bool:
-    """Whether a board you watch lists a job, so its closing date is what that says now: one seen there lately, or on a board
+def _passed_once(conn, job) -> bool:
+    """Whether Pyrite passed on a job for its date before, which it does once."""
+    return conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'passed' AND detail LIKE ?", (job["id"], AUTO_PASSED + "%")).fetchone() is not None
+
+
+def _may_be_listed(conn, job, cfg: dict[str, Any]) -> bool:
+    """Whether a board you watch lists a job, so its closing date alone doesn't pass on it: one seen there lately, or on a board
     that hasn't been out of reach for as long as a listing counts for (_out_of_reach). Not one whose date you set."""
     if job["closes_on"] or job["source_key"] not in {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}:
         return False
@@ -1747,25 +1756,25 @@ def _moved_to(job, posting: sources.Posting, today: date, places: tuple[str, ...
 
 def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None = None,
                    read_today: dict[tuple[str, str], sources.Posting] | None = None) -> list[int]:
-    """Pass on each job not yet sent whose firm deadline has gone by (_overdue), unless its board has moved the date (#764).
-    `read_today` has the postings a board check has just read for that, by board and id. One its board still lists that
-    isn't among them, or whose text didn't come, or outside a board check, waits for the next check. The new date is kept
-    apart in `board_closes_on`, since a draft is checked against the text it was written from."""
+    """Pass on each job not yet sent whose firm deadline has gone by (_overdue), unless a board you watch still lists it. A date
+    read from words may be only for early applicants, or for somebody else, so while the board has the job up it stays, and
+    says its date has passed (kept_past). Taken down, it closes as any other (_settle). The date you set yourself passes on
+    it wherever it's listed.
+
+    `read_today` has the postings a board check has just read, by board and id. One that gives another date than the one gone
+    by moves it (#764), and the new one is kept apart in `board_closes_on`, since a draft is checked against the text it was
+    written from."""
     today, cfg = today or date.today(), cfg or {}
     passed = []
     for job, info in _overdue(conn, today, cfg):
-        if _may_have_moved(conn, job, cfg):
-            posting = (read_today or {}).get((job["source_key"], job["source_id"]))
-            if posting is None or not posting.description.strip():
-                continue
-            places = deadline.your_places(cfg)
-            moved = _moved_to(job, posting, today, places)
-            if moved is not None:
+        if _may_be_listed(conn, job, cfg):
+            posting, places = (read_today or {}).get((job["source_key"], job["source_id"])), deadline.your_places(cfg)
+            if posting and posting.description.strip() and (moved := _moved_to(job, posting, today, places)) is not None:
                 conn.execute("UPDATE jobs SET board_closes_on = ? WHERE id = ?", (moved, job["id"]))
                 was = deadline.label(info["deadline"])
                 log_event(conn, job["id"], CLOSING_MOVED, f"Its board says {deadline.label(moved)}, not {was}"
                           if moved and moved == _known_by(job, today, places)[0] else _moved_said(info["deadline"], moved))
-                continue
+            continue
         set_status(conn, job["id"], "passed",
                    f"{AUTO_PASSED}, {deadline.label(info['deadline'])}, has gone by"
                    + (f", and so has the later day it gave, {deadline.label(info['deadline_later'])}" if info["deadline_later"] else "")
@@ -1773,6 +1782,20 @@ def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None =
         passed.append(job["id"])
     conn.commit()
     return passed
+
+
+def kept_past(conn, job, cfg: dict[str, Any]) -> str:
+    """Why a job whose firm deadline has gone by isn't passed on, in a sentence, or "" where the next board check passes on it."""
+    if _passed_once(conn, job):
+        return "You put it back, so no board check passes on it again."
+    if not _may_be_listed(conn, job, cfg):
+        return ""
+    seen = conn.execute("SELECT last_seen FROM listings WHERE source_key = ? AND source_id = ?", (job["source_key"], job["source_id"])).fetchone()
+    board = conn.execute("SELECT last_run, last_error FROM source_status WHERE source_key = ?", (job["source_key"],)).fetchone()
+    # Up only as far as the last check of its board says: one that couldn't read it says nothing either way.
+    listed = board and not board["last_error"] and (seen or job)["last_seen"] >= (board["last_run"] or "")
+    return ("Its board still lists it, so Pyrite didn't pass on it." if listed
+            else "The last board check couldn't tell whether it's still listed, so Pyrite didn't pass on it.")
 
 
 def gate(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = (), link: str = "", title: str = "") -> str:
@@ -1879,7 +1902,8 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     # A job you added is linked to the listing its link names before any other, then to one in its own city, wherever
     # those come in the list, and with no place, to the only one that fits.
     fresh = {(key, posting.source_id): (posting.company, norm_title(posting.title)) for posting in result["postings"]}
-    for how in ("link", "town", "alone"):
+    _attach_by_link(conn, result["postings"], ts, key, cfg)
+    for how in ("town", "alone"):
         for posting in result["postings"]:
             with _by_itself(conn, posting, stats, lost):
                 if _job_id_for_listing(conn, key, posting.source_id) is None:
@@ -1929,6 +1953,9 @@ def _worded_again(conn, key: str, result: dict[str, Any], cfg: dict[str, Any], t
     listed, asked = {*result["seen"], *result.get("live", [])}, {posting.source_id for posting in result["postings"]}
     again = []
     for row in conn.execute(f"SELECT * FROM rejected WHERE source_key = ? AND reason {_WORDING} AND description IS NOT NULL", (key,)).fetchall():
+        if row["source_id"] not in listed and row["reason"] == "scam":
+            # Nothing is left out as a scam any more, so one its board has taken down since is of no use on Sources.
+            conn.execute("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", (key, row["source_id"]))
         if row["source_id"] not in listed or row["source_id"] in asked:
             continue
         sent = result.get("sent", {}).get(row["source_id"])
@@ -2325,32 +2352,70 @@ def _listed_as(conn, company: str, title: str) -> set[tuple[str, str]]:
     return {(row["source_key"], row["source_id"]) for row in rows if norm_title(row["title"]) == norm_title(title)}
 
 
+def _attach_by_link(conn, found: list[sources.Posting], ts: str, key: str, cfg: dict[str, Any]) -> None:
+    """Link each job you added to the board's posting at its own link: that's the same posting, whatever you called it and
+    whatever has come of it since. Its status stays, so one you passed on doesn't come back as new. A link says so by itself only
+    where it's that posting's alone (_its_own_link). One to a page of all the board's openings brings each opening
+    that comes up there, so it takes only the title that's the same."""
+    from . import postings  # Here, since postings adds a job through this module.
+
+    added: dict[str, list[Any]] = {}
+    for row in conn.execute(f"SELECT *, {_IN_PLAY} AS in_play FROM jobs WHERE {_ADDED} AND url != '' ORDER BY in_play DESC, id").fetchall():
+        added.setdefault(postings.same_posting(row["url"]), []).append(row)
+    added.pop("", None)
+    if not added:
+        return
+    at: dict[str, list[sources.Posting]] = {}
+    for posting in found:
+        if (link := postings.same_posting(posting.url or "")) in added and _job_id_for_listing(conn, key, posting.source_id) is None:
+            at.setdefault(link, []).append(posting)
+    for link, ones in at.items():
+        rows = added[link]
+        for posting in ones:
+            row = next((row for row in rows if norm_title(row["title"]) == norm_title(posting.title)),
+                       rows[0] if len(ones) == 1 and rows and _its_own_link(posting) else None)
+            if row:
+                rows.remove(row)
+                _link(conn, row, posting, ts, key, cfg)
+
+
+def _holds_id(link: str, source_id: str) -> bool:
+    """Whether a link has a posting's id in it, as a board's link to one posting does."""
+    start = "" if source_id.startswith("/") else r"(?<![\w-])"  # A Workday one's id is the end of its link's path.
+    return bool(source_id) and re.search(rf"{start}{re.escape(source_id)}(?![\w-])", link) is not None
+
+
+def _its_own_link(posting: sources.Posting) -> bool:
+    """Whether a posting's link is to it alone, not to a page of all its board's openings: it has the posting's id in it, or its
+    title, as Recruitee's and Teamtailor's do."""
+    page = norm_title(unquote(urlparse(posting.url).path).rpartition("/")[2].replace("_", " "))
+    return _holds_id(posting.url, posting.source_id) or f" {norm_title(posting.title) or '?'} " in f" {page} "
+
+
 def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool = False, how: str = "", fresh: dict[tuple[str, str], Any] | None = None) -> bool:
     """If you already added this job by hand and it's still in play, link it up rather than listing it twice.
 
     The same title in another city is another opening, so where both name a town, the posting is linked only to a job
     in the same one, whatever the filters make of it, since you chose that job. Where either names none, as for a job
     added without its place or a remote listing, it's linked once it has passed the filters (`passes`). `how` links by
-    one thing alone, whatever the filters make of it: "link", the job's own; "town"; or "alone", for a job with no place,
+    one thing alone, whatever the filters make of it: "town"; or "alone", for a job with no place,
     nor a link to another posting on that site, whose company lists that title once, among the board's `fresh` postings and all that Pyrite has met.
+    One whose link is the posting's has been linked already (_attach_by_link).
 
-    Where you spelled the company's name another way than the board, the two texts have to agree too, unless the link is
-    the job's own (#769)."""
+    Where you spelled the company's name another way than the board, the two texts have to agree too (#769)."""
     from . import postings  # Here, since postings adds a job through this module.
 
     company, names = _spellings(conn, f"jobs WHERE {_ADDED}", posting.company)
     for row in conn.execute(f"SELECT * FROM jobs WHERE {company} AND {_ADDED} AND {_IN_PLAY}", names).fetchall():
         if norm_title(row["title"]) != norm_title(posting.title):
             continue
-        if row["company"] != posting.company and how != "link" and not _same_text(posting.description, _text(row)):
+        if row["company"] != posting.company and not _same_text(posting.description, _text(row)):
             continue
         # One closed for a dead page may be another opening's title by now, so its text has to agree, or it has to be recent.
         if row["status"] == "closed" and not (_same_text(posting.description, _text(row)) if posting.description.strip() and _text(row).strip()
                                               else (row["closed_out_at"] or "") >= _days_ago(LINK_ASKED_AGAIN_DAYS)):
             continue
-        if how == "link":
-            fits = bool(posting.url) and postings.same_posting(row["url"] or "") == postings.same_posting(posting.url) != ""
-        elif how == "alone":
+        if how == "alone":
             role = (posting.company, norm_title(posting.title))
             others = _listed_as(conn, *role) | {listing for listing, named in (fresh or {}).items() if named == role}
             fits = (not (row["location"] or "").strip() and not others - {(key, posting.source_id)}
@@ -2367,7 +2432,7 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool = False, how: 
 
 def meet_again(conn, company: str, title: str, location: str, url: str = "") -> None:
     """Forget the postings your filters left out that are this one, which you've just added: the same company, however
-    its name is spelled, and title, and its town or its link. With no place, the only one the company lists. The next
+    its name is spelled, at its link, or with its title and its town. With no place, the only one the company lists. The next
     board check then meets its listing as a new one, and _attach_to_existing links the two, so Pyrite sees it come down
     (#771). The same title in another town is another opening, and stays left out."""
     alone = not location.strip() and len(_listed_as(conn, company, title)) == 1
@@ -2375,9 +2440,8 @@ def meet_again(conn, company: str, title: str, location: str, url: str = "") -> 
     spelled, names = _spellings(conn, "rejected", company)
     same = [(row["source_key"], row["source_id"]) for row in conn.execute(
         f"SELECT source_key, source_id, title, location FROM rejected WHERE {spelled} AND title IS NOT NULL", names).fetchall()
-        if norm_title(row["title"]) == norm_title(title) and (
-            alone or nearby.same_town(location, row["location"] or "")
-            or re.search(rf"(?<![\w-]){re.escape(row['source_id'])}(?![\w-])", url))]
+        if _holds_id(url, row["source_id"])
+        or (norm_title(row["title"]) == norm_title(title) and (alone or nearby.same_town(location, row["location"] or "")))]
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", same)
 
 
@@ -2567,10 +2631,25 @@ def _boards_text(conn, job) -> bool:
     return _print(text) in says | ({_print(job["board_text"])} if job["board_text"] else set())
 
 
+def _scam(conn, job) -> tuple[tuple[str, ...], str]:
+    """The scam tells in a job's posting, read as its board's only where its text is, and the sentence with the first."""
+    text = job["description"] or ""
+    watched = bool(quality.scam_signs(text)) and _boards_text(conn, job)
+    signs = quality.scam_signs(text, watched=watched)
+    return signs, quality.scam_sentence(text, watched) if signs else ""
+
+
 def scam_signs(conn, job) -> list[str]:
-    """The scam tells in a job's posting, read as its board's only where its text is."""
-    signs = quality.scam_signs(job["description"] or "")
-    return list(quality.scam_signs(job["description"] or "", watched=True) if signs and _boards_text(conn, job) else signs)
+    """The scam tells in a job's posting. Empty means none."""
+    return list(_scam(conn, job)[0])
+
+
+def marks(conn, row, job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """What the page and a run say of a job from its record and not its words alone: a scam's tells, and why one past its
+    closing date is still here. `job` is the row with its signals, `row` as the database has it."""
+    signs, sentence = _scam(conn, row)
+    return {"scam_signs": list(signs), "scam_said": sentence,
+            "kept_past": kept_past(conn, row, cfg) if job["deadline_expired"] and job["status"] in NOT_SENT else ""}
 
 
 def judge(conn, row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
@@ -2585,7 +2664,7 @@ def judge(conn, row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
     # Only one already left out for its date is held to it here: the sweep passes on any other instead (settle_expired).
     late = row["left_out"] == "expired" and gate(row["description"] or "", place=row["location"] or "", places=deadline.your_places(cfg),
                                                  link=row["url"] or "", title=row["title"])
-    return verdict, quality.rejection(row["title"], row["description"] or "") or ("scam" if scam_signs(conn, row) else "") or late or ""
+    return verdict, quality.rejection(row["title"], row["description"] or "") or late or ""
 
 
 def _unmeasured_place(reason: str, row, cfg: dict[str, Any]) -> bool:
@@ -2816,8 +2895,7 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
 
     verdict = scoring.evaluate(posting.title, posting.location, posting.workplace, posting.description, cfg, posting.company,
                                link=posting.url)
-    # A posting can pass every filter and still be no opening: a talent pool, or a scam on a board you added. Or it can
-    # be one too late to apply for.
+    # A posting can pass every filter and still be no opening, as a talent pool is, or one too late to apply for.
     reason, sentence = (verdict.reason, "") if not verdict.keep else _wording(posting.title, posting.description, posting.location, posting.url, cfg)
     overruled = reason in WORDING and _kept_twin(conn, posting, key)
     if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason or overruled):

@@ -47,6 +47,14 @@ ENTRY_POINTS = ("__main__.py",)
 
 
 class Layers(unittest.TestCase):
+    def test_no_module_gives_one_constant_two_values(self):
+        """A constant given again further down a long file changes what everything above it reads, with nothing to see at either place."""
+        for where, path in modules():
+            names = [target.id for node in ast.parse(path.read_text(encoding="utf-8")).body if isinstance(node, (ast.Assign, ast.AnnAssign))
+                     for target in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(target, ast.Name)]
+            with self.subTest(where):
+                self.assertEqual(sorted({name for name in names if names.count(name) > 1}), [])
+
     def test_absolute_imports_count_as_well_as_relative_ones(self):
         for source in ("from .cli import main", "from . import cli", "from pyrite.cli import main",
                        "from pyrite import cli", "import pyrite.cli", "import pyrite.cli as c",

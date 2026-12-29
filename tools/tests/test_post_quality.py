@@ -10,6 +10,11 @@ from pyrite import deadline, discover, quality, score, server, sources, store
 FIRMWARE = "firmware embedded c++ python robot hardware"
 
 
+def reads_as(title, text):
+    """What a posting on a board you watch reads as: "not_open", which leaves it out, or "scam", which only marks it."""
+    return quality.rejection(title, text) or ("scam" if quality.scam_signs(text, watched=True) else "")
+
+
 class NoOpening(unittest.TestCase):
     """Wording taken from real postings, with the employer left out."""
 
@@ -40,9 +45,9 @@ class NoOpening(unittest.TestCase):
                      "Applications are reviewed on a rolling basis."):
             self.assertFalse(quality.evergreen(text), text)
 
-    def test_a_posting_that_says_it_has_no_opening_is_dropped_before_one_that_looks_like_a_scam(self):
+    def test_no_opening_drops_a_posting_and_a_scams_tells_do_not(self):
         self.assertEqual(quality.rejection("General Application", "Interviews are held over Telegram."), "not_open")
-        self.assertEqual(quality.rejection("Firmware Engineer", "Interviews are held over Telegram."), "scam")
+        self.assertEqual(quality.rejection("Firmware Engineer", "Interviews are held over Telegram."), "")
         self.assertEqual(quality.rejection("Firmware Engineer", FIRMWARE), "")
 
 
@@ -167,33 +172,33 @@ class OneSentence(unittest.TestCase):
         text = lambda said: f"{FIRMWARE}. {said} Benefits."
         for said in self.NO_OPENING:
             with self.subTest(said):
-                self.assertEqual(quality.rejection("Firmware Engineer", text(said)), "not_open")
+                self.assertEqual(reads_as("Firmware Engineer", text(said)), "not_open")
         for said in (*self.SCAM, *self.FRAUD_BESIDE):
             with self.subTest(said):
-                self.assertEqual(quality.rejection("Firmware Engineer", text(said)), "scam")
+                self.assertEqual(reads_as("Firmware Engineer", text(said)), "scam")
         for said in (*self.AN_OPENING, *self.NO_SCAM, *self.FRAUD_NOTICE):
             with self.subTest(said):
-                self.assertEqual(quality.rejection("Firmware Engineer", text(said)), "")
+                self.assertEqual(reads_as("Firmware Engineer", text(said)), "")
         for gone, rows in (("expired", self.THE_POSTING), ("", self.SOMETHING_ELSE)):
             for said in rows:
                 with self.subTest(said):
                     self.assertEqual(discover.gate(text(said), date(2026, 12, 23), place="Austin, TX"), gone)
 
     def test_a_notice_excuses_only_what_its_own_sentence_gives_to_the_frauds(self):
-        self.assertEqual([said for said in self.NOTICES if quality.rejection("Data Entry Clerk", f"{FIRMWARE}. {said}. Benefits.")], [])
+        self.assertEqual([said for said in self.NOTICES if reads_as("Data Entry Clerk", f"{FIRMWARE}. {said}. Benefits.")], [])
         for notice in self.NOTICES:
             for own in self.ITS_OWN:
                 for text in (f"{notice}, {own}.", f"{notice}; {own}.", f"{notice} - {own}.", f"{notice} and {own}.", f"{notice}, but {own}.", f"{notice} ({own}).", f"{notice} while {own}."):
                     with self.subTest(text):
-                        self.assertEqual(quality.rejection("Data Entry Clerk", text), "scam")
+                        self.assertEqual(reads_as("Data Entry Clerk", text), "scam")
             for asked in self.SCAM[:3]:
                 with self.subTest(notice, asked=asked):
-                    self.assertEqual(quality.rejection("Data Entry Clerk", f"{notice}. {asked}"), "scam")
+                    self.assertEqual(reads_as("Data Entry Clerk", f"{notice}. {asked}"), "scam")
 
     def test_a_notice_is_let_off_only_on_a_board_you_watch(self):
         """Its employer writes that board. A posting pasted in from anywhere can carry the notice and ask in words no list has."""
         text = "Fraudulent recruiters may conduct interviews over Telegram. Dana does the same on Tuesdays."
-        self.assertEqual(quality.rejection("Data Entry Clerk", text), "")
+        self.assertEqual(reads_as("Data Entry Clerk", text), "")
         for said in (text, *self.FRAUD_NOTICE, *self.FRAUD_BESIDE):
             with self.subTest(said):
                 self.assertNotEqual(quality.scam_signs(said), ())
@@ -281,14 +286,15 @@ class SweepDropsWhatIsNoOpening(Base):
     def posting(self, sid, desc=FIRMWARE, title="Principal Firmware Engineer"):
         return sources.Posting("greenhouse:acme", sid, "Acme", title, "Madison, WI", "", "https://x.test/1", desc)
 
-    def test_a_talent_pool_and_a_scam_are_dropped_and_counted(self):
+    def test_a_talent_pool_is_dropped_and_counted_and_a_scam_comes_in_marked(self):
         stub_feed(None, [self.posting("1"),
                          self.posting("2", f"{FIRMWARE}. While we don't have an open position at the moment, we're growing our network."),
                          self.posting("3", f"{FIRMWARE}. Interviews are conducted over Telegram.")])
         stats = discover.run(conn=self.conn, cfg=self.cfg)
-        self.assertEqual((stats["new"], stats["rejected"]["not_open"], stats["rejected"]["scam"]), (1, 1, 1))
-        reasons = dict(self.conn.execute("SELECT source_id, reason FROM rejected").fetchall())
-        self.assertEqual((reasons["2"], reasons["3"]), ("not_open", "scam"))
+        self.assertEqual((stats["new"], stats["rejected"]["not_open"], stats["rejected"].get("scam", 0)), (2, 1, 0))
+        self.assertEqual([tuple(row) for row in self.conn.execute("SELECT source_id, reason FROM rejected")], [("2", "not_open")])
+        self.assertEqual({row["source_id"]: discover.scam_signs(self.conn, row) for row in self.conn.execute("SELECT * FROM jobs")},
+                         {"1": [], "3": ["Wants you to talk over a chat app"]})
 
     def test_rescore_leaves_out_a_stored_posting_that_says_it_has_no_opening(self):
         self.add(source_id="9", title="Principal Firmware Engineer", location="Madison, WI",
@@ -366,7 +372,7 @@ class OnTheDashboard(Base):
         state = server.build_state(self.conn, CFG)
         order = next(o for o in state["orders"] if o["job_id"] == job)
         self.assertEqual((order["kind"], order["rank"]), ("Possible scam", 0))
-        self.assertIn("chat app", order["detail"])
+        self.assertIn("“A training fee is required.”", order["detail"])
 
     def test_a_listing_the_last_sweep_missed_is_unconfirmed_and_not_new(self):
         missed = self.add(source_id="1", posted_at=date.today().isoformat(), last_seen="2026-01-01T00:00:00+00:00")

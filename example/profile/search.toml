@@ -47,7 +47,8 @@ quiet_days = 30      # flag as probably ghosted after this long
 ghost_after_down_days = 14  # a sent job whose posting has been down this long, with nothing heard, counts as ghosted; 0 turns it off
 fix_attempts = 6     # failed assays before the daily run stops retrying a draft, until you ask for it again
 decide_days = 5      # a deadline this close puts "tailor it or pass" on the to-do list, and the run judges and tailors it first
-# A posting whose own firm deadline has passed is passed on by the next pan, and a new one isn't stored at all.
+# A posting whose own firm deadline has passed is passed on by the next pan unless its board still lists it, and a new one
+# isn't stored at all.
 # "Accepted at least until" is a floor, not a deadline: past it, the job shows as closing any day instead.
 
 # Which Claude model judges postings and writes drafts, and how hard it thinks, for the daily run, Refresh resume and

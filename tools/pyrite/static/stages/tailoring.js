@@ -82,13 +82,15 @@ function tailoringRunWhen(k, next) {
 // The jobs the run leaves out, your picks first and then by priority, as the line would have them.
 const tailoringBefore = (a, b) => (b.priority || 0) - (a.priority || 0) || b.rank - a.rank;
 
-// Why the run leaves a job out, as the server says: its deadline has passed, one of your dealbreakers holds it back, you
+// Why the run leaves a job out, as the server says: its deadline has passed, its posting has a scam's tells, one of your dealbreakers holds it back, you
 // edited its draft by hand, or its documents couldn't be built, or its posting holds no job. A sent job is never rewritten, whatever its status says.
 function tailoringLeftWhy(job) {
   if (job.applied_at) return "You've sent this one, so no run rewrites it.";
   if (job.queue_skip === "expired") {
-    return `${bothDaysGone(job) ? bothDays(job).replace(/\.$/, "") : `Its deadline, ${dayName(job.deadline)}, has passed`}, so the next board check passes on it. Tailor it anyway if the posting is still open.`;
+    const passed = bothDaysGone(job) ? bothDays(job).replace(/\.$/, "") : `Its deadline, ${dayName(job.deadline)}, has passed`;
+    return `${passed}${job.kept_past ? `. ${job.kept_past.replace(/\.$/, "")}` : ", so the next board check passes on it"}. Tailor it anyway if the posting is still open.`;
   }
+  if (job.queue_skip === "scam") return "Its posting has a scam's signs, so no run tailors it by itself. Check it on the company's own site, then tailor it anyway or pass.";
   if (job.queue_skip === "dealbreaker") {
     const said = (job.dealbreakers || []).map((hit) => hit.label).join("; ");
     return `Your dealbreakers hold it back${said ? `: ${said}` : ""}. Pass on it, or tailor it anyway.`;
@@ -209,7 +211,7 @@ function tailoringPills(job, risk) {
   if (job.rework) pills.push(pill("warn", "Rework", job.rework));
   if (tailoringRefreshing(job)) pills.push(tailoringRewriting(job));
   if (job.posting_closed_at) pills.push(pill("bad", "Posting down", `The posting came down around ${shortDate(job.posting_closed_at)}. A run still writes it unless you pass.`));
-  if ((job.scam_signs || []).length) pills.push(pill("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't.`));
+  if ((job.scam_signs || []).length) pills.push(pill("bad", "Possible scam", postingScam(job)));
   if (job.ghost_risk) pills.push(pill("bad", "Possible ghost", `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof.`));
   return [...pills, ...historyPills(job)].filter(Boolean);
 }
