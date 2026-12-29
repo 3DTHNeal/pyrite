@@ -32,8 +32,28 @@ profileStep("history", {
       el.addEventListener("input", () => { onInput(el.value); changed(); });
       return el;
     };
-    const remove = (label, onClick) => h("button", { class: "btn small danger", type: "button", "aria-label": label, title: label, disabled: off,
-      onclick: () => { onClick(); draw(); changed(); } }, "✕");
+    // `lines` is what goes out of the master resume with it, which is asked about first.
+    const remove = (label, onClick, lines = [], keep = "") => h("button", { class: "btn small danger", type: "button", "aria-label": label, title: label,
+      disabled: off, onclick: async () => {
+        if (lines.length && !await askLines(lines, keep)) return;
+        onClick();
+        draw();
+        changed();
+      } }, "✕");
+    const askLines = (lines, keep) => new Promise((done) => {
+      let go = false;
+      const box = h("dialog", { class: "dialog", "aria-labelledby": "lines-title" },
+        h("h2", { id: "lines-title" }, `This also takes ${lines.length} line${lines.length === 1 ? "" : "s"} out of your master resume.`),
+        h("ul", { class: "which-sent" }, lines.map((line) => h("li", {}, line.replace(/^\s*[-*+•]\s+/, "")))),
+        keep === "Keep the role" ? h("p", { class: "muted" }, "To move the role to another employer, remove it here and add it there with the same dates. Its lines go with it.") : null,
+        h("div", { class: "row" },
+          h("button", { class: "btn danger", type: "button", onclick: () => { go = true; box.close(); } }, "Remove them"),
+          h("button", { class: "btn", type: "button", autofocus: true, onclick: () => box.close() }, keep)));
+      box.addEventListener("close", () => { box.remove(); done(go); });
+      document.body.append(box);
+      box.showModal();
+    });
+    const under = (employer) => data.resume_lines[employer.line] || { all: [], roles: {} };
 
     const list = h("div", { class: "stack" });
     let focusNext = null;
@@ -41,15 +61,17 @@ profileStep("history", {
       fill(list, form.employers.map((employer, ei) => {
         const name = input(employer.name, "Employer", (v) => { employer.name = v; }, { class: "profile-employer-name" });
         if (focusNext && focusNext.employer === employer && focusNext.name) setTimeout(() => name.focus());
+        const addRole = h("button", { class: "btn small", type: "button", disabled: off, onclick: () => {
+          const role = { line: null, title: "", place: employer.roles[0] ? employer.roles[0].place : "", start: "", end: "" };
+          employer.roles.unshift(role);
+          focusNext = { role };
+          draw();
+        } }, "+ Add a role");
+        if (focusNext && focusNext.without === employer) setTimeout(() => addRole.focus());
         return h("div", { class: "profile-employer" },
-          h("div", { class: "row" }, name, h("span", { class: "spacer" }),
-            h("button", { class: "btn small", type: "button", disabled: off, onclick: () => {
-              const role = { line: null, title: "", place: employer.roles[0] ? employer.roles[0].place : "", start: "", end: "" };
-              employer.roles.unshift(role);
-              focusNext = { role };
-              draw();
-            } }, "+ Add a role"),
-            remove(`Remove ${employer.name || "this employer"}`, () => form.employers.splice(ei, 1))),
+          h("div", { class: "row" }, name, h("span", { class: "spacer" }), addRole,
+            remove(`Remove ${employer.name || "this employer"}`, () => { form.employers.splice(ei, 1); setTimeout(() => addEmployer.focus()); },
+              under(employer).all, "Keep the employer")),
           h("div", { class: "profile-role profile-role-head", "aria-hidden": "true" },
             h("span", {}, "Title"), h("span", {}, "Place"), h("span", {}, "From"), h("span", {}, "To"), h("span", {})),
           employer.roles.map((role, ri) => {
@@ -59,7 +81,8 @@ profileStep("history", {
               input(role.place, "Place", (v) => { role.place = v; }),
               input(role.start, "From", (v) => { role.start = v; }, { placeholder: "Jan 2020" }),
               input(role.end, "To, empty for Present", (v) => { role.end = v; }, { placeholder: "Present" }),
-              remove(`Remove ${role.title || "this role"}`, () => employer.roles.splice(ri, 1)));
+              remove(`Remove ${role.title || "this role"}`, () => { employer.roles.splice(ri, 1); focusNext = { without: employer }; },
+                under(employer).roles[role.line], "Keep the role"));
           }));
       }));
       fill(others, form.other.map((line, oi) => h("div", { class: "profile-other" },

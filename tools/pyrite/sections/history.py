@@ -1,10 +1,12 @@
 """Work history: each employer and role in facts.md, and the headings the master resume writes for them."""
 import re
 from collections import Counter
+from collections.abc import Callable
 from typing import Any
 
 from .. import factsdoc, profile, tomledit
 from ..steps import Draft, Plan, Unreadable, _heads, _list, _one_line, _section_end, _value, _written, drafter, view_part
+from ..util import plural
 
 # A role that starts more than this many months after the one before it ends is noted as a gap.
 GAP_MONTHS = 3
@@ -594,48 +596,38 @@ def _left_of(doc: factsdoc.Doc, run: tuple[int, int], heads: list[str]) -> list[
     return [", ".join(row) for row in rows if row]
 
 
-def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdoc.Employer]) -> tuple[str, list[str]]:
-    """profile/resume.md with its headings changed to match the Timeline: renamed, re-dated, added and removed."""
-    from ..resumeimport import _role_line  # Here, since resumeimport reads this module's patterns.
+def _over_an_employer(row: str) -> bool:
+    return row.startswith(("### ", "## ", "# "))
 
-    doc = factsdoc.Doc(text)
-    heads = _heads(doc)
-    sep = next((h["dates"]["sep"] for h in heads if h["dates"]), " – ")
-    plan = Plan()
-    notes: list[str] = []
-    path = profile.FILES["resume"]
-    top = lambda row: row.startswith(("### ", "## ", "# "))
-    any_heading = lambda row: row.startswith("#")
 
-    def role_heads(employer: dict[str, Any]) -> list[dict[str, Any]]:
-        end = _block_end(doc, employer["line"], top)
-        return [h for h in heads if h["level"] == 4 and employer["line"] < h["line"] < end]
+def _role_heads(doc: factsdoc.Doc, heads: list[dict[str, Any]], employer: dict[str, Any]) -> list[dict[str, Any]]:
+    end = _block_end(doc, employer["line"], _over_an_employer)
+    return [h for h in heads if h["level"] == 4 and employer["line"] < h["line"] < end]
 
-    def find_role(employer: dict[str, Any], role: factsdoc.Role) -> dict[str, Any] | None:
-        under = role_heads(employer)
-        exact = [h for h in under if h["parts"][0] == role.title and h["start"] == _value(role.start)
-                 and h["end"] == _value(role.end)]
-        if exact:
-            return exact[0]
-        named = [h for h in under if h["parts"][0] == role.title]
-        return named[0] if len(named) == 1 else None
 
-    def new_role_head(role: dict[str, Any]) -> str:
-        return _role_line(role["title"], role["place"], f"{role['start'][1]}{sep}{role['end'][1]}")
+def _find_role(doc: factsdoc.Doc, heads: list[dict[str, Any]], employer: dict[str, Any], role: factsdoc.Role) -> dict[str, Any] | None:
+    """The heading a role of the Timeline's has under its employer's."""
+    under = _role_heads(doc, heads, employer)
+    exact = [h for h in under if h["parts"][0] == role.title and h["start"] == _value(role.start) and h["end"] == _value(role.end)]
+    if exact:
+        return exact[0]
+    named = [h for h in under if h["parts"][0] == role.title]
+    return named[0] if len(named) == 1 else None
 
-    def fields(head: str) -> list[str]:
-        return [part.strip() for part in head.split("|") if part.strip()]
 
-    # Each employer's own heading. One worked at twice has two of the same name, told apart by their dates and roles.
-    # Those in the Timeline already take theirs first, and one new to it may have what's left.
+def _own_heads(doc: factsdoc.Doc, heads: list[dict[str, Any]], moves: list[dict[str, Any]],
+               removed: list[factsdoc.Employer]) -> tuple[dict[str, list[dict[str, Any]]], dict[int, dict[str, Any]], set[int]]:
+    """Each employer's own heading, by id() of the Employer, or of the move that adds one, with the headings of each name and the
+    employers that can't be told apart. One worked at twice has two of the same name, told apart by their dates and roles.
+    Those in the Timeline already take theirs first, and one new to it may have what's left."""
     named: dict[str, list[dict[str, Any]]] = {}
     for h in heads:
         if h["level"] == 3:
             named.setdefault(h["parts"][0], []).append(_stint(
-                h["line"], [(r["parts"][0], r["start"], r["end"]) for r in role_heads(h)], (h["start"], h["end"]) if h["dates"] else None))
+                h["line"], [(r["parts"][0], r["start"], r["end"]) for r in _role_heads(doc, heads, h)], (h["start"], h["end"]) if h["dates"] else None))
     by_line = {h["line"]: h for h in heads}
     settled = [*removed, *(move["old"] for move in moves if move["old"] is not None)]
-    own: dict[int, dict[str, Any]] = {}  # By id() of the Employer, or of the move that adds one.
+    own: dict[int, dict[str, Any]] = {}
     unclear: set[int] = set()
     for name, headings in named.items():
         old_stints = [_stint(id(e), [(r.title, _value(r.start), _value(r.end)) for r in e.roles], (_value(e.start), _value(e.end)))
@@ -650,6 +642,85 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
             pairs |= more
         own |= {key: by_line[line] for key, line in pairs.items()}
         unclear |= unsure
+    return named, own, unclear
+
+
+def _under(doc: factsdoc.Doc, head: dict[str, Any], stop: Callable[[str], bool]) -> list[str]:
+    """The lines under a heading that go with it, and no other heading."""
+    rows = (doc.bare(index) for index in range(head["line"] + 1, _block_end(doc, head["line"], stop)))
+    return [row for row in rows if row.strip() and not row.strip().startswith("#")]
+
+
+def _is_heading(row: str) -> bool:
+    return row.startswith("#")
+
+
+def _resume_lines(texts: dict[str, Any], cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """What taking an employer or a role off takes out of the master resume with its heading: the lines under it, by the
+    line each has in facts.md."""
+    doc = factsdoc.Doc(texts["resume"])
+    heads = _heads(doc)
+    employers = factsdoc.Doc(texts["facts"]).timeline(profile.known_titles(cfg, texts))[0]
+    _, own, _ = _own_heads(doc, heads, [], employers)
+    found: dict[str, dict[str, Any]] = {}
+    for employer in employers:
+        head = own.get(id(employer))
+        if head:
+            roles = {str(role.line): _find_role(doc, heads, head, role) for role in employer.roles}
+            found[str(employer.line)] = {"all": _under(doc, head, _over_an_employer),
+                                         "roles": {line: _under(doc, role, _is_heading) for line, role in roles.items() if role}}
+    return found
+
+
+def _carried(doc: factsdoc.Doc, heads: list[dict[str, Any]], own: dict[int, dict[str, Any]], moves: list[dict[str, Any]],
+             removed: list[factsdoc.Employer], notes: list[str]) -> dict[int, tuple[list[str], str]]:
+    """What was done in each role taken off that's added again with the same dates, under another employer or title, with the note
+    that says so: it goes with the role, by id() of the new one. Of two with the same dates, each goes with the one of its title."""
+    gone = [(role, under) for employer, roles in [*((e, e.roles) for e in removed), *((m["old"], m["removed"]) for m in moves if m["old"] is not None)]
+            if (head := own.get(id(employer))) for role in roles
+            if (at := _find_role(doc, heads, head, role)) and (under := _under(doc, at, _is_heading))]
+    added = [(move["name"], pair["new"]) for move in moves for pair in move["roles"] if pair["old"] is None]
+    carried: dict[int, tuple[list[str], str]] = {}
+    for was, under in gone:
+        dates = (_value(was.start), _value(was.end))
+        dated = fits = [(name, new) for name, new in added if (new["start"][0], new["end"][0]) == dates]
+        if len(fits) > 1 or sum((_value(other.start), _value(other.end)) == dates for other, _ in gone) > 1:
+            fits = [(name, new) for name, new in fits if new["title"].casefold() == was.title.casefold()]
+        if len(fits) == 1 and id(fits[0][1]) not in carried:
+            name, new = fits[0]
+            carried[id(new)] = under, (f"Kept {plural(len(under), 'line')} from “{was.title}” under “{new['title']}” at {name}, which has the same "
+                                       "dates. If it's another job, take them out of your master resume.")
+        elif dated:
+            notes.append(f"More than one role has the dates of “{was.title}”, so the {plural(len(under), 'line')} under it went with it. If it was "
+                         "one you added, put them back under it in your master resume.")
+    return carried
+
+
+def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdoc.Employer]) -> tuple[str, list[str]]:
+    """profile/resume.md with its headings changed to match the Timeline: renamed, re-dated, added and removed."""
+    from ..resumeimport import _role_line  # Here, since resumeimport reads this module's patterns.
+
+    doc = factsdoc.Doc(text)
+    heads = _heads(doc)
+    sep = next((h["dates"]["sep"] for h in heads if h["dates"]), " – ")
+    plan = Plan()
+    notes: list[str] = []
+    path = profile.FILES["resume"]
+
+    def new_role_head(role: dict[str, Any]) -> str:
+        return _role_line(role["title"], role["place"], f"{role['start'][1]}{sep}{role['end'][1]}")
+
+    def fields(head: str) -> list[str]:
+        return [part.strip() for part in head.split("|") if part.strip()]
+
+    named, own, unclear = _own_heads(doc, heads, moves, removed)
+    carried = _carried(doc, heads, own, moves, removed, notes)
+
+    def with_lines(role: dict[str, Any]) -> list[str]:
+        under, note = carried.pop(id(role), ([], ""))
+        if note:
+            notes.append(note)
+        return [new_role_head(role), *under]
 
     def which(name: str, start: str, end: str) -> str:
         """An employer as a note names it: with its dates where the resume has a heading of that name that isn't its."""
@@ -663,7 +734,7 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
         head = own.get(id(employer))
         label = which(employer.name, employer.start, employer.end)
         if head:
-            plan.delete(head["line"], _block_end(doc, head["line"], top))
+            plan.delete(head["line"], _block_end(doc, head["line"], _over_an_employer))
         elif id(employer) in unclear:
             notes.append(cant_tell(label))
         else:
@@ -684,21 +755,21 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
 
     def put(run: tuple[int, int], block: list[str]) -> None:
         plan.delete(*run)
-        plan.insert(run[0], [*block, *_left_of(doc, run, block)])
+        plan.insert(run[0], [*block, *_left_of(doc, run, [row for row in block if _is_heading(row)])])
         loose.remove(run)
 
     def add_roles(employer: dict[str, Any], roles: list[dict[str, Any]]) -> None:
         """Head these roles under an employer's heading: over the loose lines that name one, else, where no role is headed there
         yet, the first goes over what was done there, and the rest after it."""
-        end = _block_end(doc, employer["line"], top)
+        end = _block_end(doc, employer["line"], _over_an_employer)
         placed = in_place(roles, employer["line"], end)
         for role, run in placed:
-            put(run, [new_role_head(role)])
+            put(run, with_lines(role))
         rest = [role for role in roles if role not in [role for role, _ in placed]]
-        if rest and not placed and not role_heads(employer):
-            plan.insert(employer["line"] + 1, [new_role_head(rest.pop(0))])
+        if rest and not placed and not _role_heads(doc, heads, employer):
+            plan.insert(employer["line"] + 1, with_lines(rest.pop(0)))
         if rest:
-            plan.insert(end, [new_role_head(role) for role in rest])
+            plan.insert(end, [row for role in rest for row in with_lines(role)])
     for index, move in enumerate(moves):
         old, roles = move["old"], move["roles"]
         if old is None:
@@ -709,7 +780,7 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
                 continue
             mine = own.get(id(move))
             if mine is not None:
-                under = role_heads(mine)
+                under = _role_heads(doc, heads, mine)
                 new: list[dict[str, Any]] = []
                 for pair in roles:
                     role = pair["new"]
@@ -725,7 +796,7 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
                 add_roles(mine, new)
                 continue
             start, end = _span_text([r["new"] for r in roles])
-            block = [f"### {move['name']} | {start}{sep}{end}", *(new_role_head(r["new"]) for r in roles)]
+            block = [f"### {move['name']} | {start}{sep}{end}", *(row for r in roles for row in with_lines(r["new"]))]
             placed = in_place([r["new"] for r in roles], 0, last, move["name"])
             if placed:
                 others = [role for r in roles if (role := r["new"]) not in [role for role, _ in placed]]
@@ -735,9 +806,9 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
                 over = [sum(at < run[0] for at in between) for _, run in placed]
                 for stretch in ([pair for pair, n in zip(placed, over, strict=True) if n == above_it] for above_it in sorted(set(over))):
                     start, end = _span_text([*others, *(role for role, _ in stretch)])
-                    above = [f"### {move['name']} | {start}{sep}{end}", *map(new_role_head, others)]
+                    above = [f"### {move['name']} | {start}{sep}{end}", *(row for role in others for row in with_lines(role))]
                     for role, run in stretch:
-                        put(run, [*above, new_role_head(role)])
+                        put(run, [*above, *with_lines(role)])
                         above, others = [], []
                 continue
             after = next((own[id(m["old"])] for m in moves[index + 1:] if id(m["old"]) in own), None)
@@ -771,25 +842,25 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
         if parts != head["parts"]:
             plan.set(head["line"], head["prefix"] + " | ".join(parts))
         for was in move["removed"]:
-            found = find_role(head, was)
+            found = _find_role(doc, heads, head, was)
             if found:
-                plan.delete(found["line"], _block_end(doc, found["line"], any_heading))
+                plan.delete(found["line"], _block_end(doc, found["line"], _is_heading))
             else:
                 notes.append(f"{path} has no #### heading for {was.title} at {old.name}, so nothing was removed there.")
         added: list[dict[str, Any]] = []
         for at, pair in enumerate(roles):
             was, role = pair["old"], pair["new"]
             if was is None:
-                if not role_heads(head) or in_place([role], head["line"], _block_end(doc, head["line"], top)):
+                if not _role_heads(doc, heads, head) or in_place([role], head["line"], _block_end(doc, head["line"], _over_an_employer)):
                     added.append(role)
                     continue
-                following = next((find_role(head, p["old"]) for p in roles[at + 1:] if p["old"] is not None
-                                  and find_role(head, p["old"])), None)
-                plan.insert(following["line"] if following else _block_end(doc, head["line"], top), [new_role_head(role)])
+                following = next((_find_role(doc, heads, head, p["old"]) for p in roles[at + 1:] if p["old"] is not None
+                                  and _find_role(doc, heads, head, p["old"])), None)
+                plan.insert(following["line"] if following else _block_end(doc, head["line"], _over_an_employer), with_lines(role))
                 continue
             if not _role_changed(was, role):
                 continue
-            found = find_role(head, was)
+            found = _find_role(doc, heads, head, was)
             if found is None:
                 notes.append(f"{path} has no #### heading for {was.title} at {old.name}, so it wasn't changed there.")
                 continue
@@ -812,12 +883,12 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
 
 @view_part("history")
 def _history_view(texts: dict[str, str], cfg: dict[str, Any]) -> dict[str, Any]:
-    """Where the resume's headings are checked from, the lines every resume should include, the headings with no job
-    under them, and those that read as a job the Timeline lacks."""
+    """Where the resume's headings are checked from, the lines every resume should include, what each job has under its
+    heading in the master resume, the headings with no job under them, and those that read as a job the Timeline lacks."""
     guard = cfg.get("guard", {})
     heading = str(guard.get("heading_source", "") or "")
     heads = [(head["job"], {part: head[part] for part in ("file", "line", "text")}) for head in _jobless(texts, cfg)]
     return {"heading_source": {"path": heading, "written": _written(heading)},
             "expected": [{"text": str(item.get("text", "")), "label": str(item.get("label", ""))}
                          for item in guard.get("expected_on_resume", []) if isinstance(item, dict)],
-            "jobless": [head for job, head in heads if not job], "unlisted": [head for job, head in heads if job]}
+            "resume_lines": _resume_lines(texts, cfg), "jobless": [head for job, head in heads if not job], "unlisted": [head for job, head in heads if job]}
