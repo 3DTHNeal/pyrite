@@ -1736,6 +1736,14 @@ def expired(info: dict[str, Any]) -> bool:
     return days is not None and days < 0 and bool(info.get("deadline_firm", True)) and not info.get("deadline_kept")
 
 
+def past(info: dict[str, Any]) -> bool:
+    """Whether a posting's closing date has gone by, sure or not, so it's never put forward: what `expired` says, and one you
+    kept anyway or whose year is a guess. A floor gone by isn't, nor a day in words that may be about something else."""
+    days = info.get("days_to_deadline")
+    return (days is not None and days < 0 and not info.get("deadline_unsure")
+            and bool(info.get("deadline_firm", True) or (info.get("deadline_gone") and not info.get("deadline_put_off"))))
+
+
 def decide_soon(info: dict[str, Any], window: int = DECIDE_DAYS) -> bool:
     """Whether the tailor-or-pass decision is due: the deadline is within the window, or a floor date has just passed.
     Not once a closing date has gone by, though one with no year or in unsure words is no reason to pass on the job either."""

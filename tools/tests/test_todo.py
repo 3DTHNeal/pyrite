@@ -55,6 +55,29 @@ class SendOrder(Base):
         self.assertEqual([o["text"].split(":")[0] for o in sends], ["Closing", "Strong"])
         self.assertIn("Apply by tomorrow", sends[0]["detail"])
 
+    def test_one_past_its_closing_date_never_leads(self):
+        gone = date.today() - timedelta(days=6)
+        for said in (f"Applications accepted until {spelled(gone)}.", f"Applications close {gone:%B} {gone.day}."):
+            with self.subTest(said):
+                self.conn.executescript("DELETE FROM events; DELETE FROM jobs")
+                self.ready("Past", "strong", 99, description=said)
+                self.ready("Older", "strong", 98, description=said)
+                self.assertFalse(any(o.get("first") for o in self.sends()))
+                self.ready("Open", "stretch", 40)
+                self.add(source_id="blocked", company="Quill", title="Test Engineer", status="needs_fix")
+                state = server.build_state(self.conn, CFG)
+                self.assertEqual([(o["text"].split(":")[0], bool(o.get("first"))) for o in self.sends(state)],
+                                 [("Open", True), ("Past", False), ("Older", False)])
+                self.assertEqual([o["kind"] for o in state["orders"]], ["Send", "Blocked", "Send", "Send"])
+                self.assertIn("the deadline for Past has passed", self.sends(state)[1]["detail"])
+                self.assertEqual({j["company"]: j.get("send_place") for j in state["jobs"] if j["status"] == "ready"}, {"Open": 1, "Past": 2, "Older": 3})
+
+    def test_nor_is_one_a_new_listing_to_look_at(self):
+        gone = date.today() - timedelta(days=6)
+        for name, said in (("Past", f"Applications accepted until {spelled(gone)}."), ("Open", "Firmware.")):
+            self.add(source_id=name, company=name, title="Firmware Engineer", description=said, posted_at=date.today().isoformat())
+        self.assertEqual([o["text"] for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "New listing"], ["Open: Firmware Engineer"])
+
     def test_the_first_to_send_is_marked_and_only_when_there_is_a_choice(self):
         self.ready("Kestrel", "stretch", 95)
         self.assertFalse(any(o.get("first") for o in self.sends()))  # One draft is no choice.

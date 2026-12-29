@@ -40,6 +40,15 @@ class StructuredData(unittest.TestCase):
         self.assertEqual((found["company"], found["title"], found["location"]), ("Acme Robotics", "Firmware Engineer", "Madison, WI"))
         self.assertEqual(found["description"], "Builds motor controllers.\n\n- Writes C\n\n- Reviews boards")
 
+    def test_a_name_the_page_escaped_once_too_often_is_read_as_it_shows(self):
+        for said, want in (("Smith &amp; Sons", "Smith & Sons"), ("Smith & Sons", "Smith & Sons"), ("O&#39;Hare", "O'Hare"), ("R&D Lead", "R&D Lead"),
+                           ("Copy&copywriting", "Copy&copywriting"), ("Lead&#8203;er", "Leader")):
+            with self.subTest(said):
+                found = link.parse(page({**POSTING, "title": said, "hiringOrganization": {"name": said}}))
+                self.assertEqual((found["title"], found["company"]), (want, want))
+        long = "<p>" + "Builds motor controllers. " * 40 + "</p>"
+        self.assertEqual(link.parse(f"<html><body><h1>Tools &amp;amp; Test Engineer</h1>{long}</body></html>")["title"], "Tools & Test Engineer")
+
     def test_a_posting_nested_in_a_graph_or_beside_other_data_is_found(self):
         site = {"@type": "WebSite", "name": "Acme"}
         for data in (({"@context": "https://schema.org", "@graph": [site, POSTING]},), ([site, POSTING],), (site, POSTING),

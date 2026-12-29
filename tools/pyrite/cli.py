@@ -565,9 +565,10 @@ def stop_on_signals() -> Iterator[None]:
             signal.signal(signum, handler)
 
 
-def _run_task(kind: str, wait: bool = False, args: str | None = None, scheduled: bool = False) -> None:
+def _run_task(kind: str, wait: bool = False, args: str | None = None, scheduled: bool = False, held: Callable[[Any], bool] | None = None) -> None:
     """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there. With `wait`, as
-    the daily run has, it first waits its turn behind a pan or the other writing run. One a timer starts, as `scheduled`
+    the daily run has, it first waits its turn behind a pan or the other writing run, and `held` is asked again then, since
+    you may have paused the runs meanwhile. One a timer starts, as `scheduled`
     says of the board check and the daily run, is shown on the dashboard as failed when it can't start, with why, rather
     than lost without a word (#289, #820)."""
     from . import tasks
@@ -596,6 +597,8 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None, scheduled:
                     if not store.busy(err):
                         raise
                 sys.exit(why)
+            if held and held(conn):
+                return
         if kind == tasks.CLAUDE and _on_terminal():
             from . import spend
 
@@ -800,7 +803,7 @@ def cmd_run(args):
         return
     with _tells("daily run"):
         if not _held(args, limits=True):
-            _run_task("claude", wait=True, scheduled=True)
+            _run_task("claude", wait=True, scheduled=True, held=lambda conn: _held(args, conn, limits=True))
 
 
 def cmd_generic(args):

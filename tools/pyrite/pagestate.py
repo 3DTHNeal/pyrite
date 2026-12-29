@@ -295,11 +295,16 @@ def _deadline_text(job: dict[str, Any]) -> str:
         return _first_day_text(job)
     first, later = deadline.label(job["deadline"]), deadline.label(job["deadline_later"])
     if deadline.both_gone(job):
-        return f"It took applications until {first}, then until {later}, and both have passed: check the posting is still open."
+        return f"It took applications until {first}, then until {later}, and both have passed{_kept_or_check(job)}"
     if job["days_to_deadline"] < 0:
         was = f"Its deadline was {first}" if job.get("deadline_put_off") else f"It took applications at least until {first}"
         return f"{was}, and it also says it takes applications until {later}."
     return f"{_first_day_text(job)} It also says it takes applications until {later}."
+
+
+def _kept_or_check(job: dict[str, Any]) -> str:
+    """What follows a closing date gone by: why the job is still here (discover.kept_past), or to look for yourself."""
+    return f". {job['kept_past']}" if job.get("kept_past") else ": check the posting is still open."
 
 
 def _first_day_text(job: dict[str, Any]) -> str:
@@ -308,7 +313,7 @@ def _first_day_text(job: dict[str, Any]) -> str:
     if days < 0 and not job.get("deadline_firm", True) and not job.get("deadline_gone"):
         return f"It took applications at least until {label}, so it may close any day."
     if days < 0:
-        return f"Its stated deadline, {label}, has passed: check the posting is still open."
+        return f"Its stated deadline, {label}, has passed{_kept_or_check(job)}"
     if not job.get("deadline_firm", True):
         # A floor, such as a priority date, isn't when it closes: it may stay open after it.
         when = "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"
@@ -530,8 +535,8 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         name = f"{job['company']}: {job['title']}"
         if job["scam_signs"] and job["status"] in NOT_SENT:
             orders.append({"rank": TODO_URGENT, "kind": "Possible scam", "job_id": job["id"], "text": name,
-                           "detail": "The posting itself: " + "; ".join(job["scam_signs"]).lower()
-                           + ". Real employers don't. Check it on the company's own site before you apply, or pass on it."})
+                           "detail": f"Its posting says “{job['scam_said']}” Unless that's a warning, "
+                                     "check it on the company's own site before you apply, or pass on it."})
         # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
         # is still ahead or over (#535), so it isn't said again here. Nor is an offer's answer-by day (offers.answer_orders).
         stepped = job["follow_up_due"] and not job["round_step"] and not offers.only_answer(job)
@@ -563,14 +568,19 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         elif job["status"] == "needs_fix":
             # One edit can make it a draft to send today, so it sits right after them (#589). This is the job's one item,
             # so a deadline that's close leads it, as it would lead Closing soon, unless a dealbreaker holds it back.
-            closes = _deadline_text(job) if job.get("decide_soon") and not dealbreakers.holds(job) else ""
+            late = deadline.past(job)
+            closes = _deadline_text(job) if (job.get("decide_soon") or late) and not dealbreakers.holds(job) else ""
             # As its card says, and as a draft to send does (#908).
-            orders.append({"rank": TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
+            orders.append({"rank": TODO_FIX if late else TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
                            "text": name, "drawer": "documents",
                            "detail": joined(_outside(job), closes, _blocked_words(job, fix_limit))})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
     # deadline is never cut off the end of the list, then strong fits before good or unjudged ones before stretch. Every one is listed,
-    # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
+    # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525). One past its
+    # closing date, which its board may list by mistake, goes after what can still be answered.
+    def send_rank(job: dict[str, Any]) -> int:
+        return TODO_CLOSING if soon(job) else TODO_FIX if deadline.past(job) else TODO_SEND
+
     ready = send_order(j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"])
     before_ready = len(orders)
     for job in ready:
@@ -593,11 +603,11 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                 what = " and ".join(part for part in (f"your {what} from before you changed it" if what else "",
                                                       " and ".join(f"“{words}”, which the job isn't called any more" for words in renamed)) if part)
                 old = f"It still has {what}, which Check again doesn't change, so change it with Edit on the job, or Draft again."
-                orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"],
+                orders.append({"rank": send_rank(job), "kind": "Check again", "job_id": job["id"],
                                "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), old, first),
                                "detail": joined(_deadline_text(job), old, first)})
                 continue
-            orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"], "action": "recheck",
+            orders.append({"rank": send_rank(job), "kind": "Check again", "job_id": job["id"], "action": "recheck",
                            "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), first),
                            "detail": joined(_deadline_text(job), job["changed_said"], "Check it again before you send it.", first)})
             continue
@@ -607,7 +617,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         # is tagged Send first, and the one after it says the comparison (#635).
         why = job.get("send_why", "") if any(order["kind"] == "Send" for order in orders) else ""
         detail = joined(outside, detail, why)
-        orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
+        orders.append({"rank": send_rank(job), "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job),
                        "whole": bool(why)})  # Its reason is shown whole, not cut to two lines (#609).
     # One written before you answered a gap it lists is marked on the item it has, with Got it beside it (#875). That leads,
@@ -622,7 +632,8 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         if said := kept.get(order["job_id"]):
             order.update(detail=joined(said, order["detail"]), whole=True, **({"own": joined(said, order["own"])} if "own" in order else {}))
     sends = [order for order in orders if order["kind"] == "Send"]
-    if len(sends) > 1:
+    past = {job["id"] for job in ready if deadline.past(job)}
+    if len(sends) > 1 and sends[0]["job_id"] not in past:
         # The one to send first, which the field report names too, and what to read before it goes. One alone is no choice.
         sends[0].update(first=True, read_first=read_first(sends[0]["worth_a_look"]))
     listed = {o["job_id"] for o in orders} | {job["id"] for o in orders for job in o.get("jobs", ())}
@@ -650,7 +661,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         orders.append({"rank": TODO_JUDGE, "kind": "Your call", "job_id": job["id"], "text": f"{job['company']}: {job['title']}",
                        "detail": job["judge_said"]})
         listed.add(job["id"])
-    fresh = sorted((j for j in jobs if j["status"] == "new" and j["is_new"] and not j.get("pay_too_low") and j["id"] not in listed
+    fresh = sorted((j for j in jobs if j["status"] == "new" and j["is_new"] and not j.get("pay_too_low") and not deadline.past(j) and j["id"] not in listed
                     and not dealbreakers.holds(j)), key=lambda j: -j["rank"])
     for job in fresh[:3]:
         posted = {0: "today", 1: "yesterday"}.get(job["age_days"], f"{job['age_days']} days ago")
@@ -1071,7 +1082,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     closing = _closing_notes(conn)
     whole = {*replies, *booked}
     jobs = [_short_row(r, closing) if _is_short(r, whole) else {
-        **_enrich(r, cfg, today, swept_at=swept_at, context=context), "scam_signs": discover.scam_signs(conn, r)} for r in rows]
+        **(job := _enrich(r, cfg, today, swept_at=swept_at, context=context)), **discover.marks(conn, r, job, cfg)} for r in rows]
     # Every job but the closed ones never sent, which have only what SHORT_ROW lists.
     live = [job for job in jobs if not job.get("short")]
     noted, unclear = outreach.states(conn), store.unclear_verdicts(conn)

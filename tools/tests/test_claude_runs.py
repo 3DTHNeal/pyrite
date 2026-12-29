@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import support
 from support import BRIEF, CFG, CONFIDENTIAL, LETTER, MODEL, RESUME, Base, ClaudeRun
 
-from pyrite import claude_code, cli, daily, discover, drafts, inbox, launch, pipeline, prep, refresh, server, store, tasks, words
+from pyrite import claude_code, cli, daily, discover, drafts, inbox, interviews, launch, pipeline, prep, refresh, server, store, tasks, words
 
 
 class RefreshResume(ClaudeRun):
@@ -1964,12 +1964,12 @@ class TheScheduledRun(Base):
     def state(self, kind):
         return tasks.latest(self.conn)[kind]
 
-    def run_command(self):
+    def run_command(self, *extra):
         out, err = io.StringIO(), io.StringIO()
         code = 0
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
-                cli.main(["run"])
+                cli.main(["run", *extra])
             except SystemExit as stop:
                 code = stop.code
         return code, out.getvalue() + err.getvalue() + (code if isinstance(code, str) else "")
@@ -1995,6 +1995,27 @@ class TheScheduledRun(Base):
         self.assertEqual(len(slept), 2)
         self.assertIn("tailoring batch", said)
         self.assertEqual(self.state(tasks.CLAUDE)["detail"], "Judged 3, tailored 1.")
+
+    def test_paused_while_it_waits_it_holds_when_its_turn_comes(self):
+        # Pause was asked about only before the wait, so a run could use the Claude plan long after it.
+        for extra, started_again, ran in (((), False, False), (("--anyway",), False, True), ((), True, True)):
+            with self.subTest(extra=extra, started_again=started_again):
+                batch = tasks.begin(self.conn, tasks.TAILOR)
+                finish, _ = self.finish_after(batch, 2)
+
+                def sleep(seconds, finish=finish, started_again=started_again):
+                    interviews.pause(self.conn, "")
+                    if started_again:
+                        interviews.resume(self.conn)
+                    self.conn.commit()
+                    finish(seconds)
+                with mock.patch.object(tasks.time, "sleep", side_effect=sleep), mock.patch.object(daily, "run", return_value="Judged 3.") as run:
+                    code, said = self.run_command(*extra)
+                self.assertIn(code, (0, None), said)
+                self.assertEqual((run.called, "The daily runs are paused until you start them again, so nothing ran." in said), (ran, not ran), said)
+                self.assertEqual((tasks.waiting(self.conn), interviews.paused(self.conn) is None), ({}, started_again))
+                interviews.resume(self.conn)
+                self.conn.commit()
 
     def test_the_dashboard_shows_it_waiting_and_stops_once_it_starts(self):
         # Without a word on the dashboard, a run that waits looks like one that never started (#345).

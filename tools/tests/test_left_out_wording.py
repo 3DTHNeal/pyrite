@@ -52,6 +52,12 @@ class LeftOut(Boards):
     def kept(self):
         return [dict(row) for row in self.conn.execute("SELECT * FROM rejected WHERE reason IN ('not_open', 'scam', 'expired') ORDER BY source_id")]
 
+    def older(self, *found, **kw):
+        """A check by an older version, which left a posting with a scam's tells out."""
+        rule = quality.rejection
+        with mock.patch.object(quality, "rejection", lambda title, text: rule(title, text) or ("scam" if quality.scam_signs(text, True) else "")):
+            return self.check(*found, **kw)
+
     def listed(self, cfg=SETTINGS):
         return discover.left_out_for_wording(self.conn, cfg)
 
@@ -63,7 +69,7 @@ class LeftOut(Boards):
     def test_each_keeps_its_text_its_first_day_and_the_sentence(self):
         found = [dataclasses.replace(self.posting(sid, text=text), comp="$150,000", posted_at="2026-12-01")
                  for sid, text in (("1", POOL), ("2", SCAM), ("3", LATE))]
-        self.check(*found, self.posting("4", location="Oslo, Norway"))
+        self.older(*found, self.posting("4", location="Oslo, Norway"))
         first = self.kept()
         self.assertEqual([(row["reason"], row["sentence"]) for row in first],
                          [("not_open", quality.sentence("not_open", POOL)), ("scam", "Interviews are conducted over Telegram."),
@@ -72,7 +78,7 @@ class LeftOut(Boards):
                          [(posting.description, posting.url, "$150,000", "2026-12-01") for posting in found])
         for _ in range(2):  # Judged again every time, and read again with --fresh.
             self.clock.advance(DAY)
-            self.check(*found, fresh=True)
+            self.older(*found, fresh=True)
         self.assertEqual([row["first_seen"] for row in self.kept()], [row["ts"] for row in first])
         self.assertEqual(self.conn.execute("SELECT description, sentence FROM rejected WHERE source_id = 'other'").fetchall()[0][:], (None, None))
 
@@ -104,21 +110,21 @@ class LeftOut(Boards):
         self.assertEqual(self.job()["description"], later)
 
     def test_they_go_once_no_board_has_listed_them_for_90_days(self):
-        self.check(self.posting("1", text=POOL), self.posting("2", text=SCAM))
+        self.check(self.posting("1", text=POOL), self.posting("2", text=POOL, title="Senior Controls Engineer"))
         self.clock.advance(80 * DAY)
-        self.check(self.posting("2", text=SCAM))
+        self.check(self.posting("2", text=POOL, title="Senior Controls Engineer"))
         self.assertEqual([row["source_id"] for row in self.kept()], ["1", "2"])
         self.clock.advance(11 * DAY)
-        self.check(self.posting("2", text=SCAM))
+        self.check(self.posting("2", text=POOL, title="Senior Controls Engineer"))
         self.assertEqual([row["source_id"] for row in self.kept()], ["2"])
 
     def test_one_from_before_its_text_was_kept_is_listed_once_it_has_been_read(self):
         self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
-                          "VALUES ('lever:acme', '1', 'scam', '2026-12-01T00:00:00+00:00', 'Acme', ?, ?, '')", (TITLE, HOME))
+                          "VALUES ('lever:acme', '1', 'not_open', '2026-12-01T00:00:00+00:00', 'Acme', ?, ?, '')", (TITLE, HOME))
         self.assertEqual(self.listed(), [])
-        self.check(self.posting(text=SCAM))
+        self.check(self.posting(text=POOL))
         self.assertEqual([(entry["first"], entry["sentence"]) for entry in self.listed()],
-                         [("2026-12-01T00:00:00+00:00", "Interviews are conducted over Telegram.")])
+                         [("2026-12-01T00:00:00+00:00", quality.sentence("not_open", POOL))])
 
     def test_kept_it_is_scored_as_any_other_and_no_rule_takes_it_again(self):
         plain = discover.scoring.evaluate(TITLE, HOME, "", SCAM, SETTINGS, "Acme")
@@ -126,7 +132,7 @@ class LeftOut(Boards):
             with self.subTest(sid):
                 self.conn.executescript("DELETE FROM rejected; DELETE FROM events; DELETE FROM listings; DELETE FROM jobs")
                 posting = self.posting(sid, text=text)
-                self.check(posting)
+                self.older(posting)
                 reason, first = self.kept()[0]["reason"], self.kept()[0]["first_seen"]
                 self.clock.advance(DAY)
                 number = self.keep(sid)
@@ -142,11 +148,32 @@ class LeftOut(Boards):
                 self.assertEqual(discover.rescore(self.conn, SETTINGS)["held"], 0)
 
     def test_a_scam_kept_keeps_its_mark(self):
-        self.check(self.posting(text=SCAM))
+        self.older(self.posting(text=SCAM))
         number = self.keep()["id"]
         state = server.build_state(self.conn, SETTINGS)
         self.assertEqual(next(job for job in state["jobs"] if job["id"] == number)["scam_signs"], ["Wants you to talk over a chat app"])
         self.assertIn("Possible scam", [order["kind"] for order in state["orders"] if order["job_id"] == number])
+
+    def test_one_left_out_as_a_scam_before_comes_in_marked_at_the_next_check(self):
+        first = dataclasses.replace(self.posting(text=SCAM), posted_at="2026-12-01")
+        gone = self.posting("2", text=SCAM, title="Senior Controls Engineer")
+        self.older(first, gone)
+        self.assertEqual([entry["reason"] for entry in self.listed()], ["scam", "scam"])
+        self.clock.advance(DAY)
+        stats = self.check(first)
+        self.assertEqual((stats["new"], self.listed()), (1, []))  # Nor does Sources still list the one its board has taken down.
+        job = self.job()
+        self.assertEqual((job["status"], job["left_out"], discover.scam_signs(self.conn, job)), ("new", None, ["Wants you to talk over a chat app"]))
+        self.clock.advance(DAY)
+        self.assertEqual(self.check(first)["new"], 0)
+
+    def test_so_does_a_prospect_an_older_rescore_left_out_but_none_you_passed_on(self):
+        for left, status, back in (("scam", "new", 1), (None, "passed", 0)):
+            with self.subTest(left_out=left):
+                self.conn.executescript("DELETE FROM rejected; DELETE FROM events; DELETE FROM listings; DELETE FROM jobs")
+                self.check(self.posting(text=SCAM))
+                self.conn.execute("UPDATE jobs SET status = 'passed', left_out = ?", (left,))
+                self.assertEqual((discover.rescore(self.conn, SETTINGS)["back"], self.job()["status"]), (back, status))
 
     def test_a_closing_date_you_set_still_passes_on_one_you_kept(self):
         self.check(self.posting(text=LATE))
@@ -155,7 +182,7 @@ class LeftOut(Boards):
         self.assertEqual(discover.settle_expired(self.conn, cfg=SETTINGS), [number])
 
     def test_undo_leaves_it_out_again_and_it_can_be_kept_again(self):
-        for text in (POOL, SCAM, LATE):
+        for text in (POOL, LATE):
             with self.subTest(text[-20:]):
                 self.conn.executescript("DELETE FROM rejected; DELETE FROM events; DELETE FROM listings; DELETE FROM jobs")
                 self.check(self.posting(text=text))

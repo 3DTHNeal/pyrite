@@ -13,7 +13,7 @@ from pathlib import Path
 
 from support import CFG, Base, ClaudeRun, Clock, OnThePage, page_code
 
-from pyrite import discover, mail, nearby, postings, score, server, signals, sources, store, tasks, tracking, words
+from pyrite import discover, mail, nearby, pagestate, pipeline, postings, score, server, signals, sources, store, tasks, tracking, words
 from pyrite.sections import roles, where
 
 TEXT = "firmware embedded c++ python robot hardware"
@@ -62,6 +62,50 @@ class Boards(Base):
 
     def left_out(self):
         return {row["source_id"]: row["reason"] for row in self.conn.execute("SELECT source_id, reason FROM rejected WHERE source_id != 'other'")}
+
+
+class AtItsOwnLink(Boards):
+    """A job you added at the link a board lists is that posting, whatever you called it and whatever has come of it."""
+
+    def added(self, title=TITLE, status="new", company="Acme", sid="1", applied=None):
+        job = postings.add_manual_job(self.conn, SETTINGS, company, title, url=f"https://lever.test/{sid}/?utm_source=mail", location=HOME, anyway=True)
+        if status != "new":
+            store.set_status(self.conn, job, status, "")
+        self.conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (applied, job))
+        self.conn.commit()
+        return job
+
+    def test_it_is_the_same_posting_in_any_state_and_under_any_title(self):
+        for status, applied in (("passed", None), ("rejected", "2026-12-01"), ("withdrawn", "2026-12-01"), ("closed", None), ("applied", "2026-12-01"),
+                                ("ready", None), ("new", None)):
+            for title, company in ((TITLE, "Acme"), ("Firmware Engineer (Meters team)", "Acme"), (TITLE, "Acme Robotics of Madison")):
+                with self.subTest(status=status, title=title, company=company):
+                    self.conn.executescript("DELETE FROM rejected; DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                    job = self.added(title, status, company, applied=applied)
+                    for _ in range(2):
+                        self.assertEqual(self.check(self.posting())["new"], 0)
+                        row = self.job(job)
+                        self.assertEqual((row["source_key"], row["source_id"], row["status"], row["title"], row["company"], row["left_out"]),
+                                         ("lever:acme", "1", status, title, company, None))
+                    self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+
+    def test_another_link_with_that_title_is_another_opening(self):
+        self.added(status="passed")
+        self.assertEqual(self.check(self.posting("2"))["new"], 1)
+
+    def test_one_page_for_several_of_its_postings_is_only_the_one_with_your_title(self):
+        page = [dataclasses.replace(self.posting(sid, title=title, text=f"{TEXT} {title}"), url="https://lever.test/1")
+                for sid, title in (("1", "Staff Embedded Engineer"), ("2", TITLE), ("3", "Senior Controls Engineer"))]
+        job = self.added(status="passed")
+        self.assertEqual(self.check(*page)["new"], 2)
+        self.assertEqual((self.job(job)["source_id"], self.job(job)["status"]), ("2", "passed"))
+
+    def test_so_is_one_the_filters_left_out_before_you_added_it_under_another_title(self):
+        self.check(self.posting("abc-1", FAR))
+        self.assertEqual(self.left_out(), {"abc-1": "location"})
+        job = self.added("Firmware Engineer (Meters team)", "passed", sid="abc-1")
+        self.assertEqual(self.check(self.posting("abc-1", FAR))["new"], 0)
+        self.assertEqual((self.job(job)["source_id"], self.left_out()), ("abc-1", {}))
 
 
 class AddedAfterItWasLeftOut(Boards):
@@ -525,11 +569,10 @@ class ItsClosingDateMoved(Boards):
                 # The job has its posting as it is now, and what its draft was written from is in its folder.
                 self.assertEqual({name for name in self.had if self.job()[name] != self.had[name]},
                                  {"board_closes_on", "last_seen", "title", "description", "dedupe_key", "score_reasons"})
-        # Said once, and passed on once that day has gone by too.
+        # Said once, and marked once that day has gone by too.
         self.assertEqual((self.check(self.closing(self.later))["expired"], len(self.said("closing_moved"))), (0, 1))
         self.wait(70)
-        self.assertEqual(self.check(self.closing(self.later))["expired"], 1)
-        self.assertIn(f"{self.later:%b} {self.later.day}", self.said("passed")[0])
+        self.assertEqual((self.check(self.closing(self.later))["expired"], self.shown()), (0, (self.later.isoformat(), True)))
 
     def test_it_can_move_again(self):
         self.found()
@@ -545,10 +588,91 @@ class ItsClosingDateMoved(Boards):
         self.assertFalse(discover.acted_on(self.conn, self.job()))
         self.assertIn("closing_moved", words.EVENT_NAMES)
 
-    def test_a_date_that_did_not_move_passes_as_ever(self):
-        self.found()
-        self.assertEqual(self.check(self.closing(self.first))["expired"], 1)
-        self.assertEqual((self.job()["status"], self.said("closing_moved")), ("passed", []))
+    # Each gives a date for some who apply, or for somebody else, in words no list has.
+    NOT_THE_LAST_DAY = ("Apply by {} for preferred consideration.", "To receive preferred consideration, apply by {}.",
+                        "Preference will be given to applicants who apply by {}.", "Applicants who apply by {} will be given preference.",
+                        "Early application deadline: {}.", "To be in the first batch, apply by {}.", "Until filled. Apply by {}.",
+                        "SEIU members must apply by {}.", "Applications accepted until {}.")
+
+    def listed_past(self, said=NOT_THE_LAST_DAY[-1], status="new"):
+        """The posting of a job at `status` whose date went by, and which its board lists still."""
+        self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+        self.days = 0
+        listing = self.posting(text=f"{TEXT}. {said.format(f'{self.first:%B} {self.first.day}, {self.first.year}')}")
+        self.assertEqual(self.check(listing)["new"], 1)
+        if status != "new":
+            store.set_status(self.conn, 1, status)
+        self.wait(9)
+        return listing
+
+    def state(self):
+        """What the page has of the job, and its items on To do, as of the day the test stands at."""
+        test = self
+
+        class Later(date):
+            @classmethod
+            def today(cls):
+                return date.today() + timedelta(days=test.days)
+        with mock.patch.object(pagestate, "date", Later):
+            found = server.build_state(self.conn, SETTINGS)
+        return next(job for job in found["jobs"] if job["id"] == 1), [order for order in found["orders"] if order["job_id"] == 1]
+
+    LISTED = "Its board still lists it, so Pyrite didn't pass on it."
+
+    def test_one_its_board_still_lists_stays_with_its_date_marked(self):
+        for said in self.NOT_THE_LAST_DAY:
+            for status in ("new", "shortlisted", "ready"):
+                with self.subTest(said, status=status):
+                    listing = self.listed_past(said, status)
+                    self.assertEqual(self.check(listing)["expired"], 0)
+                    self.assertEqual((self.job()["status"], self.said("closing_moved"), self.said("passed")), (status, [], []))
+                    self.assertEqual(self.shown(), (self.first.isoformat(), True))
+                    job, orders = self.state()
+                    self.assertEqual((job["kept_past"], job["decide_soon"]), (self.LISTED, False))
+                    self.assertEqual([(order["kind"], self.LISTED in order["detail"]) for order in orders], [("Send", True)] if status == "ready" else [])
+
+    def test_and_closes_once_its_board_takes_it_down(self):
+        listing = self.listed_past()
+        self.check(listing)
+        self.assertEqual((self.check()["expired"], self.job()["status"]), (0, "closed"))
+
+    def test_a_date_you_set_passes_on_it_all_the_same(self):
+        listing = self.listed_past()
+        self.conn.execute("UPDATE jobs SET closes_on = ?", (self.first.isoformat(),))
+        self.assertEqual((self.check(listing)["expired"], self.job()["status"]), (1, "passed"))
+
+    def test_a_board_that_could_not_be_read_isnt_said_to_list_it(self):
+        self.listed_past()
+        self.assertEqual(self.check(TimeoutError("timed out"))["expired"], 0)
+        self.assertEqual(self.state()[0]["kept_past"], "The last board check couldn't tell whether it's still listed, so Pyrite didn't pass on it.")
+
+    def test_no_run_judges_or_tailors_it_unless_you_ask(self):
+        test = self
+        for status, waiting in (("new", "to_triage"), ("shortlisted", "to_tailor")):
+            with self.subTest(status):
+                listing = self.listed_past(status=status)
+                self.check(listing)
+
+                class Later(date):
+                    @classmethod
+                    def today(cls):
+                        return date.today() + timedelta(days=test.days)
+                with mock.patch.object(pipeline, "date", Later):
+                    self.assertEqual(pipeline.queue(self.conn, SETTINGS)[waiting], [])
+                    self.conn.execute("UPDATE jobs SET priority = 1")
+                    self.assertEqual([job["id"] for job in pipeline.queue(self.conn, SETTINGS)[waiting]], [1])
+
+    def test_an_old_date_isnt_asked_about_at_every_check(self):
+        listed = self.closing(self.first, board="greenhouse")
+        self.light(listed, answer=lambda *_: listed)
+        self.wait(5)
+        self.assertEqual([self.light(listed, answer=lambda *_: listed)[1] for _ in range(2)], [["1"], ["1"]])
+        for _ in range(3):  # Checked as the weeks go by, so its listing never goes unseen for long.
+            self.wait(10)
+            self.light(listed, answer=lambda *_: listed)
+        self.wait(10)
+        stats, asked = self.light(listed, answer=lambda *_: listed)
+        self.assertEqual((stats["expired"], asked, self.job()["status"]), (0, [], "new"))
 
     def test_a_date_taken_off_is_no_deadline(self):
         self.found()
@@ -594,12 +718,12 @@ class ItsClosingDateMoved(Boards):
         self.assertEqual((self.job()["status"], self.shown()), ("ready", (self.later.isoformat(), False)))
         self.assertEqual(self.said("closing_moved"), [f"Its board says {self.later:%b} {self.later.day}, not {self.first:%b} {self.first.day}"])
 
-    def test_a_date_in_the_notes_passes_a_job_whose_board_gives_none(self):
+    def test_a_date_in_the_notes_passes_no_job_its_board_still_lists(self):
         self.check(self.closing(None))
         self.noted(self.first)
         self.wait(5)
-        self.assertEqual(self.check(self.closing(None))["expired"], 1)
-        self.assertEqual((self.job()["status"], self.said("closing_moved")), ("passed", []))
+        self.assertEqual(self.check(self.closing(None))["expired"], 0)
+        self.assertEqual((self.job()["status"], self.said("closing_moved"), self.shown()), ("ready", [], (self.first.isoformat(), True)))
 
     def test_one_whose_text_did_not_come_waits_for_the_next_check(self):
         listed = self.closing(self.first, board="greenhouse")
@@ -607,7 +731,9 @@ class ItsClosingDateMoved(Boards):
         self.wait(5)
         stats, asked = self.light(listed, answer=lambda *_: dataclasses.replace(listed, description=" "))
         self.assertEqual((stats["expired"], asked, self.job()["status"], self.said("closing_moved")), (0, ["1"], "new", []))
-        self.assertEqual(self.light(listed, answer=lambda *_: listed)[0]["expired"], 1)
+        moved = self.closing(self.later, board="greenhouse")
+        self.assertEqual(self.light(moved, answer=lambda *_: moved)[0]["expired"], 0)
+        self.assertEqual(len(self.said("closing_moved")), 1)
 
     def light(self, *listed, answer):
         """A check of a board that sends each posting's text apart, and the ids it was asked for."""
@@ -615,7 +741,7 @@ class ItsClosingDateMoved(Boards):
             stats = self.check(*(dataclasses.replace(each, description="") for each in listed), cfg=self.LIGHT, board="greenhouse")
         return stats, [call.args[2] for call in detail.call_args_list]
 
-    def test_a_light_board_is_asked_once_and_only_for_a_job_about_to_be_passed(self):
+    def test_a_light_board_is_asked_only_for_a_job_past_its_date(self):
         texts = {"1": self.closing(self.first, board="greenhouse"),
                  "2": self.closing(self.later, "2", "Staff Firmware Engineer", board="greenhouse")}
         texts["2"] = dataclasses.replace(texts["2"], description=f"Another team entirely. {texts['2'].description}")

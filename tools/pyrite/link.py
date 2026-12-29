@@ -133,9 +133,11 @@ def fetch_page(url: str) -> Page:
 
 
 def _line(value: object) -> str:
-    """One field as a single trimmed line, or nothing if it isn't text."""
+    """One field as a single trimmed line, or nothing if it isn't text. Some sites escape a name once more than the page
+    needs, so it arrives as "Smith &amp; Sons"."""
     if not isinstance(value, str):
         return ""
+    value = re.sub(r"&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z]\w{1,30});", lambda found: html.unescape(found[0]), value)
     return re.sub(r"\s+", " ", strip_invisible(value)).strip()[:MAX_FIELD]
 
 

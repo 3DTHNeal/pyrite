@@ -280,7 +280,7 @@ class WhoseTextItIs(Edits):
                 self.conn.execute("UPDATE jobs SET board_text = NULL")
                 self.assertTrue(self.signs(job))
                 done = discover.rescore(self.conn, SETTINGS)
-                self.assertEqual((done["held"], done["kept"], self.job(job)["status"], self.signs(job)), (1, 0, "new", True))
+                self.assertEqual((done["held"], done["kept"], self.job(job)["status"], self.signs(job)), (0, 1, "new", True))
                 # With neither kept, a check takes the board's text in the pasted one's place, and the mark goes only with that.
                 self.check(self.posting(text=listed))
                 self.assertEqual((self.job(job)["description"], self.signs(job)), (listed, False) if listed else (text, True))
@@ -329,12 +329,12 @@ class WhoseTextItIs(Edits):
         discover._take_text(self.conn, "lever:acme", "1", self.posting(text=f"{PAID} {self.NOTICE}"), SETTINGS, store.now())
         self.assertEqual((self.job()["description"], self.signs()), (f"{PAID} {self.NOTICE}", False))
 
-    def test_one_left_out_stays_out_with_a_pasted_scam(self):
+    def test_one_left_out_as_a_scam_before_comes_back_marked(self):
         self.found(text="")
         self.conn.execute("UPDATE jobs SET left_out = 'scam', status = 'passed'")
         tracking.edit(self.conn, 1, {"description": f"{PAID} {self.NOTICE}"}, SETTINGS)
-        self.assertEqual(discover.rescore(self.conn, SETTINGS)["back"], 0)
-        self.assertEqual([entry["sentence"] for entry in discover.left_out_for_wording(self.conn, SETTINGS)], [self.NOTICE])
+        self.assertEqual((discover.rescore(self.conn, SETTINGS)["back"], self.signs()), (1, True))
+        self.assertEqual(discover.left_out_for_wording(self.conn, SETTINGS), [])
 
 
 class APlaceAnOlderVersionWroteOtherwise(Edits):

@@ -598,7 +598,17 @@ class PayForEachPlace(Base):
                 ("$110,000 - $140,000 in the United States; $95,000 - $115,000 in Canada", "Toronto, Canada", "$95,000 - $115,000"),
                 ("$110,000 - $140,000 in the US; $95,000 - $115,000 in Wisconsin", "Madison, WI", "$95,000 - $115,000"),
                 ("$70,000 - $80,000 in Seattle, Washington; $95,000 - $115,000 in Washington, D.C.", "Seattle, WA", "$70,000 - $80,000"),
-                ("$50 - $60 per hour in Texas; $70 - $80 per hour in Wisconsin", "Madison, WI", "$70 - $80 per hour")):
+                ("$50 - $60 per hour in Texas; $70 - $80 per hour in Wisconsin", "Madison, WI", "$70 - $80 per hour"),
+                *((text, "Madison, WI", "$95,000 - $115,000") for text in (
+                    "The pay range is $70,000 - $80,000 in Texas and $95,000 - $115,000 in Wisconsin.",
+                    "The pay range is $70,000 - $80,000 (Texas) and $95,000 - $115,000 (Wisconsin).",
+                    "The pay range is $70,000 - $80,000 in Texas or $95,000 - $115,000 in Wisconsin.",
+                    "The pay range is $70,000 - $80,000 for candidates in Texas while it's $95,000 - $115,000 for those in Wisconsin.",
+                    "The pay range is $70,000 - $80,000 in Texas / $95,000 - $115,000 in Wisconsin.",
+                    "The pay range is $70,000 - $80,000. For candidates in Wisconsin, the pay range is $95,000 - $115,000.",
+                    "Austin: $70,000 - $80,000\nMadison: $95,000 - $115,000",
+                    "The pay range is $70,000 - $80,000 in Austin and $95,000 - $115,000 in Madison.")),
+                ("San Francisco Bay Area: $150,000 - $180,000\nAll other US locations: $80,000 - $95,000", "San Francisco, CA", "$150,000 - $180,000")):
             with self.subTest(text=text, place=place):
                 self.assertEqual(sources.find_comp(text, "Firmware Engineer", place), want)
 
@@ -606,6 +616,11 @@ class PayForEachPlace(Base):
         both = "$70,000 - $115,000"
         for text, place, want in ((self.TWO, "Remote", both), (self.TWO, "", both), (self.TWO, "Boston, MA", both), (self.TWO, "Madison, WI | Austin, TX", both),
                                   ("$95,000 - $115,000 in California; $70,000 - $80,000 in all other locations", "Madison, WI", both),
+                                  ("San Francisco Bay Area: $150,000 - $180,000\nAll other US locations: $80,000 - $95,000", "Madison, WI", "$80,000 - $180,000"),
+                                  ("San Francisco Bay Area: $95,000 - $115,000\nAustin: $70,000 - $80,000", "Madison, WI", both),
+                                  ("The pay range is $95,000 - $115,000 in Austin and $70,000 - $80,000 in Denver.", "Madison, WI", both),
+                                  ("The pay range is $95,000 - $115,000. For candidates in Texas, the pay range is $70,000 - $80,000.", "Madison, WI", both),
+                                  ("Zone 1: $70,000 - $80,000; Zone 2: $95,000 - $115,000", "Madison, WI", both),
                                   ("$95,000 - $115,000 in California; $70,000 - $80,000 outside California", "San Jose, CA", "$95,000 - $115,000"),
                                   ("$50 - $60 per hour in Texas; $70 - $80 per hour in Ohio", "Madison, WI", "$50 - $80 per hour")):
             with self.subTest(text=text, place=place):
@@ -621,8 +636,11 @@ class PayForEachPlace(Base):
                 ("$70,000 - $80,000 in Texas. Relocation stipend of $5,000 - $10,000 for Wisconsin.", "Firmware Engineer", first),
                 ("Base: $70,000 - $80,000 in Texas; with commission: $95,000 - $115,000 in Texas", "Firmware Engineer", first),
                 ("Salary: $70,000 - $80,000 in Texas. You will manage $250,000 - $400,000 in Ohio.", "Firmware Engineer", first),
-                ("$70,000 - $80,000 to start; $95,000 - $115,000 in Wisconsin", "Firmware Engineer", first),
-                ("Zone 1: $70,000 - $80,000; Zone 2: $95,000 - $115,000", "Firmware Engineer", first),
+                ("Firmware Engineer: $70,000 - $80,000; Controls Engineer: $95,000 - $115,000", "Firmware Engineer", first),
+                ("The base salary range is $70,000 - $80,000 for Level 4, and $95,000 - $115,000 for Level 5.", "Firmware Engineer", first),
+                ("Level 4: $70,000 - $80,000; Level 5: $95,000 - $115,000", "Firmware Engineer", first),
+                ("Base: $70,000 - $80,000; Target pay: $95,000 - $115,000", "Firmware Engineer", first),
+                ("Pay: $70,000 - $80,000. The pay for this role was $95,000 - $115,000.", "Firmware Engineer", first),
                 ("$70,000 - $80,000 in Texas; CA$95,000 - CA$115,000 in Ontario, Canada", "Firmware Engineer", first)):
             with self.subTest(text):
                 self.assertEqual(sources.find_comp(text, title, "Madison, WI"), want)

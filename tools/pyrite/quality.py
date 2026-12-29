@@ -7,9 +7,10 @@ against thousands of real postings, so ordinary phrases that share a word ("ever
 "building a talent pipeline", "applications are reviewed on a rolling basis") don't count.
 
 Scam postings rarely reach a company's own board, but a posting added by hand can come from
-anywhere. Only the tells of a scam on the posting itself count: asking you to pay, to talk over
-a chat app, or to deposit a check they send you. A posting that says it would never do these
-things is warning you about scams, not running one.
+anywhere. A tell is the posting asking you to pay, to talk over a chat app, or to deposit a check
+they send you, and one that says it would never do these things is warning you about scams, not
+running one. Telling the two apart by their words fails too often to act on, so a tell only marks
+a posting, with the sentence, and never leaves one out.
 """
 import re
 from collections.abc import Callable
@@ -157,6 +158,43 @@ def _of_frauds(text: str, match: re.Match[str]) -> bool:
     return whole and _a_notice(before + match.group(0), len(before), after[0])
 
 
+# In a text you paste in, the mail check's own words for chat apps and money count too (mail.CHAT_APPS and mail.MONEY),
+# wherever they stand. What lets them off is the job's own work, as in "Process wire transfers" and "Support customers on
+# WhatsApp", so an ordinary wording missed here costs a mark, never a scam gone by.
+_WORK = re.compile(
+    r"\b(?:customers?|clients?|vendors?|suppliers?|users?|shoppers?|guests?|patients?|buyers?|merchants?|donors?|tenants?|members|subscribers?"
+    r"|followers|audiences?|communit(?:y|ies)|campaigns?|channels?|marketing|accounts (?:payable|receivable)|payables?|receivables?|invoices?"
+    r"|ledgers?|reconcil\w*|bookkeeping|payroll|procurement|purchas(?:ing|e orders?)|inventory|transactions?|point of sale|registers?|tellers?"
+    r"|APIs?|SDKs?|integrations?|bots?|software|tools?|platforms?|products?|exchanges?|wallets?|blockchain|fintech|industry|engineers?"
+    r"|experience|knowledge|familiar\w*|proficien\w*|skills?|understanding)\b"
+    r"|\b(?:process|handl|manag|prepar|review|issu|sell|accept|verif|count|balanc|record|enter|track|maintain|monitor|approv|audit|investigat"
+    r"|coordinat|overse|administer|support|build|design|develop|responsib)\w*\b", re.I)
+# Said to you, though, no work lets it off: what's yours, what you're sent or have to pay, and how to get in touch.
+_TO_YOU = re.compile(
+    r"\b(?:your|kindly|(?:sent|send|mail|give|pay|owe) (?:to )?(?:you|us|me)"
+    r"|you(?:['’]ll| will| would| must| may| can| need to| have to| are (?:required|expected) to)? (?:first |then |also )?"
+    r"(?:be (?:sent|given|mailed)|receive|get|pay|buy)"
+    r"|(?:contact|message|text|e-?mail|write(?: to)?|call|reach(?: out to)?|add|chat with) (?:us|me|him|her|them|hr"
+    r"|(?:the|our|your) (?:\w+ ){0,3}(?:manager|recruiter|team|coordinator|department|hr|officer|agent))"
+    r"|to apply|apply (?:by|via|on|through)|interviews?|applicants?|candidates?|new hires?)\b", re.I)
+_NOT_AFTER = re.compile(r"^\s*(?:is |are |will be |was )?(?:never|not|waived)\b", re.I)
+# Buying or ordering things is work more often than not, so it counts only where it's said to you.
+_BUYING = re.compile(r"(?:buy|purchase|order|pay for|pay to)\b", re.I)
+
+
+def _in_pasted(pattern: re.Pattern[str], text: str) -> re.Match[str] | None:
+    """Where a text you pasted in has one of the mail check's words, not as the job's own work, nor to say it never would."""
+    for match in pattern.finditer(text):
+        before = re.split(r"[.!?\n]", text[max(0, match.start() - 200):match.start()])[-1]
+        after = re.split(r"[.!?](?!\w)|\n", text[match.end():match.end() + 200])[0]
+        said = before + match.group(0) + after
+        if DENIAL.search(before) or EMPLOYER_PAYS.search(before) or _NOT_AFTER.match(after):
+            continue
+        if _TO_YOU.search(said) or not (_WORK.search(said) or _BUYING.match(match.group(0))):
+            return match
+    return None
+
+
 def _said(pattern: re.Pattern[str], text: str, unless: tuple[re.Pattern[str], ...] = (DENIAL, EMPLOYER_PAYS),
           reach: int = 60, excused: Callable[[str, re.Match[str]], bool] = lambda text, match: False) -> re.Match[str] | None:
     """Where the text says it, rather than saying it never would, or something else `unless` finds in the sentence
@@ -193,25 +231,43 @@ def evergreen(description: str) -> str:
     return "the posting says it stays up for ongoing hiring, not one opening" if EVERGREEN_TEXT.search(description or "") else ""
 
 
+def _tells(text: str, watched: bool) -> list[tuple[str, re.Match[str]]]:
+    """Each scam's tell in a text, once, with where it is."""
+    found = {label: match for label, pattern in SCAM_TEXT if (match := _tell(pattern, text, watched))}
+    if not watched:
+        from . import mail  # Here, since the mail check is built on much that reads postings.
+
+        for label, pattern in (("Wants you to talk over a chat app", mail.CHAT_APPS), ("Has money sent the way scams do", mail.MONEY)):
+            if match := _in_pasted(pattern, text):
+                found.setdefault("Asks you to pay a fee" if match.group(0).lower().endswith(" fee") else label, match)
+    return list(found.items())
+
+
 @lru_cache(maxsize=20000)
 def scam_signs(description: str, watched: bool = False) -> tuple[str, ...]:
     """The scam tells in a posting's text. Empty means none. In text that came from a board you watch (`watched`), its
     employer's notice about recruitment fraud isn't one. In any other, such as what you paste in, a scam can carry the same
     notice and ask in words no list has, so there it still counts. discover.scam_signs says which a job's is."""
-    return tuple(label for label, pattern in SCAM_TEXT if _tell(pattern, description or "", watched))
+    return tuple(label for label, _ in _tells(description or "", watched))
+
+
+@lru_cache(maxsize=2000)
+def scam_sentence(description: str, watched: bool = False) -> str:
+    """The sentence of a posting with the first of its scam_signs, to show beside the mark."""
+    tells = _tells(description or "", watched)
+    return sentence_at(description, *tells[0][1].span()) if tells else ""
 
 
 def rejection(title: str, description: str) -> str:
-    """Why the sweep should drop a posting that passed the filters, from a board you watch: "not_open", "scam", or nothing."""
-    if not_an_opening(title, description):
-        return "not_open"
-    return "scam" if scam_signs(description, watched=True) else ""
+    """Why the sweep should drop a posting that passed the filters: "not_open", or nothing. A scam's tells only mark one: most
+    on a company's own board are its warning about people who use its name."""
+    return "not_open" if not_an_opening(title, description) else ""
 
 
 @lru_cache(maxsize=2000)
 def sentence(reason: str, description: str) -> str:
-    """The sentence of a posting that `rejection` gives `reason` for, or "" where its title alone is why."""
-    # What the posting asks itself comes before a notice, which counts only in text you pasted in.
-    found = _no_opening(description) if reason == "not_open" else next(filter(None, (
-        _tell(pattern, description, watched) for watched in (True, False) for _, pattern in SCAM_TEXT)), None)
+    """The sentence of a posting that `rejection` gives or gave `reason` for, or "" where its title alone is why."""
+    if reason == "scam":  # One left out before tells only marked a posting, until a board check lets it in.
+        return scam_sentence(description, True) or scam_sentence(description)
+    found = _no_opening(description)
     return sentence_at(description, *found.span()) if found else ""
