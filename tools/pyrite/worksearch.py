@@ -386,13 +386,16 @@ def _names(item: dict[str, Any]) -> list[str]:
 def undated(conn, since: date | None = None) -> list[dict[str, Any]]:
     """Jobs that moved to Interviewing, on or after `since`, with no round on record: an interview Pyrite can't date, so
     it isn't counted until you add the round with its day. One you logged by hand has dated one of them (_settled)."""
-    rounds = {store.application_of(conn, row[0]) for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
+    rounds: dict[int, set[date | None]] = {}
+    for row in conn.execute("SELECT job_id, at FROM rounds"):
+        rounds.setdefault(store.application_of(conn, row["job_id"]), set()).add(_day(str(row["at"])[:10]))
     jobs = []
     for job in conn.execute("SELECT id, company, title, interview_at, applied_at, applied_day FROM jobs AS j WHERE interview_at IS NOT NULL "
                             "AND joined_to IS NULL ORDER BY interview_at, id"):
         if moved := _local_day(job["interview_at"]):
             jobs.append({"job_id": job["id"], "employer": job["company"], "position": job["title"], "moved": moved, "dated": job["id"] in rounds,
-                         # Interview is often pressed days after it was held, so one held since you applied may be it.
+                         "rounds": rounds.get(job["id"], set()),
+                         # Which jobs there an interview can be of: one held before Interview was pressed is of the job, though not what was pressed.
                          "from": min(moved, store.day_applied(job)) if job["applied_at"] else moved})
     settled = _settled(conn, jobs)
     return [{"job_id": job["job_id"], "employer": job["employer"], "position": job["position"], "moved": job["moved"].isoformat()}
@@ -400,9 +403,10 @@ def undated(conn, since: date | None = None) -> list[dict[str, Any]]:
 
 
 def _settled(conn, jobs: list[dict[str, Any]]) -> set[int]:
-    """The jobs an interview you logged by hand has dated: each settles one at its employer, held since you applied there. That's
-    the job of its position, where it gives one, and with none the job whose Interview was pressed nearest that day, of those no
-    other has settled. One day's interview for two jobs names both, as "Moulder and Core Maker", since an employer has one a
+    """The jobs an interview you logged by hand has dated: each settles one at its employer whose Interview was pressed by that day,
+    since one held before it isn't the one that was pressed. That's the job of its position, where it gives one, and with none the
+    job whose Interview was pressed nearest that day, of those no other has settled. One on the day of a round is that round's, and
+    settles its job alone. One day's interview for two jobs names both, as "Moulder and Core Maker", since an employer has one a
     day on the record."""
     from . import discover  # Here, since only this needs it.
 
@@ -414,17 +418,19 @@ def _settled(conn, jobs: list[dict[str, Any]]) -> set[int]:
     settled: set[int] = set()
     for day, employer, position in logged:
         there = [job for job in jobs if job["from"] <= day and employer_on(job["employer"], day) == employer_on(employer, day)]
-        for meant in _meant(there, position):
-            nearest = min((job for job in meant if not job["dated"] and job["job_id"] not in settled),
+        for meant in _meant(there, position, day):
+            if any(day in job["rounds"] for job in meant):
+                continue
+            nearest = min((job for job in meant if not job["dated"] and job["moved"] <= day and job["job_id"] not in settled),
                           key=lambda job: (abs((job["moved"] - day).days), job["job_id"]), default=None)
             if nearest:
                 settled.add(nearest["job_id"])
     return settled
 
 
-def _meant(there: list[dict[str, Any]], position: str) -> list[list[dict[str, Any]]]:
+def _meant(there: list[dict[str, Any]], position: str, day: date) -> list[list[dict[str, Any]]]:
     """The jobs at an employer that a logged interview's position can mean, a list for each opening it names. Where it names
-    none of them, it's in words of your own for the one still without a day, and says nothing where several are."""
+    none of them, it's in words of your own for the one with a round that day or still without one, and says nothing where several are."""
     from . import discover
 
     if not position:
@@ -440,7 +446,7 @@ def _meant(there: list[dict[str, Any]], position: str) -> list[list[dict[str, An
         return [jobs for title, jobs in titles.items() if (words := set(title.split())) in named and not any(words < other for other in named)]
     if longer := [job for title, jobs in titles.items() if said <= set(title.split()) for job in jobs]:
         return [longer]
-    waiting = [job for job in there if not job["dated"]]
+    waiting = [job for job in there if day in job["rounds"]] or [job for job in there if not job["dated"] and job["moved"] <= day]
     return [waiting] if len(waiting) == 1 else []
 
 
