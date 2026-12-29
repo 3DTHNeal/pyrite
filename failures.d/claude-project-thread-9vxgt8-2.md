@@ -15,3 +15,15 @@
 - **Symptom:** the number that has left-out postings read again could be put back by one and every test passed (found in review).
 - **Cause:** the test raised both numbers itself, and its first check read them again for its settings anyway.
 - **Rule:** proposed, "Take it out and see": a test of a fix is run once with the fix taken out.
+
+### 2026-12-29 Whose text it is, told by whose key the row has
+
+- **Symptom:** a fraudulent copy of a posting, pasted in, lost **Possible scam** once a board check linked the job to the employer's own listing (found in review).
+- **Cause:** a notice about fraud was let off wherever the row had a board's key, and linking gives a job the key while it keeps the text you pasted.
+- **Rule:** old data, every reader: list what else writes the field a rule goes by before going by it.
+
+### 2026-12-29 A bracket read by how it opens
+
+- **Symptom:** "(current employees apply through the intranet)" after a closing date took the date away from everyone (found in review).
+- **Cause:** the rule for "(internal applicants only)" read the first words of the bracket and not the rest.
+- **Rule:** phrase family, not phrase: the table lacked the look-alikes that open the same way and go on to say something else.

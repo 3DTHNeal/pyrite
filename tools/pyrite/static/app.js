@@ -477,7 +477,7 @@ function movesTo(job, body) {
 }
 
 // Which move this window last made of each job, as the server named it, for its Undo to take back that one and not one
-// another window has made since.
+// another window has made since. Null where its last press moved nothing, as when another window had done it already.
 const moveMade = new Map();
 
 // Sends one action for a job. One that moves it to another stage moves it on the page as soon as the server has done
@@ -4825,7 +4825,7 @@ async function moveWithUndo(job, body) {
     if (!now) return;
     const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.${replyStays(job, body)}`
       : `${job.company}: ${job.title} is now ${statusName(now)}.${replyStays(job, body)}`;
-    toast(said, () => undoMove(job.id));
+    toast(said, undoOf(job.id));
   };
   try {
     // Closed or gone from meanwhile, the panel can't say where the job is now, so it's said once the list can.
@@ -4840,9 +4840,16 @@ async function moveWithUndo(job, body) {
   if (!told) tell((state.jobs.find((j) => j.id === job.id) || {}).status);
 }
 
-// Takes back the last move, with the round added in answer to Interview, and drops the question it asked.
-async function undoMove(id) {
-  await api(`/api/job/${id}/action`, { action: "undo", move: moveMade.get(id) });
+// How to take back what this window's last press did to a job, for the message that says it, or null where it moved
+// nothing: the last move is another window's then.
+function undoOf(id) {
+  const move = moveMade.get(id);
+  return move === null ? null : () => undoMove(id, move);
+}
+
+// Takes back that move, with the round added in answer to Interview, and drops the question it asked.
+async function undoMove(id, move) {
+  await api(`/api/job/${id}/action`, { action: "undo", move });
   if (roundAsked !== id) return;
   roundAsked = null;
   forgetDraft(id, ROUND_BOXES);
@@ -4953,7 +4960,7 @@ function showEditForm(job, again = false) {
       if (!refusedElsewhere(job.id, err.message, error)) error.textContent = err.message;
       return;
     }
-    if (changed.applied_on) toast(`${job.company}: applied on ${shortDate(changed.applied_on)}.`, () => undoMove(job.id));
+    if (changed.applied_on) toast(`${job.company}: applied on ${shortDate(changed.applied_on)}.`, undoOf(job.id));
   };
   fill(box, h("strong", {}, job.added_by_you ? "Edit this posting" : job.applied_at ? "Edit this application" : "Add what the posting left out"),
     job.added_by_you ? null : h("p", { class: "muted" }, "The rest comes from the board's posting, so it isn't changed here."),
@@ -4988,7 +4995,7 @@ function showAppliedForm(job, noteEl) {
       if (!refusedElsewhere(job.id, err.message, error)) error.textContent = err.message;
       return;
     }
-    toast(`${job.company}: ${job.title} is recorded as sent.`, () => undoMove(job.id));
+    toast(`${job.company}: ${job.title} is recorded as sent.`, undoOf(job.id));
   } }, "Record it");
   fill(box, h("strong", {}, "I applied without a draft"),
     h("p", { class: "muted" }, `Records that you applied to ${job.company} another way, such as through a referral or with a resume of your own. `
@@ -5262,20 +5269,20 @@ async function triageNow(job, action, fromPanel, note, left = null) {
     toast(refusedFor(job, err.message));
     return err.status === 409 || (fromPanel && err.status) ? null : false;
   }
+  const undo = undoOf(job.id);
   if (action === "pass") {
-    toast(`Passed on ${job.company}: ${job.title}`, async () => {
+    toast(`Passed on ${job.company}: ${job.title}`, undo && (async () => {
       await api(`/api/job/${job.id}/action`, { action: "unpass" });
       moveNow(job.id, before);
-    });
+    }));
   } else if (action === "gone") {
-    toast(`Closed ${job.company}: ${job.title}, since its posting is gone. It isn't counted as a pass.`, async () => {
-      await undoMove(job.id);
+    toast(`Closed ${job.company}: ${job.title}, since its posting is gone. It isn't counted as a pass.`, undo && (async () => {
+      await undo();
       moveNow(job.id, before);
-    });
+    }));
   } else {
     // Tailor on a draft already in line only moves it up, which isn't worth an Undo.
-    toast(`${job.company}: ${job.title} is queued for tailoring.`, ["new", "passed", "closed"].includes(before)
-      ? () => undoMove(job.id) : null);
+    toast(`${job.company}: ${job.title} is queued for tailoring.`, ["new", "passed", "closed"].includes(before) ? undo : null);
   }
   if (left) left();
   if (navAdvance) nav = nav.filter((id) => id !== job.id);
@@ -5773,9 +5780,9 @@ function replyBlock(job) {
   const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
     onclick: () => {
       const body = { action: "heard_back", kind, reply: reply.detail, ...more };
-      const undo = movesTo(job, body) ? () => undoMove(job.id) : null;
+      const moves = movesTo(job, body);
       const what = kind === "reply" ? "reply" : "rejection";
-      tryAct(job.id, body, undefined, ["update"], { stage: job.status, landed: () => toast(`Logged the ${what} for ${stageNamed(job)}.${replyStays(job, body)}`, undo) });
+      tryAct(job.id, body, undefined, ["update"], { stage: job.status, landed: () => toast(`Logged the ${what} for ${stageNamed(job)}.${replyStays(job, body)}`, moves ? undoOf(job.id) : null) });
     } }, label);
   // The one step the text points to, beside Dismiss. The status buttons below still offer every other, but on a job the
   // board check marked ghosted they only offer Reopen, so both are here (#747). So are they after an interview, where a no
@@ -7318,7 +7325,7 @@ function roundsBlock(job) {
     }
     const said = [...round.querySelector(".row").children].map((el) => el.textContent.trim()).join(", ");
     // Given right after Interview, it's part of that move, which Undo takes back whole, so both are named.
-    if (round.dataset.undoneWithMove) toast(`${job.company}: moved to ${statusName("interviewing")} and added ${said}.`, () => undoMove(job.id));
+    if (round.dataset.undoneWithMove) toast(`${job.company}: moved to ${statusName("interviewing")} and added ${said}.`, undoOf(job.id));
     announce(`Round added: ${said}.`);
   };
   const usual = "The next one becomes the next step, unless you wrote your own.";

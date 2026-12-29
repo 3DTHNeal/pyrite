@@ -579,12 +579,15 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], p
         return {"move": tracking.keep_undo(conn, job_id, before)}
     elif action == "edit_draft":
         return {"draft_hash": drafts.save(conn, cfg, job_id, body)["draft_hash"]}
+    had = tracking.last_move(get_job(conn, job_id))
     answer = _apply_action(conn, job_id, body, cfg) or {}
     fields = body.get("fields")
     if (action == "edit" and isinstance(fields, dict) and "applied_on" in fields) \
             or (action == "add_round" and tracking.undo_takes_round(get_job(conn, job_id))):
-        # A day put right has an Undo of its own, and the round asked for after Interview goes with that move's.
-        answer["move"] = tracking.last_move(get_job(conn, job_id))
+        # A day put right has an Undo of its own, unless it was that day already, and the round asked for after Interview goes
+        # with that move's.
+        move = tracking.last_move(get_job(conn, job_id))
+        answer["move"] = None if action == "edit" and move == had else move
     return answer
 
 
@@ -759,7 +762,11 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         else:
             interviews.delete_person(conn, job_id, which)
     elif action == "undo":
+        # A page names the move its press made. None by name is of a press that made none, so the last is another window's. An
+        # older page and a script name nothing at all, and take back the last.
         move = body.get("move")
+        if "move" in body and move is None:
+            raise ValueError("That press changed nothing, so there's nothing of it to undo.")
         if move is not None and (not isinstance(move, int) or isinstance(move, bool)):
             raise ValueError("Say which move to take back.")
         tracking.undo(conn, job_id, move)

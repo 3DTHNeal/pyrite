@@ -373,6 +373,30 @@ class FromAnOlderPage(Dated):
         with self.assertRaisesRegex(ValueError, "Say which move"):
             server.apply_action(self.conn, job, {"action": "undo", "move": "1"}, CFG)
 
+    def test_the_undo_of_a_press_that_moved_nothing_takes_back_nothing(self):
+        """It took back what another window had done since, as if it had named no move."""
+        day = (date.today() - timedelta(days=2)).isoformat()
+        for at, press, since in (
+                (("applied",), {"action": "heard_back", "kind": "rejected"}, {"action": "reopen"}),
+                (("applied",), {"action": "heard_back", "kind": "reply"}, {"action": "heard_back", "kind": "offer"}),
+                (("applied",), {"action": "edit", "fields": {"applied_on": day}}, {"action": "heard_back", "kind": "reply"}),
+                (("shortlisted",), {"action": "status", "status": "passed"}, {"action": "unpass"}),
+                (("shortlisted",), {"action": "posting_gone"}, {"action": "reopen"}), (("passed",), {"action": "tailor_next"}, {"action": "status", "status": "passed"})):
+            with self.subTest(press):
+                job = self.at(*at)
+                first = server.apply_action(self.conn, job, press, CFG)["move"]
+                self.assertIsInstance(first, int)
+                again = server.apply_action(self.conn, job, press, CFG)["move"]
+                self.assertIsNone(again)
+                server.apply_action(self.conn, job, since, CFG)
+                kept = self.as_kept(job)
+                with self.assertRaisesRegex(ValueError, "changed nothing"):
+                    server.apply_action(self.conn, job, {"action": "undo", "move": again}, CFG)
+                self.assertEqual(self.as_kept(job), kept)
+                # An older page and the command line name no move, and take back the last.
+                server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+                self.assertNotEqual(self.as_kept(job), kept)
+
     def test_the_undo_of_a_day_put_right_names_itself(self):
         job = self.at("shortlisted")
         server.apply_action(self.conn, job, {"action": "applied_without_draft"}, CFG)

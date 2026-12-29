@@ -150,7 +150,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
       pressButtons(job.id, body).forEach((button) => { button.off = true; });
       const said = (typeof done === "function" ? done(answer) : done) + (done ? replyStays(job, body) : "");
       // Said by announce() below where focus moves on.
-      if (said) toast(said, moves ? () => undoMove(job.id) : undo ? undo(answer) : undefined, !next || asksRoundDay(body));
+      if (said) toast(said, moves ? undoOf(job.id) : undo ? undo(answer) : undefined, !next || asksRoundDay(body));
       if (left) left();
       if (asksRoundDay(body)) {
         await thenRefresh(async () => {

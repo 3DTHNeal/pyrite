@@ -262,6 +262,34 @@ class MovedInAnotherWindow(Steady):
         self.browse(look, "#pipeline/waiting")
         self.assertEqual(self.status(job), "offer")
 
+    def test_a_press_that_moved_nothing_offers_no_undo(self):
+        """It was pressed in another window first, so what Undo would take back is that window's."""
+        for where, label, body in (("panel", "Rejected", {"action": "heard_back", "kind": "rejected"}), ("card", "Got a reply", {"action": "heard_back", "kind": "reply"}),
+                                   ("card", "Rejected", {"action": "heard_back", "kind": "rejected"}), ("panel", "Pass", {"action": "status", "status": "passed"}),
+                                   ("panel", "Posting is gone", {"action": "posting_gone"})):
+            for first in (True, False):
+                with self.subTest(label, where=where, first=first):
+                    self.conn.execute("DELETE FROM listings")  # Posting is gone gives a job one.
+                    self.clear()
+                    sent = body["action"] == "heard_back"
+                    job = self.jobs("applied" if sent else "shortlisted", count=2, **({"applied_at": "2026-12-01T12:00:00+00:00", "applied_day": "2026-12-01"} if sent else {}))[0]
+
+                    def look(page, job=job, where=where, label=label, body=body, first=first):
+                        self.up(page)
+                        if where == "panel":
+                            page.evaluate("(id) => openJob(id)", job)
+                            page.wait_for_selector("#drawer .job-actions summary")
+                        else:
+                            page.click(f"[aria-controls='waiting-status-{job}']")
+                        if not first:
+                            server.apply_action(self.conn, job, body, CFG)
+                            self.conn.commit()
+                        self.press(page, "#drawer" if where == "panel" else f"#waiting-status-{job}", label)
+                        page.wait_for_selector("#toast:not([hidden])")
+                        said = page.locator("#toast").inner_text()
+                        return "Halcyon" in said, page.locator("#toast button").count()
+                    self.assertEqual(self.browse(look, "#pipeline/waiting" if sent else "#radar"), (True, int(first)))
+
     def test_in_its_panel_too(self):
         def look(page, job, move):
             page.evaluate("(id) => openJob(id)", job)
