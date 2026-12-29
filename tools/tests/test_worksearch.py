@@ -302,7 +302,7 @@ class InterviewRounds(Base):
     def interviewing(self, company="Initech", **kw):
         kw.setdefault("interview_at", local_noon("2026-11-03"))
         kw.setdefault("applied_at", local_noon("2026-11-02"))
-        return self.add(company=company, source_id=company, status="interviewing", **kw)
+        return self.add(company=company, source_id=f"{company} {kw.get('title', '')}", status="interviewing", **kw)
 
     def interviews(self, today=THURSDAY):
         return [(item["id"], item["kind"], item["day"]) for item in worksearch.activities(self.conn, today)
@@ -452,6 +452,32 @@ class InterviewRounds(Base):
                 logged = worksearch.add(self.conn, {"day": "2026-11-12", **entry}, today=THURSDAY)
                 self.assertEqual([item["job_id"] for item in worksearch.undated(self.conn)], [job])
                 worksearch.remove(self.conn, logged["id"])
+
+    def test_one_logged_by_hand_settles_one_job(self):
+        """By its position where it names one, and otherwise the job there whose Interview was pressed nearest its day."""
+        def job(title, applied, moved, company="Quill Foundry"):
+            return self.interviewing(company=company, title=title, applied_at=local_noon(f"2026-11-{applied:02}"), interview_at=local_noon(f"2026-11-{moved:02}"))
+        jobs = {"moulder": job("Moulder", 1, 10), "core": job("Core Maker", 2, 17), "elsewhere": job("Moulder", 1, 10, "Ternbase")}
+        for logged, left in (
+                ([(10, "Moulder")], ["core"]), ([(10, "Core Maker")], ["moulder"]), ([(17, "moulder (nights)")], ["core"]), ([(12, "")], ["core"]),
+                ([(16, "")], ["moulder"]), ([(12, ""), (13, "")], []), ([(10, "Moulder"), (12, "")], []), ([(12, ""), (13, "Moulder")], []),
+                # Two of one position are its two interviews, and one of another position is another opening's.
+                ([(10, "Moulder"), (12, "Moulder")], ["core"]), ([(12, "Welder")], ["moulder", "core"]),
+                # A day at an employer is one interview on the record, so one for two jobs names both.
+                ([(12, "Moulder; Core Maker")], []), ([(12, "Moulder;")], ["core"]),
+                # One from before the other was applied for is the first one's, however the two were pressed.
+                ([(1, ""), (12, "")], []), ([(12, ""), (1, "")], [])):
+            with self.subTest(logged):
+                added = [worksearch.add(self.conn, {"day": f"2026-11-{day:02}", "kind": "interview", "employer": "quill foundry", "position": position},
+                                        today=THURSDAY)["id"] for day, position in logged]
+                self.assertEqual([item["job_id"] for item in worksearch.undated(self.conn)], sorted((jobs[name] for name in (*left, "elsewhere")), key=lambda one: (one == jobs["core"], one)))
+                for each in added:
+                    worksearch.remove(self.conn, each)
+        # One that names a job there with its own round says nothing of another, though the other's title begins the same.
+        nights = job("Moulder, Nights", 3, 12)
+        interviews.add_round(self.conn, jobs["moulder"], {"at": "2026-11-10", "kind": "onsite"})
+        worksearch.add(self.conn, {"day": "2026-11-10", "kind": "interview", "employer": "Quill Foundry", "position": "Moulder"}, today=THURSDAY)
+        self.assertEqual({item["job_id"] for item in worksearch.undated(self.conn)}, {jobs["core"], nights, jobs["elsewhere"]})
 
     def test_what_removing_a_job_would_take_off_the_record(self):
         cfg, day = {"work_search": {"claiming": True}}, "2026-11-12"
@@ -762,7 +788,7 @@ class Weeks(Base):
         none, cfg = config(claim_start=None), config(claim_start="2026-11-25")
         found, plain = worksearch.view(self.conn, cfg, THURSDAY), worksearch.view(self.conn, none, THURSDAY)
         self.assertEqual(found["weeks"], plain["weeks"], "the weeks are as they are with no claim: a count each, none met or short")
-        self.assertEqual((len(found["weeks"]), found["totals"]), (worksearch.RECENT_WEEKS, {"activities": 3, "met": 0, "short": 0}))
+        self.assertEqual((len(found["weeks"]), found["totals"]), (worksearch.RECENT_WEEKS, {"activities": 3, "met": 0, "short": 0, "before_claim": 0}))
         self.assertEqual((found["claim_began"], plain["claim_began"]), (False, False))
         self.assertEqual((len(found["undated"]), found["undated"]), (1, plain["undated"]))
         self.assertIsNone(worksearch.this_week(self.conn, cfg, THURSDAY))
@@ -792,6 +818,15 @@ class Weeks(Base):
         later = worksearch.weeks(self.conn, config(claim_start="2026-11-11"), THURSDAY)
         self.assertEqual([(week["count"], len(week["before_claim"])) for week in later], [(2, 0), (0, 1)])
         self.assertEqual([week["before_claim"] for week in worksearch.weeks(self.conn, config(claim_start=None), THURSDAY)], [[]] * worksearch.RECENT_WEEKS)
+
+    def test_every_activity_from_before_the_claim_is_counted_as_one(self):
+        for day in ("2026-09-01", "2026-11-01", "2026-11-09", "2026-11-12", "2026-11-17"):
+            self.log(day)
+        for claim, on, before, since in (("2026-11-11", THURSDAY, 3, 2), ("2026-11-20", THURSDAY, 5, 0), ("2026-09-01", THURSDAY, 0, 5),
+                                         ("2026-12-10", THURSDAY, 0, 4), (None, THURSDAY, 0, 4)):
+            with self.subTest(claim):
+                totals = worksearch.view(self.conn, config(claim_start=claim), on)["totals"]
+                self.assertEqual((totals["before_claim"], totals["activities"]), (before, since))
 
     def interviewing(self):
         return self.add(source_id="i", company="Initech", status="interviewing", applied_at=local_noon("2026-11-05"), interview_at=local_noon("2026-11-12"))
@@ -915,10 +950,10 @@ class Record(Base):
     def test_the_page_has_the_weeks_and_totals(self):
         worksearch.add(self.conn, {"day": "2026-11-03", "kind": "contact", "employer": "Acme"}, today=THURSDAY)
         found = worksearch.view(self.conn, config(), THURSDAY)
-        self.assertEqual(found["totals"], {"activities": 1, "met": 0, "short": 2})  # This week isn't over, so isn't counted.
+        self.assertEqual(found["totals"], {"activities": 1, "met": 0, "short": 2, "before_claim": 0})  # This week isn't over, so isn't counted.
         # Without the first day of the claim, the weeks shown may not be ones you claimed, so none is called short.
         found = worksearch.view(self.conn, config(claim_start=None), THURSDAY)
-        self.assertEqual(found["totals"], {"activities": 1, "met": 0, "short": 0})
+        self.assertEqual(found["totals"], {"activities": 1, "met": 0, "short": 0, "before_claim": 0})
         self.assertFalse(any(week["judged"] for week in found["weeks"]))
         self.assertEqual(found["today"], "2026-11-19")
         self.assertIn("Wisconsin", found["states"])
@@ -1615,8 +1650,8 @@ class LeftOpen(Panel):
         self.conn.commit()
         return job
 
-    def log(self, employer="Dane job fair", kind="job_fair"):
-        worksearch.add(self.conn, {"day": date.today().isoformat(), "kind": kind, "employer": employer})
+    def log(self, employer="Dane job fair", kind="job_fair", days_ago=0):
+        worksearch.add(self.conn, {"day": (date.today() - timedelta(days=days_ago)).isoformat(), "kind": kind, "employer": employer})
         self.conn.commit()
 
     def test_a_round_added_in_the_panel_is_counted_behind_it(self):
@@ -1687,6 +1722,7 @@ class LeftOpen(Panel):
 
     def test_a_claim_later_this_week_begins_and_what_came_before_it_stays_in_sight(self):
         self.log()
+        self.log(days_ago=30)  # In a week the tab doesn't show.
         today = date.today()
         starts, week = worksearch.WEEKDAYS[today.weekday()], "#worksearch-view details.work-week"
 
@@ -1696,13 +1732,14 @@ class LeftOpen(Panel):
         line, tile, tiles, weeks, shown, rows = self.tab(look, week_starts=starts, claim_start=(today + timedelta(days=1)).isoformat())
         self.assertIn("Claim begins", line)
         self.assertEqual((tile, weeks, rows), ("0 / 3", 1, 1))
-        self.assertIn("In the weeks below, and 1 from before your claim", tiles)
+        self.assertIn("In the weeks below, and 2 from before your claim", tiles)
         self.assertRegex(shown, r"Nothing counted this week\.\s+Not counted, from before the first day of your claim, .*:")
         self.assertIn("Dane job fair", shown)
         line, tile, tiles, weeks, shown, rows = self.tab(look, week_starts=starts, claim_start=today.isoformat())
         self.assertIn("Claim began", line)
         self.assertEqual((tile, rows), ("1 / 3", 1))
-        self.assertNotIn("before", f"{tiles} {shown}")
+        self.assertIn(", and 1 from before your claim", tiles)
+        self.assertNotIn("before", shown)
 
     def test_a_rule_used_in_the_evening_was_looked_up_that_day(self):
         """The stamp is in UTC, where an evening west of Greenwich is tomorrow, and a morning east of it is yesterday."""

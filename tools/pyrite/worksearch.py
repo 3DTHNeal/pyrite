@@ -369,24 +369,45 @@ def _names(item: dict[str, Any]) -> list[str]:
 
 def undated(conn, since: date | None = None) -> list[dict[str, Any]]:
     """Jobs that moved to Interviewing, on or after `since`, with no round on record: an interview Pyrite can't date, so
-    it isn't counted until you add the round with its day."""
-    found, employer_on = [], _employer_on(conn)
-    dated = {store.application_of(conn, row[0]) for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
-    logged = [(row["day"], row["employer"]) for row in conn.execute(
-        f"SELECT day, employer FROM {TABLE} WHERE removed_at IS NULL AND kind = 'interview'")]
+    it isn't counted until you add the round with its day. One you logged by hand has dated one of them (_settled)."""
+    rounds = {store.application_of(conn, row[0]) for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
+    jobs = []
     for job in conn.execute("SELECT id, company, title, interview_at, applied_at, applied_day FROM jobs AS j WHERE interview_at IS NOT NULL "
                             "AND joined_to IS NULL ORDER BY interview_at, id"):
-        if job["id"] in dated:
-            continue
-        moved = _local_day(job["interview_at"])
-        # One you logged by hand at that employer since you applied is the interview, dated by you. Interview is often pressed
-        # days after it was held.
-        sent = min(moved, store.day_applied(job)) if moved and job["applied_at"] else moved
-        if sent and any(day >= sent.isoformat() and employer_on(employer, day) == employer_on(job["company"], day) for day, employer in logged):
-            continue
-        if moved and (since is None or moved >= since):
-            found.append({"job_id": job["id"], "employer": job["company"], "position": job["title"], "moved": moved.isoformat()})
-    return found
+        if moved := _local_day(job["interview_at"]):
+            jobs.append({"job_id": job["id"], "employer": job["company"], "position": job["title"], "moved": moved, "dated": job["id"] in rounds,
+                         # Interview is often pressed days after it was held, so one held since you applied may be it.
+                         "from": min(moved, store.day_applied(job)) if job["applied_at"] else moved})
+    settled = _settled(conn, jobs)
+    return [{"job_id": job["job_id"], "employer": job["employer"], "position": job["position"], "moved": job["moved"].isoformat()}
+            for job in jobs if not job["dated"] and job["job_id"] not in settled and (since is None or job["moved"] >= since)]
+
+
+def _settled(conn, jobs: list[dict[str, Any]]) -> set[int]:
+    """The jobs an interview you logged by hand has dated: each settles one at its employer, held since you applied there. That's
+    the job of its position, where it gives one, and none where no job there has it. With no position it's the job whose
+    Interview was pressed nearest that day, of those no other has settled. One day's interview for two jobs names both, as
+    "Moulder; Core Maker", since an employer has one a day on the record."""
+    from . import discover  # Here, since only this needs it.
+
+    employer_on = _employer_on(conn)
+    # The oldest first, which has the fewest jobs it can be for, and those with a position before those without.
+    logged = sorted(((day, row["employer"], position) for row in conn.execute(
+        f"SELECT day, employer, position FROM {TABLE} WHERE removed_at IS NULL AND kind = 'interview'") if (day := _day(row["day"]))
+        for position in list(filter(None, map(discover.norm_title, (row["position"] or "").split(";")))) or [""]), key=lambda entry: (not entry[2], entry[0]))
+    settled: set[int] = set()
+    for day, employer, position in logged:
+        there = [job for job in jobs if job["from"] <= day and employer_on(job["employer"], day) == employer_on(employer, day)]
+        if position:
+            titles = {job["job_id"]: discover.norm_title(job["position"]) for job in there}
+            words = set(position.split())
+            there = ([job for job in there if titles[job["job_id"]] == position]
+                     or [job for job in there if (title := set(titles[job["job_id"]].split())) and (title <= words or words <= title)])
+        nearest = min((job for job in there if not job["dated"] and job["job_id"] not in settled),
+                      key=lambda job: (abs((job["moved"] - day).days), job["job_id"]), default=None)
+        if nearest:
+            settled.add(nearest["job_id"])
+    return settled
 
 
 def called_off(conn, since: date | None = None, today: date | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
@@ -835,7 +856,9 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
         "kinds": [{"id": kind, "label": label, "with_employer": employer} for kind, (label, employer) in KINDS.items()],
         "methods": METHODS, "weekdays": WEEKDAYS, "today": today.isoformat(), "states": sorted(score.US_STATES.values()),
         "totals": {"activities": sum(week["count"] for week in found), "met": sum(week["met"] for week in counted),
-                   "short": sum(not week["met"] for week in counted)},
+                   "short": sum(not week["met"] for week in counted),
+                   # All of them, though only the ones in the claim's first week are shown.
+                   "before_claim": sum(item["day"] < claim for item in activities(conn, today)) if claim else 0},
         "research": lookup, "found_else": found_else(held, lookup, today), "undated": undated(conn, first), "called_off": called_off(conn, first, today),
         "twice": recorded_twice.pairs(conn),
     }

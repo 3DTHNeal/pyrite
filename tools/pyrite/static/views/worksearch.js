@@ -133,7 +133,7 @@ function workTiles(data) {
   const judged = w.judged;
   const tile = (value, label, sub) => h("div", { class: "kpi" },
     h("span", { class: "value" }, value), h("span", { class: "label" }, label), h("span", { class: "sub" }, sub));
-  const early = data.weeks.reduce((sum, week) => sum + week.before_claim.length, 0);
+  const early = data.totals.before_claim;
   const unjudged = !w.needed ? "No weekly number set" : data.rule.claim_start ? "Held to the rule once your claim begins" : "Held to the rule once your claim's first day is set";
   return h("div", { class: "info-tiles" },
     tile(judged ? `${w.count} / ${w.needed}` : String(w.count), "Activities this week",
