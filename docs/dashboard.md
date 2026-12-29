@@ -90,7 +90,7 @@ The colours mean the same thing everywhere, on the to-do list's tags, on cards a
 |---|---|---|
 | Brass | Something to act on | The main button, the view you're on, the count of things to do, a key number that needs you |
 | Red | It stops you or is urgent | **Blocked**, **Possible ghost**, a deadline within two days |
-| Orange | Worth acting on soon | **Follow up**, **Upcoming**, **Work search**, **Recorded twice**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days`, a [flag](prospects.md#flags) that costs points or is a dealbreaker |
+| Orange | Worth acting on soon | **Follow up**, **Upcoming**, **Work search**, **Recorded twice**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days`, **Has a date that's passed**, a [flag](prospects.md#flags) that costs points or is a dealbreaker |
 | Teal | Information | **New listing**, **Your call**, **Reach out**, **How it went**, **Gaps to answer**, **Your pick**, a preferred city or industry, **Rare near you** |
 | Green | Good news | **Send**, **New**, a strong or good fit |
 | Grey | For reference | A deadline still weeks away, **May be a repost**, **Added by you**, a flag at 0 points |

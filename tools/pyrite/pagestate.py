@@ -291,7 +291,7 @@ def _closing_notes(conn) -> dict[int, str]:
 def _deadline_text(job: dict[str, Any]) -> str:
     """When a job's posting stops taking applications, for To do, with the later day it gives beside that, where it does."""
     if job["days_to_deadline"] is None:
-        return ""
+        return (job.get("deadline_hint") or {}).get("text", "")
     if not job.get("deadline_later"):
         return _first_day_text(job)
     first, later = deadline.label(job["deadline"]), deadline.label(job["deadline_later"])

@@ -791,6 +791,46 @@ class NotesOnSomeoneElsesDay(Base):
         self.assertEqual(passed, [[], "passed"])
 
 
+class GoesOnPastIt(unittest.TestCase):
+    """A date the posting's own words soften, which passes on no job once it has gone by, and the ones they don't."""
+    SOFT = (
+        "Apply by January 5, 2027. After that we're still hiring, just more slowly.",
+        "Applications close January 5, 2027. We'll keep taking applications after that as seats come up.",
+        "Application deadline: January 5, 2027. Later applications are welcome but may wait.",
+        "Apply by January 5, 2027 to get the $1,500 sign-on bonus.",
+        "There's a $1,000 hiring bonus for anyone who applies: apply by January 5, 2027.",
+        "Apply before January 5, 2027. The job stays open after that date.",
+        "Apply by January 5, 2027. Past that we continue to hire through spring.",
+        "Closing: January 5, 2027",
+    )
+    FIRM = (
+        "Apply by January 5, 2027. After that, no more applications will be taken.",
+        "Apply by January 5, 2027. We're still a small team.",
+        "Apply by January 5, 2027. After that we'll start interviews.",
+        "Applications close January 5, 2027. Late applications will not be considered.",
+        "Apply by January 5, 2027. After that, the posting closes and we open a new office.",
+        "We offer a sign-on bonus, and applications close January 5, 2027.",
+        "Closing date: January 5, 2027",
+        "Apply by January 5, 2027. We are still hiring for other jobs.",
+        "Deadline: January 5, 2027. Benefits include a yearly bonus.",
+    )
+
+    def test_a_date_hiring_goes_on_past_or_a_bonus_ends_by_is_not_firm(self):
+        for texts, over in ((self.SOFT, False), (self.FIRM, True)):
+            for text in texts:
+                with self.subTest(text):
+                    said = f"About us. {text} Benefits."
+                    self.assertEqual(deadline.for_job(said, None, date(2027, 1, 2))["deadline"], "2027-01-05")
+                    self.assertEqual(deadline.expired(deadline.for_job(said, None, date(2027, 1, 20))), over)
+
+    def test_a_plays_last_night_is_no_closing_date(self):
+        for text in ("Opening: February 20, 2027\nClosing: March 15, 2027\nRehearsals start January 10.",
+                     "Performances Thursday to Sunday. Closing: March 15, 2027."):
+            with self.subTest(text):
+                self.assertIsNone(deadline.for_job(text, None, date(2027, 1, 2))["deadline"])
+                self.assertEqual(deadline.for_job("Closing: March 15, 2027", None, date(2027, 1, 2))["deadline"], "2027-03-15")
+
+
 class LongText(unittest.TestCase):
     def test_a_long_run_of_closing_words_is_read_in_time(self):
         for words in ("Applications close December 20, 2026. ", "extended from ", "Applications due ", "closes 30 days after ", "our offices ", "Applications due December 1, 2026 ",

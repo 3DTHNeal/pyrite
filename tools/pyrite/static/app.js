@@ -1498,7 +1498,10 @@ const pastNext = (job) => (job.deadline_kept ? "You kept it anyway, so no board 
 // When the posting stops taking applications. Only worth showing until you've sent one.
 function deadlinePill(job) {
   const days = job.days_to_deadline;
-  if (days === null || days === undefined || !NOT_SENT.includes(job.status)) return null;
+  if (!NOT_SENT.includes(job.status)) return null;
+  // No date read, though its words may give one (closehint.py).
+  if (job.deadline_hint) return pill("warn", job.deadline_hint.short, job.deadline_hint.text);
+  if (days === null || days === undefined) return null;
   const on = shortDate(job.deadline);
   if (bothDaysGone(job)) {
     const next = job.deadline_firm === false ? "No board check passes on it for that. Check it's still up." : pastNext(job);
@@ -5340,6 +5343,7 @@ function beforeApplyBlock(job) {
           : `Apply by ${on}${days === 1 ? ", tomorrow" : `, in ${days} days`}.`)
       + laterDay(job));
   }
+  if (job.deadline_hint) lines.push(job.deadline_hint.text);
   const same = job.same_title_applied;
   if (same) lines.push(`You applied for ${same.title} here on ${shortDate(appliedDay(same))}. This may be another listing of the same job.`);
   if (job.over_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
