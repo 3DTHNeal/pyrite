@@ -339,6 +339,32 @@ def body_text(raw: str, html: bool | None = None, limit: int = MAX_BODY, subject
     return _lines(text)[:limit]
 
 
+# What a plain part says when the message itself is only in the HTML beside it: "This message is best viewed in HTML", "Your
+# email client doesn't support HTML", "Can't see this email? View it in your browser". Every word of it is one of these,
+# and one says what it's about, so a part that says anything else is the message.
+_SEE_THE_HTML = frozenset((
+    "a", "an", "and", "are", "as", "at", "be", "below", "best", "browser", "can", "cannot", "can't", "capable", "click", "client", "compatible",
+    "contains", "content", "correctly", "could", "couldn't", "device", "difficulty", "display", "displayed", "displaying", "displays", "do",
+    "does", "doesn't", "don't", "e", "email", "enable", "enabled", "follow", "following", "follows", "for", "format", "formatted", "have",
+    "having", "here", "html", "if", "in", "into", "is", "isn't", "it", "its", "link", "mail", "message", "messages", "modern", "need", "needs",
+    "newsletter", "not", "of", "on", "online", "only", "open", "opened", "or", "our", "part", "please", "problems", "program", "properly",
+    "read", "reader", "reading", "reads", "require", "required", "requires", "see", "seeing", "sent", "show", "shown", "software", "support",
+    "supported", "supporting", "supports", "switch", "text", "that", "the", "this", "to", "trouble", "try", "turn", "unable", "use", "uses",
+    "using", "version", "view", "viewed", "viewer", "viewing", "visible", "want", "web", "which", "window", "with", "you", "you're", "your",
+))
+_ABOUT_THE_HTML = frozenset(["browser", "html", "online", "trouble", "viewing", "web"])
+_WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")
+
+
+def only_points_to_the_html(plain: str) -> bool:
+    """Whether a message's plain part says nothing: it's blank, or only says to look at the HTML."""
+    if not CONTROL.sub("", strip_invisible(plain)).strip():
+        return True
+    # As it's read, so one that holds only what it answers is still an answer with nothing of its own.
+    words = set(_WORD.findall(LINK.sub(" ", body_text(plain, html=False)).lower().replace("\u2019", "'")))
+    return words <= _SEE_THE_HTML and not words.isdisjoint(_ABOUT_THE_HTML)
+
+
 def _site(link: str) -> str:
     text = link.strip("<>")
     host = urlparse(text if "://" in text else f"//{text}").hostname or ""

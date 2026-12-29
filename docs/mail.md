@@ -31,7 +31,7 @@ The mark comes from plain rules on the subject and text, not from a model, so re
 
 Whoever sent an email wrote every word of it, so its text is treated as hostile:
 
-- It's plain text before it's kept. HTML is reduced to the words a reader would see: scripts, styles and text hidden with CSS are dropped, and so are zero-width, direction-changing and control characters.
+- It's plain text before it's kept. An email's own plain text is read where it has any that says something, and its HTML where it's blank or only says to view the email as HTML or in a browser. HTML is reduced to the words a reader would see: scripts, styles and text hidden with CSS are dropped, and so are zero-width, direction-changing and control characters.
 - Every link becomes the name of its site, such as `[link to careers.contoso.com]`. The address itself, with any tracking token in it, never reaches the dashboard, and nothing in the text can be clicked.
 - The quoted history under a reply, and unsubscribe footers, are cut. A message a recruiter forwards from a colleague at the same company is read and shown as part of the mail; your own letter sent on isn't. What's left is held to 1,500 characters.
 - The dashboard draws it as text only, so markup in an email can't run on the page, and it's never handed to Claude.

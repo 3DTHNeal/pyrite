@@ -6,3 +6,4 @@
 - **Reopen as an offer** leaves the employer's unread mail waiting on To do and the Offer page. It took away the email that said the offer fell through.
 - A reply that came on the day you applied, before you pressed **I applied** or **I applied without a draft**, now shows as a possible reply. It was passed over for good.
 - A button pressed in a window that is behind another no longer takes a job back. If the job has moved on or closed since, such as to Offer, the press is refused, says where the job is now, and changes nothing.
+- An email whose plain-text half is blank, or only says to view it as HTML, has its HTML read. An interview invitation sent that way was left out as a receipt, and a rejection showed with no mark. This is for mail read over IMAP.

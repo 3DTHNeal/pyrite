@@ -1404,6 +1404,18 @@ class ReplyMailboxAccess(InboxBase):
         self.assertTrue(order["detail"].startswith("Looks like a rejection. From sam@contoso.com"))
         self.assertEqual((order["reply_kind"], order["mail_text"]), ("rejection", reply["excerpt"]))
 
+    def test_an_invitation_only_in_its_html_is_shown(self):
+        for number, plain in enumerate(("", "This message is best viewed in HTML")):
+            with self.subTest(plain=plain):
+                job = self.applied(f"Pemberton{number} Labs")
+                body = (f"--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{plain}\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+                        "<p>We would like to interview you. Pick a time for a phone interview: <a href='https://x.example'>here</a></p>\r\n--b--")
+                self.scan(mail(f"careers@pemberton{number}labs.com", f"Thank you for applying to Pemberton{number} Labs",
+                               extra='MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary="b"\r\n', body=body))
+                reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
+                self.assertEqual(reply and reply["kind"], "response")
+                self.assertIn("We would like to interview you.", reply["excerpt"])
+
     def test_kept_text_is_cleared_after_a_while_but_the_kind_stays(self):
         job = self.applied()
         self.scan(mail("sam@contoso.com", "Interview", body="Are you free for an interview on Tuesday?"))

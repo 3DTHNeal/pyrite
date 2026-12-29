@@ -338,3 +338,30 @@ FORWARDS = (
     ("Re: Staff Engineer", f"The role has gone quiet.\n\nOn Mon, {COLLEAGUE} wrote:\n> {ASKED}\n>\n> {_gmail(COLLEAGUE, ASKED)}", "", "gone quiet", "Happy to meet"),
     ("Re: Staff Engineer", f"The role has gone quiet.\n-----Original Message-----\nFrom: {COLLEAGUE}\n{ASKED}", "", "gone quiet", "Happy to meet"),
 )
+
+# What a mail's plain part says when the message itself is only in its HTML: nothing, or how to see it.
+SEE_THE_HTML = (
+    "", "\n", " \t\n\n", "\u00a0\n", "\u200b\u200c \ufeff\n",
+    "This message is best viewed in HTML", "This message is best viewed in HTML.\n", "This email is best viewed as HTML in a modern email program.",
+    "To view the message, please use an HTML compatible email viewer!", "To view this email, please use an HTML-capable email client.",
+    "This email requires an HTML-capable mail reader.", "This is an HTML email.", "This is an HTML message. Please enable HTML to read it.",
+    "HTML version only", "[HTML only]", "Please view this email in HTML.", "Please open this message in HTML format.",
+    "Your email client does not support HTML messages.", "Your email client can't display HTML. View this email in your browser: https://mail.contoso.com/v/1",
+    "Your mail program cannot display this message.\nPlease view it in your browser:\nhttps://mail.contoso.com/v/1",
+    "View this email in your browser <https://mail.contoso.com/v/1>", "View in browser", "View online: https://mail.contoso.com/v/1",
+    "If you can't see this email, view it in your browser.", "If you are having trouble viewing this email, click here: https://mail.contoso.com/v/1",
+    "Having trouble viewing this email? Open it in your browser.", "Trouble reading this message? View the web version",
+    "HTML content follows", "Your e-mail reader doesn\u2019t support HTML. Please switch to an HTML view.",
+    "------\nThis message is best viewed in HTML\n------",
+)
+# And ones that say something, however little, which is what's read.
+SAYS_SOMETHING = (
+    "Hi Jordan,\n\nWe would like to interview you.\n\nView this email in your browser: https://mail.contoso.com/v/1",
+    "View this email in your browser\n\nThank you for applying.", "Your offer is ready. View it online: https://jobs.contoso.com/offer/1",
+    "Unfortunately we won't be moving forward.", "Please call me.", "OK", "See attached.", "Your HTML test is attached.", "Please send your HTML portfolio.",
+    "You have an interview on Tuesday. If you can't see this email, view it in your browser.", "We need someone who knows HTML.",
+    "Please complete the HTML exercise in your browser.", "You have a new message from Contoso. View this email in your browser.",
+    "To view your offer, sign in here: https://jobs.contoso.com", "https://jobs.contoso.com/interview/1", "Interview: https://jobs.contoso.com/interview/1",
+    "We can't view your application in our browser. Please send it again.", "If you're having trouble viewing the assessment, reply to this email.",
+    "> This message is best viewed in HTML", "-- \nSam Ortiz\nContoso", "Your interview is online: https://meet.contoso.com/1",
+)

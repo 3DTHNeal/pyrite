@@ -846,17 +846,22 @@ def colleague(sender: str, own: str = "") -> Callable[[str], bool]:
 
 def text_of(raw: bytes, subject: str = "", ours: Callable[[str], bool] | None = None) -> str:
     """The plain text of a raw message, with one it forwards from a colleague (`mailtext.body_text`), or its HTML made
-    plain where it has no plain part. "" when neither can be read, as with one cut off in the middle of its encoding."""
-    try:
-        parsed = email.message_from_bytes(raw, policy=email.policy.default)
-        part = parsed.get_body(preferencelist=("plain", "html"))
-        if part is None:
-            return ""
-        content = part.get_content()
-        html = part.get_content_subtype() == "html"
-    except (ValueError, TypeError, AttributeError, IndexError, LookupError, UnicodeError, AssertionError):
-        return ""
-    return mailtext.body_text(content, html=html, subject=subject, colleague=ours) if isinstance(content, str) else ""
+    plain where it has no plain part, or one that says nothing (`mailtext.only_points_to_the_html`). "" when neither can
+    be read, as with one cut off in the middle of its encoding."""
+    def part_of(*kinds: str) -> tuple[str, bool]:
+        """The first of `kinds` it has, and whether that's its HTML."""
+        try:
+            part = email.message_from_bytes(raw, policy=email.policy.default).get_body(preferencelist=kinds)
+            content = part.get_content() if part else ""
+            return content if isinstance(content, str) else "", bool(part and part.get_content_subtype() == "html")
+        except (ValueError, TypeError, AttributeError, IndexError, LookupError, UnicodeError, AssertionError):
+            return "", False
+
+    content, html = part_of("plain", "html")
+    text = mailtext.body_text(content, html=html, subject=subject, colleague=ours) if content else ""
+    if html or not mailtext.only_points_to_the_html(content):
+        return text
+    return mailtext.body_text(part_of("html")[0], html=True, subject=subject, colleague=ours) or text
 
 
 def read_bodies(client, messages: list[Message], own: str = "") -> list[Message]:
