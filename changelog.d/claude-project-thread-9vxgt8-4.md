@@ -16,3 +16,4 @@
 - **Settings** › **Mail** and the privacy page say that the start of a matching message's text is kept for 30 days.
 - The achievement builder says drafts are asked to keep where a result was measured, since nothing blocks one that leaves it out.
 - Your first week says that a reply shows on To do for you to log, rather than moving its job by itself.
+- A job you pass or send while a Claude run or a batch is going is left out of its counts. It was counted as a posting that couldn't be judged and is still on the radar, or as a draft tailored.

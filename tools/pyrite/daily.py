@@ -224,6 +224,13 @@ def judge(conn, job_id: int, claude: str, deadline: float, marks: dict[str, Any]
     return verdict[0]
 
 
+def _moved(conn, job_id: int, *stages: str) -> bool:
+    """Whether you've moved a job on, or sent it, since the run drew up its list of those at `stages`. It's in none of the
+    run's counts then: not judged or written by it, nor left over."""
+    job = get_job(conn, job_id)
+    return job["status"] not in stages or bool(job["applied_at"])
+
+
 def _keep(files: list[Path]) -> dict[Path, bytes]:
     return {path: path.read_bytes() for path in files if path.exists()}
 
@@ -670,8 +677,12 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     history = outcomes.prompt_section(outcomes.history(conn, ROOT, date.today(), outcomes.settings(cfg)[1]))
     held_back = 0  # Postings your limit left for the next run, which aren't ones Claude couldn't judge.
     unasked = 0  # Postings after what halted it, which wait for the next run.
+    moved = 0  # Postings you've passed or taken up yourself since.
     late, late_drafts = 0, 0  # Postings and drafts the run's time left for the next run, which aren't either (#780).
     for index, job in enumerate(waiting, start=1):
+        if _moved(conn, job["id"], "new"):
+            moved += 1
+            continue
         if halted:
             unasked += 1
             continue
@@ -685,20 +696,27 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         try:
             fit = judge(conn, job["id"], claude, deadline, job, cfg, history)
         except CantGoOn as err:
-            halted, fit, not_judged = err, None, not_judged + 1
+            halted, fit, failed_on = err, None, 1
         except OutOfTime:
-            late += 1
+            if _moved(conn, job["id"], "new"):
+                moved += 1
+            else:
+                late += 1
             continue
         except ClaudeFailed as err:
             _claude_failed(conn, job["id"], TRIAGE_FAILED, err, errors)
-            fit, not_judged = None, not_judged + 1
+            fit, failed_on = None, 1
         else:
             worked += 1
+            failed_on = 0
         if fit:
             judged[fit] += 1
             near += job["location_kind"] == "local"
+        elif _moved(conn, job["id"], "new"):
+            moved += 1
         else:
             unjudged += 1
+            not_judged += failed_on
 
     # Asked again, since judging has just shortlisted more.
     found = queue(conn, cfg)
@@ -718,9 +736,11 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     stopped: ProfileChanged | UnreadableFile | None = None  # What drafts are judged by changed, or can't be read.
     waits = 0  # The drafts that left.
     for index, job in enumerate(drafts, start=1):
+        if _moved(conn, job["id"], *TAILORING):
+            continue
         if halted:
-            waits = len(drafts) - index + 1
-            break
+            waits += 1
+            continue
         if not _time_left(deadline):
             late_drafts += 1
             continue
@@ -735,15 +755,18 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         try:
             done = tailor(conn, cfg, job["id"], claude, deadline, lambda step, doing=doing: report(f"{doing}, {step}"), budget)
         except (ProfileChanged, UnreadableFile) as err:
-            stopped, waits = err, len(drafts) - index
+            stopped = err
             if get_job(conn, job["id"])["status"] == "ready":  # Else changed after it passed, while its warnings were cleared.
                 written.add(job["id"])
                 ready.append(name)
             else:
                 tried.pop()
-                waits += 1
+            waits = sum(not _moved(conn, left_over["id"], *TAILORING) for left_over in drafts[index - 1:])
             break
         except OutOfTime:
+            if _moved(conn, job["id"], *TAILORING):
+                tried.pop()
+                continue
             late_drafts += 1
             after = get_job(conn, job["id"])
             if after["check_result"] != before:  # Blocked on a try of this run's, which the next run tries again.
@@ -758,15 +781,23 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         except CantGoOn as err:
             halted = err
             if get_job(conn, job["id"])["status"] != "ready":  # Else it halted after it passed, while its warnings were cleared.
-                not_written.append(name)
+                if _moved(conn, job["id"], *TAILORING):
+                    tried.pop()
+                else:
+                    not_written.append(name)
                 continue
             done = True
         except ClaudeFailed as err:
             _claude_failed(conn, job["id"], TAILOR_FAILED, err, errors)
-            not_written.append(name)
+            if _moved(conn, job["id"], *TAILORING):
+                tried.pop()
+            else:
+                not_written.append(name)
             continue
         worked += 1
-        if done:
+        if _moved(conn, job["id"], *TAILORING, *(("ready",) if done else ())):
+            tried.pop()
+        elif done:
             written.add(job["id"])
             ready.append(name)
             if checks.title_warnings(allowed.of_job(json.loads(get_job(conn, job["id"])["check_result"] or "{}"), job)):
@@ -783,7 +814,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     # One you stopped hadn't had its last try, so what Claude failed on until then is only what it cost.
     failing_all = bool(halted or (errors and not worked and not budget.by_you))
     lost = None if failing_all else _lost(len(not_written), len(ready) + len(blocked) + len(retrying) + len(not_written),
-                                          not_judged, len(waiting) - held_back - unasked, errors)
+                                          not_judged, len(waiting) - held_back - unasked - moved, errors)
     edited = [f"{job['company']} ({job['title']})" for job in map(functools.partial(get_job, conn), found["edited"])]
     held = dealbreakers.held_said([{**dict(get_job(conn, job_id)), "dealbreakers": why} for job_id, why in found["why_held"].items()])
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
@@ -873,10 +904,14 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     ready, blocked, not_written, rewriting, left = [], [], [], [], 0
     held_back = 0  # Drafts your limit left for the next run.
     waits = 0  # Drafts after what halted the batch.
+    moved = 0  # Jobs you've passed, sent or finished yourself since.
     errors: list[str] = []
     halted: CantGoOn | None = None
     stopped: ProfileChanged | UnreadableFile | None = None  # What drafts are judged by changed, or can't be read.
     for index, job in enumerate(drafts, start=1):
+        if _moved(conn, job["id"], *TAILORING):
+            moved += 1
+            continue
         if halted or stopped:
             waits += 1
             continue
@@ -895,11 +930,16 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
             stopped = err
             if get_job(conn, job["id"])["status"] == "ready":  # Else changed after it passed, while its warnings were cleared.
                 ready.append(name)
+            elif _moved(conn, job["id"], *TAILORING):
+                moved += 1
             else:
                 waits += 1
             continue
         except OutOfTime:
-            left += 1
+            if _moved(conn, job["id"], *TAILORING):
+                moved += 1
+            else:
+                left += 1
             continue
         except drafthold.Held:
             rewriting.append(name)
@@ -907,14 +947,22 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         except CantGoOn as err:
             halted = err
             if get_job(conn, job["id"])["status"] != "ready":  # Else it halted after it passed, while its warnings were cleared.
-                not_written.append(name)
+                if _moved(conn, job["id"], *TAILORING):
+                    moved += 1
+                else:
+                    not_written.append(name)
                 continue
             done = True
         except ClaudeFailed as err:
             _claude_failed(conn, job["id"], TAILOR_FAILED, err, errors)
-            not_written.append(name)
+            if _moved(conn, job["id"], *TAILORING):
+                moved += 1
+            else:
+                not_written.append(name)
             continue
-        if done:
+        if _moved(conn, job["id"], *TAILORING, *(("ready",) if done else ())):
+            moved += 1
+        elif done:
             ready.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
             blocked.append(name)
@@ -931,15 +979,16 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     from . import spend  # Here, since spend reads this module's limits.
 
     cut_short = f"{budget.said(cfg, 0, held_back + budget.cut)} " if budget.why else ""
-    asked = len(drafts) - left - held_back - waits - len(rewriting)
+    waiting = len(drafts) - moved
+    asked = waiting - left - held_back - waits - len(rewriting)
     tailored = asked - len(not_written)
     if rewriting:
         skipped = f" {left_to_rewrites(rewriting)}{skipped}"
     failing_all = bool(halted or (not_written and len(not_written) == asked and not budget.by_you))
     lost = None if failing_all else _lost(len(not_written), asked, 0, 0, errors)
     errors_said = first_failure(_unsaid(errors, lost))
-    said = ((f"{lost['line']} {lost['next']} " if lost else "") + cut_short + f"Tailored {tailored} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}"
-            + (": " + ", ".join(parts) if parts else "") + "." + (f" {errors_said}" if errors_said else "") + skipped
+    tally = f"Tailored {tailored} of {_count(waiting, 'waiting draft')}{': ' if parts else ''}{', '.join(parts)}." if waiting else "Nothing is waiting to be tailored."
+    said = ((f"{lost['line']} {lost['next']} " if lost else "") + cut_short + tally + (f" {errors_said}" if errors_said else "") + skipped
             + f" {spend.run_said(conn, began, ('tailor',))}")
     if stopped:
         # Still the change's own error, which the dashboard offers a way past, with what was done before it.

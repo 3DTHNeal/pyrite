@@ -40,7 +40,9 @@ class Runs(ClaudeRun):
             if kind == "tailor":
                 allowed = cmd[cmd.index("--allowedTools") + 1]
                 (self.root / allowed.split("Edit(./")[1].split(")")[0]).write_text(next(drafts), encoding="utf-8")
-            meanwhile(kind, self.asked.count(kind))
+            failed = meanwhile(kind, self.asked.count(kind))  # What Claude stops with, if it's to fail.
+            if failed:
+                return subprocess.CompletedProcess(cmd, 1, stdout=failed, stderr="")
             return subprocess.CompletedProcess(cmd, 0, stdout="Pitched it at firmware." if kind == "tailor" else STRONG, stderr="")
         patcher = mock.patch.object(claude_code, "run_process", side_effect=fake)
         patcher.start()
@@ -344,3 +346,91 @@ class OutOfTime(Runs):
         self.assertIn("1 ready", said)
         self.assertIn("2 not reached before the time limit", said)
         self.assertNotIn("Claude failed", said)
+
+
+class MovedByYou(Runs):
+    """A job you pass, send or put back while a run is going is in none of the run's counts: it wasn't judged or written
+    by the run, nor left over for the next."""
+
+    def moves(self, kind, n, *which, to="passed"):
+        def move(now_kind, now_n):
+            if (now_kind, now_n) == (kind, n):
+                for index in which:
+                    store.set_status(self.conn, self.postings[index], to)
+                self.conn.commit()
+        return move
+
+    def in_line(self):
+        for job in self.postings:
+            self.conn.execute("UPDATE jobs SET status = 'shortlisted', fit = 'strong' WHERE id = ?", (job,))
+        self.conn.commit()
+
+    def batch(self):
+        return daily.tailor_batch(self.conn, self.cfg, claude="claude")
+
+    def test_postings_you_passed_while_judging_arent_said_to_be_on_the_radar(self):
+        # One as Claude judged it, one before its turn.
+        self.claude_says(self.moves("triage", 1, 0, 1))
+        said = self.run_it()
+        self.assertEqual(self.asked, ["triage", "triage", "tailor"])
+        self.assertIn("Judged 1 new posting: 1 strong", said)
+        self.assertNotIn("couldn't be judged", said)
+        self.assertNotIn("radar", said)
+        self.assertIn("1 resume is ready: Firm2", said)
+
+    def test_all_of_them_passed_leaves_no_count(self):
+        self.claude_says(self.moves("triage", 1, 0, 1, 2))
+        said = self.run_it()
+        self.assertEqual(self.asked, ["triage"])
+        self.assertNotIn("3 postings", said)
+        self.assertNotIn("couldn't be judged", said)
+
+    def test_one_you_moved_as_claude_failed_on_it_isnt_left_over_either(self):
+        move = self.moves("triage", 1, 0)
+
+        def fails(kind, n):
+            move(kind, n)
+            return "Something odd" if kind == "triage" and n < 3 else None
+        self.claude_says(fails)
+        said = self.run_it()
+        self.assertIn("1 posting couldn't be judged, since Claude failed, and is still on the radar", said)
+        self.assertIn("1 of 2 postings couldn't be judged", said)
+
+    def test_a_batch_counts_the_drafts_you_left_in_line(self):
+        for what, when, which, counted in (("before their turn", 1, (1, 2), "Tailored 1 of 1 waiting draft: 1 ready."),
+                                           ("while Claude wrote it", 1, (0,), "Tailored 2 of 2 waiting drafts: 2 ready."),
+                                           ("each way", 2, (1, 2), "Tailored 1 of 1 waiting draft: 1 ready."),
+                                           ("every one", 1, (0, 1, 2), "Nothing is waiting to be tailored.")):
+            with self.subTest(what):
+                self.in_line()
+                self.asked = []
+                self.claude_says(self.moves("tailor", when, *which))
+                self.assertIn(counted, self.batch())
+
+    def test_one_you_sent_is_no_draft_that_waits(self):
+        # Claude's sign-in goes on the first, so the batch stops. Of the two after it, only one waits.
+        self.in_line()
+        move = self.moves("tailor", 1, 1, to="applied")
+
+        def signed_out(kind, n):
+            move(kind, n)
+            return "Not logged in · Please run /login"
+        self.claude_says(signed_out)
+        with self.assertRaises(daily.RunFailed) as caught:
+            self.batch()
+        self.assertIn("Tailored 0 of 2 waiting drafts: 1 not written since Claude failed (Firm0 (Principal Firmware Engineer)), "
+                      "1 waits for the next run.", caught.exception.problem["detail"])
+        self.in_line()
+        self.asked = []
+        self.conn.execute("UPDATE jobs SET applied_at = NULL")
+        with self.assertRaises(daily.RunFailed) as caught:
+            self.run_it()
+        self.assertIn("1 draft waits for the next run", caught.exception.problem["detail"])
+
+    def test_the_daily_run_names_no_draft_you_moved(self):
+        self.in_line()
+        self.claude_says(self.moves("tailor", 1, 0, 1))
+        said = self.run_it()
+        self.assertIn("1 resume is ready: Firm2", said)
+        self.assertNotIn("Firm0", said)
+        self.assertEqual(list(self.report()[1]["jobs"]), [str(self.postings[2])])
