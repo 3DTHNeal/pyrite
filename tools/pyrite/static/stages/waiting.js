@@ -61,8 +61,7 @@ stagePage("waiting", {
     const busy = Boolean(task && task.state === "running");
     const why = notReady("sweep") || (ctx.state.demo ? DEMO_NO_RUNS : "");
     return [h("button", { class: "btn", type: "button", disabled: busy || Boolean(why),
-      title: why || "Reads your mail for replies, and the boards for postings that came down, as the morning check does. Uses no AI.",
-      onclick: () => startRun("sweep") }, busy ? "Checking…" : "Check mail and boards")];
+      title: why || sweepTitle(), onclick: () => startRun("sweep") }, busy ? "Checking…" : "Check mail and boards")];
   },
   empty: "Nothing is waiting to hear back. A job comes here when you click I applied on it under Ready to send.",
   render(ctx) {

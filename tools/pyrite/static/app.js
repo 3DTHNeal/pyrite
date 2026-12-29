@@ -721,7 +721,7 @@ function connectorHelp(help) {
   return h("div", { class: "source-help" },
     h("p", {}, help.steps),
     h("div", { class: "part-actions" }, outsideLink(help.link),
-      h("button", { class: "btn small", type: "button", disabled: busy || Boolean(why), title: why || null,
+      h("button", { class: "btn small", type: "button", disabled: busy || Boolean(why), title: why || sweepTitle(),
         onclick: () => startRun("sweep") }, busy ? "Checking…" : "Check mail and boards")));
 }
 // ---- Signing in to Claude ----
@@ -3431,6 +3431,9 @@ const RUNS = {
 const RUN_RESULT_SHOWN_FOR = 30 * 60e3;
 const mailSends = () => Boolean(state && state.sends && state.sends.mail);
 const SWEEP_GMAIL_TITLE = "Read the job boards and check mail now. Reading the boards uses no AI; the mail check is a Claude Code run with your Gmail connector, which uses your Claude plan.";
+const SWEEP_TITLE = $("run-sweep").title;
+// What every button that starts a board check says of it, since with Gmail it's a Claude run too.
+const sweepTitle = () => (mailSends() ? SWEEP_GMAIL_TITLE : SWEEP_TITLE);
 let runWatch = null;
 let runError = "";
 // Why the last Run Claude now couldn't start, such as Claude Code signed out, which To do's Judge item says too.
@@ -3528,7 +3531,7 @@ function renderRuns() {
       button.textContent = busy ? run.busy : `${run.idle}${held ? LIMIT_REACHED : ""}`;
       if (held) button.setAttribute("aria-disabled", "true");
       else button.removeAttribute("aria-disabled");
-      button.title = state.demo ? DEMO_NO_RUNS : why || held || (kind === "sweep" && mailSends() ? SWEEP_GMAIL_TITLE : button.dataset.idleTitle);
+      button.title = state.demo ? DEMO_NO_RUNS : why || held || (kind === "sweep" ? sweepTitle() : button.dataset.idleTitle);
     }
     if (waits.includes(kind)) {
       const wait = state.waiting[kind];

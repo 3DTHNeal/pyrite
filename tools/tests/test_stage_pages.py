@@ -110,6 +110,33 @@ class EveryStatusButton(test_announce.InTheBrowser):
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
 
+class CheckMailAndBoards(test_announce.InTheBrowser):
+    """Check mail and boards on Waiting to hear starts the run Check boards now does, so it says the same of what that uses."""
+
+    def titles(self, source):
+        self.add(status="applied", applied_at=store.now())
+        self.conn.commit()
+        self.cfg = {**support.CFG, "inbox": {"source": source}}
+
+        def look(page):
+            page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt && stateDrawn === stateAsked")
+            page.wait_for_selector("#stage-page button:text-is('Check mail and boards')")
+            return page.evaluate("""() => [document.getElementById("run-sweep"),
+              [...document.querySelectorAll("#stage-page button")].find((b) => b.textContent === "Check mail and boards")].map((b) => b.title)""")
+        return self.browse(look, "#pipeline/waiting")
+
+    def test_with_gmail_it_says_the_check_uses_your_claude_plan(self):
+        top, waiting = self.titles("gmail")
+        self.assertIn("uses your Claude plan", waiting)
+        self.assertEqual(waiting, top)
+
+    def test_with_imap_it_says_no_ai(self):
+        top, waiting = self.titles("imap")
+        self.assertIn("No AI", waiting)
+        self.assertNotIn("Claude", waiting)
+        self.assertEqual(waiting, top)
+
+
 class TailorThisOneFirst(test_announce.InTheBrowser):
     """The job goes to the front of the line and focus goes with it. Focus went to whichever button was next, often on a
     blocked draft's card at the side (#741)."""
