@@ -7,7 +7,7 @@
 - An interview you took off the work search record stays off when you put its round later that day and add another. It counted until the later time came.
 - An application you took off the work search record stays off when you change the day you applied. It came back on the new day without a word.
 - Recording an application, changing its day or logging **Reached out** says when you also logged the same under **Work search** that day, since both count. It was said only when you logged the one by hand second, and never for a contact.
-- An interview you logged by hand under **Work search**, on any day since you applied, settles the notice that it has no day on record. It settles one job there: the one whose position it gives, or with none, the one you moved to Interviewing nearest that day.
+- An interview you logged by hand under **Work search**, on the day you pressed **Interview** or later, settles the notice that it has no day on record. It settles one job there: the one whose position it gives, or with none, the one you moved to Interviewing nearest that day.
 - A company's last contact is the day you reached out, not the day you logged it.
 - **Use this rule**, pressed after a lookup in the evening, records the day here and not the day in UTC, which may be tomorrow's.
 - With fewer than five skill terms in a posting, the share your resume uses is shown without advice, on **Ready to send** and under **Documents**. One term more or less moved it past either end.

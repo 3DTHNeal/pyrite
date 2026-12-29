@@ -1,6 +1,6 @@
 ### Added
 
-- After an import, Profile and `pyrite import-resume` list each job and each degree as read, and beside them every line that has a date, a length of time, a school or a degree and is in none of them, one by one, so a job or a degree that was missed is there to see. What's in sections of volunteer work, licences, certificates, awards and projects is listed apart, not as a missed job.
+- After an import, Profile and `pyrite import-resume` list each job, its title and its employer named as such, and each degree as read, and beside them every line that has a date, a length of time, a school or a degree and is in none of them, one by one, so a job or a degree that was missed is there to see. What's in sections of volunteer work, licences, certificates, awards and projects is listed apart, not as a missed job.
 - The assay warns, and never blocks, on:
   - a letter's or an answer's sentence saying you did work with a paper, an award, an app, a client or the like that Pyrite can't find on your record, which it names;
   - work said as going on now, "I manage a team of 7", once every job on your record has ended, whether or not it names an employer, where it's leading people at work or the kind of work on your record;
