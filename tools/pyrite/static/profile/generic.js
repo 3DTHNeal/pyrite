@@ -118,6 +118,8 @@ profileStep("generic", {
             item.pitch ? h("p", {}, item.pitch) : null,
             item.verdict === "blocked" && item.errors.length ? h("ul", { class: "error" }, item.errors.slice(0, 3).map((e) => h("li", {}, e))) : null,
             item.verdict === "blocked" ? honestLines(data, item) : null,
+            item.verdict === "passed" && item.warnings.length
+              ? h("div", { class: "callout" }, h("strong", {}, "Worth a look"), h("ul", {}, item.warnings.map((w) => h("li", {}, w)))) : null,
             item.why ? h("p", { class: "muted" }, `${item.why} pyrite generic --finish ${item.folder} checks it again and builds it if it passes.`) : null,
             // Only documents a pass vouches for are offered. One that changed since is named, not linked.
             item.documents.length && item.verdict === "passed"

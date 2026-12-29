@@ -431,6 +431,20 @@ class RefreshKinds(ClaudeRun):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             parser.parse_args(["refresh", "3", "--letter", "--again"])
 
+    def test_the_command_line_says_what_is_worth_a_look_in_what_it_wrote(self):
+        found = {"ok": True, "errors": [], "warnings": ["Cover letter names Acme twice."]}
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(found), self.job))
+        self.conn.commit()
+        for ok, extra, says in ((True, [], True), (True, ["--worker"], False), (False, [], False)):
+            out = io.StringIO()
+            with self.subTest(ok=ok, extra=extra), mock.patch.object(refresh, "begin"), mock.patch.object(refresh, "run", return_value=ok), \
+                    mock.patch.object(refresh, "states", return_value={self.job: {"detail": "Wrote the letter."}}), contextlib.redirect_stdout(out), \
+                    mock.patch.object(cli, "_open_db", side_effect=lambda: store.connect(Path(self.tmp.name) / "t.db")):
+                with contextlib.suppress(SystemExit):
+                    cli.main(["refresh", str(self.job), "--letter", *extra])
+                self.assertIn("Wrote the letter.", out.getvalue())
+                self.assertEqual("Cover letter names Acme twice." in out.getvalue(), says)
+
 
 
 class RewriteDuringARun(OnThePage, ClaudeRun):

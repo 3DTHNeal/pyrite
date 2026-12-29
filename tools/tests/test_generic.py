@@ -17,10 +17,11 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support
-from support import CFG, CONFIDENTIAL, ClaudeRun
+from support import CFG, CONFIDENTIAL, RESUME, WORKSPACE, ClaudeRun
 
 from assay import seal
-from pyrite import claude_code, cli, daily, gaps, generic, profile, server, store, tasks
+from pyrite import allowed, claude_code, cli, daily, gaps, generic, profile, server, store, tasks, words
+from test_draft_marks import Browser
 
 FACTS = """# Fact bank
 
@@ -418,6 +419,60 @@ class Listing486(Workspace):
 
     def test_none_made_is_an_empty_list(self):
         self.assertEqual(generic.listing(), [])
+
+
+class WorthALook(Browser):
+    """What the assay warned of in one that passed is listed under it, as a job's panel lists a draft's."""
+
+    THERE = "- Principal firmware engineer currently leading firmware at Northbridge Robotics."
+    SAID = "Resume says you still work at Northbridge Robotics"
+
+    def made(self, name: str, resume: str) -> str:
+        folder = WORKSPACE / generic.FOLDER / f"2026-01-02-{name}-{id(self)}"
+        folder.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "resume.md").write_text(resume, encoding="utf-8")
+        (folder / "notes.md").write_text("Notes.\n", encoding="utf-8")
+        (folder / generic.RECORD).write_text(json.dumps({"lean": None, "label": None, "created": "2026-01-02"}), encoding="utf-8")
+        rel = folder.relative_to(WORKSPACE).as_posix()
+        self.assertTrue(generic.finish(CFG, rel)["ok"])
+        return rel
+
+    def listed(self) -> dict[str, list[str]]:
+        return {item["folder"]: item["warnings"] for item in generic.listing(CFG)}
+
+    def test_the_page_and_the_command_list_a_passed_ones_warnings_and_say_nothing_for_none(self):
+        self.job("Contoso", RESUME)
+        at = "- Built an internal coding-agent workflow"
+        warned = self.made("warned", RESUME.replace(at, f"{self.THERE}\n{at}", 1))
+        plain = self.made("plain", RESUME)
+        found = self.listed()
+        self.assertEqual(([said.split(" in '")[0] for said in found[warned]], found[plain]), ([self.SAID], []))
+        command = words.generic({"leanings": [], "made": generic.listing(CFG)})
+        self.assertEqual(command.count(f"Worth a look: {self.SAID}"), command.count("Worth a look"))
+        self.assertIn(f"Worth a look: {self.SAID}", command)
+
+        def look(page, _dialogs):
+            page.evaluate("location.hash = '#profile/generic'")
+            drawn = {}
+            for rel in (warned, plain):
+                row = page.locator(f".generic-made > li[data-folder='{rel}']")
+                row.wait_for()
+                drawn[rel] = (row.locator(".callout li").all_inner_texts(), row.locator(".callout strong").all_inner_texts())
+            return drawn, page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        for width in (1400, 390):
+            with self.subTest(width=width):
+                drawn, fits = self.page(look, "", width, 900)
+                for rel in (warned, plain):
+                    self.assertEqual(drawn[rel], (found[rel], ["Worth a look"] if found[rel] else []))
+                self.assertTrue(fits)
+
+    def test_one_you_allowed_in_every_draft_isnt_listed(self):
+        rel = self.made("allowed", RESUME.replace("- Built an internal coding-agent workflow", f"{self.THERE}\n- Built an internal coding-agent workflow", 1))
+        finding = next(said for said in self.listed()[rel] if said.startswith(self.SAID))
+        row = {"finding": finding, "reason": "Mine", "at": "2026-01-02T00:00:00+00:00", "job": 1, "everywhere": True}
+        with mock.patch.object(allowed, "rows", return_value=[row]):
+            self.assertNotIn(finding, self.listed()[rel])
 
 
 class Runs486(support.Base):
