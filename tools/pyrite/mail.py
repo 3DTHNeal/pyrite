@@ -928,9 +928,9 @@ def _borrows_hiring_brand(site: str) -> str:
 SHOWN_ADDRESS = re.compile(r"[\w.+-]+@((?:[\w-]+\.)+[a-z]{2,})", re.I)
 
 
-def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
-    """Why this message looks like a job scam, in plain words. Empty means nothing stood out."""
-    strong, weak = _signs(item, companies)
+def assess(item: Item, companies: dict[str, set[str]], listed: bool = False) -> list[str]:
+    """Why this message looks like a job scam, in plain words. Empty means nothing stood out. `listed` is as `_signs` has it."""
+    strong, weak = _signs(item, companies, listed)
     return strong + weak if strong or len(weak) >= 2 else []
 
 
@@ -959,11 +959,17 @@ def _money(text: str) -> str:
     return next((said for said in found if said not in WHO_YOU_ARE), found[0] if found else "")
 
 
-def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[str]]:
+def is_a_scam(message: Message, companies: dict[str, set[str]]) -> bool:
+    """Whether mail about to be shown or listed over IMAP bears a strong sign, since no warning says there what was left out."""
+    return bool(_signs(Item(**vars(message)), companies, listed=True)[0])
+
+
+def _signs(item: Item, companies: dict[str, set[str]], listed: bool = False) -> tuple[list[str], list[str]]:
     """The strong and the weak signs of a job scam in this message.
 
     Only mail about hiring, or mail that names a known company, is looked at, and an order, a return or an account code
-    from a company you also applied to is none of a scam's business. One strong sign is enough to warn; weaker ones need
+    from a company you also applied to is none of a scam's business. Mail about to be put beside an application
+    (`listed`) is looked at whatever it says. One strong sign is enough to warn; weaker ones need
     company. A sender at the company's own domain or a known applicant tracking system gets the benefit of the doubt on
     wording, since the lookalike and free-mail tricks don't apply.
 
@@ -975,9 +981,9 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     doubt, since anyone can register a domain to match the name they sign with.
     """
     text = f"{item.subject} {item.whole}"
-    named = [core for core in companies if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core)]
+    named = [core for core in companies if inbox._names_company(item.name, core, run_on=True) or inbox._names_company(item.subject, core, run_on=True)]
     hiring = HIRING_SUBJECT.search(text) is not None or OUTREACH.search(text) is not None
-    if not hiring and (not named or inbox.a_shops_subject(item.subject) or inbox.RECEIPT_SUBJECT.search(item.subject)):
+    if not hiring and not listed and (not named or inbox.a_shops_subject(item.subject) or inbox.RECEIPT_SUBJECT.search(item.subject)):
         return [], []
     for_employer = _through_a_service(item, named, companies)  # Before anyone the sender only signs for is named.
     signed: list[str] = []
@@ -1102,18 +1108,19 @@ def _job_named(item: Item, jobs: list[sqlite3.Row]) -> int | None:
     """The tracked job whose company the mail names, if any, so the warning shows on its card. A guess, not a match."""
     for job in jobs:
         core = inbox._core_name(job["company"])
-        if core and (inbox._names_company(item.name, core) or inbox._names_company(item.subject, core)):
+        if core and (inbox._names_company(item.name, core, run_on=True) or inbox._names_company(item.subject, core, run_on=True)):
             return job["id"]
     return None
 
 
-def record_alerts(conn, items: list[Item], jobs: list[sqlite3.Row], companies: dict[str, set[str]]) -> list[dict[str, Any]]:
+def record_alerts(conn, items: list[Item], jobs: list[sqlite3.Row], companies: dict[str, set[str]],
+                  kept_back: Collection[int] = ()) -> list[dict[str, Any]]:
     """Keep each new warning: the sender, subject, date and reasons, and the start of its text made plain, so you can
-    judge it without opening it. Never touches a job."""
+    judge it without opening it. Never touches a job. `kept_back` are the id()s of the items a warning takes the place of."""
     known = {row["message_id"] for row in conn.execute("SELECT message_id FROM mail_alerts")}
     found = []
     for item in items:
-        reasons = assess(item, companies)
+        reasons = assess(item, companies, listed=id(item) in kept_back)
         key = item.message_id or item.detail(exact=False)
         if not reasons or key in known:
             continue
@@ -1410,6 +1417,7 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
     contacts = {company: known | {f"{local.replace('.', '')}@{domain}" for local, _, domain in (address.rpartition("@") for address in known)}
                 for company, known in interviews.addresses(conn).items()}
     companies = known_companies(conn, cfg)
+    kept_back: set[int] = set()
 
     def scam(item: Message) -> bool:
         """Whether a warning takes the place of a possible reply. What a service or an unproven hiring system's address sends
@@ -1418,7 +1426,10 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
         if not isinstance(item, Item):
             return False
         service = inbox._within(item.domain, hosts.SERVICES + hosts.UNPROVEN) and _answers_to_employer(item, companies)
-        return bool(_signs(item, companies)[0] if service else assess(item, companies))
+        if not (_signs(item, companies, listed=True)[0] if service else assess(item, companies, listed=True)):
+            return False
+        kept_back.add(id(item))
+        return True
     left = inbox.LeftOut(set(_marks(conn)))
     found = inbox.record_matches(conn, jobs, items, cfg, contacts, left=left, scam=scam)
     left.marks.pop(inbox.SCAMS, None)  # Each has a warning of its own.
@@ -1429,7 +1440,7 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
         trouble = " ".join(part for part in (trouble, (
             "Gmail didn't give the text of a message that may be a reply. It's on Waiting to hear without it." if unread == 1 else
             f"Gmail didn't give the text of {unread} messages that may be replies. They're on Waiting to hear without it.")) if part)
-    alerts = record_alerts(conn, items, jobs, companies)
+    alerts = record_alerts(conn, items, jobs, companies, kept_back)
     inbox._record_status(conn, error=trouble, count=len(items), source_key=SOURCE_KEY, company="Email replies (Gmail)")
     set_meta(conn, PARTLY_META, trouble[:300])
     if not trouble:
@@ -1540,8 +1551,7 @@ def check(conn, cfg: dict[str, Any]) -> dict[str, Any]:
     if cfg.get("inbox", {}).get("source", "imap") == SOURCE:
         return run(conn, cfg)
     companies = known_companies(conn, cfg)
-    # A strong sign only, since no warning says what was left out.
-    return inbox.run(conn, cfg, scam=lambda message: bool(_signs(Item(**vars(message)), companies)[0]),
+    return inbox.run(conn, cfg, scam=lambda message: is_a_scam(message, companies),
                      lookalike=lambda message, jobs: only_looks_like(message, jobs, companies))
 
 

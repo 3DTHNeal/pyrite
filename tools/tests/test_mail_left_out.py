@@ -31,7 +31,7 @@ class BothWays(InboxBase):
         fake = [mail(sender, subject, SOON, body=body) for sender, subject, body in messages]
         self.fake = FakeImap(fake)
         return inbox.run(self.conn, FAR_FUTURE_LOOKBACK, self.creds, lambda creds: self.fake,
-                         scam=lambda message: bool(mailcheck._signs(mailcheck.Item(**vars(message)), companies)[0]),
+                         scam=lambda message: mailcheck.is_a_scam(message, companies),
                          lookalike=lambda message, jobs: mailcheck.only_looks_like(message, jobs, companies))
 
     def clear(self):

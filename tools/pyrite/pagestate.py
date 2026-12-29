@@ -392,10 +392,20 @@ def _replies(conn) -> dict[int, dict[str, Any]]:
                      "waiting": [with_others(job_id, message) for message in reply["waiting"]]} for job_id, reply in found.items()}
 
 
-def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Each email that may be a reply, once, with every job it still waits on: what reads as an answer or may be about a
-    job you've interviewed for, then the rest, then what has no label and a mailing's subject, each newest first. Pyrite
-    never picks which of several it's about. Mail that is only about a job you've started at isn't here."""
+def _says_soon(line: str, today: date) -> bool:
+    """Whether the subject of an email's timeline line has a day or a time soon in it."""
+    try:
+        sent = store.local_day(store.reply_date(line).replace(" UTC", "+00:00"))
+    except ValueError:  # An old line without its date.
+        return False
+    return inbox.soon(inbox.subject_of(line), sent, today)
+
+
+def _reply_orders(replies: dict[int, dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """Each email that may be a reply, once, with every job it still waits on: what has a day or a time soon in its subject, then
+    what reads as an answer or may be about a job you've interviewed for, then the rest, then what has no label and a mailing's
+    subject, each newest first. Pyrite never picks which of several it's about. Mail that is only about a job you've started at
+    isn't here."""
     emails: dict[str, dict[str, Any]] = {}
     for reply in replies.values():
         if not reply["to_do"]:
@@ -406,7 +416,8 @@ def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
                 emails[message["detail"]] = {**message, "jobs": sorted(jobs, key=lambda job: (not job["interviewed"], job["id"]))}
 
     def place(one):
-        first = 2 if one["kind"] else 0 if inbox.has_a_mailings_subject(inbox.subject_of(one["detail"]), one["jobs"]) else 1 + one["jobs"][0]["interviewed"]
+        mailing = not one["kind"] and inbox.has_a_mailings_subject(inbox.subject_of(one["detail"]), one["jobs"])
+        first = 0 if mailing else 3 if _says_soon(one["detail"], today) else 2 if one["kind"] else 1 + one["jobs"][0]["interviewed"]
         return first, store.reply_date(one["detail"])
     orders = []
     for mail_ in sorted(emails.values(), key=place, reverse=True):
@@ -421,15 +432,17 @@ def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     return orders
 
 
-def _mention_orders(mentions: dict[str, list[int]], jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Each email that may be about an application and couldn't be matched to one, once, by its sender and subject."""
+def _mention_orders(mentions: dict[str, list[int]], jobs: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """Each email that may be about an application and couldn't be matched to one, once, by its sender and subject. They go last,
+    but for one with a day or a time soon in its subject, which is among what's urgent."""
     by_id, orders = {job["id"]: job for job in jobs}, []
     for line, ids in mentions.items():
         about = [{key: by_id[number][key] for key in ("id", "company", "title", "applied_at")} for number in ids if number in by_id]
         if not about:
             continue
         names = list(dict.fromkeys(job["company"] for job in about))
-        orders.append({"rank": TODO_LATER, "kind": "Other mail", "job_id": about[0]["id"] if len(about) == 1 else None, "drawer": "overview",
+        orders.append({"rank": TODO_URGENT if _says_soon(line, today) else TODO_LATER, "kind": "Other mail", "drawer": "overview",
+                       "job_id": about[0]["id"] if len(about) == 1 else None,
                        "text": f"May be about {about[0]['company']}: {about[0]['title']}" if len(about) == 1
                        else f"May be about {' or '.join(names) if len(names) < 4 else f'{len(names)} employers'}",
                        "detail": line, "reply": line, "jobs": about})
@@ -563,7 +576,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        # What to ask the employer goes first, since a narrow window shows only the start.
                        "detail": joined(alert["check"], f"{'; '.join(alert['reasons'])}.", "" if alert["check"] else advice, "Dismiss this if it's genuine."),
                        "mail_text": alert.get("excerpt") or ""})
-    orders += _reply_orders({job["id"]: job["possible_reply"] for job in jobs if job["possible_reply"]})
+    orders += _reply_orders({job["id"]: job["possible_reply"] for job in jobs if job["possible_reply"]}, date.today())
     orders += _scam_orders([job for job in jobs if job["scam_signs"] and job["status"] in NOT_SENT])
     for job in jobs:
         name = f"{job['company']}: {job['title']}"
@@ -1032,11 +1045,14 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
 def _badges(orders: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> None:
     """Mark how the rail's To do badge counts each item (#559): "now" in its number, which is what needs a decision now,
     "setup" in a mark of its own beside it, or None for an item that only says what's going on, such as a run under
-    way. Setup is told apart once any draft exists: before the first, finishing it is what there is to do, so it's
-    counted in the number. Every item stays on the list either way."""
+    way. Mail that only may be about an application counts as one, however much there is. Setup is told apart once any
+    draft exists: before the first, finishing it is what there is to do, so it's counted in the number. Every item stays
+    on the list either way."""
     drafted = any(job["ready_at"] or job["status"] in ("ready", "needs_fix") for job in jobs)
+    other_mail = False
     for order in orders:
-        order["badge"] = None if order.get("busy") else "setup" if drafted and order["kind"] == "Finish setup" else "now"
+        again, other_mail = other_mail and order["kind"] == "Other mail", other_mail or order["kind"] == "Other mail"
+        order["badge"] = None if order.get("busy") or again else "setup" if drafted and order["kind"] == "Finish setup" else "now"
 
 
 def _round_orders(conn, preps: dict[int, dict[str, Any]], jobs: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
@@ -1305,7 +1321,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _unread_order(cfg) + (_gaps_order(gaps.view(conn, ROOT)) if _facts_now() is not None else [])
                     + worksearch.reminders(conn, cfg) + recorded_twice.orders(conn) + interviews.orders(conn)
                     + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn)
-                    + _mention_orders(store.open_mentions(conn), live),
+                    + _mention_orders(store.open_mentions(conn), live, date.fromisoformat(today)),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     # The to-do list has them all. A job says only the one it shows, so each email's text isn't sent once for every job.

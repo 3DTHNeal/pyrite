@@ -25,16 +25,17 @@ import ssl
 import subprocess
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from email.headerregistry import Address
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
-from . import hosts, interviews, mailtext, net, offers
+from . import deadline, hosts, interviews, mailtext, net, offers
 from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
@@ -95,6 +96,7 @@ MAX_BODIES = 40
 NO_ONES = "-"  # Before the mark of mail read and tied to no application, which one recorded since may be about.
 RELAY_READ = 300  # How much of a job board's mail is read for what it relays.
 TITLES_REST = re.compile(r"\s*[(\[,/|:]|\s[-\u2013\u2014]\s")
+RUN_ON = 8  # The letters a name of several words needs to be read with them run together: Homecare for Home Care, and not goat for Go At.
 FIRST_WORD = 4  # The letters the first word of an employer's name needs, to say anything at the start of an address.
 UID_IN_RESPONSE = re.compile(rb"\bUID (\d+)")
 ARRIVED_IN_RESPONSE = re.compile(rb'\bINTERNALDATE "([^"]+)"')
@@ -614,20 +616,27 @@ def whole_names(company: str) -> frozenset[str]:
 
 
 @lru_cache(maxsize=4096)
-def _as_written(name: str) -> str:
+def _as_written(name: str, between: str = r"\s+") -> str:
     """The pattern of a name on record in a sentence, whose writer may leave its accents out or have them as marks of their own,
     and write its "&" as "and"."""
     def either(char: str) -> str:
         ways = dict.fromkeys((char, unicodedata.normalize("NFD", char), _without_accent(char.lower()), _IN_TWO.get(char.lower(), char)))
         return re.escape(char) if len(ways) == 1 or char.isascii() else f"(?:{'|'.join(map(re.escape, sorted(ways, key=len, reverse=True)))})"
     words = name.split()
-    return r"\s+".join("(?:&|and)" if word.lower() in ("&", "and") and 0 < place < len(words) - 1 else
+    return between.join("(?:&|and)" if word.lower() in ("&", "and") and 0 < place < len(words) - 1 else
                        "".join(map(either, unicodedata.normalize("NFC", word))) for place, word in enumerate(words))
 
 
-def _names_company(text: str, core: str) -> bool:
-    """A whole-word match, so "Initech" doesn't match "Applied Initechnics"."""
-    return re.search(rf"(?<![^\W_]){_as_written(core)}(?![^\W_])", text, re.I) is not None
+@lru_cache(maxsize=4096)
+def _name_in_text(core: str, run_on: bool = False) -> re.Pattern[str]:
+    between = r"\s*" if run_on and len(_compact(core)) >= RUN_ON else r"\s+"
+    return re.compile(rf"(?<![^\W_]){_as_written(core, between)}(?![^\W_])", re.I)
+
+
+def _names_company(text: str, core: str, run_on: bool = False) -> bool:
+    """A whole-word match, so "Initech" doesn't match "Applied Initechnics". With `run_on`, a long name's words may run
+    together, as Homecare does for Home Care."""
+    return _name_in_text(core, run_on).search(text) is not None
 
 
 def employer_domains(job, cfg: dict[str, Any], contacts: dict[str, set[str]] | None = None) -> set[str]:
@@ -706,10 +715,16 @@ def _shorter_names(core: str) -> set[str]:
     return {name for name in names if len(name) >= 3 and name not in GENERIC_WORDS}
 
 
+@lru_cache(maxsize=4096)
+def _names_of(company: str, title: str) -> tuple[re.Pattern[str], ...]:
+    return tuple(re.compile(rf"(?<!\w){words}(?!\w)", re.I) for words in (_as_written(_core_name(company)), r"\s+".join(map(re.escape, title.split())))
+                 if words)
+
+
 def _without_names(text: str, job) -> str:
     """A text without the employer's name and the job's title, whose own words may be ones looked for in it."""
-    for words in (_as_written(_core_name(job["company"])), r"\s+".join(map(re.escape, (job["title"] or "").split()))):
-        text = re.sub(rf"(?<!\w){words}(?!\w)", " ", text, flags=re.I) if words else text
+    for name in _names_of(job["company"], job["title"] or ""):
+        text = name.sub(" ", text)
     return text
 
 
@@ -773,12 +788,17 @@ def _news(message: Message, rest: str) -> bool:
     return any(kind.search(rest) for kind in (NOT_YOUR_APPLICATION, A_JOB_LIST, A_MAILING)) or a_shops_subject(message.subject)
 
 
+@lru_cache(maxsize=4096)
+def _name_as_one(core: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![^\W_])(?:{re.escape(core)}|{re.escape(core.upper())})(?![^\W_])")
+
+
 def _names_it(text: str, core: str) -> bool:
     """`_names_company`, for a text that isn't sure to be about an employer: a name of one word has to be written as one, so
     "target your search" doesn't name Target."""
     if " " in core or not core[:1].isupper():
-        return _names_company(text, core)
-    return re.search(rf"(?<![^\W_])(?:{re.escape(core)}|{re.escape(core.upper())})(?![^\W_])", text) is not None
+        return _names_company(text, core, run_on=True)
+    return _name_as_one(core).search(text) is not None
 
 
 def _a_system(domain: str) -> bool:
@@ -815,40 +835,133 @@ def names_both(job, message: Message) -> bool:
     return named and titled and not NOT_AN_ANSWER.search(rest)
 
 
+# Words many employers' names begin with, and so do shops, churches, schools and headlines. One of these alone, like a town's
+# name, says an address or a subject is an employer's only beside a word for hiring.
+_ORDINARY = """
+    able academy access action active adult advance advanced advantage adventure affordable agile alliance allied ally alpha alpine amber anchor angel animal
+    apex apple applied aqua arbor arrow art aspire asset associated atlas auto baker balance barn basic bay beacon bear bell bend best better big
+    bird black block bloom blue board body bold bond book boost bowl box brand bridge bright broad brown build builders building burger business cafe
+    camp canvas cardinal care carter cascade castle catalyst center central century champion change charter chase chef child children choice church
+    circle citizens city civic classic clean clear cloud club coast coastal coffee collective college colonial color comfort commerce community compass
+    complete concord connect consumer cook copper core corner cornerstone country county courtyard craft creative credit crescent crest cross crown crystal
+    current custom dairy dawn delta dental design diamond direct discover diversified dollar dove dream eagle early earth easy echo edge education
+    electric element elite emerald empire energy engage enterprise entertainment epic equity essential evergreen every excel exchange express fair
+    faith falcon family farm farmers fast federal field fine fire fitness five flex focus food foods force foreign forest forward foundation four
+    fox franklin free freedom fresh friendly friends frontier full fun fusion future garden gate gateway genesis gold golden good grace grand great
+    green grove growth guardian guide habitat hand happy harbor harvest haven hawk healing healthy heart heartland heritage high highland hill
+    holiday home homes honor hope horizon hospital hotel house human ideal image impact independence independent indigo innovation innovative insight
+    inspire integrated integrity iron island jackson job jobs journey joy junction just justice keystone kids kind king kitchen lake lakes land landmark
+    laser laundry lead leader legacy legal liberty life light lighthouse lincoln link lion little live living local logic lone loop love lutheran
+    magic main maple marine mark market master match matrix meadow medical mega memorial mercy meridian meta metal metro middle midwest mission mobile
+    modern moon motion motor mountain mutual native natural nature neighborhood network new next nice noble northern northwest northwestern notion nova oak
+    oasis ocean office old olive omega one open optimal optimum options orange organic original orion our outdoor pack panda paper paradise paragon park
+    parks partners path peak pearl people perfect performance personal phoenix physical pine pink pinnacle pioneer planet plant platinum plus point
+    positive power prairie precision preferred premier premium presbyterian prestige pride prime priority professional progressive progress project
+    promise provident public pure quality quest quick rainbow ranch rapid ready real red regal regional reliable renew resource restore retail ridge
+    right rising river riverside road robin rock rose royal ruby safe safety saint salem sand sapphire school science seaside season second secure
+    security select senior serve service seven shell shepherd shield shine shore sierra signature silver simple simply single sky slack smart social solar
+    solid sonic source southern southwest spark special spectrum spirit spring square staff standard star state steel sterling stone storage strategic
+    stream street strong student studio summer summit sun sunny sunrise sunset sunshine superior support supreme sure swift synergy target team
+    tech technology texas thrift thrive tiger time timber titan together top total touch tower town trader tradition trail transit travel tree tri
+    trinity triple true trust twin ultimate union unique unity universal university upper urban valley value vanguard vantage velocity venture veterans victory
+    view village vision vista vital water waterfront wave way wellness western whole wild willow wind windsor wing winter wise women wood woodland
+    working workshop worldwide yellow young your youth zion zoom"""
+ORDINARY_WORDS = GENERIC_WORDS | frozenset(_ORDINARY.split())
+# What follows an employer's word in an address of its own, or of its hiring's: contosojobs.com, contosohr.com, contosoinc.com.
+OWN_ENDING = re.compile(r"(?:jobs?|careers?|hiring|recruit(?:ing|ment|ers?)?|talent|staffing|employment|hr|people|team|hq|inc|llc|corp|co|usa|group)")
+# What mail about an application says beside a name, where HIRING_SUBJECT's own words are left out.
+ABOUT_WORK = re.compile(
+    rf"{HIRING_SUBJECT.pattern}|\b(?:openings?|resumes?|r\u00e9sum\u00e9s?|cv|onboard\w*|orientation|paperwork|staffing|new hire|employment"
+    r"|background check|drug (?:test|screen)\w*|offer (?:letter|from)|start (?:date|on|monday|tuesday|wednesday|thursday|friday|today|tomorrow"
+    r"|work)|come in for|invited (?:you|to join)|added you"
+    r"|(?:text|message) from|replied to)\b", re.I)
+
+
+# A town is one by its first word too, as San Diego's is San.
+_PLACE_WORDS = frozenset(part for name in ("united states", *deadline._STATE_NAMES, *(town for towns in deadline._TOWNS_US_BY_CODE.values() for town in towns))
+                         for part in (name, name.replace(" ", ""), name.split()[0]))
+
+
+def ordinary(word: str) -> bool:
+    """Whether a word that begins an employer's name is anybody's: a common one, or a town's or a state's."""
+    return word.lower() in ORDINARY_WORDS or word.lower() in _PLACE_WORDS
+
+
+class _Named(NamedTuple):
+    """What an employer's name may be told by where it isn't written whole."""
+    core: str
+    first: str  # Its first word that says something, in one word, or "".
+    short: str  # The same as the name has it.
+    two: str  # Its first two words, where there are more.
+    common: bool  # Whether that first word is anybody's.
+    joined: tuple[str, ...]  # Its first two words or more, in one, as an address has them.
+    initials: str  # Of the words after the first, as summitcu.org has Credit Union's.
+
+
+@lru_cache(maxsize=4096)
+def _named_by(company: str) -> _Named:
+    core = _core_name(company)
+    first = next((name for name in sorted(_shorter_names(core) | {_compact(core)}, key=len) if len(name) >= FIRST_WORD), "")
+    words = core.split()
+    short = next((word for word in re.findall(r"[^\W_]+", core) if _compact(word) == first and word[:1].isupper()), "")
+    two = " ".join(words[:2])
+    joined = tuple(name for name in sorted(_shorter_names(core) | {_compact(core)}) if len(words) > 1 and len(name) >= RUN_ON
+                   and name != first and name not in _PLACE_WORDS)
+    return _Named(core, first, short, two if len(words) > 2 and two.istitle() else "", ordinary(first), joined,
+                  "".join(word[0] for word in words[1:] if word[0].isalnum()).lower())
+
+
+def _is_the_word(label: str, by: _Named) -> bool:
+    """Whether part of an address is an employer's first word, to its end or a mark, or with an ending of its own or its other
+    words' initials after it: contoso, contoso-care and contosojobs, and never the good of goodreads."""
+    rest = label[len(by.first):]
+    return bool(by.first) and label.startswith(by.first) and (rest in ("", by.initials) or not rest[0].isalnum() or OWN_ENDING.fullmatch(rest) is not None)
+
+
 def may_concern(job, message: Message) -> bool:
-    """Whether mail tied to no job has something of this one: an address that starts with the employer's first telling word, a
-    subject that names the title or the employer, or a hiring system's mail that names the employer in its text. It's only
-    listed, by its sender and subject. Not a job board's own mail, a list's news, or an order."""
-    core, title = _core_name(job["company"]), job["title"] or ""
-    rest = _rest_of(message.subject, job)
-    if not core or _news(message, rest) or (message.bulk and not HIRING_SUBJECT.search(message.subject)):
+    """Whether mail tied to no job has something of this one: an address that is the employer's first telling word, a subject
+    about work that names the title or the employer, or a hiring system's mail that names the employer in its text. It's only
+    listed, by its sender and subject. Not a job board's own mail, a list's news, or an order. Household names and ordinary
+    words are in anybody's mail, so neither says enough without a word for hiring."""
+    by, title = _named_by(job["company"]), job["title"] or ""
+    core = by.core
+    if not core or (message.bulk and not HIRING_SUBJECT.search(message.subject)):
         return False
-    headers = f"{message.name}\n{message.subject}"
-    named, titled = _names_it(headers, core), _names_title(message.subject, title)
+    rest = _rest_of(message.subject, job)
+    if _news(message, rest):
+        return False
+    in_name, in_subject, titled = _names_it(message.name, core), _names_it(message.subject, core), _names_title(message.subject, title)
+    named = in_name or in_subject
     if _within(message.domain, JOB_BOARDS):
         answered = A_RELAY.search(rest) is not None or YOUR_APPLICATION.search(rest) is not None
         return (named and titled or (named or titled) and answered) and not NOT_AN_ANSWER.search(rest)
     if TALK.search(rest) or (_within(message.domain, TALKED_ON) and not A_RELAY.search(rest)):
         return False
-    first = next((name for name in sorted(_shorter_names(core) | {_compact(core)}, key=len) if len(name) >= FIRST_WORD), "")
-    starts = bool(first) and (registrable(message.domain).startswith(first) or message.local.startswith(first))
-    hiring, system = HIRING_SUBJECT.search(rest) is not None, _a_system(message.domain)
-    # The first word of its name alone, and a title without what follows it in brackets or after a dash, say less.
-    short = next((word for word in re.findall(r"[^\W_]+", core) if _compact(word) == first and word[:1].isupper()), "")
+    system, alone = _a_system(message.domain), _one_persons(message)
+    hiring = system or ABOUT_WORK.search(rest) is not None or HIRES.search(message.name.lower()) is not None
+    # An address, or a person who writes under the employer's whole name.
+    label, whole_subject = registrable(message.domain).partition(".")[0], WRITTEN_BACK.sub("", message.subject).strip()
+    if label.startswith(by.joined) or (_is_the_word(label, by) or _is_the_word(message.local, by)) and (hiring or not by.common):
+        return True
+    if in_name and alone and " " in core:
+        return True
     brief = TITLES_REST.split(title, maxsplit=1)[0].strip()
-    titled = (titled and (" " in title.strip() or hiring)) or (" " in brief and _names_title(message.subject, brief))
-    if starts or named or titled or (system and _names_it(message.whole, core)):
+    if alone and (whole_subject.lower() in {title.strip().lower(), brief.lower()} - {""} or whole_subject and not by.common
+                  and _core_name(whole_subject) in (core, by.short)):
+        return True  # The title and nothing else, or the employer.
+    if hiring and (named or titled or " " in brief and _names_title(message.subject, brief)):
         return True
-    said = f"{headers}\n{message.whole}" if system else headers
-    if short and ((hiring or system) and _names_it(said, short) or WRITTEN_BACK.sub("", message.subject).strip() == short):
+    if system and _names_it(message.whole, core):
         return True
-    # "Contoso Metal", of Contoso Metal Works, and "Welder job" for a Shift Welder, from a person.
-    two = " ".join(core.split()[:2])
+    # The first words of its name, "Contoso Metal" of Contoso Metal Works, and "Welder job" for a Shift Welder, from a person.
+    said = f"{message.name}\n{message.subject}\n{message.whole}" if system else f"{message.name}\n{message.subject}"
+    if by.short and not by.common and hiring and _names_it(said, by.short):
+        return True
+    if by.two and hiring and _names_it(said, by.two):
+        return True
     head = brief.split()[-1] if len(brief) > FIRST_WORD else ""
-    if len(core.split()) > 2 and two.istitle() and _names_it(headers, two):
-        return True
     its_job = rf"\b{re.escape(head)}\s+(?:jobs?|positions?|roles?|openings?|spot|interview|work)\b"
-    return bool(head) and _one_persons(message) and re.search(its_job, message.subject, re.I) is not None
+    return bool(head) and alone and re.search(its_job, message.subject, re.I) is not None
 
 
 def worth_reading(jobs: Iterable[sqlite3.Row], message: Message) -> bool:
@@ -1248,6 +1361,33 @@ def has_a_mailings_subject(subject: str, about: Iterable[Mapping[str, Any] | sql
             and not any(MEANT_FOR_ONE.search(rest) or _unlike_a_mailing(A_MAILING.sub(" ", rest)) for rest in subjects))
 
 
+SOON = 7  # The days ahead that a day in a subject counts as soon.
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_A_WEEKDAY = re.compile(r"(?<!black )(?<!cyber )(?<!happy )(?<!every )"
+                        r"\b(mon|tue(?:s)?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\b(?!['\u2019]?s\b)", re.I)
+_A_NEAR_DAY = re.compile(r"\b(?:(today|tonight|this (?:morning|afternoon|evening))|(tomorrow))\b", re.I)
+_A_CLOCK_TIME = re.compile(r"\b(?:(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)|(?:1[0-2]|[1-9])\s?[ap]\.?m\b|noon\b)", re.I)
+_MONTH_AND_DAY = re.compile(r"(?<![\w/.,$-])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\w/%])")
+
+
+def soon(subject: str, sent: date, today: date) -> bool:
+    """Whether a subject gives a day or a time from `today` to a week on, as mail `sent` that day has it: "Friday" is the first
+    one after it was sent, and a time alone is that day's or the next one's."""
+    def ahead(when: date) -> bool:
+        return 0 <= (when - today).days <= SOON
+    days = [when for _start, _end, when in (*deadline._dates(subject), *deadline._guessed(subject, sent))]
+    for month, day in _MONTH_AND_DAY.findall(subject):
+        with suppress(ValueError):  # 2/30
+            days.append(date(sent.year + (int(month) < sent.month - 6), int(month), int(day)))
+    if days:
+        return any(map(ahead, days))
+    if near := _A_NEAR_DAY.search(subject):
+        return ahead(sent + timedelta(days=1 if near[2] else 0))
+    if found := _A_WEEKDAY.search(subject):
+        return ahead(sent + timedelta(days=(_WEEKDAYS.index(found[1][:3].lower()) - sent.weekday()) % 7))
+    return _A_CLOCK_TIME.search(subject) is not None and 0 <= (today - sent).days <= 1
+
+
 def subject_of(detail: str) -> str:
     """The subject in a possible reply's timeline line (`Message.detail`)."""
     return detail.partition(" | Subject: ")[2].rpartition(" | Date: ")[0]
@@ -1290,8 +1430,13 @@ def _words(text: str) -> str:
     return " " + " ".join(re.findall(r"[a-z0-9]+", (text or "").lower())) + " "
 
 
+@lru_cache(maxsize=4096)
+def _title_words(title: str) -> str:
+    return _words(title)
+
+
 def _names_title(subject: str, title: str) -> bool:
-    words = _words(title)
+    words = _title_words(title)
     return words.strip() != "" and words in _words(subject)
 
 

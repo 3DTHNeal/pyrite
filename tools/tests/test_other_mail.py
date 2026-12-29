@@ -1,9 +1,9 @@
 """Mail no address ties to an application: shown as a possible reply where its names leave little doubt, and otherwise listed on To do
 by its sender and subject (store.MAY_BE_ABOUT). And whose address is a department's, whose receipt is no person's answer."""
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
-from support import CFG, OnThePage, settled
+from support import CFG, ClaudeRun, OnThePage, settled
 
 from pyrite import inbox, server, store
 from pyrite import mail as mailcheck
@@ -172,6 +172,104 @@ class WhoItMayBeAbout(BothWays):
             self.assertEqual(self.imap(message)["about"], [("Quillmesh",)])
 
 
+# Employers whose names begin with a word anybody's mail has, or that are known to everybody, each with a title.
+EVERYDAY = tuple(zip(("Good Shepherd Home", "Home Instead Care", "Express Haulers", "Madison Gas & Light", "University Clinic", "Match", "Summit Credit Union", "Block", "Box",
+                      "Target Tool", "Apple Valley Farms", "First Lutheran", "Lincoln Public Schools", "Riverside Dental", "Green Mountain Tile", "Blue Ridge Foods", "Sunrise Bakery",
+                      "Liberty Steel", "National Freight", "American Tire", "City of Franklin", "Oak Street Hospital", "Delta Pumps", "Pioneer Seed", "Lighthouse Kids", "Star Laundry",
+                      "Prime Motors", "Fresh Start Cafe", "Golden Years", "Bright Horizons Day", "Children's Harbor", "Community Table", "Family Pharmacy", "Best Roofing", "Safe Harbor",
+                      "Northwest Lumber", "Springfield Water", "Gap", "Sky", "Mercy Hospital", "Zellbrook", "Vexmont Foods", "Quillmesh", "Fabrikam", "Contoso", "Ternbase", "Tessera",
+                      "Orlaith Coffee", "Brindlecart", "Mavenport Bank", "Kestrelle", "Dunmarrow Hotels", "Ostrava Air", "Pellucid", "Harrowgate Bank", "Junipero Grocers", "Lumenfield",
+                      "Tamarind Threads", "Wexcombe", "Yarrowdale"),
+                     ("Cook", "Teller", "Driver", "Office Manager", "Teacher", "Cashier", "Nurse", "Technician", "Project Manager", "Server", "Clerk", "Lead", "Analyst", "Host",
+                      "Property Manager") * 4, strict=True))
+EVERYDAY_MAIL = (
+    ("Books <mail@goodreads.com>", "Your friends' books"), ("Home <news@homegoods.com>", "New finds"), ("Tolls <no-reply@expresswaytoll.com>", "Toll due"),
+    ("Library <desk@madisonlibrary.org>", "Hold ready"), ("Schools <office@madisonschools.org>", "No school Monday"), ("Portal <no-reply@universityhospital.org>", "Test results ready"),
+    ("Pizza <hi@matchboxpizza.com>", "Pizza night"), ("Dentist <front@summitdental.com>", "Reminder: cleaning Tuesday"), ("Kim <kim@example.org>", "Block party Sunday"),
+    ("Kim <kim@example.org>", "Box for the move"), ("Landlord <office@oakapts.com>", "New property manager for our building"), ("School <news@school.org>", "Your lead teacher this year"),
+    ("Union News <news@unionnews.org>", "Fabrikam union vote"), ("Deals <hot@dealsite.com>", "Hot deal: Zellbrook TV"), ("Card <alerts@mybank.com>", "New charge: Brindlecart $42"),
+    ("Mom <mom@example.org>", "Meet me at Orlaith Coffee"), ("Mom <mom@example.org>", "Family dinner"), ("Dad <dad@example.org>", "Brindlecart list"),
+    ("Trips <no-reply@tripsite.com>", "Ostrava Air 1482 to Denver on Friday"), ("Trips <no-reply@tripsite.com>", "Your Dunmarrow Hotels stay starts Monday"),
+    ("News <brief@morningpaper.com>", "Pellucid, Contoso and Ternbase report"), ("News <brief@morningpaper.com>", "First snow by Friday"), ("PTA <pta@school.org>", "Vexmont Foods night Thursday"),
+    ("Pay <no-reply@payapp.com>", "You paid Kestrelle $14"), ("Clinic <front@oakclinic.org>", "Your Yarrowdale claim"), ("Clinic <front@oakclinic.org>", "See the nurse at 3 pm"),
+    ("Jo <jo@example.org>", "Gap in the fence"), ("Jo <jo@example.org>", "Tamarind Threads run Saturday?"), ("Jo <jo@example.org>", "best cook in town"), ("City <news@cityhall.gov>", "Trash pickup moved"),
+    ("Water <bill@springfieldwater.gov>", "Your bill"), ("Gym <hi@libertygym.com>", "New hours"), ("Vet <front@pioneervet.com>", "Rx ready"), ("Tickets <no-reply@ticketsite.com>", "Lumenfield Center tickets"),
+    ("Church <office@firstmethodist.org>", "Sunday supper"), ("Tires <shop@americantirestore.com>", "Rotate your tires"), ("Fuel <club@nationalfuel.com>", "Statement"), ("Toys <hi@lighthousetoys.com>", "Sale"),
+    ("Star <news@startribune.com>", "Morning headlines"), ("Prime <no-reply@primevideo.com>", "Now streaming"), ("Meals <hi@freshmeals.com>", "Pick your box"), ("Pat <pat@example.org>", "golden retriever"),
+    ("Kids <hi@brightkids.org>", "Summer camp"), ("Museum <hi@childrensmuseum.org>", "Free day"), ("Bank <no-reply@communitybank.com>", "New sign-in"), ("Roof <sales@bestroofs.com>", "Free quote"),
+    ("Pest <hi@safepest.com>", "Visit Tuesday 9 am"), ("Air <no-reply@northwestair.com>", "Your trip"), ("TV <no-reply@skytv.com>", "Your bill is ready"), ("Rx <no-reply@mercypharmacy.org>", "Refill due"),
+    ("Games <hi@targetgames.com>", "Level up"), ("Music <hi@applemusicfans.com>", "New songs"), ("Paint <hi@greenpaint.com>", "20% off"), ("Jeans <hi@bluejeans.com>", "Your meeting notes"),
+    ("Tan <hi@sunrisetan.com>", "Come back"), ("Ride <no-reply@rideapp.com>", "Your driver is arriving"), ("Food <no-reply@foodapp.com>", "Your server says thanks"),
+    ("Jo <jo@example.org>", "Sky tonight"), ("Bank <no-reply@mybank.com>", "Transfer from Harrowgate Bank"), ("Neighbors <no-reply@nextstreet.com>", "Host a cleanup"),
+)
+
+
+class EverydayMail(unittest.TestCase):
+    def test_hardly_any_is_listed_for_everyday_names(self):
+        jobs = [{"id": place, "company": company, "title": title, "url": "", "source_key": "manual"} for place, (company, title) in enumerate(EVERYDAY)]
+        listed = []
+        for sender, subject in EVERYDAY_MAIL:
+            name, _, address = sender.removesuffix(">").partition(" <")
+            local, _, domain = address.partition("@")
+            message = inbox.Message(name=name, local=local, domain=domain, subject=subject, date=datetime(2027, 1, 4, tzinfo=UTC))
+            if any(inbox.may_concern(job, message) for job in jobs):
+                listed.append((sender, subject))
+        self.assertLessEqual(len(listed), 2, listed)
+
+    ABOUT_WORK = (
+        ("Good Shepherd Home", "Cook", "Office <hr@goodshepherdcare.org>", "Hello"), ("Summit Credit Union", "Teller", "Office <hr@summitcu.org>", "Your interview"),
+        ("Summit Credit Union", "Teller", "Kim <kim@summitjobs.org>", "Next steps on your application"), ("Express Haulers", "Driver", "Lee <lee@example.org>", "Express Haulers interview Monday"),
+        ("Vexmont Foods", "Line Cook", "Al <al@vexmont.example>", "Hello"), ("Vexmont Foods", "Line Cook", "Al <al@example.org>", "Vexmont job offer"),
+        ("Vexmont Foods", "Line Cook", "Al <al@example.org>", "Vexmont Foods"), ("Box", "Data Analyst", "Ann <ann@example.org>", "Box Data Analyst interview"),
+        ("Home Instead Care", "Caregiver", "Home Instead Care <ann@example.org>", "Shift tonight?"), ("Zellbrook", "Barista", "Mo <mo@example.org>", "Zellbrook orientation"),
+        ("Zellbrook", "Barista", "Mo <mo@example.org>", "Re: Barista"), ("Zellbrook", "Line Cook", "Mo <mo@example.org>", "Saw your resume for line cook"),
+        ("Mossgate Home Care", "Aide", "Mossgate Homecare <ann@example.org>", "Welcome"),
+    )
+
+    def test_what_is_about_work_still_is(self):
+        for company, title, sender, subject in self.ABOUT_WORK:
+            name, _, address = sender.removesuffix(">").partition(" <")
+            local, _, domain = address.partition("@")
+            message = inbox.Message(name=name, local=local, domain=domain, subject=subject, date=datetime(2027, 1, 4, tzinfo=UTC))
+            with self.subTest(subject, sender=sender):
+                self.assertTrue(inbox.may_concern({"id": 1, "company": company, "title": title, "url": "", "source_key": "manual"}, message))
+
+    def test_a_day_or_a_time_is_soon_for_a_week(self):
+        sent, today = date(2027, 1, 4), date(2027, 1, 5)  # A Monday, and the day after.
+        for subject in ("Interview Thursday", "Friday 10 am", "3 pm?", "Can you do 14:30?", "Tomorrow", "Jan 8", "8 January 2027", "1/11", "Meet Tues.", "Interview on 2027-01-12"):
+            self.assertTrue(inbox.soon(subject, sent, today), subject)
+        for subject in ("Hello", "Black Friday jobs", "Interview January 28", "1/29", "24/7 support", "Yesterday", "Today", "Interview Monday Jan 4", "May we talk?", "Sunday's list",
+                        "2/30", "Shift lead", ""):
+            self.assertFalse(inbox.soon(subject, sent, today), subject)
+        self.assertFalse(inbox.soon("Interview Thursday", sent, date(2027, 1, 8)))
+        self.assertTrue(inbox.soon("1/3", date(2026, 12, 29), date(2026, 12, 30)))
+        self.assertFalse(inbox.soon("3 pm?", sent, date(2027, 1, 6)))
+
+
+class AScamAboutToBeListed(BothWays):
+    SCAM = ("Mossgate Homecare <ann.roe@mossgatejobs.net>", "Welcome", "We will mail you a cashier's check to deposit and buy your supplies.")
+
+    def test_its_text_is_tested_whatever_its_subject_says(self):
+        for said in (self.SCAM, ("Dana <dana@mossgatejobs.net>", "Hello", self.SCAM[2]), ("Dana <dana@mossgatejobs.net>", "A quick question", "Text me on WhatsApp.")):
+            for way in (self.imap, self.through_gmail):
+                self.none_applied()
+                self.applied("Mossgate Home Care", title="Night Aide")
+                result = way(said)
+                self.assertEqual((result["about"], result["found"]), ([], []), said)
+                self.assertEqual([row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE kind = ?", (store.MAY_BE_ABOUT,))], [])
+                if way == self.through_gmail:
+                    self.assertEqual(len(result["alerts"]), 1, said)
+                else:
+                    self.assertIn("with signs of a scam", mailcheck.summary(result))
+
+    def test_one_with_no_such_word_is_listed_and_everybody_elses_mail_isnt_tested(self):
+        self.applied("Mossgate Home Care", title="Night Aide")
+        for way in (self.imap, self.through_gmail):
+            self.clear()
+            self.assertEqual(way(("Ann Roe <ann.roe@mossgatejobs.net>", "Welcome", "We look forward to meeting you."))["about"], [("Mossgate Home Care",)])
+        self.assertEqual(self.through_gmail(("Bank <no-reply@mybank.com>", "Your cashier's check", self.SCAM[2]))["alerts"], [])
+
+
 class OnToDo(BothWays):
     def listed(self):
         return [order for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Other mail"]
@@ -192,6 +290,16 @@ class OnToDo(BothWays):
         self.assertEqual(len(self.listed()), 1)
         with self.assertRaises(ValueError):
             store.dismiss_reply(self.conn, self.jobs[1], order["reply"])
+
+    def test_many_count_as_one_and_what_says_a_day_soon_goes_first(self):
+        self.imap(LISTED[1], LISTED[2], LISTED[3])
+        orders = self.listed()
+        self.assertEqual((len(orders), [order["badge"] for order in orders]), (4, ["now", None, None, None]))
+        now = datetime.now(UTC)
+        store.log_event(self.conn, self.jobs[1], store.MAY_BE_ABOUT, f"From Lee <lee@contosojobs.com> | Subject: Tomorrow at 9 | Date: {now:%Y-%m-%d %H:%M:%S} UTC")
+        orders = self.listed()
+        self.assertEqual([(order["rank"], order["badge"]) for order in orders[:2]], [(store.TODO_URGENT, "now"), (store.TODO_LATER, None)])
+        self.assertIn("Tomorrow at 9", orders[0]["detail"])
 
     def test_it_is_no_reply_and_a_status_or_two_weeks_end_it(self):
         self.assertEqual(store.open_replies(self.conn), {})
@@ -231,9 +339,9 @@ class ADepartmentsAddress(BothWays):
                 self.assertEqual(shown, [], name)
 
 
-class OnThePageToo(OnThePage):
+class OnThePageToo(ClaudeRun, OnThePage):
     def test_to_do_lists_it_and_dismiss_takes_it_off(self):
-        job = self.add(company="Contoso Metal Works", title="Shift Welder", status="applied", applied_at=store.now())
+        job = self.add(company="Contoso Metal Works", title="Shift Welder", status="applied", applied_at=store.now(), source_id="2")
         line = "From Dana <dana@contosojobs.com> | Subject: A quick question | Date: 2026-11-06 16:30:00 UTC"
         store.log_event(self.conn, job, store.MAY_BE_ABOUT, line)
         self.conn.commit()
