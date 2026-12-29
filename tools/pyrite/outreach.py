@@ -126,7 +126,9 @@ ROLE_WORDS = frozenset({
     "and", "at", "ceo", "cfo", "chief", "coo", "cto", "department", "director", "engineer", "engineering", "engineers",
     "for", "founder", "from", "group", "head", "hiring", "hr", "interviewer", "interviewers", "lead", "leads", "manager",
     "officer", "panel", "people", "president", "principal", "recruiter", "recruiting", "referral", "senior", "staff",
-    "talent", "team", "the", "vp", "with"})
+    "talent", "team", "the", "vp", "with",
+    # Where a round was, or that nobody's named yet, which stand there as often: "Zoom", "TBD", "Human Resources". "Meet" is a name too.
+    "on-site", "onsite", "phone", "resources", "tba", "tbc", "tbd", "teams", "unknown", "zoom"})
 PARTICLES = frozenset(checks.NAME_PARTICLES)
 WORD = re.compile(r"[^\W\d_](?:[\w'’-]*\w)?")
 # Between people, "Dana Okafor and Sam Lee". After a comma, a dash or a bracket comes a title or a place as often.

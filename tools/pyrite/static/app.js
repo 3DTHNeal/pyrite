@@ -6380,7 +6380,7 @@ const REWRITES = {
     kept: "The new letter replaces this one only if it passes the assay, and this one is kept as cover-letter.previous.md." },
   again: { action: "draft_again", spend: "redraft", label: "Draft again", running: "Drafting again…", noun: "draft",
     question: "Have Claude write this draft again from the start: the resume, the letter and the notes, from your master files, as the daily run first did?",
-    kept: "The new draft replaces this one only if it passes the assay, and this one is kept as resume.previous.md and cover-letter.previous.md." },
+    kept: "The new draft replaces this one only if it passes the assay, and this one is kept as resume.previous.md, cover-letter.previous.md and notes.previous.md." },
 };
 const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resume"] || REWRITES.resume;
 
@@ -6452,7 +6452,7 @@ function refreshBlock(job) {
   if (result.state === "failed") {
     return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), detailLines(result.detail));
   }
-  const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md and cover-letter.previous.md" : "resume.previous.md";
+  const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md, cover-letter.previous.md and notes.previous.md" : "resume.previous.md";
   // Under a verdict that says it passed, one line does (#710). What the run said of it is in the timeline.
   if (passedBlock(job)) {
     return h("div", { class: "callout info rewritten" }, result.unchanged ? `${result.detail.replace(/\.$/, "")}, ${ago(result.at)}.`

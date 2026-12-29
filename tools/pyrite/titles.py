@@ -211,6 +211,8 @@ SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 # A full stop that ends a word like these doesn't end the sentence: "the U.S. and Canada", "i.e. one per requirement".
 ABBREVIATION = re.compile(r"(?:\b(?:[A-Za-z]\.){1,3}|\b(?:vs|etc|approx|incl|req|no|nos|inc|co|corp|ltd|jr|sr|dr|mr|mrs|ms|st|dept"
                           r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|fig|est|cf|al)\.)$", re.I)
+# Nor does one after a unit, where the line goes on in lower case: "up to 50 lbs. for 10-hour shifts", "40 ft. trailers".
+UNIT_STOP = re.compile(r"\d[ \t-]?(?:lbs?|oz|ft|in|yds?|mi|gal|hrs?|mins?|secs?|yrs?|wks?|mos?)\.$", re.I)
 LEADING_CITATIONS = re.compile(r"(?:[ \t]*\[#[a-z0-9][a-z0-9-]{0,40}\])+[ \t]*")
 
 
@@ -232,7 +234,9 @@ def _sentences(line: str) -> list[str]:
     for match in SENTENCE_END.finditer(line):
         # Only the word before the stop can be an abbreviation, so only the last few characters are read, whatever the
         # length of the sentence so far (#385).
-        if not ABBREVIATION.search(line, max(start, match.start() - 12), match.start()):
+        before = max(start, match.start() - 12)
+        if not (ABBREVIATION.search(line, before, match.start())
+                or line[match.end():match.end() + 1].islower() and UNIT_STOP.search(line, before, match.start())):
             pieces.append(line[start:match.start()])
             start = match.end()
     pieces.append(line[start:])

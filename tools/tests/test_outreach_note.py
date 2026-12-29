@@ -224,7 +224,12 @@ class ThreeNotes(Sent):
                 ("Dana Okafor, Sam Lee & Priya Nair", "Hi Dana, Sam and Priya,"), ("Dana / Sam", "Hi Dana and Sam,"), ("A; B", "Hello,"),
                 ("Dana, Sam, Priya and Lou", "Hi all,"), ("Sam van der Berg", "Hi Sam,"), ("Dana O'Brien", "Hi Dana,"), ("Zoë Åkesson", "Hi Zoë,"),
                 ("the platform team", "Hello,"), ("Dana and the platform team", "Hi Dana,"), ("VP Engineering", "Hello,"), ("Hiring Manager", "Hello,"),
-                ("Acme", "Hello,"), ("dana@example.com", "Hello,"), ("a panel of three", "Hello,"), ("J. Smith", "Hello,"), ("?", "Hello,")):
+                ("Acme", "Hello,"), ("dana@example.com", "Hello,"), ("a panel of three", "Hello,"), ("J. Smith", "Hello,"), ("?", "Hello,"),
+                # Where it was, or that nobody's known yet.
+                *((said, "Hello,") for said in ("Zoom", "zoom", "Phone", "Phone call", "Onsite", "On-site", "Video call", "Microsoft Teams", "TBD", "TBA",
+                                                "TBC", "Unknown", "Human Resources", "Zoom, TBD", "HR / Phone")),
+                ("Dana Okafor, Zoom", "Hi Dana,"), ("Dana Okafor and Human Resources", "Hi Dana,"), ("Phoebe Tran", "Hi Phoebe,"),
+                ("Meet Patel", "Hi Meet,")):
             with self.subTest(who):
                 self.conn.execute("UPDATE rounds SET with_whom = ?", (who,))
                 self.assertEqual(self.text().split("\n")[0], hello)
@@ -232,6 +237,8 @@ class ThreeNotes(Sent):
     def test_with_nobody_named_a_round_goes_to_the_one_person_in_that_role(self):
         self.round(who="")
         interviews.add_person(self.conn, self.job, {"name": "Dana Okafor", "role": "hiring_manager"})
+        self.assertTrue(self.text().startswith("Hi Dana,"))
+        self.conn.execute("UPDATE rounds SET with_whom = 'Zoom'")
         self.assertTrue(self.text().startswith("Hi Dana,"))
         interviews.add_person(self.conn, self.job, {"name": "Priya Nair", "role": "hiring_manager"})
         self.assertTrue(self.text().startswith("Hello,"))  # Two, and nothing says which.

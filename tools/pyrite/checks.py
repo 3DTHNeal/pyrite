@@ -242,9 +242,10 @@ DRAFTER_VERSION = "3"
 # 26: a number is held to your sources by what it says, "$3.000.000" or "USD900K", and "35-percent" is 35% (assay
 # 1.11, #285); an unsupported claim or a confidential figure is found however its percentage is written, "35 percent"
 # or "35%" (#285); a job or an address over several lines of your sources backs a tie to its town (#951).
-# 27: a letter may put more after a recorded employer's name, "At Oak Logistics in Madison"; only a longer company name
-# blocks. Worth a look: a share or a multiple in words no source gives ("by more than half"), a job you've left spoken of as
-# yours now, and a degree, a year, a school or honors your master resume doesn't have.
+# 27: a letter may go on after a recorded employer's name without its Inc., "At Oak Logistics in Madison"; a longer company
+# name still blocks, and so does what can't be told from one. Worth a look: a share or a multiple in words no source gives
+# ("by more than half"), a job you've left spoken of as yours now, and a degree, a year, a school or honors your master
+# resume doesn't have.
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
 CHECKS_VERSION = "27"  # 27: more after an employer's name passes, and a job you've left or another degree is worth a look
@@ -3866,7 +3867,9 @@ class _Elsewhere:
             self.whole = (_measure_stems(_MEASURE_WORD.findall(_MEASURE_AMOUNT.sub(" ", MEASURED_AT.sub(" ", self.sentence))))
                           or _measure_stems(_MEASURE_WORD.findall(_MEASURE_AMOUNT.sub(" ", self.row))))
         if (kind, value) not in self.judged:
-            self.judged[kind, value] = _shares(self.whole, held) if self.whole else kind != "amount"
+            # Nor for one that's word for word a source's own, as "Lifted up to 50 lbs." is.
+            self.judged[kind, value] = _shares(self.whole, held) if self.whole else kind != "amount" or any(
+                _as_said(self.sentence) == _as_said(said) for said, _stems in held)
         return self.judged[kind, value]
 
     def warning(self, kind: str, value: str, written: str, start: int, end: int,
@@ -3895,6 +3898,11 @@ class _Elsewhere:
         return (f"{self.label} gives {written}{measured} in {line!r}, but your sources give {written} only for something else: "
                 f"{said}. If {f'{written} is true of {words}' if stems and words else 'the line is true'}, add it to your fact "
                 "bank; if not, change the line.")
+
+
+def _as_said(sentence: str) -> str:
+    """A sentence as compared word for word: without its bullet, bold, citations, capitals or full stop."""
+    return " ".join(re.sub(r"^[\s>*+-]*|\*\*", "", without_citations(sentence)).rstrip(" .;:!?").split()).casefold()
 
 
 def _shares(stems: frozenset[str], held: tuple[tuple[str, frozenset[str]], ...]) -> bool:

@@ -312,6 +312,7 @@ class RefreshKinds(ClaudeRun):
         letter = LETTER.replace("I would welcome a conversation about the role.", "I would like to talk about the role.")
         self.claude(letter)
         self.assertTrue(self.start(refresh.LETTER_KIND, "shorter"))
+        self.assertFalse((self.folder / "notes.previous.md").exists())
         self.assertEqual((self.folder / "cover-letter.md").read_text(encoding="utf-8"), letter)
         self.assertEqual((self.folder / "cover-letter.previous.md").read_text(encoding="utf-8"), LETTER)
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), self.draft)
@@ -346,7 +347,22 @@ class RefreshKinds(ClaudeRun):
         self.assertIn('<document name="resume.md">', prompt.split("## Hand it back")[1])
         self.assertIn("`cover-letter.md`", prompt.split("## Hand it back")[1])
         self.assertEqual((self.folder / "notes.md").read_text(encoding="utf-8"), notes)
+        # Each of the three from before is kept, the notes too, which may hold lines you wrote.
+        self.assertEqual({name: (self.folder / name.replace(".md", ".previous.md")).read_text(encoding="utf-8")
+                          for name in ("resume.md", "cover-letter.md", "notes.md")},
+                         {"resume.md": self.draft, "cover-letter.md": LETTER, "notes.md": "old notes"})
         self.assertEqual(refresh.states(self.conn)[self.job]["which"], refresh.AGAIN_KIND)
+
+    def test_draft_again_that_fails_keeps_the_copy_of_the_notes_from_before_it(self):
+        for earlier in (None, "the notes before your edit"):
+            with self.subTest(earlier):
+                if earlier:
+                    (self.folder / "notes.previous.md").write_text(earlier, encoding="utf-8")
+                self.claude(self.draft, self.draft, self.draft)
+                self.assertFalse(self.start(refresh.AGAIN_KIND))
+                self.assertEqual((self.folder / "notes.md").read_text(encoding="utf-8"), "old notes")
+                kept = self.folder / "notes.previous.md"
+                self.assertEqual(kept.read_text(encoding="utf-8") if kept.exists() else None, earlier)
 
     def test_draft_again_missing_a_document_is_asked_again_then_put_back(self):
         self.claude(self.draft, self.draft, self.draft)  # The resume alone, every time.
