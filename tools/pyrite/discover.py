@@ -164,7 +164,8 @@ def board_verdict(row) -> dict[str, str]:
         return {}
     missed = json.loads(row["missed"] or "{}")
     if row["last_error"]:
-        return {"state": "failing", "state_said": "Failing", "about": " ".join(filter(None, (words.missed_names(missed), words.unsaved(missed))))}
+        return {"state": "failing", "state_said": "Failing", "about": " ".join(filter(None, (
+            words.missed_names(missed), words.garbled(missed), words.unsaved(missed))))}
     searched = kind == "workday"  # Which gives only what its searches and the places near you find.
     if row["empty_since"] and not row["listed_at"]:
         return {"state": "empty", "state_said": "Nothing found yet" if searched else "Nothing listed yet",
@@ -716,6 +717,11 @@ def _missed(fits: list[tuple[str, Exception | None]], of: int) -> dict[str, Any]
             "titles": [title for title, _ in fits[:words.NAMED]]}
 
 
+def _garbled(sent: list[tuple[str, str]]) -> dict[str, Any]:
+    """What to keep of the postings a board sent with a part missing or of the wrong kind, each by its id and title."""
+    return {"garbled": len(sent), "garbled_titles": [title for _, title in sent[:words.NAMED]]} if sent else {}
+
+
 def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str], rejected: set[str], deadline: float,
                open_links: dict[str, str | None] | None = None, textless: Iterable[str] = (), overdue: Iterable[str] = (),
                worded: Iterable[str] = (), followed: dict[str, Any] | None = None, left: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -777,18 +783,23 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             rejected = rejected - _left_edited(left or {}, result["lists"], cfg, company, True)
             today = date.today()
             result["dates"] = {path: sources.workday_posted_date(hit.get("postedOn"), today) for path, hit in hits.items()}
+            garbled = []
             for path, hit in hits.items():
                 if path in known or path in rejected:
                     continue
-                title, listed = hit.get("title", ""), hit.get("locationsText", "")
+                title, listed = hit.get("title"), hit.get("locationsText") or ""  # A place left out is in its own text.
+                if not (title and isinstance(title, str) and isinstance(listed, str)):
+                    garbled.append((path, str(title or "")))
+                    continue
                 # Some sites list a remote role under a city and say it's remote only in this field.
                 workplace = str(hit.get("remoteType") or "").lower()
                 if not _is_candidate(title, listed, cfg, workplace, company):
                     result["postings"].append(sources.Posting(source_key, path, company, title, listed, workplace))
                 else:
                     take(sources.plain_text(title), partial(sources.workday_detail, spec, company, path))
-            result["missed"] = _missed(unread, in_all((path, hit.get("title", ""), hit.get("locationsText", ""), str(hit.get("remoteType") or "").lower())
-                                                      for path, hit in hits.items()))
+            result["missed"] = _missed(unread, in_all(
+                (path, str(hit.get("title") or ""), str(hit.get("locationsText") or ""), str(hit.get("remoteType") or "").lower())
+                for path, hit in hits.items())) | _garbled(garbled)
             result["closed"], result["live"] = _probe_workday(spec, open_links or {}, hits, deadline)
             # Listed or up on this site, so it's asked about here from now on, wherever it was found.
             result["moved"] = [path for path, url in (open_links or {}).items()
@@ -808,9 +819,11 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
 
         postings = _read_feed(kind, ident, spec, company)
         # A board read short may still list what it didn't send, so only what it confirms counts as closed.
-        result["complete"] = getattr(postings, "complete", True)
-        result["seen"] = [p.source_id for p in postings]
-        result["nothing"] = result["complete"] and not postings
+        garbled = getattr(postings, "unread", [])
+        # One it sent that couldn't be read is still up. With no id to tell which, nothing is taken as closed.
+        result["complete"] = getattr(postings, "complete", True) and all(source_id for source_id, _ in garbled)
+        result["seen"] = [*(p.source_id for p in postings), *(sources.savable(source_id) for source_id, _ in garbled if source_id)]
+        result["nothing"] = result["complete"] and not postings and not garbled
         result["links"] = {p.source_id: (p.url, p.workplace) for p in postings}
         if kind in REDATED_BOARDS:
             result["dates"] = {p.source_id: p.posted_at for p in postings}
@@ -827,7 +840,8 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 result["postings"].append(posting)
             else:
                 take(posting.title, partial(getattr(sources, sources.DETAILS[kind]), ident, company, posting.source_id))
-        result["missed"] = _missed(unread, in_all((posting.source_id, posting.title, posting.location, posting.workplace) for posting in postings))
+        result["missed"] = _missed(unread, in_all(
+            (posting.source_id, posting.title, posting.location, posting.workplace) for posting in postings)) | _garbled(garbled)
         listed = {posting.source_id: posting for posting in postings}
         # What a board that sends every text says now of the ones left out for theirs, to judge them by (_worded_again).
         result["sent"] = {source_id: listed[source_id] for source_id in worded if source_id in listed}
@@ -1820,7 +1834,7 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     # A board that lists postings and has never given one text of those that fit can't give you a job, so it's failing (#758).
     # What it lists is still taken in below: which jobs are up, and which came down.
     missed = result.get("missed") or {}
-    error = words.missed(missed, names=0) if missed and missed["count"] == missed["of"] and not _text_ever_read(conn, key) else ""
+    error = words.missed(missed, names=0) if missed.get("count") and missed["count"] == missed["of"] and not _text_ever_read(conn, key) else ""
     stats["failed"] += bool(error)
     conn.execute(
         """INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count)

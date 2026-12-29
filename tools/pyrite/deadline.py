@@ -448,7 +448,8 @@ _FOR_INSIDERS = re.compile(
     rf"^\W*(?:(?:(?:please\s+)?note(?:\s+that)?|reminder)\b\W*)?(?:(?:if\s+you(?:\s+are|['’]re)|for|as)\s+)?{_WHO}{_INSIDERS}"
     rf"|\b(?:for|from|by|of)\s+{_WHO}{_INSIDERS}"
     r"|\binternal\s+(?:(?:application|closing|submission|job)\s+)?(?:deadline|date|posting|vacancy)\b", re.I)
-_THEN_INSIDERS = re.compile(rf"^[\s,(–—-]*(?:(?:for|from|if\s+you(?:\s+are|['’]re))\s+{_WHO}{_INSIDERS}|(?<=\(){_WHO}(?:{_INSIDERS}|internal\b))", re.I)
+_THEN_INSIDERS = re.compile(rf"^[\s,(–—-]*(?:(?:for|from|if\s+you(?:\s+are|['’]re))\s+{_WHO}{_INSIDERS}"
+                            rf"|(?<=\(){_WHO}(?:{_INSIDERS}|internal(?:ly)?(?=\s*(?:only\b|deadline\b|closing\b|[),;:]))))", re.I)
 # What says in the same sentence that it's everyone's after all: "Internal and external applicants must apply by".
 _FOR_ALL = re.compile(
     r"\b(?:external(?:ly)?|outside|public|everyone|everybody|anyone|others?|both|including|regardless|whether|as well as)\b"
@@ -458,9 +459,18 @@ _FOR_ALL = re.compile(
 _INTERNSHIP = re.compile(r"\b(?:interns?|internships?)\b", re.I)
 _BESIDE_INTERNSHIP = re.compile(r"\b(?:full|part)[\s-]+time\b|\bpermanent\b|\b(?:interns?|internships?)\s*(?:(?:and|or)\b|[&/])"
                                 r"|(?:\b(?:and|or)|[&/])\s*(?:[\w-]+\s+)?(?:interns?|internships?)\b", re.I)
-_IS_INTERNSHIP = re.compile(r"\b(?:interns?|internships?|co-?ops?|apprentic\w+|trainees?|students?)\b", re.I)
+_IS_INTERNSHIP = re.compile(r"\b(?:interns?|internships?|co-?ops?|apprentic\w+|trainees?|students?"
+                            r"|summer\s+(?:20\d\d\b|analysts?|associates?|fellows?|scholars?))\b"
+                            r"|(?<!job )(?<!product )\bplacements?(?=\s*(?:$|[-–—,(/|]|20\d\d\b|(?:year|scheme|program(?:me)?)\b))", re.I)
 _SAYS_INTERNSHIP = re.compile(r"\b(?:this|the)\s+(?:[\w-]+\s+){0,3}(?:intern|internship)\b"
                               r"|\b(?:as|for|seeking|hiring)\s+an?\s+(?:[\w-]+\s+){0,3}intern\b", re.I)
+# One by its length: "Paid 6-month internship", which a sentence of its own says the posting is, unless it says it's a full-time
+# role. "Our 10-week internship" and, in a sentence on the date, "internship applications" may be this one or another.
+_LONG = r"\b(?:\d{1,2}|three|four|six|eight|ten|twelve)[\s-]+(?:weeks?|months?)[\s-]+(?:[\w-]+\s+){0,2}internship\b"
+_LONG_INTERNSHIP = re.compile(_LONG, re.I)
+_IS_LONG_INTERNSHIP = re.compile(rf"(?:^|[.!?:]\s+|\n\W*)(?:this\s+is\s+)?(?:(?:an?|paid|unpaid)\s+){{0,2}}{_LONG}(?!\s+program)", re.I)
+_IS_A_ROLE = re.compile(r"\b(?:this|the|an?)\s+(?:is\s+an?\s+)?(?:full[\s-]+time|permanent|regular)[\w\s,-]{0,20}\b(?:role|position|opening|vacancy)\b", re.I)
+_OTHER_INTERNSHIP = re.compile(r"\b(?:our|other|separate)\b[^.;\n]{0,40}\binternship\b|\binternships\b|\binternship\s+program", re.I)
 _REFERRAL = r"\breferral\s+(?:bonus(?:es)?|rewards?|awards?|fees?|incentives?|payments?|program(?:me)?s?|schemes?)\b"
 _FOR_REFERRAL = re.compile(_REFERRAL, re.I)
 _THEN_REFERRAL = re.compile(rf"^[\s,]*(?:for|to\s+(?:qualify|be\s+eligible|earn|receive|get))\b[^.;,\n]{{0,40}}?{_REFERRAL}", re.I)
@@ -1408,7 +1418,9 @@ def _closing_dates(description: str, today: date | None, place: str, yours: tupl
                 continue
         elif not stated and _SENDS_ELSE.search(cue.group(0)) and not _SENDS_THIS.search(cue.group(0)):
             continue
-        if _for_someone_else(sentences[-1], cue.group(0) + own[:end], own[end:], following, by_day, lambda: _an_internship(title, description)):
+        theirs = _for_someone_else(sentences[-1], cue.group(0) + own[:end], own[end:], following, by_day,
+                                   lambda: _an_internship(title, description))
+        if theirs:
             continue
         # A date for priority or a first round, or one that applications needn't be in by, is a floor: the posting stays
         # open after it, and passing on it then would drop an open job. So is one the next sentence says the job stays
@@ -1417,7 +1429,7 @@ def _closing_dates(description: str, today: date | None, place: str, yours: tupl
         # "Or until the position is filled" sits past the stop, so the floor test reads the whole sentence.
         worded = (soft or bool(_FLOOR.search(_CLOSES_EARLY.sub(" ", cue.group(0) + own)))
                   or bool(_AT_LEAST.search(after)) or _stays_open(following) or _open_until_filled(sentences))
-        floor = unsure or doubted or worded
+        floor = unsure or doubted or worded or theirs is None
         # "The office closes on December 24" says nothing of the posting, so the floor stands, and with no floor it's no
         # closing date either (#474). Anything else that closes, as "This opportunity closes on 3 February", or nothing
         # at all, as the label "Closing on 3 February", is the posting (func-closes-on).
@@ -1468,17 +1480,33 @@ def _open_until_filled(before: list[str]) -> bool:
     return any(_stays_open(sentence) and _OPEN_UNTIL_FILLED.search(sentence) and not _NOT_PAST.search(sentence) for sentence in said)
 
 
-def _an_internship(title: str, description: str) -> bool:
-    """Whether a posting is for an internship, by its title or what it says of itself."""
-    return bool(_IS_INTERNSHIP.search(title) or _SAYS_INTERNSHIP.search(description))
+@lru_cache(maxsize=PER_POSTING)
+def _an_internship(title: str, description: str) -> bool | None:
+    """Whether a posting is for an internship, by its title or what it says of itself, or None where it may be."""
+    if _IS_INTERNSHIP.search(title) or _SAYS_INTERNSHIP.search(description):
+        return True
+    if not _LONG_INTERNSHIP.search(description):
+        return False
+    return True if _IS_LONG_INTERNSHIP.search(description) and not _IS_A_ROLE.search(description) else None
 
 
-def _for_someone_else(before: str, dated: str, after: str, following: str, days_first: bool, internship: Callable[[], bool]) -> bool:
+def _for_someone_else(before: str, dated: str, after: str, following: str, days_first: bool, internship: Callable[[], bool | None]) -> bool | None:
     """Whether a date is one its own sentence gives to people who work there already, to an internship when the posting isn't
     one, or to a referral bonus, and so is no closing date of the job's: "Internal applicants: please apply by December 20,
-    2026". `before` is the sentence up to the cue, `dated` the cue to the end of its date and `after` the rest, with the
-    sentence `following`. Not where that sentence is for everyone, or a later day beside it is, as in "December 20 for
-    internal candidates and January 31 for all others", where the two are read together (_day_beside)."""
+    2026". None where it may be the job's: an internship's, in a posting that may be for that one. `before` is the sentence
+    up to the cue, `dated` the cue to the end of its date and `after` the rest, with the sentence `following`. Not where that
+    sentence is for everyone, or a later day beside it is, as in "December 20 for internal candidates and January 31 for all
+    others", where the two are read together (_day_beside)."""
+    theirs = _given_to_others(before, dated, after, internship)
+    if theirs is False:
+        return False
+    near = after if _dates(after, days_first) else following if not _CUE.search(following) else ""
+    beside = any(not _OTHER_DAY.search(near[:start]) for start, _end, _when in _dates(near, days_first))
+    return False if beside else theirs
+
+
+def _given_to_others(before: str, dated: str, after: str, internship: Callable[[], bool | None]) -> bool | None:
+    """_for_someone_else by the date's own sentence, whatever other day is beside it."""
     whole = before + dated + after
     for match in reversed(list(_NEW_CLAUSE.finditer(before))):
         said, joined = before[:match.start()], match.group(0).strip()
@@ -1487,12 +1515,28 @@ def _for_someone_else(before: str, dated: str, after: str, following: str, days_
         before = before[match.end():]
         break
     clause, rest = before + dated, after[found.end():] if (found := _TIME_AFTER.match(after)) else after
-    if not (((_FOR_INSIDERS.search(clause) or _THEN_INSIDERS.match(after) or _THEN_INSIDERS.match(rest)) and not _FOR_ALL.search(whole))
-            or _FOR_REFERRAL.search(clause) or _THEN_REFERRAL.match(rest)
-            or (_INTERNSHIP.search(clause) and not _BESIDE_INTERNSHIP.search(whole) and not internship())):
+    if (((_FOR_INSIDERS.search(clause) or _THEN_INSIDERS.match(after) or _THEN_INSIDERS.match(rest)) and not _FOR_ALL.search(whole))
+            or _FOR_REFERRAL.search(clause) or _THEN_REFERRAL.match(rest)):
+        return True
+    if not _INTERNSHIP.search(clause) or _BESIDE_INTERNSHIP.search(whole) or (own := internship()):
         return False
-    near = after if _dates(after, days_first) else following if not _CUE.search(following) else ""
-    return not any(not _OTHER_DAY.search(near[:start]) for start, _end, _when in _dates(near, days_first))
+    return None if own is None or not _OTHER_INTERNSHIP.search(clause) else True
+
+
+def _only_for_others(description: str, day: date, days_first: bool, title: str, today: date) -> bool:
+    """Whether a posting gives a day, wherever it names it, only to somebody else (_given_to_others)."""
+    found = False
+    for start, end, when in (*_dates(description, days_first), *_guessed(description, today)):
+        if when != day:
+            continue
+        before = _SENTENCE_END.split(description[max(0, start - _LATER_READ):start])[-1]
+        after = _own_and_next(description[end:end + _LATER_READ])[0]
+        if later := _dates(after, days_first):  # "December 20 for internal candidates and January 31 for all others".
+            after = _NEW_CLAUSE.split(after[:later[0][0]])[0]
+        if not _given_to_others(before, description[start:end], after, lambda: _an_internship(title, description)):
+            return False
+        found = True
+    return found
 
 
 def from_posting(description: str) -> str | None:
@@ -1622,7 +1666,9 @@ def for_job(description: str, folder: Path | None, today: date, closes_on: str |
 
     A deadline in the notes wins: it was read from the whole posting, or set by you, where the posting's own words
     are matched by pattern. The posting's is the fallback for a job with no notes yet. Notes that restate the
-    posting's floor date without its "at least" don't make it firm, since the posting's own words say it isn't.
+    posting's floor date without its "at least" don't make it firm, since the posting's own words say it isn't. Nor do
+    notes with a day the posting gives only to somebody else, such as internal applicants: the job's own day counts then,
+    where it gives one.
     A closing date you set on the job's panel, `closes_on`, wins over both, and is firm. `place` is where the job is,
     which says how the posting, and the notes read from it, write a date in numbers, with the places you list
     (`places`) for a town written alone, and the posting's `link` for a code a US state shares with a country. `title` is
@@ -1635,8 +1681,10 @@ def for_job(description: str, folder: Path | None, today: date, closes_on: str |
         when, firm = closes_on, True
     elif not when:
         when, firm = posted, posted_firm
-    elif when == posted and not posted_firm:
-        firm = False
+    elif when == posted:
+        firm = firm and posted_firm
+    elif _only_for_others(description, date.fromisoformat(when), day_first(description, place or "", places, link), title or "", today):
+        when, firm = (posted, posted_firm) if posted else (when, False)
     days = (date.fromisoformat(when) - today).days if when else None
     # A closing date gone by that has no year, or is only in words that may be about something else (`deadline_unsure`): not a
     # floor, though no surer a reason to pass on the job.

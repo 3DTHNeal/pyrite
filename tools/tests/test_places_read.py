@@ -328,6 +328,21 @@ class SeveralTownsWithNoLineBetween(WithPlaces):
             self.table("out", ("Boston, New York", "Boston, Alabama"), places=["Boston, MA"])
             self.table("unknown", ("Dallas/Boston", "Dallas and Boston"), places=["Boston, MA"])
 
+    def test_a_town_abroad_with_its_own_country_or_region_is_one_place(self):
+        # Each has a namesake in the US, and so has the country or the region after it.
+        more = ("OH\tLima city\t40.7410\t-84.1121\t13.6\nFL\tPanama City city\t30.1997\t-85.6003\t35.4\nNE\tPanama village\t40.5995\t-96.5097\t0.2\nNY\tKingston city\t41.9295\t-73.9968\t7.5\n"
+                "FL\tMelbourne city\t28.1161\t-80.6289\t44.4\nTX\tVictoria city\t28.8285\t-96.9850\t36.8\nTX\tHouston city\t29.7866\t-95.3909\t640.4\nVA\tRichmond city\t37.5314\t-77.4760\t59.9\n"
+                "ND\tSurrey city\t48.2407\t-101.1335\t1.5\nIL\tChicago city\t41.8375\t-87.6866\t227.7\nIL\tLincolnshire village\t42.1957\t-87.9182\t4.7\n")
+        (self.folder / "places.tsv").write_text(self.places + more, encoding="utf-8")
+        for home, abroad in (("Lima, OH", ("Lima, Peru", "Austin, Lima, Peru", "Lima/Peru", "Dallas/Lima, Peru")), ("Panama City, FL", ("Panama City, Panama",)),
+                             ("Kingston, NY", ("Kingston, Jamaica",)), ("Melbourne, FL", ("Melbourne, Victoria",)), ("Boston, MA", ("Boston, Lincolnshire",)),
+                             ("Richmond, VA", ("Richmond, Surrey",))):
+            self.table("out", abroad, home=home, radius_miles=25)
+            self.table("unknown", (home.split(",")[0] + ", Dallas", "Dallas/" + home.split(",")[0]), home=home, radius_miles=25)
+        # Two towns of one state.
+        self.table("unknown", ("Chicago, Lincolnshire",), home="Chicago, IL", radius_miles=25)
+        self.table("unknown", ("Houston, Victoria",), home="Houston, TX", radius_miles=25)
+
     def test_a_preferred_city_among_them_counts_too(self):
         cfg = config(["Denver, CO"], **self.MADISON)
         for place, kept in (("Austin, Denver", ["Denver, CO"]), ("Austin/Denver", ["Denver, CO"]), ("Austin/Dallas", [])):

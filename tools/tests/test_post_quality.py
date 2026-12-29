@@ -110,7 +110,16 @@ class OneSentence(unittest.TestCase):
                     "There have been reports of fraudsters asking you to message our hiring manager on WhatsApp.",
                     "Beware of anyone claiming to represent Fabrikam who says you will receive a check to deposit.",
                     "Some fake job offers say we will send you a check for a home office.", "Unauthorized third-party agencies may hold online interviews via WhatsApp.",
-                    "People pretending to be Fabrikam recruiters often request that you pay the background check fee.")
+                    "People pretending to be Fabrikam recruiters often request that you pay the background check fee.",
+                    # And what an employer says around one: that it never asks, how to report it, and the job's own pay.
+                    "If anyone claiming to be from Fabrikam asks you to pay a processing fee, please report it. Fabrikam will never ask for payment, gift cards or bank details at any stage.",
+                    "Scammers may ask you to pay an application fee or for your bank details. We never charge a fee, and our recruiters only write from @fabrikam.com addresses.",
+                    "Fraudulent recruiters may conduct interviews over Telegram or WhatsApp. Fabrikam does not conduct interviews over chat apps. Pay range: $95,000 - $115,000 a year.",
+                    "Scammers may ask you to pay an application fee. If you get such a message, report it to security@fabrikam.com. Fabrikam pays competitive wages, $22 an hour, with paid time off.",
+                    "Scammers may ask you to pay an application fee, please report it to fraud@fabrikam.com or call us. Lift 50 pounds. $500 sign-on bonus. No fee will be paid to agencies.",
+                    "If someone claiming to be from Fabrikam asks you to pay a processing fee, do not respond and report it to the police. We do not ask candidates to pay any fees. We cover the license fee for engineers.",
+                    "Fake recruiters may conduct interviews via WhatsApp, Telegram, or text. We never interview over WhatsApp or Telegram. We offer equal pay and a $50 a month phone stipend.",
+                    "Individuals impersonating our recruiters are asking applicants to pay a training fee up front. This is a scam. All real openings are on our careers page. You'll work on signal processing.")
     # A scam can mention scams too. Whoever the frauds are, it's the posting that asks.
     FRAUD_BESIDE = ("Beware of scams. You must pay a processing fee of $50 to start.", "Interviews are conducted over Telegram. Report scams to us.",
                     "Scammers are about, so we ask you to pay a processing fee.", "Scammers are about and you must pay a processing fee to show you're real.",
@@ -124,7 +133,30 @@ class OneSentence(unittest.TestCase):
                     "Scammers may ask you to pay a training fee, so message our hiring manager on WhatsApp.",
                     "Anyone posing questions may contact us on Telegram.", "We conduct interviews via Telegram to keep out scammers.",
                     "Fake recruiters are common while our team asks you to pay a processing fee.",
-                    "Scammers may ask you to pay a processing fee, but ours is refunded.", "Scammers ask you to pay a training fee twice, not $50 once as we do.")
+                    "Scammers may ask you to pay a processing fee, but ours is refunded.", "Scammers ask you to pay a training fee twice, not $50 once as we do.",
+                    "Impersonators conduct interviews on Telegram under similar names. Our official Telegram is @fabrikam_hr.",
+                    "Beware of fake accounts that offer interviews on Telegram, the real one is @fabrikam_hr.",
+                    "Scammers ask you to pay the processing fee by gift card; always pay it by Zelle to the number below.",
+                    "Fraudulent emails tell you to pay the processing fee to another account. Pay only to the account in your offer letter.",
+                    "Scammers ask you to pay a processing fee of 200 dollars, the real one is 50 dollars.",
+                    "Fraudulent emails tell you to pay the processing fee to another account.", "Scammers ask you to pay the official processing fee.",
+                    "Impersonators conduct interviews on Telegram under similar names.", "If anyone claiming to be from Fabrikam asks you to pay a processing fee, tell us before you pay.",
+                    "If anyone claiming to be from Fabrikam asks you to pay a processing fee, call us and we'll take it over the phone.",
+                    "If anyone claiming to be from Fabrikam asks you to pay a processing fee, report it to our Telegram.",
+                    "Beware of anyone claiming to be from Fabrikam who asks you to pay a registration fee without a receipt.")
+    # What a posting asks for itself, in the same sentence as a notice, beside it or further on. The notice then excuses nothing.
+    NOTICES = ("Scammers may ask you to pay a processing fee", "Fraudulent recruiters may conduct interviews over Telegram",
+               "If anyone claiming to be from Fabrikam asks you to pay a processing fee, please report it", "Fake job offers say we will send you a check to deposit")
+    ITS_OWN = ("Our official Telegram is @fabrikam_hr", "The real one is @fabrikam_hr", "Always pay it by Zelle", "Pay only to the account in your offer letter", "The real one is 50 dollars",
+               "Ours is $50", "It costs just $50", "Find us on WhatsApp", "Our Signal is +1 775 555 0142", "We only take bank transfers", "Your payment goes to our HR desk", "Bring $50 in cash on day one",
+               "The fee is refunded after 90 days", "Text us at 775-555-0142", "You pay on day one", "Never pay the fee by gift card, use Zelle", "Never pay anyone but our trainer",
+               "Do not use any other Telegram than @fabrikam_hr", "We never use WhatsApp, we use Telegram", "No fee is due if you pay today", "Send the money to our trainer", "Yours can be paid by card")
+    # Right beside one, what only points back to it.
+    POINTS_BACK = ("We ask for it only once you are hired", "Training is billed at your first shift", "At Fabrikam it is half that", "Real ones have a blue tick there", "Look for the verified badge on our channel",
+                   "Dana will collect that at orientation, and take cards", "Make sure you are paying Fabrikam", "We only do so from our business line", "Tuition for our course is modest", "Get the app and look up FabrikamHR")
+    # What says less still, after a notice that neither says to report it nor that the employer never asks.
+    SPEAKS_TO_YOU = ("We do the same, but honestly", "Dana will write to you there tonight", "Send a voice note to Dana to start", "Order your starter pack from our shop first",
+                     "Dana mails hers on Mondays", "Expect to spend a little on the certificate")
     SOMETHING_ELSE = ("Our acquisition by Globex is expected to close on November 30, 2026", "Our plant in Shelbyville is scheduled to close on November 30, 2026.",
                       "The sale of our Shelbyville plant will close on November 30, 2026.", "The merger with Initech, announced in May, is expected to close on November 30, 2026.",
                       "Our office on Main Street will close on November 30, 2026.", "The warehouse at the airport closes on November 30, 2026.",
@@ -155,6 +187,30 @@ class OneSentence(unittest.TestCase):
                 with self.subTest(said):
                     self.assertEqual(discover.gate(text(said), date(2026, 12, 23), place="Austin, TX"), gone)
 
+    def test_a_notice_excuses_only_what_its_own_sentence_gives_to_the_frauds(self):
+        self.assertEqual([said for said in self.NOTICES if quality.rejection("Data Entry Clerk", f"{FIRMWARE}. {said}. Benefits.")], [])
+        for notice in self.NOTICES:
+            for own in self.ITS_OWN:
+                then = own[0].lower() + own[1:]
+                for text in (f"{notice}. {own}.", f"{own}. {notice}.", f"{notice}, {then}.", f"{notice}; {then}.", f"{notice} - {then}.", f"{notice} and {then}.", f"{notice}, but {then}.",
+                             f"{notice} ({then}).", f"{notice} while {then}.", f"{notice}.\n\n{own}", f"{own}.\nWe are a remote team. You'll love it here. We train you. {notice}."):
+                    with self.subTest(text):
+                        self.assertEqual(quality.rejection("Data Entry Clerk", text), "scam")
+            for own in self.POINTS_BACK:
+                for text in (f"{notice}. {own}.", f"{own}. {notice}.", f"{notice}.\nWe are a remote team.\n{own}."):
+                    with self.subTest(text):
+                        self.assertEqual(quality.rejection("Data Entry Clerk", text), "scam")
+
+    def test_one_that_clears_nothing_up_is_a_scams_where_the_posting_goes_on_to_you(self):
+        for notice in ("Scammers may ask you to pay a processing fee.", "Fraudulent recruiters may conduct interviews over Telegram."):
+            for then in self.SPEAKS_TO_YOU:
+                with self.subTest(notice, then=then):
+                    self.assertEqual(quality.rejection("Data Entry Clerk", f"{notice} {then}."), "scam")
+            # Where it does, the posting may go on to its own business.
+            for clears in ("Fabrikam never asks for money.", "We do not charge candidates.", "Please report it to security@fabrikam.com.", "This is a scam.", "Do not reply to them."):
+                with self.subTest(notice, clears=clears):
+                    self.assertEqual(quality.rejection("Data Entry Clerk", f"{notice} {clears} We build robots, and you'll love it here."), "")
+
     def test_the_date_beside_applying_is_the_deadline(self):
         for said, day in (("The deal closes on November 30, 2026, and applications close January 15, 2027.", "2027-01-15"),
                           ("The deal closes on November 30, 2026.", None), ("The deal closes on January 15, 2027, and applications close November 30, 2026.", "2026-11-30")):
@@ -163,6 +219,7 @@ class OneSentence(unittest.TestCase):
 
     def test_a_long_posting_is_read_quickly(self):
         for line in ("The deal closes on November 30, 2026, and applications close ", "If there are no current openings ", "We pay the registration fee ", "You will receive a check ", "You will receive a check for it. Deposit ", "This is our talent pool ", " \t ",
+                     "Scammers may ask you to pay a processing fee. ", "Scammers may ask you to pay a processing fee, ", "Scammers may ask you to pay a processing fee or your bank details or ", "We never ask for payment, gift cards ",
                      "New Agents will pay a training fee ", "Our plant in Shelbyville by the lake at the end closes on "):
             with self.subTest(line):
                 assert_linear(self, lambda count, line=line: (quality.not_an_opening.__wrapped__("", line * count), quality.scam_signs.__wrapped__(line * count),

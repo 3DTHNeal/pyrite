@@ -1,8 +1,10 @@
 """A posting's closing date where it gives two, where a date near its closing words is another one, and once a date with no
 year has gone by. A date read wrongly leaves an open job out for good, so each table has its look-alikes beside it."""
 import itertools
+import tempfile
 import unittest
 from datetime import date
+from pathlib import Path
 
 from support import CFG, Base, assert_linear  # Also sets up the throwaway workspace every path points into.
 
@@ -632,6 +634,8 @@ class ForSomeoneElse(ReadsDates):
         "The deadline to apply for our summer internships is December 20, 2026.",
         "To qualify for the referral bonus, your friend must apply by December 20, 2026.",
         "The deadline for submissions to our referral bonus program is December 20, 2026.",
+        "Applications close December 20, 2026 (internal).",
+        "Applications close December 20, 2026 (internal only).",
     )
     ITS_OWN = (
         "Internal and external applicants must apply by December 20, 2026.",
@@ -650,6 +654,11 @@ class ForSomeoneElse(ReadsDates):
         "Internship and full-time applications close December 20, 2026.",
         "Applications must be received by December 20, 2026. Late applications will not be considered.",
         "Internal applicants must apply by December 10, 2026. Applications close December 20, 2026.",
+        # What's in brackets after it is no word on who it's for.
+        "Applications close December 20, 2026 (internal title: Nurse II).",
+        "Closing date: December 20, 2026 (internal reference 4021).",
+        "Closing date: December 20, 2026 (Internal job code 4021)",
+        "Applications close December 20, 2026 (internal and external).",
     )
 
     def test_it_isnt_the_jobs_closing_date(self):
@@ -676,6 +685,73 @@ class ForSomeoneElse(ReadsDates):
         for text in ("The application deadline for this internship is December 20, 2026.", "Summer Internship. Application deadline: December 20, 2026."):
             with self.subTest(text):
                 self.assertEqual(discover.gate(text, BETWEEN, "Madison, WI", title="Firmware Intern"), "expired")
+        # One whose title doesn't say intern.
+        for title, text in (("Summer Analyst 2027", "Our 10-week internship starts in June. Internship applications close December 20, 2026."),
+                            ("Summer Associate", "Internship applications must be submitted by December 20, 2026."),
+                            ("Junior Developer", "Paid 6-month internship with a view to a permanent job. Internship application deadline: December 20, 2026."),
+                            ("Developer", "This is a paid twelve-week internship. Our internship application deadline is December 20, 2026."),
+                            ("Engineering Placement 2027", "Our internship application deadline is December 20, 2026."),
+                            ("Industrial Placement, Software", "Our internships close to applications soon. Internship application deadline: December 20, 2026.")):
+            with self.subTest(title):
+                self.assertEqual(deadline.in_posting(text, BETWEEN, "Madison, WI", title=title), ("2026-12-20", True))
+                self.assertEqual(discover.gate(text, BETWEEN, "Madison, WI", title=title), "expired")
+
+    def test_one_that_may_be_the_jobs_is_shown_and_never_closes_it(self):
+        for title, text in (("Firmware Engineer", "Internship applications close December 20, 2026."),
+                            ("Firmware Engineer", "Our 10-week internship feeds our team. Our internship applications close December 20, 2026."),
+                            ("Firmware Engineer", "Paid 6-month internship program for students. This full-time role is on site. Internship applications close December 20, 2026.")):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(text, BETWEEN, "Madison, WI", title=title), ("2026-12-20", False))
+                self.assertEqual(discover.gate(text, BETWEEN, "Madison, WI", title=title), "")
+        # Another job's, or one that only shares a word with a placement.
+        for title in ("Firmware Engineer", "Job Placement Coordinator", "Placement Specialist", "Summer Camp Director"):
+            with self.subTest(title):
+                self.assertEqual(deadline.in_posting("Our summer internship application deadline is December 20, 2026.", BETWEEN, "Madison, WI", title=title), (None, True))
+
+
+class NotesOnSomeoneElsesDay(Base):
+    """A draft's notes copy the posting's date into their Deadline line. One the posting gives only to somebody else closes no job."""
+    DAY = date(2026, 12, 20)
+
+    def read(self, posting, line="- **Deadline:** December 20, 2026", title="Firmware Engineer", closes_on=None):
+        (self.folder / "notes.md").write_text(f"# Notes\n\n{line}\n", encoding="utf-8")
+        deadline._cache.clear()
+        info = deadline.for_job(f"About us. {posting} Benefits.", self.folder, date(2026, 12, 29), closes_on, "Madison, WI", title=title)
+        return info["deadline"], deadline.expired(info)
+
+    def setUp(self):
+        super().setUp()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+
+    def test_it_never_passes_the_job(self):
+        for posting in (*ForSomeoneElse.NOT_ITS_OWN, "Internal candidates have until December 20, 2026.", "Internal applicants: please apply by December 20."):
+            with self.subTest(posting):
+                self.assertEqual(self.read(posting), ("2026-12-20", False))
+
+    def test_the_jobs_own_day_counts_where_the_posting_gives_one(self):
+        for own, passed in (("January 31, 2027", False), ("December 24, 2026", True)):
+            for posting in (f"Internal applicants must apply by December 20, 2026. Applications close {own}.", f"Applications close December 20, 2026 for internal candidates and {own} for all others."):
+                with self.subTest(posting):
+                    self.assertEqual(self.read(posting), ("2027-01-31" if "2027" in own else "2026-12-24", passed))
+
+    def test_any_other_day_in_the_notes_is_as_firm_as_before(self):
+        for posting in (*ForSomeoneElse.ITS_OWN, "", "We're hiring.", "Internal applicants must apply by December 12, 2026.", "Internal applicants must apply by December 20, 2026. This posting closes December 20, 2026.",
+                        "Internal applicants must apply by December 20, 2026. The job closes to everyone on December 20, 2026."):
+            with self.subTest(posting):
+                self.assertEqual(self.read(posting), ("2026-12-20", True))
+        text = "Internal applicants must apply by December 20, 2026."
+        self.assertEqual(self.read(text, closes_on="2026-12-20"), ("2026-12-20", True))  # You set it yourself.
+        self.assertEqual(self.read("Our internship application deadline is December 20, 2026.", title="Firmware Intern"), ("2026-12-20", True))
+
+    def test_a_board_check_keeps_it(self):
+        passed = []
+        for text in ("Internal applicants: please apply by December 20, 2026.", "Applications close December 20, 2026."):
+            job = self.add(source_id=text[:8], title="Principal Firmware Engineer", company=text[:8], location="Madison, WI", description=f"{text} firmware", status="ready", app_folder=str(self.folder))
+            (self.folder / "notes.md").write_text("- **Deadline:** December 20, 2026\n", encoding="utf-8")
+            passed.append(discover.settle_expired(self.conn, date(2026, 12, 29), CFG) and store.get_job(self.conn, job)["status"])
+        self.assertEqual(passed, [[], "passed"])
 
 
 class LongText(unittest.TestCase):
@@ -683,9 +759,10 @@ class LongText(unittest.TestCase):
         for words in ("Applications close December 20, 2026. ", "extended from ", "Applications due ", "closes 30 days after ", "our offices ", "Applications due December 1, 2026 ",
                       "we have extended the deadline ", "submit references ", "December 20, 2026 and ",
                       "Internal applicants and ", "Open until filled. Apply by December 20, 2026. ", "internal applicants must apply by December 20, 2026 ",
-                      "our current employees apply by December 20, 2026, and "):
+                      "our current employees apply by December 20, 2026, and ", "Internship applications close December 20, 2026. ", "Our 10-week internship "):
             with self.subTest(words):
                 assert_linear(self, lambda times, words=words: deadline.in_posting(words * times, BETWEEN), 400)
+        assert_linear(self, lambda times: deadline._only_for_others("Internal applicants must apply by December 20, 2026. " * times, date(2026, 12, 20), False, "", BETWEEN), 400)
 
 
 if __name__ == "__main__":
