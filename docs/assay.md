@@ -25,7 +25,7 @@ Your approved sources, minus the "Do not use" and "Unsupported" sections of `fac
 
 - Digits must appear in your sources, outside your contact details: the digits of your phone number and zip code approve nothing.
 - Numbers written as words from eleven up are blocked unless your sources use the same word, so write them as digits.
-- A multiple or fraction is a measurement like any other, however it's worded: 8x, 3-fold, 3 times faster, doubling, twice as fast, cut in half, by a third, a "seven-figure" budget, a change in percentage points.
+- A multiple or fraction is a measurement like any other: 8x, 3-fold, 3 times faster, doubling, twice as fast, cut in half, by a third, a "seven-figure" budget, a change in percentage points. Some other wordings only warn, such as "by more than half" ([What it can still miss](#what-it-can-still-miss)).
 - A number keeps its scale: `$3M`, `$3 million`, `$3m` and `$3 mil` are all three million. Without a currency sign, a lowercase m or a letter after a space is left as a unit, since 30m is as often minutes and 300 K a temperature.
 - A number written in a way that can't be anything else is read as that number: "USD900K", "$3.000.000" with dots for its commas, and "7_000 hours". "7.000 hours" is 7 to some and 7,000 to others, so either in your sources will do. "A 35-percent gain" is 35%, and the ones of "weekly 1:1s" count nothing.
 - Your sources have to give such a number for the same thing. "Shipped 17.000 robots" still blocks when they give 17,000 only as crates. Where its digits alone wouldn't have blocked it, as with "a USD3M payroll" when the $3 million was a tooling budget, it warns instead, with the line that gives the number.
@@ -260,7 +260,7 @@ It warns when what a draft says is on record somewhere, but not for that:
 - **Another tool.** A line of a resume that plainly retells one fact and has another tool where that fact names one, with the fact quoted: "from schematic to release in Altium" where the fact says KiCad. A tool added beside the fact's own, or put anywhere else in the line, isn't noticed.
 - **Like nothing you've written down.** A bullet of a resume's work that shares almost no words with any line of your sources, such as "Rewrote the slowest parts of the motion planner in C++" where nothing mentions a planner. A long one that shares a few words with a line, and has others that none of your sources use, counts too.
 
-It also warns of a figure written in a way the number check reads past, where no source gives that amount in any form: "twentyfold", "x8", "three quarters", "nine-tenths", "2/3", "7-figure", "9.000.000 units" with dots for its commas, and "4O" with a letter for its zero. The warning says what each one is, "2/3, or 67%", and "8 of 12" or "from 40 minutes to 10" in your facts is enough to settle one.
+It also warns of a figure written in a way the number check reads past, where no source gives that amount in any form: "twentyfold", "x8", "three times faster", "three quarters", "nine-tenths", "by more than half", "by about a third", "to a third", "2/3", "7-figure", "9.000.000 units" with dots for its commas, and "4O" with a letter for its zero. The warning says what each one is, "2/3, or 67%", and "8 of 12" or "from 40 minutes to 10" in your facts is enough to settle one. A percentage of the same thing within ten points settles a rough share on its own side: 55% is "more than half" and 45% is "nearly half", while "about a third" needs one within five.
 
 These don't block by themselves, since a true line can say the same of something else: "x8" is also a count, "2/3" a day or a pair of numbers, "4O" a model's name, and "4 figures" the drawings in a paper. The digits in one are still read, so "2/3" blocks when your sources have no 3 at all.
 
@@ -360,6 +360,7 @@ A draft that passes but draws a warning a rewrite can clear (a letter claiming t
 
 - A real number attached to the wrong claim at the same employer, unless your fact bank has ids ([Binding numbers to facts](#binding-numbers-to-facts)). One beside another noun than your sources give it, or in another unit, is warned about.
 - A number from one to ten written as a word.
+- A multiple or a share with words around it, "by more than half", "by nearly half", "by about a third", "to a third" or "three times faster", is only warned about, where "by half", "by a third" and "3 times faster" block.
 - An invented skill written in lowercase or opening a sentence without the posting naming it.
 - A role noun alone in lowercase with nothing before it that claims it, such as "the architect of the bench", and a word shaped like a job in lowercase with nothing around it that makes it one, such as "I was hired to be a radiographer."
 - It reads denials by their wording, so a new way of praising yourself in the negative can get through.

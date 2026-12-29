@@ -4007,6 +4007,21 @@ def _figures_given(sources: str) -> figures.Given:
 
 
 @functools.lru_cache(maxsize=16)
+def _figures_by_sentence(sources: str) -> tuple[tuple[str, figures.Given], ...]:
+    """Each sentence of the sources with the figures it gives."""
+    return tuple((sentence, _figures_given(sentence)) for sentence, _evidence in _sentences_given(sources))
+
+
+def _roughly_given(figure: figures.Figure, row: str, sources: str) -> bool:
+    """Whether the sources give what a share said to be more than, nearly or about its amount says, for what the line says it of:
+    "cut overshoot by more than half" where they have overshoot down 55%."""
+    if not figures.about(_figures_given(sources), figure):
+        return False
+    quotes = tuple(said for said, given in _figures_by_sentence(sources) if figures.about(given, figure))
+    return _of_the_same(row, figure.start, figure.end, "", quotes, sources)
+
+
+@functools.lru_cache(maxsize=16)
 def _numbers_given(sources: str) -> NumberEvidence:
     """The numbers the sources give, as the assay holds a draft's to them."""
     return number_evidence(sources)
@@ -4024,7 +4039,7 @@ def figure_warnings(body: str, sources: str, label: str) -> tuple[list[str], str
             continue
         found = figures.unread(row)
         for figure in found:
-            if not figures.holds(_figures_given(sources), figure):
+            if not figures.holds(_figures_given(sources), figure) and not _roughly_given(figure, row, sources):
                 sentence = next((said for said in _sentences(row) if row[figure.start:figure.end] in said), row)
                 quoted = " ".join(_BULLET.sub("", sentence, count=1).replace("\u2044", "/").split())[:160]
                 warnings.append(f"{label} gives {figure.said}, {figure.read()}, in {quoted!r}, and no line of your sources gives that. "

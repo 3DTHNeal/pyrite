@@ -1,5 +1,6 @@
 """Figures a draft writes in ways the assay doesn't read as one, since each is also an ordinary way to say something else:
-"twentyfold", "x8", "three quarters", "2/3", "7-figure" and "€9.000" where a source has a 9 (#285).
+"twentyfold", "x8", "three quarters", "more than half", "to a third", "three times faster", "2/3", "7-figure" and "€9.000" where a
+source has a 9 (#285).
 
 The assay blocks a number no source gives, and these pass it without a word. This finds them, says what each one is, and
 whether a source gives that amount in any form. It judges nothing: checks.figure_warnings warns of one that none does. What the
@@ -20,12 +21,16 @@ MULTIPLE, SHARE, NUMBER, SUM = "multiple", "share", "number", "sum"
 
 class Figure(NamedTuple):
     """One figure: where it stands in its line, as it's written, and what it is. A share is a part of one, and a sum
-    is known only by how many figures long it is."""
+    is known only by how many figures long it is. A share said to be more than, nearly or about its amount may be any from
+    `low` to `high`, and one that something was cut `to` is what's left of it."""
     start: int
     end: int
     said: str
     kind: str
     amount: float
+    low: float = 0
+    high: float = 0
+    left: bool = False
 
     def read(self) -> str:
         """What the figure is, as a warning says it."""
@@ -59,6 +64,26 @@ _OF_IT = re.compile(r"\s+(?:of\b(?!\s+(?:(?:steady|strong|straight|consecutive|s
                     r"the|as)\b)", re.I)
 _NEARLY = r"(?:about|around|roughly|nearly|almost|approximately|just|over|under|only|some)"
 _BY_IT = re.compile(rf"\b(?:(?:by|than|least|most|{_NEARLY})\s+)(?:{_NEARLY}\s+)*$", re.I)
+# How a share is said to be more than its amount, less than it or near it, and how far from it a source's own figure may be for
+# the words to be true: "by more than half" of 55%, "by nearly half" of 45%, and "by about a third" of 35%.
+_ABOVE = r"(?:(?:well|just|a\s+little|slightly|far)\s+)?(?:more\s+than|over|above|upwards\s+of|at\s+least|(?:no|not)\s+less\s+than)"
+_BELOW = (r"(?:(?:well|just|a\s+little|slightly|very)\s+)?(?:nearly|almost|close\s+to|(?:not\s+)?quite|less\s+than|under|up\s+to|as\s+much\s+as"
+          r"|at\s+most|(?:no|not)\s+more\s+than)")
+_ABOUT = r"(?:about|around|roughly|approximately|some|just|only|easily|fully)"
+_HEDGE = rf"(?:(?P<above>{_ABOVE})|(?P<below>{_BELOW})|{_ABOUT})"
+_HEDGED = re.compile(rf"\b(?P<by>by|to)\s+(?P<hedge>{_HEDGE})\s+$", re.I)
+_HALF = re.compile(rf"\b(?:by|to)\s+(?:(?:{_ABOVE}|{_BELOW}|{_ABOUT})\s+)?(?P<half>half)\b(?![-'’])", re.I)
+_CLOSE, _NEAR_IT = 0.1, 0.05
+# "Cut to a third", not "expanded to a third site" or "to a third": what's left after a cut, with no thing it's the third of.
+_CUT = re.compile(r"\b(?:cut|reduc|lower|shr[aiu]nk|drop|down|trim|decreas|f[ae]ll|slash|br(?:ing|ought)|short|squeez|halv|scal|t(?:ook|ake|aking)\b)", re.I)
+_NOTHING_MORE = re.compile(r"\s*(?:$|[^\w\s]|(?:of|and|or|but|in|on|at|for|with|within|over|after|before|by|while|when|where|from|through|across|since"
+                           r"|during|without|using|compared|versus|per|its|their|the|as|what|that|which|so|then)\b)", re.I)
+# "Three times faster", "three times the volume" and "three times as many", not "three times a week".
+_WORD_TIMES = re.compile(r"\b(?P<word>two|three|four|five|six|seven|eight|nine|ten)[- ]times\s+(?:(?:more|less|fewer|better|worse)\b"
+                         r"|(?!(?:over|other|under|after|ever|never|whether|winner|together|however)\b)[a-z]+er\b|as\s+[a-z]+\s+as\b"
+                         r"|as\s+(?:many|much|fast|quick|quickly|often|large|big|long)\b"
+                         r"|the\s+(?:(?:usual|normal|previous|old|original|average|industry|team)\s+)?(?:size|speed|volume|rate|output|throughput|number|amount|capacity|work|"
+                         r"traffic|revenue|sales|load|pace|cost|price|value|performance|average|norm|target)\b)", re.I)
 _WHILE = re.compile(rf"\b(?:for|in|within|over|last|past|next|first|final|after|every|each)\s+(?:the\s+)?(?:(?:last|past|next|first|final)\s+)?"
                     rf"(?:{_NEARLY}\s+)*$", re.I)
 # What two numbers and a slash name rather than share: "phase 2/3".
@@ -77,8 +102,27 @@ _LETTER_O = re.compile(r"(?<![\w.,-])(?<!GPT )(?=\d*[Oo])(?P<zeros>\d(?:\d|O|o(?
 _SCALES = {"": 1, "k": 1e3, "m": 1e6, "b": 1e9}
 
 
+def _left(before: str, after: str) -> bool:
+    """Whether "to a third" between these is what a cut left, not the third of some thing."""
+    return bool(_CUT.search(before) and _NOTHING_MORE.match(after))
+
+
+def _hedged(start: int, end: int, text: str, amount: float, hedge: re.Match[str] | None) -> Figure:
+    """A share as said, with the words before it that make it more than its amount, less or about it."""
+    if hedge is None:
+        return Figure(start, end, text[start:end], SHARE, amount, left=bool(re.search(r"\bto\s+$", text[max(0, start - NEAR):start], re.I)))
+    low, high = (0.0, _CLOSE) if hedge["above"] else (-_CLOSE, 0.0) if hedge["below"] else (-_NEAR_IT, _NEAR_IT)
+    opens = start - len(hedge[0]) + hedge.start("hedge") - hedge.start()
+    return Figure(opens, end, text[opens:end], SHARE, amount, amount + low, amount + high, hedge["by"].lower() == "to")
+
+
 def _shares(text: str, sure: bool = False) -> Iterator[Figure]:
     """The fractions a line gives as a share. With `sure`, any it gives, however it's put, as a source's are read."""
+    for m in _HALF.finditer(text):
+        before, after = text[max(0, m.start("half") - NEAR):m.start("half")], text[m.end():m.end() + NEAR]
+        hedged = _HEDGED.search(before)
+        if _MEASURED.match(after) is None and (hedged or m[0].lower().startswith("to") and _left(before, after)):
+            yield _hedged(m.start("half"), m.end(), text, 0.5, hedged)
     for m in _WORDED.finditer(text):
         of, part = m["of"].lower(), m["part"].lower()
         top, bottom = int(of) if of.isdigit() else _ONES.get(of, 1), _PARTS[part]
@@ -89,14 +133,15 @@ def _shares(text: str, sure: bool = False) -> Iterator[Figure]:
             share = True
         elif _MEASURED.match(after) or (top == 1) == bool(m["more"]):
             share = False
-        elif of == "a":
-            share = before.lower().endswith("by ")  # "By a half". The assay reads "by a third".
+        elif of == "a" or top == 1 and re.search(r"\bto\s+$", before, re.I):
+            # "By a half" and "to a third". The assay reads "by a third".
+            share = bool(before.lower().endswith("by ") or _HEDGED.search(before) or re.search(r"\bto\s+$", before, re.I) and _left(before, after))
         elif part == "quarter":
             share = bool(_OF_IT.match(after) or _BY_IT.search(before) and not _WHILE.search(before))  # Or a stretch of a year.
         else:
             share = "-" in m[0] or bool(_OF_IT.match(after) or _BY_IT.search(before))
         if share:
-            yield Figure(m.start(), m.end(), m[0], SHARE, top / bottom)
+            yield _hedged(m.start(), m.end(), text, top / bottom, None if sure else _HEDGED.search(before))
     for m in _SLASHED.finditer(text):
         top, bottom = int(m["top"]), int(m["bottom"])
         if not 0 < top < bottom or not sure and bottom > 10:
@@ -115,6 +160,8 @@ def _found(text: str) -> Iterator[Figure]:
             yield Figure(m.start(), m.end(), m[0], MULTIPLE, float(m["by"]))
     for m in _TIMES.finditer(text):
         yield Figure(m.start(), m.end(), m[0], MULTIPLE, float(m["times"]))
+    for m in _WORD_TIMES.finditer(text):
+        yield Figure(m.start(), m.end("word") + len(" times"), text[m.start():m.end("word") + len(" times")], MULTIPLE, _ONES.get(m["word"].lower(), 10))
     yield from _shares(text)
     for pattern, name in ((_MONEY, "money"), (_DOTTED, "dotted"), (_UNDERSCORED, "under")):
         for m in pattern.finditer(text):
@@ -259,7 +306,18 @@ def holds(sources: Given, figure: Figure) -> bool:
     if _plain(figure.said) in sources.said:
         return True
     if figure.kind == SHARE:
-        return any(abs(share - figure.amount) < 0.01 for share in sources.shares)
+        return any(abs(share - figure.amount) < 0.01 for share in _as_said(sources, figure))
     if figure.kind == MULTIPLE:
         return any(abs(multiple - figure.amount) <= 0.02 * figure.amount for multiple in sources.multiples)
     return figure.amount in (sources.sums if figure.kind == SUM else sources.numbers)
+
+
+def _as_said(sources: Given, figure: Figure) -> Iterable[float]:
+    """The shares the sources give, and for a figure that something was cut to, what each of them leaves."""
+    return [*sources.shares, *(1 - share for share in sources.shares)] if figure.left else sources.shares
+
+
+def about(sources: Given, figure: Figure) -> bool:
+    """Whether the sources give a share that makes a figure's own words true, as 55% does "more than half". It says nothing of what
+    they give it for."""
+    return figure.low < figure.high and any(figure.low - 0.005 <= share <= figure.high + 0.005 for share in _as_said(sources, figure))

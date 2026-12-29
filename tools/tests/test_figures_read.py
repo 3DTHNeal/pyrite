@@ -33,6 +33,21 @@ FIGURES = [
     ("Cut the build time by three-fourths.", "three-fourths, or 75%", ("Cut the build time by three-quarters",)),
     ("Cut the build time by one-third.", "one-third, or 33%", ("Cut the build time by a third", "Cut the build time 33%")),
     ("Cut the build time by a half.", "a half, or 50%", ("Halved the build time", "Cut the build time by half", "Cut the build time 50%")),
+    # The words between "by" and a part, and a part that a cut left. "By half" and "by a third" block.
+    ("Cut the build time by more than half.", "more than half, or 50%", ("Cut the build time by half", "Cut the build time 55%", "The build time fell 60 percent")),
+    ("Cut the build time by nearly half.", "nearly half, or 50%", ("Cut the build time 45%", "The build went from 40 minutes to 22")),
+    ("Cut the build time by at least half.", "at least half, or 50%", ("Halved the build time", "Cut the build time 58%")),
+    ("Cut the build time by just over half.", "just over half, or 50%", ("Cut the build time 52%",)),
+    ("Cut the build time by up to half.", "up to half, or 50%", ("Cut the build time 45%",)),
+    ("Cut the build time by about a third.", "about a third, or 33%", ("Cut the build time by a third", "Cut the build time about 35%", "Cut the build time 30%")),
+    ("Cut the build time by almost a fifth.", "almost a fifth, or 20%", ("Cut the build time 17%",)),
+    ("Cut the build time to a third.", "a third, or 33%", ("Cut the build time by two thirds", "Cut the build time 67%", "The build went from 42 minutes to 14")),
+    ("Cut the build time to one third.", "one third, or 33%", ("Cut the build time to a third", "Cut the build time 67%")),
+    ("Cut the build time to about a third.", "about a third, or 33%", ("Cut the build time 65%",)),
+    ("Cut the build time to half.", "half, or 50%", ("Cut the build time 50%",)),
+    ("Made the build three times faster.", "three times, or 3x", ("Made the build 3x faster", "Made the build 3 times faster", "Tripled the build's speed", "The build went from 30 minutes to 10")),
+    ("Ran five times as many builds.", "five times, or 5x", ("Ran 5x the builds", "Ran five times as many builds")),
+    ("Handled three times the volume.", "three times, or 3x", ("Tripled the volume",)),
     ("Cut the build time by 2/3.", "2/3, or 67%", ("Cut the build time by two thirds", "Cut the build time 66%", "Cut the build time 66.7%")),
     ("2/3 of the fleet runs it.", "2/3, or 67%", ("8 out of 12 robots run it",)),
     ("Cut the build time by about ⅔.", "2/3, or 67%", ("Cut the build time by 2/3",)),
@@ -59,7 +74,10 @@ SOMETHING_ELSE = [
     "Grew the team in one quarter.", "Worked a half day.", "Moved the start by a half hour.", "Fitted a PCIe x8 card.", "Built for x86 and x64.",
     "Printed 3 x 4 grids.", "Set the address to 192.168.100.200.", "Drew a report with 7 figures and 3 tables.", "Fixed Figure 7.",
     "Measured 3.300 V rails.", "Used GPT-4o and CO2 sensors.", "Read H2O levels.", "Ran a third-party audit.", "Tuned the l2 norm.",
-    "Turned manifold data into maps.", "Released v1.200.300.", "Launched the third quarter's plan.", "Ran it 8 times.", "Kept I2C and O2 lines.",
+    "Led more than half the team.", "Ran the bench three times a week.", "Expanded to a third site.", "Worked with a third party.", "Expanded to a third.",
+    "Cut the cost to a third party.", "Moved the line to a third shift.", "Cut the crew down to a third shift.", "Beat the plan for three quarters running.",
+    "Cut the start by about half an hour.", "Moved the date by nearly half a day.", "Served three times as chair.", "Won it three times the year I joined.",
+    "Moved up to half-time work.", "Turned manifold data into maps.", "Released v1.200.300.", "Launched the third quarter's plan.", "Ran it 8 times.", "Kept I2C and O2 lines.",
 ]
 
 # True lines, with a source that has the digits for something else, or says it another way. None blocks, and each is asked about once
@@ -175,6 +193,23 @@ class Figures(unittest.TestCase):
             for fact in facts:
                 with self.subTest(line, fact=fact):
                     self.assertEqual([warning for warning in warned(line, [fact]) if SAYS in warning], [])
+
+    def test_a_rough_share_is_held_to_its_own_side_and_its_own_subject(self):
+        for line, fact in (
+                ("Cut the build time by more than half.", "Cut the build time 45%"), ("Cut the build time by more than half.", "Cut the build time 65%"),
+                ("Cut the build time by nearly half.", "Cut the build time 55%"), ("Cut the build time by nearly half.", "Cut the build time 35%"),
+                ("Cut the build time by about a third.", "Cut the build time 42%"), ("Cut the build time to a third.", "Cut the build time 35%"),
+                ("Cut the build time by more than half.", "Overshoot fell 55%"), ("Cut the build time by about a third.", "Overshoot fell 35%"),
+                ("Made the build three times faster.", "Made the build 2x faster")):
+            with self.subTest(line, fact=fact):
+                self.assertEqual(len([warning for warning in warned(line, [fact]) if SAYS in warning]), 1)
+
+    def test_the_plain_form_still_blocks(self):
+        for line in ("Cut the build time by half.", "Cut the build time by a third.", "Made the build 3 times faster."):
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    self.assertTrue(any("not in the fact bank" in error for error in judged(line, kind=kind)[0]))
+                    self.assertEqual([warning for warning in warned(line, kind=kind) if SAYS in warning], [])
 
     def test_a_figure_isnt_also_asked_about_by_its_digits(self):
         """"¾" was asked about as a 3, and "7-figure" as 7 of something else."""
