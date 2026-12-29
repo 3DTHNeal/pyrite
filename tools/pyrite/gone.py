@@ -322,54 +322,41 @@ def _sentences(text: str) -> Iterator[tuple[str, bool]]:
 _IN_BRACKETS = re.compile(rf"[(\[]\s*(?:now |position |job )?(?:{_DONE})\s*[)\]]|^\W*(?:closed|filled|cancell?ed|withdrawn|on hold|expired)\b\s*[-–—:]\s*\w"
                           rf"|[-–—:]\s*(?:closed|filled|cancell?ed|withdrawn|on hold|expired)\W*$", re.I)
 _TITLE_FOR_STAFF = re.compile(r"\binternal (?:applicants?|candidates?|only|posting|bid)\b|\b(?:staff|employees|members|bidders) only\b", re.I)
-# What some such sentence can't do without, looked for first in small letters, since few sentences have any: letters it has, which
-# are quick to look for, then the words.
-_LETTERS = ("filled", "closed", "cancel", "withdrawn", "suspend", "frozen", "paused", "expired", "conclu", "ended", "finish", "complete", "taken", "gone",
-    "rented", "pulled",
-            "removed", "activated", "continued", "over", "on hold", "no longer", "not ", "n't ", "n’t ", "hired", "found", "chose", "selected", "picked",
-            "got ", "an offer", "stopped",
-            "done", "decided", "available", "paus", "suspending", "freezing", "halt", "in error", "by mistake", "twice", "enough", "no more", "no new",
-            "no further", "appointed", "chosen", "must ", "accepted", "funded", "thank", "leave", "leaving", "vacant", "finalist", "shortlist",
-            "short-list", "interviewees", "welcom", "congratul", "our new ", "in-plant", "layoff", "lay-off", "recall", "re-call", "posting is for",
-            "work here", "only", "limited", "restricted", "reserved", "solely", "exclusively", "confined", "internal", "promotional", "eligib", "who may",
-            "who can", "open ",
-            "area of", "posted for", "posted to", "type", "audience", "applicant pool", "archived", "inactive", "obsolete", "stalled", "proceeding",
-            "off the ", "lapsed", "wrapped up", "freeze", "awarded", "shut", "dead", "scrapped", "axed", "void", "given ", "spoken for", "claimed", " one",
-            "joins ", "joining ", "joined ", "ignore", "disregard", "scope", "holders", "bid", "interest", "hold ", "save ", "next time", "luck", "back",
-            "again", "tuned", "an eye", "in touch", "watch this", "future ", "sorry", "missed", "too late", "fast", "snapped", "all set", "full",
-            "covered", "sorted", "folks", "people", "invited", "sought", "solicited", "received", "took ", "takes ", "the post", "the role", "this role",
-            "steps ", "stepped ", "was open", "was live", "ran ", "was advertised", "going ", "moving ", "proceed", "in place", " set", "in-house",
-            "transfer", "bargaining", "union", "public", "outside", "non-", "external")
-_ANY = re.compile(r"filled|closed|cancel|withdrawn|suspend|frozen|freezing|halt|paus(?:ed|ing)|expired|concluded|ended\b|finished|complete\b|completed|taken"
-                  r"|\bgone|rented|pulled|removed|activated|discontinued|\bover\b|on hold|no longer"
-                  r"|(?:\bnot|n['’]t) (?:be |being |currently |now |to |going to be )*(?:accept|tak|review|consider|interview|hir|recruit|looking|collect"
+# What some such sentence can't do without, looked for first in small letters, since few sentences have any.
+_ANY = re.compile(r"\b(?:(?:un|re)?filled|closed|cancel|withdrawn|suspend|frozen|freezing|halt|paus(?:ed|ing)|expired|concluded|ended\b|finished|complete\b"
+                  r"|completed|taken"
+                  r"|\bgone|rented|pulled|removed|(?:de|in)?activated|discontinued|\bover\b|on hold|no longer"
+                  r"|(?:not|\w+n['’]t) (?:be |being |currently |now |to |going to be )*(?:accept|tak|review|consider|interview|hir|recruit|looking|collect"
                   r"|read|available|open|filled|funded|proceed|move|moving|submit|send|apply|eligible|go ahead)"
                   r"|hired|thank.{1,60}(?:who|that)|vacant|unfilled|finalist|short-?list|interviewees|(?:our|the) (?:new|next) |in-plant|lay-?off|re-?call"
                   r"|on pause|in error|by mistake|twice|\benough\b|\bno (?:more|new|further)\b|appointed|unfunded|defunded|accepted|\bmust (?:already "
                   r"|currently )*(?:be|work)\b|(?:is|are) for\b|who (?:\w+ )?work"
                   r"|\bfound|chose|selected|picked|\bgot\b|an offer|stopped|\bdone\b|decided|completed"
                   r"|\bonly\b|limited|restricted|reserved|solely|exclusively|confined|internal|promotional|eligib|who may|who can|open (?:[\w-]+ ){0,4}to"
-                  r"|area of|open competitive|(?:posting|recruitment|job) type|type of posting|audience|applicant pool|archived|inactive|obsolete|stalled"
+                  r"|area of|open competitive|(?:posting|recruitment|job) type|type of posting|audience ?[:–—-]|applicant pool|archived|inactive|obsolete"
+                  r"|stalled"
                   r"|not proceeding|off the (?:table|market)|lapsed|wrapped up|freeze|awarded|\bshut\b|\bdead\b|scrapped|axed|\bvoid\b|given (?:out|away)"
-                  r"|spoken for|claimed|\bjoin(?:s|ing|ed) (?:us|our|the)|ignore|disregard|scope|holders|plant bid|shop bid|(?:interest|applying|looking"
+                  r"|spoken for|claimed|\bjoin(?:s|ing|ed) (?:us|our|the)|ignore|disregard|scope ?[:–—-]|list\b.{0,12}holders|plant bid|shop bid|(?:interest"
+                  r"|applying|looking"
                   r"|applications?)\b.{0,20}?\b(?:but|however|although)|\b(?:hold|save|keep) (?:on to |your|any|all|an eye)|next time|better luck|(?:check"
-                  r"|try|look) (?:back|again)|stay (?:tuned|in touch)|watch this|future (?:open|oppo|vac|post)|sorry|\bmissed\b|too late|\bfast\b|snapped up"
-                  r"|all set|\bfull|\bcovered|\bsorted|folks|people|invited|sought|solicited|received|\btook\b|(?:the|this) (?:new )?(?:post|role|position"
-                  r"|job)\b|(?:was|ran) (?:open|live|adv|posted|avail)|(?:won['’]t|not) .{0,20}(?:going|moving|proceed|go|move|continu)|is (?:now "
-                  r"|all )?(?:in place|set|full)|not available|posted (?:for|to)|in-house|transfer|bargaining|union|general public|the public|outside|non-"
-                  r"|external")
+                  r"|try|look) (?:back|again)|stay (?:tuned|in touch)|watch this|future (?:open|oppo|vac|post)|sorry|\bmissed\b|too late"
+                  r"|\bwent .{0,12}fast\b|snapped up"
+                  r"|all set|\bfull (?:crew|team|house|roster|staff)|\b(?:we|i)\b.{1,12}?\b(?:good|full|covered|sorted|staffed)|promoted|invited|sought"
+                  r"|solicited|received|\btook\b|(?:begins?|starts?|started|began|takes|took|steps|stepped|join\w+) .{0,20}(?:the|this) (?:new )?(?:post"
+                  r"|role|position"
+                  r"|job)\b|(?:was|ran) (?:open|live|adv|posted|avail)|(?:\w+n['’]t|not) .{0,20}(?:going|moving|proceed|go|move|continu)|is (?:now "
+                  r"|all )?(?:in place|set|full)|not available|posted (?:for|to)|in-house|transfer|bargaining|union|general public|the public|outside"
+                  r"|non-(?!profit|stop|exempt)"
+                  r"|external)")
 
 
 def said_gone(text: str, title: str = "") -> Said | None:
     """The first sentence of a posting, or its title, that says it's over, or else that it's only for those who work there."""
     if _IN_BRACKETS.search(title):
         return Said(OVER, title)
-    small = text.lower()
-    letters = [each for each in _LETTERS if each in small]
     staff = Said(STAFF, title) if _TITLE_FOR_STAFF.search(title) else None
-    for sentence, notice in _sentences(text) if letters else ():
-        small = sentence.lower()
-        if not any(each in small for each in letters) or not _ANY.search(small):
+    for sentence, notice in _sentences(text):
+        if not _ANY.search(sentence.lower()):
             continue
         read = _read(sentence)
         bare = _bare(read)
