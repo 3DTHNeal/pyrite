@@ -1201,9 +1201,9 @@ function renderOrders() {
   const item = (o, grouped) => {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
-    const why = refused || (o.kind === "Possible reply" ? replyDetailShown(o.detail) : grouped && o.own !== undefined ? o.own : o.detail);
+    const why = refused || (o.reply ? replyDetailShown(o.detail) : grouped && o.own !== undefined ? o.own : o.detail);
     // A Send item with nothing of its place to open has its few words whole at any width, since nothing would open them.
-    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || o.kind === "Possible reply" || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
+    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || o.reply || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
         : o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
@@ -7135,7 +7135,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, eventDay(e), dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed", "read_as_receipt", "came_before"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
+        h("time", {}, eventWhen(e, eventDay(e), dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed", "read_as_receipt", "came_before", "may_be_about", "may_be_about_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
         e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };

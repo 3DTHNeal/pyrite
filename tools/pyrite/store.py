@@ -175,6 +175,10 @@ REPLY_DISMISSED = "reply_dismissed"
 # Mail from the employer that a check left out, on the timeline by its sender, subject and date alone. Neither is a reply, so
 # nothing counts them and To do never shows them.
 READ_AS_RECEIPT, CAME_BEFORE = "read_as_receipt", "came_before"
+# Mail no address or name ties to one application for sure, which has something of this one's: listed on To do by its sender and
+# subject until you dismiss it, log a status on the job, or it has been there MAY_BE_DAYS. It's no reply, and nothing counts it as one.
+MAY_BE_ABOUT, ABOUT_DISMISSED = "may_be_about", "may_be_about_dismissed"
+MAY_BE_DAYS = 14
 # How the two statuses the board check sets on a sent application are noted, by which they're told from yours: the
 # start of the line that marks one ghosted, and the whole of the one that puts it back once its posting is up again.
 AUTO_GHOSTED = "The posting came down"
@@ -2495,6 +2499,21 @@ def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
     return found
 
 
+def open_mentions(conn, at: datetime | None = None) -> dict[str, list[int]]:
+    """The mail that may be about an application (MAY_BE_ABOUT) and still waits, the newest first, by its timeline line, with the
+    jobs it's on."""
+    since = ((at or datetime.now(UTC)) - timedelta(days=MAY_BE_DAYS)).isoformat(timespec="seconds")
+    found: dict[str, list[int]] = {}
+    for row in conn.execute(
+            f"""SELECT job_id, detail FROM events AS mail WHERE kind = ? AND ts >= ?
+                AND job_id IN (SELECT id FROM jobs WHERE {SENT})
+                AND NOT EXISTS (SELECT 1 FROM events WHERE job_id = mail.job_id AND id > mail.id
+                                AND (kind IN (?, ?) AND detail = mail.detail OR kind IN ({', '.join('?' * len(STATUSES))}) AND NOT {SETTLES_NOTHING}))
+                ORDER BY id""", (MAY_BE_ABOUT, since, ABOUT_DISMISSED, REPLY_DETECTED, *STATUSES)):
+        found.setdefault(row["detail"], []).append(row["job_id"])
+    return dict(sorted(found.items(), key=lambda mail: reply_date(mail[0]), reverse=True))
+
+
 def reply_sent(conn, job, rejected: bool, pressed: str = "") -> str | None:
     """When the mail you confirm by logging a reply, or a rejection, was sent (#909): the message you pressed the button
     on, by its line, or else the first waiting on the job that reads as what you log. Mail that reads as neither, such as
@@ -2538,13 +2557,14 @@ def dismiss_reply(conn, job_id: int, detail: str | None = None, jobs: list[int] 
             raise ValueError("Say which mail to dismiss on those jobs.")
         detail = waiting[job_id][0]["detail"] if job_id in waiting else ""
     else:
-        have = {row[0] for row in conn.execute("SELECT job_id FROM events WHERE kind = ? AND detail = ?", (REPLY_DETECTED, detail))}
+        have = {row[0] for row in conn.execute("SELECT job_id FROM events WHERE kind IN (?, ?) AND detail = ?", (REPLY_DETECTED, MAY_BE_ABOUT, detail))}
         if not {job_id, *(jobs or ())} <= have:
             raise ValueError("That mail isn't on this job." if jobs is None else "That mail isn't on every job named.")
-    settled = []
+    settled, mentioned = [], open_mentions(conn).get(detail, [])
     for each in dict.fromkeys([job_id] if jobs is None else jobs):
-        if detail in [message["detail"] for message in waiting.get(each, [])]:
-            log_event(conn, each, REPLY_DISMISSED, detail)
+        replied = detail in [message["detail"] for message in waiting.get(each, [])]
+        if replied or each in mentioned:
+            log_event(conn, each, REPLY_DISMISSED if replied else ABOUT_DISMISSED, detail)
             settled.append(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
     return settled
 
@@ -2552,10 +2572,10 @@ def dismiss_reply(conn, job_id: int, detail: str | None = None, jobs: list[int] 
 def undo_dismissal(conn, events: list[int]) -> None:
     """Take back one press of Dismiss, by the events it logged, so the mail waits again where nothing since settled it."""
     marks = ", ".join("?" * len(events))
-    found = conn.execute(f"SELECT detail FROM events WHERE kind = ? AND id IN ({marks})", (REPLY_DISMISSED, *events)).fetchall()
+    found = conn.execute(f"SELECT detail FROM events WHERE kind IN (?, ?) AND id IN ({marks})", (REPLY_DISMISSED, ABOUT_DISMISSED, *events)).fetchall()
     if len(found) != len(set(events)) or len({row["detail"] for row in found}) != 1:
         raise ValueError("That was undone already.")
-    conn.execute(f"DELETE FROM events WHERE kind = ? AND id IN ({marks})", (REPLY_DISMISSED, *events))
+    conn.execute(f"DELETE FROM events WHERE kind IN (?, ?) AND id IN ({marks})", (REPLY_DISMISSED, ABOUT_DISMISSED, *events))
 
 
 def ghosted_by_board_check(conn, job_id: int) -> bool:

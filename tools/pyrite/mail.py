@@ -1436,7 +1436,8 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
         mail_was_read_back(conn, back)
     conn.commit()
     return {"state": "error" if trouble else "ok", "message": trouble, "jobs": len(jobs), "messages": len(items), "found": found,
-            "alerts": alerts, "left_out": left_out, "unproven": unproven, "not_shown": left.counts()}
+            "alerts": alerts, "left_out": left_out, "unproven": unproven, "not_shown": left.counts(),
+            "about": list(left.about.values())}
 
 
 def ingest_file(conn, cfg: dict[str, Any], path: Path) -> dict[str, Any]:
@@ -1603,13 +1604,23 @@ def _not_shown(result: dict[str, Any]) -> str:
     return f" Left out: {', '.join(said)}." if said else ""
 
 
+def _about(result: dict[str, Any]) -> str:
+    """Mail tied to no job that may be about one, as " 2 more may be about Contoso and Fabrikam: see To do.", or ""."""
+    mail_ = result.get("about") or []
+    if not mail_:
+        return ""
+    named = list(dict.fromkeys(company for companies in mail_ for company in companies))
+    who = " or ".join(named) if len(named) < 4 else f"{', '.join(named[:3])} or {len(named) - 3} more"
+    return f" {len(mail_)} other{'' if len(mail_) == 1 else 's'} may be about {who}: see To do."
+
+
 def summary(result: dict[str, Any]) -> str:
     """One sentence for the sweep's report, and what was left out."""
     if result["state"] == "ok":
         replies, alerts = inbox.emails(result["found"]), len(result.get("alerts", []))
         said = f"Mail checked: {replies} possible repl{'y' if replies == 1 else 'ies'}"
         said += f", {alerts} possible scam{'' if alerts == 1 else 's'}." if alerts else "."
-        said += _not_shown(result)
+        said += _about(result) + _not_shown(result)
         left_out = result.get("left_out", 0)
         left = result.get("left", 0)
         if left:
@@ -1625,8 +1636,9 @@ def summary(result: dict[str, Any]) -> str:
     if result["state"] == "error":
         replies = inbox.emails(result.get("found", []))
         if replies:
-            return f"Mail was checked only in part: {replies} possible repl{'y' if replies == 1 else 'ies'}.{_not_shown(result)} See the Sources tab."
+            return (f"Mail was checked only in part: {replies} possible repl{'y' if replies == 1 else 'ies'}.{_about(result)}{_not_shown(result)} "
+                    "See the Sources tab.")
         if "found" in result:
-            return f"Some mail couldn't be read: see the Sources tab.{_not_shown(result)}"
+            return f"Some mail couldn't be read: see the Sources tab.{_about(result)}{_not_shown(result)}"
         return "Mail couldn't be checked: see the Sources tab."
     return "Reply detection isn't set up, so no mail was checked."

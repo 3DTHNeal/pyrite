@@ -421,6 +421,21 @@ def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     return orders
 
 
+def _mention_orders(mentions: dict[str, list[int]], jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each email that may be about an application and couldn't be matched to one, once, by its sender and subject."""
+    by_id, orders = {job["id"]: job for job in jobs}, []
+    for line, ids in mentions.items():
+        about = [{key: by_id[number][key] for key in ("id", "company", "title", "applied_at")} for number in ids if number in by_id]
+        if not about:
+            continue
+        names = list(dict.fromkeys(job["company"] for job in about))
+        orders.append({"rank": TODO_LATER, "kind": "Other mail", "job_id": about[0]["id"] if len(about) == 1 else None, "drawer": "overview",
+                       "text": f"May be about {about[0]['company']}: {about[0]['title']}" if len(about) == 1
+                       else f"May be about {' or '.join(names) if len(names) < 4 else f'{len(names)} employers'}",
+                       "detail": line, "reply": line, "jobs": about})
+    return orders
+
+
 def _scam_orders(marked: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """What postings you haven't sent say that a scam would: one item for each sentence an employer's postings share, since
     a notice of recruitment fraud is on every one. What only may be a scam's word goes last (quality.MAYBE)."""
@@ -721,6 +736,8 @@ INBOX_CAUSES = {
     "Finish setup": "What Pyrite needs before it can find jobs and write your resumes. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
     "Possible reply": "Mail that may answer an application of yours, each email once. Open the job it's about to log what it says, or dismiss it.",
+    "Other mail": "Mail since you applied that has something of an application's, and that no address ties to one. "
+                  "Read each where your mail is, or dismiss it.",
     "Act now": "Interviews today, interviews and offers with a next step that's due, and anything that stops Pyrite working.",
     "Upcoming": "What's coming in the next week. An interview opens the job's Documents, where its prep brief is.",
     "Set a day": "They're in touch, and nothing is dated next. Give each a day, so it comes up here before then.",
@@ -1287,7 +1304,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _orders(live, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
                     + _unread_order(cfg) + (_gaps_order(gaps.view(conn, ROOT)) if _facts_now() is not None else [])
                     + worksearch.reminders(conn, cfg) + recorded_twice.orders(conn) + interviews.orders(conn)
-                    + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn),
+                    + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn)
+                    + _mention_orders(store.open_mentions(conn), live),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     # The to-do list has them all. A job says only the one it shows, so each email's text isn't sent once for every job.

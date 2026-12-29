@@ -41,6 +41,7 @@ from .sources import strip_invisible
 from .store import (
     ACTIVE,
     CAME_BEFORE,
+    MAY_BE_ABOUT,
     READ_AS_RECEIPT,
     REPLY_DETECTED,
     SENT,
@@ -91,6 +92,10 @@ BODY_FETCH = "(BODY.PEEK[]<0.65536>)"
 # up to twice this with the inbox and archive read in place of all mail, and more with more folders named in
 # IMAP_FOLDER. The newest are read first, and later checks read the ones left over.
 MAX_BODIES = 40
+NO_ONES = "-"  # Before the mark of mail read and tied to no application, which one recorded since may be about.
+RELAY_READ = 300  # How much of a job board's mail is read for what it relays.
+TITLES_REST = re.compile(r"\s*[(\[,/|:]|\s[-\u2013\u2014]\s")
+FIRST_WORD = 4  # The letters the first word of an employer's name needs, to say anything at the start of an address.
 UID_IN_RESPONSE = re.compile(rb"\bUID (\d+)")
 ARRIVED_IN_RESPONSE = re.compile(rb'\bINTERNALDATE "([^"]+)"')
 
@@ -156,6 +161,12 @@ A_MAILING = re.compile(
     r"|^\W*(?:jobs|roles|positions|openings|opportunities) for you\b|\b(?:your (?:\w+ )?)?job alerts?\b"
     r"|\b(?:complete|completing|finish|finishing|update|updating) your (?:(?:candidate|career|careers|talent|job|online|applicant) )?profile\b"
     r"(?! (?:for|with|before|by|so|to)\b)", re.I)
+# What a job board writes when an employer has answered you there, and not when you've sent something or it lists more jobs.
+A_RELAY = re.compile(
+    r"\b(?:messages?|messaged|repl(?:y|ies|ied)|respond(?:ed|s)?|response|answered|invit\w+|interviews?|contacted|reached out|wants? to|would like to"
+    r"|sent you|follow(?:ing|ed)? up|questions?|schedule|offer|updates? (?:on|to|about) your)\b|^\s*re\s*:", re.I)
+NOT_AN_ANSWER = re.compile(r"\b(?:viewed|was sent|you applied|submitted|received your application|similar|recommended|alerts?|digest|weekly|more jobs"
+                           r"|people also|reviews?|salar(?:y|ies)|follow(?:ing)? (?:compan|employ)\w+)\b", re.I)
 WRITTEN_BACK = re.compile(r"\s*(?:re|fwd?|fw)\s*:", re.I)
 # What such mail says to everyone, and an answer needn't: where the openings are, or what a profile is for.
 SAID_TO_ALL = re.compile(
@@ -233,13 +244,18 @@ A_LISTS_OWN = re.compile(
     r"(?=\s{1,4}(?:unsubscribe|manage|privacy|view in)\b)"
     rf"|\b{_WEEKDAY}\b\.?\s?[\u2013&-]\s?{_WEEKDAY}\b\.?", re.I)
 # The first part of an address that no one person writes from. Mail from any other, such as dana@, may be someone's own.
+# An hr with more letters after it is a department's only where they say so, since a Hrithik and a Hrvoje write too.
+_HR = r"(?<![a-z])hr(?:(?![a-z])|(?=dept|depart|team|desk|office|admin|support|services?|info|help|mail|ops|operations|connect|systems?|global))"
+_HIRING = r"career|job|talent|recruit|hiring|candidate|staffing|employment|applica|human[._-]?res|personnel|workday|onboard|resumes?(?![a-z])|" + _HR
 SENDS_TO_ALL = re.compile(
-    r"career|job|talent|recruit|hiring|reply|alert|notif|news|update|market|candidate|staffing|employment|(?<![a-z])(?:hr|info|team|mail|people|apply|hello)(?![a-z])")
+    rf"{_HIRING}|reply|respon[ds]|alert|notif|news|update|market|automat|system|portal(?!es)|support|service|submission|confirmation|do[._-]?not|webmaster|enquir|inquir"
+    r"|(?<![a-z])(?:info|team|mail(?:er|box)?|people|apply|hello|admin(?:istration)?|office|contact(?:us)?|reception|ats|auto|welcome|web|bot)(?![a-z])")
 # Of those, the ones that write about jobs, such as hr@. An employer's shop sends no order from one.
-HIRES = re.compile(r"career|job|talent|recruit|hiring|candidate|staffing|employment|(?<![a-z])(?:hr|people|apply)(?![a-z])")
+HIRES = re.compile(rf"{_HIRING}|(?<![a-z])(?:people|apply)(?![a-z])")
 # What an employer's shop writes from, beside the addresses above that aren't one person's, such as no-reply@.
+# Order, store and shop count inside a word too, as in onlineorders@ and webstore@, though not in a Bishop, a Storey or a Border.
 SELLS = re.compile(
-    r"(?<![a-z])(?:auto|orders?|shop|store|sales|ship|shipping|shipments?|delivery|deliveries|tracking|returns?|refunds?|billing|invoices?|receipts?"
+    r"(?<!b)orders?(?![a-z])|(?<!b)order(?=confirm|status|update|track|desk|service|info|s)|(?<!bi)shop(?!e)|store(?![yr])|pharmacy|(?<![a-z])(?:auto|orders?|shop|store|sales|ship|shipping|shipments?|delivery|deliveries|tracking|returns?|refunds?|billing|invoices?|receipts?"
     r"|payments?|accounts?|confirm(?:ations?)?|support|service|customer(?:service|care|support)?|help)(?![a-z])")
 GREETING = re.compile(r"\s*(?:hi|hello|hey|dear)(?: (?:there|all|everyone|(?-i:[A-Z])[\w'.-]*)){0,3}\s*[,!:\n]\s*", re.I)
 # Gmail's preview is cut at about 200 characters. One shorter than this is all there is.
@@ -363,6 +379,7 @@ class LeftOut:
     known: set[str] = field(default_factory=set)
     marks: dict[str, set[str]] = field(default_factory=dict)
     met: set[str] = field(default_factory=set)
+    about: dict[str, tuple[str, ...]] = field(default_factory=dict)  # Mail that may be about these employers, new to this check.
 
     def add(self, why: str, message: Message, new: bool = True) -> None:
         mark = message.mark()
@@ -743,6 +760,88 @@ def may_be_for(job, message: Message) -> bool:
             and SENT_FOR_AN_EMPLOYER.search(rest) is not None and not SOMETHING_ELSE.search(rest))
 
 
+def _news(message: Message, rest: str) -> bool:
+    """Whether a subject, without a job's own names, is a list of jobs, an ask to apply or a mailing's."""
+    return any(kind.search(rest) for kind in (NOT_YOUR_APPLICATION, A_JOB_LIST, A_MAILING)) or a_shops_subject(message.subject)
+
+
+def _names_it(text: str, core: str) -> bool:
+    """`_names_company`, for a text that isn't sure to be about an employer: a name of one word has to be written as one, so
+    "target your search" doesn't name Target."""
+    if " " in core or not core[:1].isupper():
+        return _names_company(text, core)
+    return re.search(rf"(?<![^\W_])(?:{re.escape(core)}|{re.escape(core.upper())})(?![^\W_])", text) is not None
+
+
+def _a_system(domain: str) -> bool:
+    return _within(domain, ATS_DOMAINS + hosts.OTHER_SYSTEMS + hosts.PAYROLL_AND_SMALLER + hosts.SERVICES)
+
+
+def names_both(job, message: Message) -> bool:
+    """Whether mail whose address says nothing is all but sure to be about this job by what it names: the title and the employer,
+    in a job board's relay of an answer or in the subject of anyone's; the employer in the text of a hiring system's mail that
+    is about an application; or the title or an application, from the first words of the employer's name at an address of its
+    own. Anyone may write so, and it's only ever shown with no label."""
+    core, title = _core_name(job["company"]), job["title"] or ""
+    if not core or free_mail(message.domain) or registrable(message.domain).partition(".")[2] in CHEAP_ENDINGS:
+        return False
+    headers = f"{message.name}\n{message.subject}"
+    rest = _rest_of(message.subject, job)
+    if _news(message, rest):
+        return False
+    named, titled = _names_it(headers, core), _names_title(message.subject, title)
+    in_text, title_in_text = _names_it(message.whole, core), _names_title(message.whole, title)
+    if _within(message.domain, JOB_BOARDS):
+        return ((named or in_text) and (titled or title_in_text) and not NOT_AN_ANSWER.search(rest)
+                and (A_RELAY.search(rest) is not None or A_RELAY.search(message.whole[:RELAY_READ]) is not None))
+    asks = titled or YOUR_APPLICATION.search(rest) is not None or AN_APPLICATION.search(rest) is not None
+    if _a_system(message.domain):
+        return (named or in_text) and (asks or title_in_text)
+    if message.bulk and not YOUR_APPLICATION.search(rest):
+        return False
+    if registrable(message.domain).partition(".")[0] in _shorter_names(core):
+        if named or in_text:
+            return bool(asks or title_in_text or (_one_persons(message) and HIRING_SUBJECT.search(rest)))
+        # Tessellate Tiles isn't Tessellate Robotics.
+        return titled and not any(_names_company(message.name, word) for word in _shorter_names(core))
+    return named and titled and not NOT_AN_ANSWER.search(rest)
+
+
+def may_concern(job, message: Message) -> bool:
+    """Whether mail tied to no job has something of this one: an address that starts with the employer's first telling word, a
+    subject that names the title or the employer, or a hiring system's mail that names the employer in its text. It's only
+    listed, by its sender and subject. Not a job board's own mail, a list's news, or an order."""
+    core, title = _core_name(job["company"]), job["title"] or ""
+    rest = _rest_of(message.subject, job)
+    if not core or _news(message, rest) or (message.bulk and not HIRING_SUBJECT.search(message.subject)):
+        return False
+    headers = f"{message.name}\n{message.subject}"
+    named, titled = _names_it(headers, core), _names_title(message.subject, title)
+    if _within(message.domain, JOB_BOARDS):
+        return named and titled and not NOT_AN_ANSWER.search(rest)
+    first = next((name for name in sorted(_shorter_names(core) | {_compact(core)}, key=len) if len(name) >= FIRST_WORD), "")
+    starts = bool(first) and (registrable(message.domain).startswith(first) or message.local.startswith(first))
+    hiring, system = HIRING_SUBJECT.search(rest) is not None, _a_system(message.domain)
+    # The first word of its name alone, and a title without what follows it in brackets or after a dash, say less.
+    short = next((word for word in re.findall(r"[^\W_]+", core) if _compact(word) == first and word[:1].isupper()), "")
+    brief = TITLES_REST.split(title, maxsplit=1)[0].strip()
+    titled = (titled and (" " in title.strip() or hiring)) or (" " in brief and _names_title(message.subject, brief))
+    return (starts or named or titled or (system and _names_it(message.whole, core))
+            or bool(short) and (hiring or system) and _names_it(message.whole if system else headers, short))
+
+
+def worth_reading(jobs: Iterable[sqlite3.Row], message: Message) -> bool:
+    """Whether mail whose headers tie it to no job is read all the same, since its text may: a hiring system's, or what
+    `may_concern` counts by its headers alone, or a job board's relay. Never a list of jobs."""
+    if any(may_concern(job, message) for job in jobs):
+        return True
+    if _news(message, message.subject):
+        return False
+    if _within(message.domain, JOB_BOARDS):
+        return A_RELAY.search(message.subject) is not None and not NOT_AN_ANSWER.search(message.subject)
+    return _a_system(message.domain) and (not message.bulk or HIRING_SUBJECT.search(message.subject) is not None)
+
+
 def senders_jobs(jobs: Iterable[sqlite3.Row], message: Message, domains: dict[int, set[str]]) -> tuple[list[sqlite3.Row], bool]:
     """The applications a message's sender could be writing about, and whether that's sure. An address that's one
     employer's own is never another's shorter one, and of two names, one inside the other, the longer is meant."""
@@ -751,6 +850,9 @@ def senders_jobs(jobs: Iterable[sqlite3.Row], message: Message, domains: dict[in
     if sure:
         return sure, True
     maybe = [job for job in jobs if may_be_from(job, message) or may_be_through(job, message) or may_be_for(job, message)]
+    # What only the names in it tie to a job is that job's where the subject says which.
+    if not maybe and (maybe := [job for job in jobs if names_both(job, message)]):
+        maybe = _named_in(message.subject, maybe) or maybe
     cores = {_core_name(job["company"]) for job in maybe}
     inside = {core for core in cores for other in cores if core.lower() != other.lower() and _names_company(other, core)}
     return [job for job in maybe if _core_name(job["company"]) not in inside], False
@@ -1068,6 +1170,8 @@ RECEIPT_RULES = hashlib.sha256("\n".join([Path(mailtext.__file__).read_text(enco
                                           A_MAILING.pattern, WRITTEN_BACK.pattern, SAID_TO_ALL.pattern, STOCK_LINES.pattern, STOCK_WORDS.pattern,
                                           NOT_A_NAME.pattern, GREETING.pattern, MEANT_FOR_ONE.pattern, WHEN_OR_NUMBER.pattern, JOB_NUMBER.pattern,
                                           A_LISTS_OWN.pattern, SENDS_TO_ALL.pattern, HIRES.pattern, SELLS.pattern,
+                                          A_RELAY.pattern, NOT_AN_ANSWER.pattern,
+                                          NOT_YOUR_APPLICATION.pattern, YOUR_APPLICATION.pattern, AN_APPLICATION.pattern,
                                           str(WHOLE_PREVIEW), str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
 
 
@@ -1266,13 +1370,20 @@ def _on_timelines(conn, jobs: list[sqlite3.Row], kinds: Sequence[str] = (REPLY_D
     )} for job in jobs}
 
 
+def _concerned(jobs: Sequence[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
+    """The applications a message no address ties to a job may be about (`may_concern`), since your last update on each: those the
+    subject names, where it names any."""
+    found = [job for job in jobs if message.date >= _cutoff(job) and may_concern(job, message)]
+    return _named_in(message.subject, found) or found
+
+
 def _note_left_out(conn, kind: str, jobs: list[sqlite3.Row], message: Message) -> bool:
     """Say on each job's timeline that a message was left out, and why: its sender, subject and date, and nothing it says. Once
     for each message, whichever the reason. Whether any of them hadn't said it yet."""
     lines, new = tuple(sorted(_lines(message))), False
     for job in jobs:
-        if not conn.execute(f"SELECT 1 FROM events WHERE job_id = ? AND kind IN (?, ?, ?) AND detail IN ({', '.join('?' * len(lines))})",
-                            (job["id"], REPLY_DETECTED, READ_AS_RECEIPT, CAME_BEFORE, *lines)).fetchone():
+        if not conn.execute(f"SELECT 1 FROM events WHERE job_id = ? AND kind IN (?, ?, ?, ?) AND detail IN ({', '.join('?' * len(lines))})",
+                            (job["id"], REPLY_DETECTED, READ_AS_RECEIPT, CAME_BEFORE, MAY_BE_ABOUT, *lines)).fetchone():
             log_event(conn, job["id"], kind, message.detail())
             new = True
     return new
@@ -1307,6 +1418,16 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
     matches, noted = [], []
     for message in messages:
         about, sure = senders_jobs(jobs, message, domains)
+        if not about and (concerned := _concerned(jobs, message)):
+            if scam(message):
+                left.add(SCAMS, message)
+            elif is_receipt(message, (_as_utc(job["applied_at"]) for job in concerned), concerned):
+                left.add(RECEIPTS, message)
+            else:
+                noted.append((MAY_BE_ABOUT, message, concerned))
+            continue
+        if not about:
+            left.met.add(NO_ONES + message.mark())
         targets = _belongs_to(conn, about, message)
         before = [] if targets else _came_before(conn, about, message)
         if not targets and not before:
@@ -1347,14 +1468,19 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
                 continue
             seen[job["id"]].add(detail)
             # One left out before, by other rules or by an update since taken back, isn't said to be left out any more.
-            conn.execute("DELETE FROM events WHERE job_id = ? AND kind IN (?, ?) AND detail IN (?, ?)",
-                         (job["id"], READ_AS_RECEIPT, CAME_BEFORE, detail, message.detail(exact=False)))
+            conn.execute("DELETE FROM events WHERE job_id = ? AND kind IN (?, ?, ?) AND detail IN (?, ?)",
+                         (job["id"], READ_AS_RECEIPT, CAME_BEFORE, MAY_BE_ABOUT, detail, message.detail(exact=False)))
             log_event(conn, job["id"], REPLY_DETECTED, detail)
             conn.execute("INSERT OR REPLACE INTO reply_mail (detail, ts, kind, excerpt) VALUES (?, ?, ?, ?)",
                          (detail, now(), kind, message.excerpt()))
             found.append({"job_id": job["id"], "company": job["company"], "sender": message.address, "kind": kind,
                           "mail": message.mark(), "message_id": getattr(message, "message_id", "")})
     for kind, message, targets in noted:
+        if kind == MAY_BE_ABOUT:
+            left.met.add(NO_ONES + message.mark())
+            if _note_left_out(conn, kind, targets, message):
+                left.about[message.mark()] = tuple(dict.fromkeys(job["company"] for job in targets))
+            continue
         left.add(RECEIPTS if kind == READ_AS_RECEIPT else BEFORE, message, _note_left_out(conn, kind, targets, message))
     return found
 
@@ -1448,6 +1574,7 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
     contacts = interviews.addresses(conn)
     domains = all_domains(jobs, cfg, contacts)
     seen, noted = _on_timelines(conn, jobs), _on_timelines(conn, jobs, (READ_AS_RECEIPT, CAME_BEFORE))
+    listed = _on_timelines(conn, jobs, (MAY_BE_ABOUT,))
     (known, last), back = _last_read(conn), mail_read_back(conn)
     left = LeftOut(known)
     if back and last.start:  # An application recorded late may have been answered before the last check began (#770).
@@ -1457,9 +1584,16 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
         """Whether there's anything to read a message for: it may be a reply, and no check has judged it yet."""
         about, _ = senders_jobs(jobs, message, domains)  # As `may_answer` has it, which asks only once for each message here.
         if not _since_you_applied(message, about):
-            if not about and lookalike(message, jobs):
+            if about:
+                return False
+            if lookalike(message, jobs):
                 left.add(LOOKALIKES, message)
-            return False
+                return False
+            if NO_ONES + message.mark() in known and not back:
+                left.met.add(NO_ONES + message.mark())
+                return False
+            since = [job for job in jobs if message.date >= _cutoff(job)]
+            return bool(since) and worth_reading(since, message) and not any(_lines(message) & listed[job["id"]] for job in since)
         if from_the_shop(message, about):
             left.add(ORDERS, message)
             return False
@@ -1488,4 +1622,5 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
     mail_was_read_back(conn, back)
     set_meta(conn, FOLDER_META, json.dumps({"host": creds.host, "folders": folder}))
     conn.commit()
-    return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": headers, "found": found, "left": place.left, "not_shown": left.counts()}
+    return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": headers, "found": found, "left": place.left, "not_shown": left.counts(),
+            "about": list(left.about.values())}
