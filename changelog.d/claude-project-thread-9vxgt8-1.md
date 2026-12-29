@@ -6,10 +6,11 @@
 
 ### Fixed
 
-- A line that names an employer without its Inc. or Ltd and goes on in a capital, such as "at Oak Logistics, where I built", "in C++" or "in Madison", is no longer blocked as an employer you never had. A longer name, such as "Oak Logistics Europe" or "Oak Logistics & Freight", still is.
+- A line that names an employer without its Inc. or Ltd and goes on in a capital, such as "at Oak Logistics, where I built", "in C++" or "in Madison", is no longer blocked as an employer you never had. A longer name, such as "Oak Logistics Europe", "Oak Logistics & Freight" or "Oak Logistics freight", still is.
+- A sentence that gives a role at an employer its own dates, such as "In my role at Oak Logistics from 2020 to 2023", passes when your record has one role there with those dates.
 - An answer you wrote or changed in `answers.md` stays there, word for word, when you add a question or draft the rest. Where Pyrite can't tell which question it answers, the file is kept as `answers.previous.md` and the result says so.
 - A blocked line that only shares a word with one under Unsupported, such as "Managed schedules with 9 teams" beside "People management", keeps **Add it to your fact bank**. The panel names what your facts rule out, so you can say whether it's about something else.
-- An imported resume keeps the whole of a title such as "Staff Nurse - Intensive Care" or "Warehouse Lead – Night Shift" under its employer's dates, and a letter that gives that title word for word passes the fact check. Whatever else is on a job's line and isn't in the result is named under "Check these lines".
+- An imported resume keeps the whole of a title such as "Staff Nurse - Intensive Care" or "Warehouse Lead – Night Shift" under its employer's dates, and a letter that gives that title word for word, at that employer, passes the fact check. Whatever else is on a job's line and isn't in the result is named under "Check these lines".
 - An imported job line such as "Charge Nurse, Telemetry at Maumee Valley Medical Center" gives that employer, with Telemetry in the title.
 - An imported contact line loses its labels, such as "Phone:", "Email:" and "Tel."
 - A `.docx` resume laid out in two columns is read as its PDF is: your name, then your jobs, then the other column. A heading such as "Contact" is never taken for your name.

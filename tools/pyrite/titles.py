@@ -11,7 +11,7 @@ import itertools
 import re
 from collections.abc import Callable, Collection, Iterator, Set
 from datetime import date
-from typing import Any
+from typing import Any, NamedTuple
 
 from assay.terms import CALENDAR_WORDS
 from assay.text import COMMENT
@@ -2814,10 +2814,18 @@ def _record_roles(reference: str) -> dict[str, list[tuple[str, ...]]]:
 _DASHED = re.compile(r"\s+[–—-]\s+")
 
 
-def _dashed_titles(reference: str) -> list[tuple[re.Pattern[str], str, str]]:
-    """Each title on record with a dash in it, as "Staff Nurse - Intensive Care", as a pattern for it word for word, its first
-    part, and its employer in lowercase."""
-    found: list[tuple[re.Pattern[str], str, str]] = []
+class _Dashed(NamedTuple):
+    """A title on record with a dash in it, as "Staff Nurse - Intensive Care": a pattern for it word for word, its first part,
+    its employer in lowercase, and its dates as its heading writes them, or ""."""
+    said: re.Pattern[str]
+    first: str
+    employer: str
+    when: str
+
+
+def _dashed_titles(reference: str) -> list[_Dashed]:
+    """Each title on record with a dash in it, the longest first."""
+    found: list[_Dashed] = []
     employer = ""
     for row in reference.splitlines():
         line = row.strip()
@@ -2828,22 +2836,45 @@ def _dashed_titles(reference: str) -> list[tuple[re.Pattern[str], str, str]]:
         elif line.startswith("#### ") and employer:
             parts = _DASHED.split(line.removeprefix("#### ").split("|")[0].strip())
             if len(parts) > 1 and all(parts):
-                found.append((re.compile(rf"(?<!\w){_DASHED.pattern.join(map(re.escape, parts))}(?!\w)", re.I), parts[0], employer))
-    return sorted(found, key=lambda title: -len(title[0].pattern))
+                when = next((part for part in _role_parts(line) if ROLE_RANGE.fullmatch(part)), "")
+                found.append(_Dashed(re.compile(rf"(?<!\w){_DASHED.pattern.join(map(re.escape, parts))}(?!\w)", re.I), parts[0], employer, when))
+    return sorted(found, key=lambda title: -len(title.said.pattern))
 
 
-def _dashes_read(line: str, dashed: list[tuple[re.Pattern[str], str, str]], employers: Collection[str]) -> str:
+def _dashes_read(line: str, dashed: list[_Dashed], employers: Collection[str]) -> str:
     """The line with each title on record that has a dash in it cut to its first part, so what's after the dash isn't read as an
-    employer: a dash parts a title from one too, as in "Staff Nurse - Harborlight Hospital". Not where the line names an
-    employer on record that isn't that title's."""
-    said = [(pattern, first, employer) for pattern, first, employer in dashed if pattern.search(line)]
+    employer: a dash parts a title from one too, as in "Staff Nurse - Harborlight Hospital". Only where the line gives it to no
+    other employer and no dates but its own, since the first part may be a title held elsewhere, at other times: as it stands,
+    the line is held to the record as any other is."""
+    said = [title for title in dashed if title.said.search(line)]
     if not said:
         return line
-    low = line.lower()
-    named = {employer for employer in employers if employer in low}
-    for pattern, first, _ in said:
-        if not named or named & {employer for other, _, employer in said if other.pattern == pattern.pattern}:
-            line = pattern.sub(first.replace("\\", r"\\"), line)
+    named = {employer: _employer_named(employer, list(employers)) for employer in employers}
+    elsewhere = {employer for employer, pattern in named.items() if pattern.search(line)}
+    for pattern in dict.fromkeys(title.said for title in said):
+        own = [title for title in dashed if title.said.pattern == pattern.pattern]
+        bounds = _sentence_bounds(line)
+
+        def read(m: re.Match[str], own: list[_Dashed] = own, bounds: list[int] = bounds, line: str = line) -> str:
+            start, end = _sentence_at(bounds, m.start(), len(line))
+            joined = _TITLES_EMPLOYER.match(line, m.end())
+            at = [title for title in own if joined and named[title.employer].match(line, joined.end())]
+            if at and joined:
+                name = named[at[0].employer].match(line, joined.end())
+                also = _ALSO_AT.match(line, name.end()) if name else None
+                if also and any(pattern.match(line, also.end()) for employer, pattern in named.items() if employer != at[0].employer):
+                    return m[0]
+            elif (elsewhere - {title.employer for title in own} or not _TITLE_STANDS.match(line, m.end())
+                  or not elsewhere and re.search(r"\bthere\b", line[start:end], re.I)):
+                return m[0]
+            text = _date_text(line[start:end])
+            given = _role_dates(text)
+            starts = any(word in STARTS for word in re.findall(r"[a-z]+", text.lower()))
+            spans = [span for title in at or own if (span := ROLE_RANGE.fullmatch(title.when))]
+            if given and not any(all(not _date_wrong(date_, kind, span, starts and kind == "in") for date_, kind in given) for span in spans):
+                return m[0]
+            return own[0].first
+        line = pattern.sub(read, line)
     return line
 
 
@@ -2904,22 +2935,26 @@ LEGAL_SUFFIXES = (("corporation", "corp"), ("incorporated", "inc"), ("limited", 
                   ("llc", "l.l.c"), ("llp",), ("plc",), ("gmbh",), ("ag",))
 LEGAL_SUFFIX = re.compile(r"[\s,]+(" + "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
                           + r")\.?$", re.I)
-# What, after an employer's name written without its legal suffix or with that suffix shortened, makes it a longer name or
-# another legal entity, and so not that employer (#508, #860, #899). It says what goes on with a name, not what may
-# follow one: a sentence can go on in any words, and a name goes on in few. A longer name is:
-# - a capitalized word, a digit or a word for a company, a part of one or a place ("labs", "ltd", "the parent company"),
-#   straight after the name or after a comma, colon, semicolon, dash, bar or bracket: "NB Robotics Europe", "NB Robotics,
-#   Western Division", "NB Robotics - Freight", "NB Robotics (UK)". A pronoun and a date in a range aren't, nor, after a
-#   mark, a year, a count, a title, or a town with its state;
-# - anything run on with no space, as "NB Robotics-Labs" or "NB Robotics.ai", but for a clause after a long dash;
-# - "&", "plus" or "of" and any word, "by" unless it goes on to say what was done, and "and", "or", "then" or "later"
-#   before a capitalized word, a word for a company or a word that ends there: "NB Robotics and Storage", "and partners";
-# - "for" or "on" before a capitalized word that ends there, as in "NB Robotics for Healthcare". After any other word
-#   that opens a phrase or a clause, a capital is that phrase's: "in C++", "across QA", ", where I";
-# - a word in "-ing" that doesn't say what was done there (_DOING), or a lowercase noun that ends there or comes soon
-#   before a word for a company: "NB Robotics labs", "NB Robotics freight services";
-# - the name as the owner of anything but a place worked at: "NB Robotics' parent", not "NB Robotics' Madison site".
-# After a full stop it's a new sentence, unless that's all a name: "NB Robotics. Labs Inc.".
+# All that may follow an employer's name written without its legal suffix, or with its own suffix shortened, for it to
+# be that employer (#508). A list of what's allowed, not of what isn't, since anything else could make another legal
+# entity or a longer name: another suffix in any spelling ("NB Robotics, Ltd."), a division in brackets ("NB Robotics
+# (UK)"), an odd space, a domain ("NB Robotics.ai"), a possessive ("NB Robotics' parent"), or more words ("NB Robotics
+# and Partners", "NB Robotics labs", "NB Robotics freight in Madison", "NB Robotics, spinout Kraken"). What's allowed:
+# - the end of the line, and what says no more of the name before any of these: a bracket in lowercase that says what the
+#   employer does or gives dates ("NB Robotics (warehouse robots)"), and "remote", "today" or "full time" (_ASIDE);
+# - a full stop, "!" or "?" before the end, or before a new sentence;
+# - a comma, semicolon or colon before a clause, that's a year ending a phrase or opening a range, a month and such a
+#   year, or "I" or "we" opening one, or before a phrase of two words in lowercase that a word that could go on a
+#   name doesn't open ("NB Robotics, building motor control");
+# - a closing bracket that ends the clause or comes before a year;
+# - after one space: a year opening a range ("NB Robotics 2016 – 2020"), a month and a year, or "I" or "we" opening a
+#   clause ("At NB Robotics I was"), though not a year alone, which could be part of the name; a dash or bar and a
+#   year; a word starting a phrase about the job before a word in lowercase, a count or a clause ("at NB Robotics since
+#   2016"); a word saying what was done there ("at NB Robotics leading a team"); or "as" before anything ("I joined NB
+#   Robotics as Principal Firmware Engineer");
+# - "and", "then" or "later" before a word in lowercase that goes on with the sentence (_GOES_ON, #899);
+# - and a capital that's the next phrase's: after "where", "in", "across" and the like, and "and I" (_NEXT_PHRASE). Not
+#   after "at", "for", "under" or "via", since "at NB Robotics and at Zento" names a second employer.
 # The pattern is read in the line itself, never in a name already cut from it, so what follows is always seen.
 _LEGAL_WORDS = "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
 # Words that could go on a name, or open a phrase that renames it: other countries' legal forms ("NB Robotics, s.a.
@@ -2934,6 +2969,7 @@ _ON_A_NAME = rf"(?i:{_LEGAL_WORDS}|{_ENTITY_WORDS})(?!\w)"
 _YEAR_ENDS = r"(?:19|20)\d\d(?=[ ]*(?:$|[,.;:!?)\]]|[-–—]|to[ ]))"
 _YEAR_OPENS = r"(?:19|20)\d\d(?=[ ]*(?:[-–—]|to[ ]))"
 _PRONOUN = r"(?:I|we|We)[ ](?=[a-z])|(?:I|we|We)['’][a-z]"
+_CLAUSE_AFTER = rf"(?:{_YEAR_ENDS}|{_MONTH}[ ]{_YEAR_ENDS}|{_PRONOUN})"
 # Words that open a phrase about the job after an employer's name, before a word in lowercase or a count: "at NB Robotics
 # across two product lines", "... for 9 years" (#860). "By" isn't one, since "NB Robotics by zento" is another name.
 _ABOUT_THE_JOB = ("from|since|in|until|till|through|between|where|when|during|before|after|then|while|to|at|with|for|on|across"
@@ -2959,47 +2995,63 @@ _DOING = (rf"(?:(?!(?:{_TRADES})[ ,])[a-z]{{0,20}}?[aeiouy][a-z]{{0,20}}ing"
           rf"|(?:{_TRADES})[ ](?:(?:the|an?)[ ][a-z]|(?!{_ON_A_NAME}|{_NAME_CLOSES}|(?:{_ABOUT_THE_JOB}|as|by|full|part|services?|firm|agency|arm"
           r"|business|studios?|works|industries|enterprises?|house|shop|practice|boutique|outfit|startup|corporate"
           r"|abroad|overseas|offshore|onshore|onsite|today|alone|there|here|nationwide|[a-z]+ly)(?!\w))[a-z]+(?![\w'’-])))")
-# Words that open a phrase or a clause: a capital after one is that phrase's, as in "in C++", "across QA" and ", where I".
-_OPENS = (rf"(?:{_ABOUT_THE_JOB}|as|but|because|so|if|whose|whom|though|although|whereas|once|there|here|not|never|both"
-          r"|using|including)(?!\w)")
-# Words that may stand alone after the name, as in "at NB Robotics, remote" and "at NB Robotics today".
-_BY_ITSELF = (r"(?:(?!(?:fami|supp|assemb)ly)[a-z]+ly|remote|contract|today|again|too|myself|alone|twice|once|there|here"
-              r"|overseas|abroad|full[- ]time|part[- ]time)(?!\w)")
-_STOPS = r"[ ]*(?:$|[^\w ])"
-_A_COMPANY = rf"(?i:{_LEGAL_WORDS}|{_COMPANY_WORDS}|parent|division|subsidiary|affiliate|unit|branch|part)(?!\w)"
-# "The robot maker", which describes the employer, not "the parent company", which is another.
-_ARTICLE = (rf"(?:(?:my|our)[ ]|(?:the|an?|its|their)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?{_A_COMPANY}))"
-            r"(?:[a-z0-9]|[A-Z][\w+#]*[ ][a-z])")
-# After "and", "or", "then" or "later" the sentence goes on with a word that isn't a company's. After "and" alone it has to
-# say what was done or go on past one word, since "NB Robotics and controls" may be all a name (#899).
+# Or the sentence goes on at a comma, or at "and", "then" or "later", to a word in lowercase: "at NB Robotics, and wrote
+# firmware", "at NB Robotics, then firmware", "at NB Robotics and later firmware" (#899). After "and" alone it has to say
+# what was done or go on past one word, since "NB Robotics and controls" may be all a name.
 _THEN_WORD = rf"(?!(?:{_TRADES})(?!\w)|{_ON_A_NAME}|{_NAME_CLOSES})"
-_AND_SO = rf"{_PRONOUN}|(?:the|an?|my|our|its)[ ][a-z]|{_YEAR_OPENS}|(?!then[ ]){_OPENS}|{_DOING}|{_BY_ITSELF}"
-_GOES_ON = rf"{_AND_SO}|{_THEN_WORD}(?:[a-z]+(?:ed|ote|uilt|an)(?!\w)|[a-z]+[ ]+(?!{_ON_A_NAME})[a-z])"
-# Capitals and digits that are no part of the name before them: a date that opens or ends a range and, after a mark, a
-# year, a count, a title, or a town with its state.
-_DATED = rf"{_YEAR_OPENS}|{_MONTH}[ ]{_YEAR_ENDS}"
-_AFTER_A_MARK = (rf"{_YEAR_ENDS}|\d[\d,.]*\+?[ ][a-z]|(?:[A-Z][\w&'’-]*[ ]+){{0,3}}(?i:{'|'.join(sorted(ROLE_NOUNS))})(?!\w)"
-                 rf"|(?!(?:[\w.'’-]+[ ]){{0,2}}?{_ON_A_NAME})[A-Z][\w.'’-]*(?:[ ][A-Z][\w.'’-]*){{0,2}},[ ](?!UK|US|EU|AI)[A-Z]{{2}}(?!\w)")
-# What goes on with a name after a space or a mark, in a bracket, where a phrase in lowercase says what the employer does,
-# and straight after the name in lowercase, as nouns.
-_ON_WITH_IT = (rf"(?!{_PRONOUN}|{_DOING}|{_BY_ITSELF}|{_ARTICLE}|{_DATED})(?:[A-Z0-9]|(?:&|\+|plus|of)(?!\w)"
-               rf"|by[ ](?!{_DOING}|{_ARTICLE}|{_YEAR_ENDS}|{_MONTH}[ ])"
-               rf"|(?:and[ ](?!then[ ]|later[ ])|or[ ])(?!{_GOES_ON})|(?:and[ ])?(?:then|later)[ ](?!{_GOES_ON}|{_THEN_WORD}[a-z])"
-               rf"|(?:for|on)[ ][A-Z][a-z]+(?!\w)(?:{_STOPS}|[ ](?:[A-Z]|(?:{_ABOUT_THE_JOB}|and|or)(?!\w)))"
-               rf"|(?!(?:and|or|then|later|by)[ ]|{_OPENS})(?:{_ON_A_NAME}|[a-z]+ing(?!\w)|[a-z][\w'’-]*{_STOPS}))")
-_NOUNS_ON = rf"(?!{_OPENS}|{_AND_SO}|and[ ]|or[ ])(?:[a-z][\w'’-]*[ ]){{1,3}}(?:{_A_COMPANY}|{_CLOSING})"
-_IN_A_BRACKET = rf"(?!{_PRONOUN}|{_ARTICLE}|{_DATED}|{_BY_ITSELF}|{_OPENS})(?:[A-Z0-9&+]|{_ON_A_NAME})"
-_WORKPLACE = (r"(?:sites?|plants?|offices?|labs?|laboratory|warehouses?|factory|facility|campus|shops?|stores?|branch|wards?"
-              r"|clinics?|teams?|department|floor|yard|depot|cent(?:er|re)|headquarters)(?!\w)")
-_LONGER_NAME = (
-    rf"[-‐‑/&+@_.,;:]\w|[–—](?!{_PRONOUN}|{_OPENS})\w"  # Run on, with no space.
-    rf"|['’]s?[ ](?!(?:(?!{_ON_A_NAME})[\w'’-]+[ ]){{0,3}}?{_WORKPLACE})\w"
-    rf"|\s+(?:{_ON_WITH_IT}|{_NOUNS_ON})"
-    rf"|[ ]*(?:[,;:]|[-‐‑–—|/]|[,;:]?[ ][-‐‑–—|/]|[)\]\"”])[ ]+(?!{_AFTER_A_MARK}){_ON_WITH_IT}"
-    rf"|[,;:]?[ ]*[(\[][ ]*(?!{_AFTER_A_MARK}){_IN_A_BRACKET}"
-    rf"|[.!?][\"”’)\]]*[ ]+(?!{_PRONOUN}|(?i:{_OPENS}|(?:the|an?|its|their|now|later|then|and)(?!\w))|{_AFTER_A_MARK})"
-    rf"(?:{_ON_A_NAME}|[A-Z][\w&'’-]*(?:[ ][A-Z][\w&'’-]*){{0,3}}{_STOPS})")
-_SAME_NAME = rf"(?!{_LONGER_NAME})"
+_GOES_ON = (rf"(?:,?[ ](?:and[ ])?(?:then|later)[ ](?:a[ ][a-z]|{_THEN_WORD}[a-z])"
+            rf"|,?[ ]and[ ]{_THEN_WORD}(?:[a-z]+(?:ed|ote|uilt|an)(?!\w)|[a-z]+[ ]+(?!{_ON_A_NAME})[a-z])"
+            r"|,[ ]from[ ]\w)")
+# A word for another company, or a part of one, in what a bracket or a phrase in commas says: "(the freight arm)".
+_ANOTHER = (rf"(?i:{_LEGAL_WORDS}|{_COMPANY_WORDS}|parent|divisions?|subsidiar(?:y|ies)|affiliates?|units?|branch|part|arm|spin-?(?:offs?|outs?)"
+            r"|successor|predecessor|customers?|clients?|suppliers?|vendors?|contractors?|competitors?|owners?|owned|brands?|agency|firm|teams?|start-?up"
+            r"|ventures?|foundation|trust|fund|bank|academy|school|college|university|hospital|clinic|networks?|studios?|business|organi[sz]ation"
+            r"|services?|solutions|supply|industries|international|global|canada|europe|uk|usa|north|south|east|west|formerly|now|later|then)(?!\w)")
+_LOWER = r"(?:(?!(?:the|an?)[ ])[a-z][\w'’-]*|\d[\d,.]*\+?|I)(?!\w)"
+_DATE_SAID = rf"(?:{_MONTH}[ ])?(?:19|20)\d\d(?!\w)"
+_STOPS = r"(?=[ ]*(?:$|[.,;:!?)]))"
+# What says no more of the name, before anything in _FOLLOWS.
+_HOW = r"(?:remote|remotely|briefly|directly|contract|full[- ]time|part[- ]time|today|again|too|alone|twice)(?!\w)"
+_SPAN = rf"(?:since[ ]|from[ ])?{_DATE_SAID}(?:[ ]?(?:[-–—]|to|until)[ ]?(?:{_DATE_SAID}|present|now|today))?"
+_ASIDE = (rf"(?:[ ]\((?:{_HOW}|{_SPAN}|(?!(?:[\w'’,-]+[ ]){{0,7}}?{_ANOTHER})(?:(?:the|an?)[ ])?{_LOWER}(?:,?[ ]{_LOWER}){{1,7}})\)"
+          rf"|,?[ ](?!contract){_HOW})")
+# Words that end in "-ed" and go on with a name, "NB Robotics integrated", and not with a sentence, "NB Robotics covered".
+_JOINED_ON = (r"(?:integrated|(?:re)?united|combined|advanced|applied|allied|associated|affiliated|certified|limited|unlimited|incorporated"
+              r"|consolidated|federated|amalgamated|unified|connected|shared|trusted|licensed|registered|chartered|branded|based|renamed|rebranded|acquired|merged|owned|named|called|managed"
+              r"|speed|breed|embed)(?!\w)")
+_SAID_OF_IT = (rf"(?:was|is|has|had|ran|led|built|gave|taught|made|meant|grew|began|kept|let|paid|took|(?!{_JOINED_ON})[a-z]{{3,20}}ed)[ ]"
+               rf"(?!{_ON_A_NAME}|(?:[a-z]+[ ])?(?:to|by|into|under|with|as|for|at)[ ][A-Z])(?:[a-z]|\d)")
+_NEXT_PHRASE = (
+    rf",?[ ](?:where|while|when|because)[ ](?:[a-z]|{_PRONOUN}|[A-Z][\w+#]*[ ][a-z])"
+    rf"|[;:][ ](?:there|where|while|when)[ ](?:[a-z]|{_PRONOUN})|[ ]?[—–][ ]?(?:where|while|when|and|there)[ ]{_PRONOUN}"
+    rf"|,?[ ](?:in|across|during)[ ][A-Z]|,?[ ](?:with|on)[ ][A-Z][A-Z0-9+#]*(?!\w)"
+    rf"|,?[ ](?:but|so|though|although|if|once|there)[ ](?:{_PRONOUN}|(?!not[ ]|never[ ]|{_ON_A_NAME})[a-z])"
+    rf"|,?[ ](?:and[ ])?(?:{_ABOUT_THE_JOB}|as)[ ](?:{_DATE_SAID}|\d[\d,.]*\+?[ ][a-z])|,[ ](?:{_ABOUT_THE_JOB})[ ][a-z]|,[ ]as[ ]\w"
+    rf"|,?[ ]and[ ](?:{_PRONOUN}|(?:{_ABOUT_THE_JOB}|as)[ ][a-z]|(?:the|an?|my|our)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?{_ANOTHER})[a-z])"
+    rf"|,[ ](?:the|an?|my|our)[ ](?!(?:[\w'’-]+[ ]){{0,5}}?{_ANOTHER}){_LOWER}(?:[ ]{_LOWER}){{0,5}}{_STOPS}|,[ ]\d[\d,.]*\+?[ ][a-z]"
+    rf"|[ ]{_SAID_OF_IT}"
+    rf"|['’]s?[ ](?:(?!{_ON_A_NAME}|{_ANOTHER})[\w'’-]+[ ]){{0,2}}(?:sites?|plants?|offices?|labs?|laboratory|warehouses?|factory|facility|campus|shops?"
+    r"|stores?|branch|wards?|clinics?|teams?|department|floor|yard|depot|cent(?:er|re)|headquarters)(?!\w)"
+    # A new sentence, unless it's all a name: "NB Robotics. Labs Inc."
+    rf"|[.!?][\"”’)\]]*[ ]+(?:(?:The|An?|My|Our|At|In|On|As|With|For|There|After|Before|While|When|Where|Since)[ ]\w"
+    rf"|(?:(?!I[ ]|{_ANOTHER}|{_CLOSING}|{_ON_A_NAME})[A-Z][\w&'’+#-]*[ ]){{1,4}}(?!{_ANOTHER}|{_CLOSING}|{_ON_A_NAME})[a-z])")
+_FOLLOWS = (rf"(?:[ ]*$|{_GOES_ON}"
+            rf"|[.!?](?:[ ]*$|[ ]+(?:{_CLAUSE_AFTER}|(?!{_ON_A_NAME})[A-Z][a-z]+[ ]+[a-z]))"
+            rf"|[,;:][ ](?:{_CLAUSE_AFTER}|{_DOING}|(?!{_ON_A_NAME})[a-z]+[ ]+[a-z])"
+            rf"|[)\]](?:$|[ ]*[,.;:!?]|[ ](?:[-–—|][ ])?{_YEAR_ENDS})"
+            rf"|[ ](?:{_YEAR_OPENS}|{_MONTH}[ ]{_YEAR_ENDS}|{_PRONOUN})|[ ][-–—|][ ]{_YEAR_ENDS}|[ ]as[ ]+\w"
+            rf"|[ ](?:{_ABOUT_THE_JOB})[ ](?:[a-z]|\d[\d,.]*\+?[ ][a-z]|{_CLAUSE_AFTER})|[ ](?:by[ ])?{_DOING})")
+_SAME_NAME = rf"(?={_ASIDE}?(?:{_FOLLOWS}|{_NEXT_PHRASE}))"
+
+# What joins a title to the employer after it, and what may follow one that has none: the end of a clause, or a word that goes
+# on with the sentence and not with the title, as "and Pediatrics" or "unit" would, nor with an employer, as "at" would.
+_TITLES_EMPLOYER = re.compile(r"\s*(?:,?\s+(?:at|with|for|@)\s+(?:the\s+)?|,\s+|\s[–—|-]\s+|\(\s*(?:at\s+)?)", re.I)
+_TITLE_STANDS = re.compile(rf"\s*(?:$|[.;:!?)\]\"”](?!\w)|,?\s+(?:and\s+)?(?:{_PRONOUN}|for\s+(?:[a-z\d][\w-]*\s+){{0,4}}?(?:years?|months?|decades?)(?!\w)"
+                           r"|(?:from|since|in|until|till|through|between|where|when|during|before|after|then|while|on|across|as|but|who|which|role|position"
+                           r"|post|title|job)(?!\w)|(?:the|an?|my)\s+[a-z]|[a-z]+(?:ed|ote|uilt)(?!\w)))")
+# Another employer named straight after a title's own: "at Harborlight Hospital and Maumee Clinic".
+_ALSO_AT = re.compile(r"(?:\s+(?-i:[A-Z])[\w&'’.-]*){0,6}\s*(?:,|&|/|,?\s+(?:and|or|then|later))\s*(?:(?:and|then|later|also)\s+)*(?:(?:at|with|for)\s+)?"
+                      r"(?:the\s+)?", re.I)
 
 
 def _legal_core(employer: str) -> str:
@@ -4244,7 +4296,7 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
                     return said
         return None
     if not named:
-        return _employer_dates_wrong(line, roles, employer_dates or {})
+        return _employer_dates_wrong(line, roles, dates, employer_dates or {})
     if len(named) != 1:
         return None
     key, near = named[0]
@@ -4342,7 +4394,8 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
             continue
         if kind == "until" and _not_until(text, found.start()):
             kind = "since"  # "I wasn't ... until 2023" says when it began (#422).
-        if owner == "employer" and _roles_own(text, found, kind, at, held):
+        if owner == "employer" and _roles_own(text, found, kind, at, [(role, dated) for held_at, role, dated in dates if held_at == employer],
+                                              [(_title, when)]):
             continue
         if kind == "in":
             low, high = clause(found)
@@ -4361,24 +4414,70 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
     return f" gives {said} for {title} at {employer.title()}, which your record has as {when.replace('–', ' – ')}."
 
 
-ROLE_THERE = re.compile(r"\b(?:roles?|positions?|posts?|titles?)\s+(?:at|with|within)\s+(?:the\s+)?\Z", re.I)
+ROLE_THERE = re.compile(r"\b(?:the|my|an?)\s+(?P<which>(?:[\w'’-]+\s+){0,6}?)(?:role|position|post|title)\s+(?:at|with|within)\s+(?:the\s+)?\Z", re.I)
 DATED_NEXT = re.compile(r"\s*,?\s*\(?(?:from\s+|in\s+)?\Z", re.I)
+ONWARD = re.compile(r"\s*(?:on(?:wards?)?|forward)\b", re.I)
+# Words before "role" that say nothing of which one it was, those that say it's the last, and those that say it's the first
+# where no word parts them from "role": "the first tester role" may be the third you had.
+_ANY_ROLE = frozenset(("first", "own", "old", "new", "former", "previous", "prior", "earlier", "paid", "contract", "permanent", "full-time", "part-time"))
+_LAST_ROLE = frozenset(("current", "present", "latest", "last", "final", "newest", "most", "recent"))
+_FIRST_ROLE = frozenset(("first", "original", "initial", "earliest"))
+_STILL_IN_IT = re.compile(r"\b(?:currently|still|now|today)\b", re.I)
+_RUNS_A_TEAM = (("manag", "manager"), ("supervis", "supervisor"), ("direct", "director"), ("leadership", "lead"), ("executive", "executive"))
 
 
-def _roles_own(text: str, found: re.Match[str], kind: str, mentions: list[re.Match[str]], held: re.Match[str]) -> bool:
-    """Whether a date right after an employer is said of a role held there, which has dates of its own that only have to
-    fall within the employer's: "held the first tester role at Larkmoor from 2015"."""
-    if kind not in ("since", "range") or kind == "range" and found.group(5):
+def _calls_it(word: str, title: tuple[str, ...]) -> bool:
+    """Whether a word of a title, or its short form, is what a word before "role" says: "management" of a manager's, and "TPM"
+    of a technical program manager's."""
+    word = TITLE_ABBREVIATIONS.get(word, word)
+    return (any(word == held or min(len(word), len(held)) >= 5 and word[:5] == held[:5] for held in title)
+            or len(word) >= 2 and word in "".join(held[0] for held in title if held))
+
+
+def _roles_meant(text: str, roles: list[tuple[tuple[str, ...], str]]) -> list[tuple[tuple[str, ...], str]]:
+    """Those of an employer's roles, each a title's key and its dates, that hold every rank and kind of job a sentence names."""
+    named = set()
+    for said in re.findall(r"[a-z]+", text.lower()):
+        word = _title_word(TITLE_ABBREVIATIONS.get(said, said))
+        if word in ROLE_NOUNS or word in RANKS:
+            named.add(word)
+        named.update(noun for stem, noun in _RUNS_A_TEAM if said.startswith(stem))
+    return [role for role in roles if all(_calls_it(word, role[0]) for word in named)]
+
+
+def _roles_own(text: str, found: re.Match[str], kind: str, mentions: list[re.Match[str]], roles: list[tuple[tuple[str, ...], str]],
+               meant: list[tuple[tuple[str, ...], str]]) -> bool:
+    """Whether a date right after an employer is that of a role held there, which the sentence says it is: "held the first tester
+    role at Larkmoor from 2015", where the record has a tester's role from 2015. `roles` are all those held there, and `meant`
+    those the sentence can be about. Dates of no one role, or of another than it names, are held to the employer's."""
+    if kind not in ("since", "range") or not meant:
         return False
     before = bisect.bisect_right(mentions, found.start(), key=lambda m: m.end())
     named = mentions[before - 1] if before else None
-    if (named is None or not ROLE_THERE.search(text, max(0, named.start() - 24), named.start())
-            or found.start() - named.end() > 12 or not DATED_NEXT.match(text, named.end(), found.start())):
+    if named is None or found.start() - named.end() > 12 or not DATED_NEXT.match(text, named.end(), found.start()):
         return False
-    return all(_within(found.group(i), found.group(i + 1), held) for i in range(1, found.re.groups, 2) if found.group(i + 1))
+    there = ROLE_THERE.search(text, max(0, named.start() - 100), named.start())
+    if there is None:
+        return False
+    which = [word.lower() for word in there["which"].split()]
+    spans = [(role, span) for role in roles if (span := ROLE_RANGE.fullmatch(role[1]))]
+
+    def begins(span: re.Match[str]) -> tuple[int, int]:
+        return int(span.group(2)), _month_number(span.group(1), 1)
+
+    def ends(span: re.Match[str]) -> tuple[int, int]:
+        return (9999, 12) if span.group(5) else (int(span.group(4)), _month_number(span.group(3), 12))
+    last, first = max((ends(span) for _role, span in spans), default=None), min((begins(span) for _role, span in spans), default=None)
+    to_the_end = (bool(_LAST_ROLE.intersection(which)) or _STILL_IN_IT.search(text, max(0, there.start() - 60), there.start()) is not None
+                  or kind == "since" and (not found.group(0).lower().startswith("from") or ONWARD.match(text, found.end()) is not None))
+    kinds = [word for word in which if word not in _ANY_ROLE | _LAST_ROLE | _FIRST_ROLE]
+    return any(role in meant and not _date_wrong(found, kind, span, False) and all(_calls_it(word, role[0]) for word in kinds)
+               and (not to_the_end or ends(span) == last)
+               and (not which or which[-1] not in _FIRST_ROLE or begins(span) == first) for role, span in spans)
 
 
-def _employer_dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], employer_dates: dict[str, str]) -> str | None:
+def _employer_dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list[tuple[str, tuple[str, ...], str]],
+                          employer_dates: dict[str, str]) -> str | None:
     """What's wrong with the dates a line that names no title gives the one employer on record it names, held to the
     employer's heading, or None: "I worked at Larkmoor Hospitals Trust from 2008" (s2-warn)."""
     text = _date_text(line)
@@ -4392,6 +4491,8 @@ def _employer_dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], em
     mentions = list(_employer_named(employer, list(roles)).finditer(text))
     near = _Gaps(mentions)
     starts = any(word in STARTS for word in re.findall(r"[a-z]+", text.lower()))
+    there = [(title, when) for held_at, title, when in dates if held_at == employer]
+    meant = _roles_meant(text, there)
     wrong, last = [], -1
     for found, kind in _role_dates(text):
         if found.start() < last or near.gap(found.start(), found.end(), ROLE_DATE_REACH + 1) > ROLE_DATE_REACH:
@@ -4399,7 +4500,7 @@ def _employer_dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], em
         last = found.end()
         if kind == "until" and _not_until(text, found.start()):
             kind = "since"
-        if _roles_own(text, found, kind, mentions, held):
+        if _roles_own(text, found, kind, mentions, there, meant):
             continue
         if _date_wrong(found, kind, held, starts and kind == "in"):
             wrong.append(found.group(0))
