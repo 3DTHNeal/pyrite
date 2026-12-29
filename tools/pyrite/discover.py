@@ -1378,16 +1378,16 @@ def _date_moved(job, before: str, posting: sources.Posting, today: date, places:
     """The firm closing date an edited posting gives now, "" for none, and what to say of it, or None where it's the one it gave."""
     link = job["url"] or ""
 
-    def firm(text: str, place: str) -> str:
-        when, sure = deadline.to_keep(text, today, place, places, link)
+    def firm(text: str, place: str, title: str) -> str:
+        when, sure = deadline.to_keep(text, today, place, places, link, title)
         return when if when and sure else ""
-    was = firm(before, job["location"] or "") if job["board_closes_on"] is None else job["board_closes_on"]
-    now_ = firm(posting.description, posting.location or job["location"] or "")
+    was = firm(before, job["location"] or "", job["title"]) if job["board_closes_on"] is None else job["board_closes_on"]
+    now_ = firm(posting.description, posting.location or job["location"] or "", posting.title)
     if was != now_:
         return now_, _moved_said(was, now_)
     # One held open by a later day it gave gives no firm date, but it did give a day, which its notes may have too.
-    held = deadline.held(before, today, job["location"] or "", places, link) if job["board_closes_on"] is None and not was else ("", "")
-    if held[0] and held != deadline.held(posting.description, today, posting.location or job["location"] or "", places, link):
+    held = deadline.held(before, today, job["location"] or "", places, link, job["title"]) if job["board_closes_on"] is None and not was else ("", "")
+    if held[0] and held != deadline.held(posting.description, today, posting.location or job["location"] or "", places, link, posting.title):
         return "", _moved_said(held[0], "")
     return None
 
@@ -1650,14 +1650,14 @@ def _may_have_moved(conn, job, cfg: dict[str, Any]) -> bool:
 def _known_by(job, today: date, places: tuple[str, ...]) -> tuple[str | None, bool]:
     """The closing date a job's board is known to give it, and whether it's firm."""
     return ((job["board_closes_on"], True) if job["board_closes_on"]
-            else deadline.to_keep(_text(job), today, job["location"] or "", places, job["url"] or ""))
+            else deadline.to_keep(_text(job), today, job["location"] or "", places, job["url"] or "", job["title"]))
 
 
 def _moved_to(job, posting: sources.Posting, today: date, places: tuple[str, ...]) -> str | None:
     """The closing date to act on in place of one that has gone by, from the job's posting as it is today: the one it gives,
     if that hasn't gone by too, though it may never have moved, as where your notes had another. "" where it gives no firm
     one any more, or None where it has nothing to say against the one gone by."""
-    when, firm = deadline.to_keep(posting.description, today, job["location"] or "", places, job["url"] or "")
+    when, firm = deadline.to_keep(posting.description, today, job["location"] or "", places, job["url"] or "", posting.title)
     if when and firm:
         return when if when >= today.isoformat() else None
     return None if (when, firm) == _known_by(job, today, places) else ""
@@ -1693,12 +1693,13 @@ def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None =
     return passed
 
 
-def gate(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = (), link: str = "") -> str:
+def gate(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = (), link: str = "", title: str = "") -> str:
     """Why a posting that passed the filters still isn't worth storing: "expired" when its own firm deadline has gone by,
     or nothing. Only a new posting is held to this. A rescore mustn't drop a job for a date: the sweep passes on those
     instead, so their record stays. `place` is where the job is, which says how it writes a date in numbers, with the
-    places you list (`places`) for a town written alone and the posting's `link`."""
-    found = deadline.for_job(description, None, today or date.today(), place=place, places=places, link=link)
+    places you list (`places`) for a town written alone and the posting's `link`, and `title` whether
+    it's an internship."""
+    found = deadline.for_job(description, None, today or date.today(), place=place, places=places, link=link, title=title)
     return "expired" if deadline.expired(found) else ""
 
 
@@ -1833,8 +1834,8 @@ def _wording(title: str, description: str, place: str, link: str, cfg: dict[str,
     if reason := quality.rejection(title, description):
         return reason, quality.sentence(reason, description)
     places = deadline.your_places(cfg)
-    if gate(description, place=place, places=places, link=link):
-        return "expired", deadline.sentence(description, date.today(), place, places, link)
+    if gate(description, place=place, places=places, link=link, title=title):
+        return "expired", deadline.sentence(description, date.today(), place, places, link, title)
     return "", ""
 
 
@@ -1885,7 +1886,7 @@ def left_out_for_wording(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                             f"WHERE reason {_WORDING} AND description IS NOT NULL AND COALESCE(listed, ts) >= ?", (since,)):
         found.append({**dict(row), "job": None})
     for row in conn.execute(f"SELECT * FROM jobs WHERE left_out {_WORDING} AND posting_closed_at IS NULL AND last_seen >= ?", (since,)):
-        said = (deadline.sentence(row["description"] or "", date.today(), row["location"] or "", deadline.your_places(cfg), row["url"] or "")
+        said = (deadline.sentence(row["description"] or "", date.today(), row["location"] or "", deadline.your_places(cfg), row["url"] or "", row["title"])
                 if row["left_out"] == "expired" else quality.sentence(row["left_out"], row["description"] or ""))
         found.append({**{name: row[name] for name in ("source_key", "source_id", "company", "title", "url")}, "reason": row["left_out"],
                       "sentence": said, "first": row["first_seen"], "job": row["id"]})
@@ -2478,7 +2479,7 @@ def judge(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
         return verdict, ""  # Keep it overruled what the posting says (#775).
     # Only one already left out for its date is held to it here: the sweep passes on any other instead (settle_expired).
     late = row["left_out"] == "expired" and gate(row["description"] or "", place=row["location"] or "", places=deadline.your_places(cfg),
-                                                 link=row["url"] or "")
+                                                 link=row["url"] or "", title=row["title"])
     return verdict, quality.rejection(row["title"], row["description"] or "") or late or ""
 
 
