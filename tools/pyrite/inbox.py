@@ -257,6 +257,15 @@ SHOP_SUBJECT = re.compile(
     r"drop(ped)?[- ]?off)\b",
     re.I,
 )
+# What an employer's own mail about the job names in the same words: "Your offer package", "Refund of your travel costs". Beside
+# an order they say nothing, since a shop sells mugs and laptops too.
+ABOUT_THE_JOB = re.compile(
+    r"\b(?:(?:offer|benefits?|relocation|compensation|salary|pay|equity|severance|sign(?:ing|-on)|onboarding|orientation|new[- ](?:hire|starter|employee)"
+    r"|welcome) (?:package|packet|pack|letter|documents?|paperwork)"
+    r"|(?:job|employment|written|formal|revised) (?:offer|contract)"
+    r"|travel (?:costs?|expenses?|claim|receipts?|reimbursement)|expenses|mileage|reimburse\w*"
+    r"|loaner|(?:company|work|loaned)[- ](?:laptop|computer|phone|equipment|badge|property)|(?:drug|background) (?:test|check|screen\w*))\b", re.I)
+AN_ORDER = re.compile(r"\border(?:s|ed)?\b", re.I)
 UNSAFE_WHITESPACE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
 DOMAIN_SHAPE = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 # What the part of an address before the @ may hold, so an o'brien isn't dropped.
@@ -819,10 +828,16 @@ def read_bodies(client, messages: list[Message], own: str = "") -> list[Message]
     return newest[MAX_BODIES:]
 
 
+def from_the_shop(subject: str) -> bool:
+    """Whether a subject is an order, a delivery or a return of the employer's shop, and not about hiring or the job."""
+    return (SHOP_SUBJECT.search(subject) is not None and not HIRING_SUBJECT.search(subject)
+            and (AN_ORDER.search(subject) is not None or not ABOUT_THE_JOB.search(subject)))
+
+
 def may_answer(message: Message, jobs: list[sqlite3.Row], domains: dict[int, set[str]]) -> bool:
     """Whether a message matches an application closely enough to be worth reading: never an order from the employer's
     shop, and never one from before you last updated the job."""
-    if SHOP_SUBJECT.search(message.subject) and not HIRING_SUBJECT.search(message.subject):
+    if from_the_shop(message.subject):
         return False
     return any(message.date >= _cutoff(job) for job in senders_jobs(jobs, message, domains)[0])
 
@@ -895,6 +910,7 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
 
 # What tells a receipt apart, as a mark that changes when any of it does. One left out by older rules is then judged again.
 RECEIPT_RULES = hashlib.sha256("\n".join([Path(mailtext.__file__).read_text(encoding="utf-8"), SHOP_SUBJECT.pattern, HIRING_SUBJECT.pattern,
+                                          ABOUT_THE_JOB.pattern, AN_ORDER.pattern,
                                           A_MAILING.pattern, WRITTEN_BACK.pattern, SAID_TO_ALL.pattern, STOCK_LINES.pattern, STOCK_WORDS.pattern,
                                           NOT_A_NAME.pattern, GREETING.pattern, MEANT_FOR_ONE.pattern, WHEN_OR_NUMBER.pattern, JOB_NUMBER.pattern,
                                           A_LISTS_OWN.pattern, SENDS_TO_ALL.pattern, str(WHOLE_PREVIEW), str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
@@ -906,7 +922,7 @@ def is_receipt(message: Message, applied: Iterable[datetime]) -> bool:
     "we've received your application" doesn't. `applied` is when you applied to each job it could be about: mail that
     reads as a receipt is taken for one only near one of those, but for a password reset or a sign-in code, which come
     at any time. Mail from the employer's shop, such as an order or a delivery, is left out with them."""
-    if SHOP_SUBJECT.search(message.subject) and not HIRING_SUBJECT.search(message.subject):
+    if from_the_shop(message.subject):
         return True
     if not message.kind() == mailtext.reply_kind(message.subject, message.whole) == mailtext.RECEIPT:
         return False

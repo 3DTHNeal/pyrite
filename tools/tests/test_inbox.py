@@ -113,6 +113,21 @@ def share_with_others(path):
         path.chmod(0o644)
 
 
+# Subjects that share a shop's words, from an employer: about a job there, or an order anyone may have made.
+ABOUT_A_JOB = (
+    "Your offer package", "Your benefits package", "Your relocation package", "Refund of your travel costs", "Return request: your loaner laptop",
+    "Your compensation package", "Your onboarding package has shipped", "Your new hire package is arriving Friday", "Refund for your travel expenses",
+    "Payment confirmation: your mileage", "Return label for your company laptop", "Return started: work phone", "Your employment contract: delivery update",
+    "Reimbursement and refund of your expenses", "Your drug test drop-off", "Your offer letter has been delivered",
+)
+ABOUT_AN_ORDER = (
+    "Your order has shipped", "Your Contoso package is out for delivery", "Refund issued for order #4021", "Ordered 1 item: Shoes", "Your package has shipped",
+    "Your order #4412 is out for delivery", "Your delivery is arriving today", "Return label for your laptop", "Your return was received", "Your invoice",
+    "Your order has shipped: travel mug", "Order confirmed: company laptop", "Your order and a special offer", "Your order of the welcome package",
+    "Refund for order 4021: travel expenses", "Drop-off confirmed", "Your subscription offers", "Payment received",
+)
+
+
 class InboxBase(Base):
     def setUp(self):
         super().setUp()
@@ -357,6 +372,16 @@ class ReplyMatching(InboxBase):
         self.assertEqual(self.replies(job), [])
         self.scan(mail("sam@contoso.com", "Your application: next steps"))
         self.assertEqual(len(self.replies(job)), 1)
+
+    def test_a_shops_words_about_the_job_are_a_reply(self):
+        job = self.applied()
+        for shown, subjects in ((1, ABOUT_A_JOB), (0, ABOUT_AN_ORDER)):
+            for subject in subjects:
+                with self.subTest(subject):
+                    self.conn.execute("DELETE FROM events")
+                    self.conn.execute("DELETE FROM meta")
+                    self.scan(mail("Kim Orr <kim@contoso.com>", subject, body="Jordan, please read this by Friday."))
+                    self.assertEqual(len(self.replies(job)), shown)
 
     def test_receipts_and_account_mail_are_not_replies(self):
         job = self.applied()
@@ -2964,6 +2989,17 @@ class MailScan(MailBase):
         self.assertEqual([hit["job_id"] for hit in result["found"]], [job])
         self.assertEqual(self.replies(job), ["From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30:00 UTC"])
         self.assertEqual(result["alerts"], [])
+
+    def test_a_shops_words_about_the_job_are_a_reply_and_a_lookalikes_are_a_warning(self):
+        job = self.applied()
+        for subject in ABOUT_A_JOB:
+            self.scan(exported("kim@contoso.com", subject, body="Jordan, please read this by Friday."),
+                      exported("kim@contoso-careers.com", f"Contoso: {subject}", body="Jordan, please read this by Friday."))
+        for subject in ABOUT_AN_ORDER:
+            self.scan(exported("kim@contoso.com", subject, body="Thanks for shopping."),
+                      exported("kim@contoso-careers.com", f"Contoso: {subject}", body="Thanks for shopping."))
+        self.assertEqual([inbox.subject_of(detail) for detail in self.replies(job)], list(ABOUT_A_JOB))
+        self.assertEqual(sorted(alert["subject"] for alert in self.alerts()), sorted(f"Contoso: {subject}" for subject in ABOUT_A_JOB))
 
     def test_a_receipt_is_skipped_unless_its_text_is_an_answer(self):
         job = self.applied()
