@@ -299,8 +299,15 @@ ORDINARY = (
     "A login and password come by email on day one.",
     "Share your schedule and your login problems with IT.",
     "Fees for the license ($75) come back to you after 30 days.",
+    "Certification needed (ours costs $299 and is optional).",
+    "Uniform deposit of $40 is given back when you leave.",
+    "There's a $30 application fee, waived for veterans.",
+    "Bring your driver's license and Social Security card to the testing center.",
+    "Please bring your passport and bank card in person on your first day.",
 )
 ASKING = (
+    "A $299 course is required and paid to us before you start.",
+    "Bring your bank login and Social Security card, and text us photos first.",
     "We will send you a check every week to deposit. Keep $300 as your pay and send the rest to the decal installer.",
     "Car wrap drivers wanted: we will mail you a check each week, deposit it with your phone and pay the installer in cash.",
     "Mystery shopper: we will send you a check every Monday. Cash it and buy gift cards at the store on your list.",
@@ -741,6 +748,7 @@ ASKED_OF_YOU = (
 )
 # Nobody is said to pay, so it's marked as something to check by, and no run stops for it.
 MAY_ASK = (
+    "There's a $30 application fee, due today.",
     "All new staff pay for a drug kit of $45 by Cash App.",
     "It isn't expensive: a $30 registration fee.",
     "A $49 registration fee covers training materials and software.",

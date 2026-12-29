@@ -1,7 +1,7 @@
 """A posting that gives when it closes in words no closing date is read from (pyrite.closehint): what's shown of it, and what isn't.
 The lines are written every which way on purpose. One missed belongs in a table here, with its look-alike."""
 import unittest
-from datetime import date
+from datetime import date, timedelta
 
 from support import CFG, Base, ClaudeRun, OnThePage, assert_linear, settled
 
@@ -405,6 +405,12 @@ class ReadsNoClosingDate(unittest.TestCase):
             with self.subTest(text):
                 self.assertIsNone(hint(text))
 
+    def test_a_day_that_is_read_another_way_is_not_the_last_one(self):
+        for text in ("We start reading applications on January 5.", "The new deadline is February 5, 2027 (it was January 5).", "The first cut-off is January 5."):
+            with self.subTest(text):
+                self.assertNotEqual((hint(text) or {}).get("how"), closehint.PASSED)
+        self.assertEqual(hint("Completed application packets by January 5.")["how"], closehint.PASSED)
+
     def test_before_a_day_is_the_day_before(self):
         self.assertEqual(hint("Send a CV to Dana before February 5.")["short"], "May close Feb 4")
         self.assertEqual(hint("Send a CV to Dana on or before 02/05.")["short"], "May close Feb 5")
@@ -440,6 +446,16 @@ class ItOnlyShows(Base):
         self.assertEqual(said, "- Deadline: none read. Has a date that's passed (Jan 5), in a sentence about applying or closing")
 
 
+    def test_a_priority_date_gone_by_and_an_opening_filled_is_one_to_check_and_not_to_hurry_for(self):
+        early = "Priority will be given to applications received by January 14, 2027."
+        for text, how, soon in ((early, None, True), (f"{early} This position has been filled.", closehint.CLOSED, False),
+                                (f"{early} Open to current county employees only.", closehint.STAFF, False)):
+            with self.subTest(text):
+                job = dict(store.get_job(self.conn, self.add(description=f"{TEXT}\n{text}", source_id=text)))
+                found = signals.read(job, CFG, signals.context(self.conn, CFG, TODAY), None)
+                self.assertEqual((found["deadline"], (found["deadline_hint"] or {}).get("how"), found["decide_soon"]), ("2027-01-14", how, soon))
+
+
 TEXT = "You will test pumps."
 
 
@@ -462,3 +478,30 @@ class OnThePageToo(ClaudeRun, OnThePage):
         self.assertIn("Has a date that's passed (Mar 3, 2025)", pills)
         self.assertIn(f"Has a date that's passed (Mar 3, 2025): check it's still open. “{TEXT} {long_ago}”".replace(f"{TEXT} ", ""), panel)
         self.assertEqual([text.split(" “")[0] for text in held], ["Has a date that's passed (Mar 3, 2025): check it's still open."])
+
+    def test_a_floor_gone_by_gives_way_to_a_word_that_it_is_filled_and_one_you_added_says_no_board_lists_it(self):
+        ago = store.local_day(store.now()) - timedelta(days=5)
+        early = f"Priority will be given to applications received by {ago:%B} {ago.day}, {ago.year}."
+        jobs = [self.add(company="Contoso", title=f"Pump Tester {source}", description=f"{TEXT}\n{early}{end}", status="new", location="Remote - US",
+                         location_kind="remote", score=60, source_key=source, source_id="7", url="")
+                for source, end in (("manual", " This position has been filled."), ("greenhouse:contoso", ""))]
+        self.conn.commit()
+
+        def look(page, _dialogs):
+            settled(page)
+            panels = []
+            for job in jobs:
+                page.evaluate("(job) => openJob(job)", job)
+                page.wait_for_function("(job) => document.querySelector('#drawer .drawer-title').textContent.includes(`Job ${job}`)", arg=job)
+                panels.append(page.inner_text("#drawer"))
+            todo = page.evaluate("() => state.orders.map((order) => [order.kind, order.job_id])")
+            return page.locator("#radar tbody .pill").all_inner_texts(), panels, todo
+
+        pills, (filled, open_yet), todo = self.on_page(look, "#radar")
+        self.assertIn("May be closed", pills)
+        self.assertIn("May be closed: check it's still open. “This position has been filled.”", filled)
+        self.assertNotIn("may close any day", filled)
+        self.assertIn("may close any day", open_yet)
+        added = "You added this one, and no board you watch lists it. Check it's on the company's own site."
+        self.assertEqual((added in filled, added in open_yet), (True, False))
+        self.assertEqual([job for kind, job in todo if kind == "Closing soon"], [jobs[1]])

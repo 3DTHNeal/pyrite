@@ -612,7 +612,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             # One edit can make it a draft to send today, so it sits right after them (#589). This is the job's one item,
             # so a deadline that's close leads it, as it would lead Closing soon, unless a dealbreaker holds it back.
             late = deadline.past(job)
-            closes = _deadline_text(job) if (job.get("decide_soon") or late) and not dealbreakers.holds(job) else ""
+            closes = _deadline_text(job) if (job.get("decide_soon") or late or job.get("deadline_hint")) and not dealbreakers.holds(job) else ""
             # As its card says, and as a draft to send does (#908).
             orders.append({"rank": TODO_FIX if late else TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
                            "text": name, "drawer": "documents",
