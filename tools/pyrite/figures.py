@@ -226,8 +226,8 @@ def without(text: str) -> str:
 
 
 class Decades(NamedTuple):
-    """How long a line says something went on, in decades: where, as it's written, the years it comes to, the least that makes it true,
-    and what it was."""
+    """How long a line says something went on, in decades or in years written as a word: where, as it's written, the years it comes to, the
+    least that makes it true, and what it was."""
     start: int
     said: str
     years: int
@@ -244,8 +244,25 @@ _LASTING = re.compile(r"\s+(?:(?:of|in|as|with|leading|managing|building|working
                       r"(?=[.,;:()]|\s+(?:and|at|with|who|that|to|across|for)\b|$)", re.I)
 
 
+# "Over ten years", which the assay reads as a figure only from eleven up. "Two years ago", "a three years' plan" and "the next five years" are
+# no length of what you did.
+_YEAR_WORDS = {"thirty": 30, "a dozen": 12} | {word: n for n, word in enumerate((
+    "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+    "seventeen", "eighteen", "nineteen", "twenty"), 2)}
+_WORD_YEARS = re.compile(
+    rf"(?<!next\s)(?<!coming\s)(?<!every\s)(?<!first\s)(?<!within\s)\b"
+    rf"(?:(?:(?P<above>{_ABOVE})|(?P<below>{_BELOW}|the\s+better\s+part\s+of)|{_ABOUT})\s+)?"
+    rf"(?:the\s+(?:last|past)\s+)?(?P<count>{'|'.join(_YEAR_WORDS)})\s+(?:(?:full|long|solid)\s+)?years(?P<half>\s+and\s+a\s+half)?\b"
+    r"(?!['’]|[\s-]+(?:old|ago|later|earlier|before|after|from\s+now|apart|in\s+a\s+row|running|straight|ahead|of\s+(?:age|warranty|data))\b)", re.I)
+
+
 def decades(text: str) -> Iterator[Decades]:
-    """Each length of time one line gives in decades."""
+    """Each length of time one line gives in decades, and in years written as a word."""
+    for m in _WORD_YEARS.finditer(text) if "ears" in text else ():
+        years = _YEAR_WORDS[" ".join(m["count"].lower().split())]
+        of = _LASTING.match(text, m.end())
+        yield Decades(m.start(), m[0], years, years * 0.85 if m["below"] else years if m["above"] else years - 0.5,
+                      text[m.end():of.end()].strip() if of else "")
     for m in _DECADES.finditer(text):
         word = (m["count"] or "").lower().split(" ")[0]
         years = 20 if m["many"] else 10 * (int(word) if word.isdigit() else _ONES.get(word, 1)) + (5 if m["half"] else 0)

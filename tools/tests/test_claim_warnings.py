@@ -710,6 +710,58 @@ class Overdue(unittest.TestCase):
                 assert_linear(self, lambda n, piece=piece: checks.overdue_warnings(piece * n, "Resume", self.TODAY), 2000)
 
 
+class UnlikeAnythingSaid(unittest.TestCase):
+    """A letter's or an answer's sentence saying you did a thing the record has nothing like. It's told in its own words, so most ways to tell a true
+    thing are quiet, and it only ever warns."""
+
+    MADE_UP = ("I negotiated supplier contracts that saved two plants from closing.", "I rewrote the payroll system for a hospital group.",
+               "I gave keynote talks at three robotics conferences.", "I published a paper on battery chemistry.", "We won the national design award twice.",
+               "I trained nurses on the infusion pump software.", "I've audited pharmacies and written up what they stored wrongly.",
+               "I handled press interviews after the recall.")
+    TOLD = ("I managed a team of 7 firmware and test engineers.", "I built the hardware-in-the-loop bench that now runs 212 tests on every merge.",
+            "We ran those tests on each merge, which kept bad builds off the robots.", "Before that I spent five years at Lakeshore Instruments writing embedded software.",
+            "I replaced a PID loop someone had tuned by hand with a calibrated model.", "I traced a slow boot to how the controller loaded, and got it down to 9 seconds.",
+            "I hired 4 engineers, and 2 of them were promoted.", "I left Northbridge Robotics in October 2026.", "I kept my hands in the code the whole time I managed.",
+            "I worked with test engineers daily.", "I put the tests where the team would see them fail.", "My team owned the motor-control firmware.")
+    NO_SUCH_CLAIM = ("I heard about the role from a former colleague.", "I read your posting twice, and the bench work caught my eye.", "I have never worked in medical devices, but I learn fast.",
+                     "I thought about what your team needs in its first six months.", "I enjoyed the days when I could walk down to the floor and watch the robots run.",
+                     "Patients trust a pharmacy that explains its paperwork.", "I would like to publish a paper on battery chemistry one day.")
+
+    def said(self, line, kind, sources=SOURCES):
+        errors, warnings = checks.check_text(line, kind, CFG, sources, "Acme", "Staff Engineer", record=SOURCES)
+        return [one for one in warnings if "anything like it" in one], errors
+
+    def test_what_the_record_has_nothing_like_warns_and_blocks_nothing(self):
+        for line in self.MADE_UP:
+            for kind in ("letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    found, _errors = self.said(line, kind)
+                    self.assertEqual(len(found), 1)
+                    self.assertIn(line, found[0])
+
+    def test_a_true_thing_told_in_other_words_and_what_claims_nothing_are_quiet(self):
+        for line in (*self.TOLD, *self.NO_SUCH_CLAIM):
+            for kind in ("letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    self.assertEqual(self.said(line, kind)[0], [])
+
+    def test_a_short_record_leaves_when_and_that_it_was_work_alone(self):
+        short = "\n".join(("- Ran the front office and booked patients for 3 dentists", "- Led a crew of 9 on the packing line", "- Kept the line's safety log",
+                           "- Trained new packers", "- Routed 14 trucks a day", "- Answered drivers' calls overnight", "Fabrikam Foods"))
+        for line, count in (("I have worked in food packing for ten years.", 0), ("The job I left in 2024 taught me patience.", 0),
+                            ("Five years ago I moved to another city.", 0), ("I published a paper on battery chemistry.", 1)):
+            with self.subTest(line):
+                self.assertEqual(len(self.said(line, "letter", short)[0]), count)
+
+    def test_too_short_a_record_to_judge_by_says_nothing(self):
+        self.assertEqual(self.said(self.MADE_UP[0], "letter", "- Wrote firmware in C\n")[0], [])
+
+    def test_a_long_letter_takes_linear_time(self):
+        for piece in ("I published a paper on battery chemistry. ", "I published papers ", "I have "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: checks.unlike_said_warnings([piece * n], SOURCES, "Cover letter", [], str), 40)
+
+
 class StillThere(unittest.TestCase):
     """A sentence that says you work where your record has you leaving. The record is the example's: Northbridge Robotics to Oct 2026 and
     Lakeshore Instruments to Jun 2017."""
@@ -785,7 +837,35 @@ class StillThere(unittest.TestCase):
         "My last role, at Northbridge Robotics, ended in October, and I am looking for the next.")
     NO_NAME = (
         "In my current role as Principal Firmware Engineer, I build test rigs.", "In my current role I lead a team of 7.",
-        "My current employer runs 1,400 robots.")
+        "My current employer runs 1,400 robots.", "I currently lead a team of 7.", "I lead a team of 7.", "Currently managing two offices.",
+        "Operations manager currently managing two offices.", "I am currently managing two offices.", "I'm managing a crew of 9 today.", "I lead the firmware team.", "I now run the test lab.",
+        "I manage 12 people and two shifts.", "Firmware manager who leads a team of 7.", "My team ships firmware every two weeks.",
+        "My team of 7 currently runs the bench.", "Today I supervise six technicians.", "I run three stores.", "I am now the operations manager.",
+        "I work full time as a manager.", "I am currently responsible for two sites.", "In the lab I currently own the release process.",
+        "I write firmware and currently lead a team of 7.", "Practice manager, now overseeing 3 clinics.", "I supervise a crew of 14.")
+    # Out of work, and saying what you do for a living, what you want, or what you do besides.
+    NOT_AT_WORK = (
+        "I write motor-control firmware, and I make the team around it faster.", "I build test benches.", "I am a firmware engineer.", "I am currently looking for a new role.",
+        "I am now ready for a larger team.", "I currently live in Madison.", "I now want to lead a team of my own.", "I led a team of 7.", "I have led teams of 7.",
+        "I am writing about the firmware role.", "I am applying for the manager job.", "I am available now.", "I currently hold a Certified ScrumMaster certificate.",
+        "I would lead your team of 7 the same way.", "I like a small team.", "I know what a team of 7 needs.", "I am good at leading a team.", "I bring a team together.",
+        "My team shipped firmware every two weeks.", "My team was 7 people.", "The bench is now running at two sites.", "The team I led now runs the bench by itself.",
+        "The company now has 1,400 robots.", "I am currently studying for a certificate.", "I am volunteering at a food bank.", "I currently volunteer with a team of 5.",
+        "I am excited about your team.", "I am now based in Madison.", "I work well with a team.", "I work best in small teams.", "I lead by example.",
+        "I can start now.", "Firmware engineer with 14 years on robots.", "Manager experienced in leading teams of 7.", "I see a team that ships.", "I want to manage people again.",
+        "I hope to lead a team.", "I was managing a team of 7 when we launched.", "I am the person a team calls at 2 a.m.", "I still write code every week.",
+        "I am relocating to Madison now.", "I keep a small lab at home.", "I manage by asking questions.", "I run marathons.", "I write clear handoffs for the next shift.",
+        "Your team now runs on three sites, which is why I am writing.", "I am currently between jobs.", "I am finishing a course now.", "I meet people where they are.")
+
+    def test_work_said_as_going_on_warns_only_once_every_job_is_over(self):
+        for line in self.NOT_AT_WORK:
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    self.assertEqual(self.others(line, kind), [])
+        still = corpus.RIVERA.record.replace("Oct 2026", "Present")
+        for line in self.NO_NAME:
+            with self.subTest(line, still=True):
+                self.assertEqual(self.others(line, record=still), [])
 
     def others(self, line, kind="letter", today=TODAY, record=None):
         warnings = checks.check_text(line, kind, CFG, SOURCES, record=record or corpus.RIVERA.record, today=today)[1]
@@ -821,7 +901,7 @@ class StillThere(unittest.TestCase):
         over = "Cover letter speaks of a job you have now in"
         for line in self.NO_NAME:
             with self.subTest(line):
-                self.assertEqual([w.split(" '")[0] for w in self.found(line) + self.others(line)], [over])
+                self.assertEqual([re.split(r" ['\"]", w)[0] for w in self.found(line) + self.others(line)], [over])
                 for end in ("Present", "Jan 2027"):
                     self.assertEqual(self.others(line, record=corpus.RIVERA.record.replace("Oct 2026", end)), [])
         for line in ("Your current role is a good one.", "I left my last role in October.", "I built rigs in my role as Principal Firmware Engineer."):
@@ -870,7 +950,7 @@ class InDecades(unittest.TestCase):
         # Long enough in all, and not of that.
         ("I have a decade of nursing behind me.", "a decade, or 10 years, in"),
         ("Principal firmware engineer with a decade of people management.", "a decade, or 10 years, in"),
-        ("I have led teams for a decade.", "a decade, or 10 years, in"))
+        ("I have led teams for a decade.", "a decade, or 10 years, in"), ("For over a decade I have led teams.", "over a decade, or 10 years, in"))
     TRUE = (
         "I have over a decade of experience.", "I have more than a decade of firmware experience.",
         "Firmware engineer with a decade of experience in motor control.",
@@ -902,8 +982,30 @@ class InDecades(unittest.TestCase):
             with self.subTest(fact):
                 self.assertEqual(len(self.found("I have two decades of welding.", fact)), count)
 
+    # An office manager for 6 years at a dentist's, after 9 in a freight yard.
+    OFFICES = ("# Jordan Ellis\n\n## Experience\n### Quill Dental Group\n#### Office Manager | Dayton, OH | Jan 2020 \u2013 Dec 2025\n- Ran the front desk and billing.\n"
+               "### Contoso Freight\n#### Dispatch Manager | Dayton, OH | Jan 2011 \u2013 Dec 2019\n- Ran 40 trucks.\n#### Clerk | Dayton, OH | Jan 2008 \u2013 Dec 2010\n- Filed.\n")
+    WORDS = (
+        ("I have worked for over ten years in dental offices.", 1), ("Over ten years in dental offices taught me patience.", 1), ("I spent eight years at Quill Dental Group.", 1),
+        ("I ran dispatch for twelve years at Contoso Freight, and loved it.", 0), ("I spent ten years at Quill Dental Group.", 1), ("With ten years in dental billing, I know it.", 1),
+        ("I spent six years in dental offices.", 0), ("I spent almost six years at Quill Dental Group.", 0), ("I have worked for over ten years.", 0),
+        ("I have seventeen years of experience.", 0), ("I bring more than ten years of experience.", 0), ("I spent nine years at Contoso Freight.", 0),
+        ("Two years ago I moved to billing.", 0), ("Your ten years in dental care drew me here.", 0), ("I replaced a ten-year-old system.", 0),
+        ("I plan to stay for the next ten years.", 0), ("I met the goal three years in a row.", 0), ("I wrote a five years' plan.", 0), ("I spent five years at the freight yard.", 0),
+        ("I have ten years of nursing behind me.", 1))
+
+    def test_years_in_words_are_held_to_the_roles_that_were_that_work(self):
+        for line, count in self.WORDS:
+            for kind in ("letter", "resume", "answer"):
+                with self.subTest(line, kind=kind):
+                    warnings = checks.check_text(line, kind, CFG, self.OFFICES, record=self.OFFICES, today=self.TODAY)[1]
+                    self.assertEqual(len([w for w in warnings if " gives " in w and "no line of your sources gives that" in w]), count, warnings)
+        warnings = checks.check_text(self.WORDS[0][0], "letter", CFG, self.OFFICES, record=self.OFFICES, today=self.TODAY)[1]
+        self.assertIn("Cover letter gives over ten years in 'I have worked for over ten years in dental offices.', and no line of your sources gives that. Your "
+                      "record's dates for that work come to 6. If it's true, add it to your fact bank; if not, change the line.", warnings)
+
     def test_a_long_line_takes_linear_time(self):
-        for piece in ("two decades of ", "a decade in firmware, ", "more than a ", "decade and ", "Contoso "):
+        for piece in ("ten years in firmware, ", "for ten years at Contoso, I have led ", "two decades of ", "a decade in firmware, ", "more than a ", "decade and ", "Contoso "):
             with self.subTest(piece):
                 assert_linear(self, lambda n, piece=piece: checks.decade_warnings([f"I have {piece * n}"], corpus.RIVERA.record, SOURCES, "Resume", self.TODAY), 200)
 

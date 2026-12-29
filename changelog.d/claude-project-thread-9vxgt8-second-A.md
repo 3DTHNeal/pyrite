@@ -1,7 +1,7 @@
 ### Added
 
 - The assay warns, and never blocks, on more of what your record doesn't show:
-  - a job you've left said as one you hold in any words, such as "I lead firmware at" or a summary's "currently leading", and "my current role" once every job on your record has ended;
+  - a job you've left said as one you hold in any words, such as "I lead firmware at" or a summary's "currently leading";
   - citizenship, permanent residence, a green card, a visa, sponsorship, the right to work and a clearance, where no source says so;
   - "two decades of" anything your record's dates don't come to;
   - C++ or C# where your sources have only C, C where they have only C++, and tools such as Go, Access, React and Swift where they have only the ordinary word;
