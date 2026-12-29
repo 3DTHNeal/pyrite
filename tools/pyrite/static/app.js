@@ -6456,7 +6456,7 @@ function answersBlock(job) {
   }
   return h("div", {}, h("h3", {}, "Application questions"),
     job.frozen && items.length ? h("p", { class: "muted" }, "Sent with the application, so these are the record of what you answered.") : null,
-    status, list, form);
+    status, data.kept ? h("p", {}, data.kept) : null, list, form);
 }
 
 // The draft's own text, so it can be read against the posting without opening the PDF, and edited while it's a draft.

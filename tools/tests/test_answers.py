@@ -1,6 +1,7 @@
 """Drafting answers to an application's own questions (#183), each held to the assay before it's shown."""
 import contextlib
 import io
+import json
 import subprocess
 import threading
 import unittest
@@ -702,6 +703,97 @@ class DraftAnswers(ClaudeRun):
         with mock.patch.object(checks, "check_text", side_effect=lambda text, *a, **kw: (["Unapproved term: Quillmesh"], [])):
             self.assertFalse(self.run_answers())
         self.assertIn("Unapproved term: Quillmesh", answers.load(self.folder)["questions"][0]["errors"])
+
+    MINE = "I led the bench rebuild.\n\n- It ran every night.\n- It still does."
+    KEPT = "Your edited answers.md is kept as answers.previous.md."
+
+    def edited(self, change):
+        """answers.md as it is, then as you changed it, saved as an editor on Windows would."""
+        path = self.folder / answers.RECORD
+        path.write_bytes(change(path.read_text(encoding="utf-8")).replace("\n", "\r\n").encode("utf-8"))
+
+    def record(self):
+        return (self.folder / answers.RECORD).read_text(encoding="utf-8")
+
+    def detail(self):
+        return answers.states(self.conn)[self.job]["detail"]
+
+    def test_an_answer_you_wrote_stays_when_more_are_drafted(self):
+        """The assay never saw it, so it's in no answer Pyrite offers or types."""
+        self.fake(answered("I like robots.", answers.LEAVE), '<answer n="3">\nThe drive firmware.\n</answer>\nDone.')
+        self.assertTrue(self.run_answers())
+        self.edited(lambda text: text.replace(answers.YOURS_TO_WRITE, self.MINE))
+        answers.begin(self.conn, self.job, f"{WHY}\n{TEAM}\nDescribe a release you owned.")
+        self.assertIn(f"\n{self.MINE}\n\n## Describe a release you owned.\n", self.record())
+        self.assertTrue(answers.run(self.conn, CFG, self.job, claude="claude"))
+        self.assertIn(f"*At most 300 characters.*\n\n{self.MINE}\n\n## Describe a release you owned.\n\nThe drive firmware.\n", self.record())
+        self.assertNotIn("largest team", self.prompts[1].split("## Hand them back")[0].rsplit("</untrusted_posting>", 1)[-1])  # Answered, so not asked.
+        self.assertEqual(self.detail(), "2 of 3 answers drafted, each passing the assay. 1 you wrote yourself in answers.md, kept as you wrote it.")
+        job = store.get_job(self.conn, self.job)
+        shown = answers.panel(job, CFG)["questions"][1]
+        self.assertEqual((shown["ok"], shown["answer"], shown["left"]), (False, "", answers.OWN_ANSWER))
+        self.assertNotIn("What's the largest team you've managed?", answers.passing(self.folder, CFG))
+        self.assertNotIn(self.MINE, "\n".join(answers.sheet_lines(self.folder)) + (self.folder / answers.DATA).read_text(encoding="utf-8"))
+        self.assertFalse((self.folder / answers.PREVIOUS).exists())
+
+    def test_an_answer_of_pyrites_that_you_changed_stays_as_you_changed_it(self):
+        self.fake(answered("I like robots.", "A team of 7."), '<answer n="3">\nThe drive firmware.\n</answer>\nDone.')
+        self.assertTrue(self.run_answers())
+        self.edited(lambda text: text.replace("I like robots.", "I like robots, and Acme's most."))
+        answers.begin(self.conn, self.job, f"{WHY}\n{TEAM}\nDescribe a release you owned.")
+        self.assertTrue(answers.run(self.conn, CFG, self.job, claude="claude"))
+        self.assertIn("*At most 100 words.*\n\nI like robots, and Acme's most.\n\n##", self.record())
+        self.assertEqual(answers.passing(self.folder, CFG)["Why do you want to work at Acme?"], "I like robots.")  # The one that was checked.
+
+    def test_what_you_wrote_that_cant_be_placed_is_set_aside_first_and_said(self):
+        for name, change, questions in (
+                ("a question no longer asked", lambda text: text.replace("A team of 7.", self.MINE), WHY),
+                ("notes under the title", lambda text: text.replace("\n\n##", "\n\nAsk Sam about these.\n\n##", 1), f"{WHY}\n{TEAM}"),
+                ("a heading changed", lambda text: text.replace("## What's the largest team", "## Largest team"), f"{WHY}\n{TEAM}"),
+                ("one question twice", lambda text: f"{text}\n## Why do you want to work at Acme?\n\nOr this.\n", f"{WHY}\n{TEAM}")):
+            with self.subTest(name):
+                (self.folder / answers.PREVIOUS).unlink(missing_ok=True)
+                self.saved(("Why do you want to work at Acme?", "I like robots."), ("What's the largest team you've managed?", "A team of 7."))
+                self.edited(change)
+                mine = (self.folder / answers.RECORD).read_bytes()
+                answers.begin(self.conn, self.job, questions)
+                self.assertEqual((self.folder / answers.PREVIOUS).read_bytes(), mine)
+                self.assertEqual(answers.panel(store.get_job(self.conn, self.job), CFG)["kept"], self.KEPT)
+                self.fake(answered("I like robots.", "A team of 7."))
+                self.assertTrue(answers.run(self.conn, CFG, self.job, claude="claude"))
+                self.assertTrue(self.detail().endswith(f" {self.KEPT}"), self.detail())
+                # Said once: the next save has nothing of yours to set aside.
+                answers.save_questions(self.conn, self.job, questions)
+                self.assertEqual(answers.panel(store.get_job(self.conn, self.job), CFG)["kept"], "")
+
+    def test_a_copy_set_aside_never_goes_over_an_earlier_one(self):
+        self.saved(("Why us?", "I like robots."))
+        for text in ("Mine.\n", "Mine again.\n"):
+            (self.folder / answers.RECORD).write_text(f"# Notes\n\n{text}", encoding="utf-8", newline="\n")
+            answers.save_questions(self.conn, self.job, WHY)
+        self.assertEqual([path.read_text(encoding="utf-8").split("\n\n")[1] for path in
+                          (self.folder / answers.PREVIOUS, self.folder / "answers (2).previous.md")], ["Mine.\n", "Mine again.\n"])
+
+    def test_a_file_as_pyrite_left_it_is_rewritten_with_nothing_said(self):
+        def stopped_between_the_two_files():
+            older = self.record()
+            self.saved(("Why us?", "I like the bench."))
+            (self.folder / answers.RECORD).write_text(older, encoding="utf-8", newline="\n")
+
+        def from_before_digests_were_kept():
+            data = answers.load(self.folder)
+            data.pop("sections")
+            (self.folder / answers.DATA).write_text(json.dumps(data), encoding="utf-8")
+        for change in (stopped_between_the_two_files, from_before_digests_were_kept, lambda: self.edited(lambda text: text.rstrip() + "  \n\n\n"),
+                       lambda: (self.folder / answers.RECORD).unlink()):
+            with self.subTest(change.__name__):
+                self.saved(("Why us?", "I like robots."))
+                change()
+                answers.save_questions(self.conn, self.job, "Why us?\nWhen can you start?")
+                self.assertEqual(self.record().count("I like"), 1)
+                self.assertIn(answers.load(self.folder)["questions"][0]["answer"], self.record())
+                self.assertFalse((self.folder / answers.PREVIOUS).exists())
+                self.assertEqual(answers._yours(self.folder), ({}, False))
 
     def test_the_fill_sheet_and_autofill_offer_a_passing_answer_for_the_same_question(self):
         self.fake(answered("I like robots.", "A team of 7."))
