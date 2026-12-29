@@ -509,7 +509,8 @@ def add_round(conn, job_id: int, fields: dict[str, Any]) -> None:
     (#867). One more ends that Undo, since the message offering it names the first alone."""
     job = get_job(conn, job_id)
     kept = _kept(job)
-    if not kept or kept.get("to") != "interviewing" or _moved_since(job, kept) or _too_long_ago(kept):
+    # A change kept at Interviewing that moved it nowhere, such as another day applied, is no move for the round to go with.
+    if not kept or kept.get("to") != "interviewing" or kept["fields"].get("status") == "interviewing" or _moved_since(job, kept) or _too_long_ago(kept):
         interviews.add_round(conn, job_id, fields)
         return
     if kept.get("rounds"):
