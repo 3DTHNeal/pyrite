@@ -14,7 +14,7 @@ import sqlite3
 import sys
 import tomllib
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -810,6 +810,11 @@ def read_seed(root: Path) -> list[dict[str, str]]:
     return found
 
 
+def day_to_come(seed: dict[str, str]) -> bool:
+    """Whether an application in seed.toml is given a day that hasn't come, which `pyrite seed` leaves out."""
+    return seed.get("applied_on", "") > datetime.now().astimezone().date().isoformat()
+
+
 def _seed_todos(root: Path) -> list[dict[str, Any]]:
     path = root / "profile" / "seed.toml"
     if not path.exists():
@@ -824,7 +829,10 @@ def _seed_todos(root: Path) -> list[dict[str, Any]]:
     except ConfigError as err:
         fix = "`pyrite seed` imports none of it until it's fixed in a text editor."
         return [{"what": str(err), "fix": fix, "detail": fix}]
-    return [{"what": f"profile/seed.toml names the folder {seed['folder']}, which isn't in your workspace.",
+    fix = "Put the day right in a text editor. `pyrite seed` skips it until then."
+    late = [{"what": f"applied_on for {seed['company']}: {seed['title']} in profile/seed.toml, {seed['applied_on']}, hasn't come yet.",
+             "fix": fix, "detail": fix} for seed in seeds if day_to_come(seed)]
+    return late + [{"what": f"profile/seed.toml names the folder {seed['folder']}, which isn't in your workspace.",
              "fix": "Fix its path, or remove `folder` from that entry. `pyrite seed` skips it until then.",
              "detail": "Fix its path in a text editor, or remove `folder` from that entry. `pyrite seed` skips it until then."}
             for seed in seeds if seed.get("folder") and not (root / seed["folder"]).is_dir()]

@@ -1018,6 +1018,17 @@ class SaveRule(unittest.TestCase):
         self.save(other_activities="")
         self.assertNotIn("other_activities", self.cfg()["work_search"])
 
+    def test_a_rule_changed_by_hand_names_no_source(self):
+        page = {"source": "https://labor.example.gov/work-search", "checked": "2027-01-04"}
+        rule = {"state": "New York", "per_week": 3, "week_starts": "sunday"}
+        for change, kept in (({"state": "Ohio"}, False), ({"per_week": 5}, False), ({"week_starts": "monday"}, False),
+                             ({"other_activities": 1}, False), ({"claim_start": "2026-11-29"}, True), (rule, True)):
+            with self.subTest(change):
+                self.save(**rule, other_activities="", claim_start="", **page)
+                self.save(**change)
+                held = worksearch.rule(self.cfg())
+                self.assertEqual((held["source"], held["checked"]), (page["source"], page["checked"]) if kept else ("", None))
+
     def test_an_empty_value_takes_the_setting_out(self):
         self.save(per_week=None, employer_contacts="")
         self.assertNotIn("per_week", self.cfg()["work_search"])
@@ -1127,9 +1138,10 @@ class Lookup(unittest.TestCase):
         self.assertIn("The rule: 5 activities a week, 2 of them with employers and 1 not, weeks starting Sunday. [1]",
                       worksearch.research_text(report))
         self.assertEqual(worksearch.use_found(report, {})["other_activities"], 1)
-        # A report from before the rule could ask for them takes the setting out, as one asking for none does.
-        del report["rule"]["other_activities"]
-        self.assertIsNone(worksearch.use_found(report, {})["other_activities"])
+        report["rule"]["other_activities"] = 0
+        self.assertIsNone(worksearch.use_found(report, {})["other_activities"], "none in particular takes the setting out")
+        del report["rule"]["other_activities"]  # As a report from before the rule could ask for them, which couldn't tell.
+        self.assertNotIn("other_activities", worksearch.use_found(report, {}))
 
     def test_the_rule_cited_by_a_page_no_point_cites_still_lists_it(self):
         found = worksearch.vet(answer(sources=[2]), {PAGE, HANDBOOK})
@@ -1217,6 +1229,29 @@ class Lookup(unittest.TestCase):
         self.assertEqual(worksearch.found_else(worksearch.rule({"work_search": yours}), {"report": None}, date(2026, 12, 27)), "")
         record["report"].update(rule=found, state="Wisconsin")
         self.assertIn("The lookup of Dec 20, 2026 found", worksearch.found_else(worksearch.rule({"work_search": yours}), record, date(2027, 2, 1)))
+
+    def test_what_the_lookup_couldnt_tell_stays_yours(self):
+        yours = {"state": "New York", "per_week": 3, "employer_contacts": 1, "week_starts": "monday"}
+        found = {"per_week": 3, "employer_contacts": 0, "other_activities": 0, "week_starts": "sunday", "sources": [1]}
+        nothing = dict.fromkeys(("per_week", "employer_contacts", "other_activities", "week_starts"))
+        for told, counted, source, said in (
+                ({**nothing, "per_week": 3}, (3, 1, 0, "monday"), PAGE,
+                 "It doesn't give how many must be with employers or the week's first day, so yours stay: 1, Monday."),
+                ({"week_starts": None}, (3, 0, 0, "monday"), PAGE, "It doesn't give the week's first day, so yours stays: Monday."),
+                ({**nothing, "week_starts": "sunday"}, (3, 1, 0, "sunday"), "",
+                 "It doesn't give a number a week or how many must be with employers, so yours stay: 3, 1."),
+                ({"per_week": 5, "other_activities": 1}, (5, 0, 1, "sunday"), PAGE, "")):
+            with self.subTest(told):
+                report = {"state": "New York", "generated_at": support.local_noon("2027-01-04"), "rule": {**found, **told},
+                          "sources": [{"n": 1, "url": PAGE}]}
+                cfg = store.load_config()
+                worksearch.save_rule({"version": worksearch._version(cfg), "other_activities": "", "source": "", "checked": "", **yours})
+                cfg = store.load_config()
+                self.assertEqual(worksearch.found_stays(worksearch.rule(cfg), {"report": report}), said)
+                worksearch.save_rule(worksearch.use_found(report, cfg))
+                held = worksearch.rule(store.load_config())
+                self.assertEqual((held["per_week"], held["employer_contacts"], held["other_activities"], held["week_starts"]), counted)
+                self.assertEqual((held["source"], bool(held["checked"])), (source, bool(source)))
 
     def test_nothing_to_use_until_a_rule_came_with_a_source(self):
         for report in (None, {"rule": {"sources": []}, "sources": []}):
@@ -1775,6 +1810,31 @@ class LeftOpen(Panel):
             with mock.patch.object(worksearch, "status", return_value=record):
                 self.tab(functools.partial(look, zone=zone))
         self.assertEqual(saved, ["2027-01-04", "2027-01-05"])
+
+    def test_use_this_rule_sends_only_what_the_lookup_could_tell(self):
+        saved = []
+
+        def look(page):
+            page.route("**/api/work-search/rule", lambda route: (saved.append(route.request.post_data_json),
+                                                                 route.fulfill(status=200, content_type="application/json", body='{"ok": true}'))[1])
+            page.click("#work-rule-change")
+            line = page.inner_text(".work-found")
+            with page.expect_response("**/api/work-search/rule"):
+                page.click("button:text-is('Use this rule')")
+            return " ".join(line.split())
+        record = {"state": "done", "for": "Wisconsin", "detail": "", "started_at": None, "report": {
+            "state": "Wisconsin", "generated_at": local_noon("2027-01-04"), "sections": [],
+            "sources": [{"n": 1, "title": "Handbook", "publisher": "", "date": "", "url": "https://example.gov/x"}],
+            "rule": {"per_week": None, "employer_contacts": 0, "other_activities": None, "week_starts": None, "sources": [1]}}}
+        for number, sent in ((None, {}), (4, {"per_week": 4, "source": "https://example.gov/x", "checked": "2027-01-04"})):
+            record["report"]["rule"]["per_week"] = number
+            with self.subTest(number), mock.patch.object(worksearch, "status", return_value=record):
+                line = self.tab(look, week_starts="monday")
+                self.assertTrue(line.endswith("so yours stay: 3, Monday." if number is None else
+                                              "It doesn't give the week's first day, so yours stays: Monday."), line)
+                said = saved.pop()
+                said.pop("version")
+                self.assertEqual(said, {"state": "Wisconsin", "employer_contacts": "", **sent})
 
     def test_what_may_count_twice_is_said_with_what_the_press_did(self):
         """The sentence comes with the answer to the press, and the press's own message, with its Undo, comes just after it."""

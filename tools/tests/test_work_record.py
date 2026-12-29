@@ -142,6 +142,114 @@ class AnotherZone(Base):
                 self.assertEqual([item["kind"] for item in worksearch.activities(self.conn, date(2027, 1, 15))], ["application"])
 
 
+class CalledOff(Base):
+    """An interview called off on the morning of its day was counted that afternoon, and Reopen counted one from weeks before."""
+
+    @contextmanager
+    def pressed(self, stamp: str):
+        """What's pressed at a time here."""
+        with at(datetime.fromisoformat(stamp).astimezone().isoformat()), mock.patch.object(interviews, "now", side_effect=lambda: store.now()):
+            yield
+
+    def booked(self, day: str, stamp: str, applied: str = "2026-12-01", **kw) -> int:
+        job = self.add(status="applied", applied_at=local_noon(applied), applied_day=applied, **{"company": "Lakeside Motors", "title": "Mechanic", **kw})
+        with self.pressed(stamp):
+            store.set_status(self.conn, job, "interviewing")
+            interviews.add_round(self.conn, job, {"at": day, "kind": "onsite"})
+        return job
+
+    def move(self, job: int, stamp: str, status: str, **kw) -> None:
+        with self.pressed(stamp):
+            store.set_status(self.conn, job, status, **kw)
+
+    def record(self, now: str) -> tuple[list[str], list[str]]:
+        """The days of the interviews counted by then, and of those named as not."""
+        moment = datetime.fromisoformat(now)
+        return ([item["day"].isoformat() for item in worksearch.activities(self.conn, moment.date(), moment) if item["kind"] == "interview"],
+                [row["day"] for row in worksearch.called_off(self.conn, None, moment.date(), moment)])
+
+    def test_one_called_off_that_morning_isnt_counted_that_afternoon(self):
+        for number, status in enumerate(("withdrawn", "rejected", "accepted")):
+            with self.subTest(status):
+                self.conn.execute("DELETE FROM rounds")
+                job = self.booked("2027-01-04T15:00", "2027-01-04T09:05", source_id=str(number))
+                self.move(job, "2027-01-04T09:06", status)
+                self.assertEqual(self.record("2027-01-04T16:00"), ([], ["2027-01-04"]))
+
+    def test_one_booked_for_after_the_day_you_took_an_offer_isnt_counted(self):
+        job = self.booked("2027-01-06T10:00", "2027-01-02T09:00")
+        self.move(job, "2027-01-04T09:00", "accepted")
+        self.assertEqual(self.record("2027-01-07T09:00"), ([], ["2027-01-06"]))
+        self.assertEqual(self.record("2027-01-05T09:00"), ([], []))
+
+    def test_reopen_or_any_later_status_puts_none_back(self):
+        job = self.booked("2026-12-15T15:00", "2026-12-08T09:00")
+        self.move(job, "2026-12-08T09:05", "withdrawn")
+        off = ([], ["2026-12-15"])
+        self.assertEqual(self.record("2026-12-21T09:00"), off)
+        for day, status in ((21, "applied"), (22, "interviewing"), (23, "rejected"), (24, "applied"), (25, "ghosted"), (26, "responded")):
+            with self.subTest(status):
+                self.move(job, f"2026-12-{day}T09:00", status)
+                self.assertEqual(self.record(f"2026-12-{day}T10:00"), off)
+
+    def test_a_reply_added_late_doesnt_put_one_back(self):
+        # Dated before you withdrew, so its line says nothing of when the job was opened again.
+        job = self.booked("2026-12-15T15:00", "2026-12-06T09:00")
+        self.move(job, "2026-12-08T09:05", "withdrawn")
+        self.move(job, "2026-12-21T09:00", "responded", on=date(2026, 12, 7))
+        self.assertEqual(self.record("2026-12-21T10:00"), ([], ["2026-12-15"]))
+        self.move(job, "2026-12-22T09:00", "interviewing")
+        self.assertEqual(self.record("2026-12-22T10:00"), ([], ["2026-12-15"]))
+
+    def test_what_was_held_still_counts(self):
+        morning = self.booked("2027-01-04T10:00", "2027-01-02T09:00")
+        self.move(morning, "2027-01-04T16:00", "rejected")
+        self.assertEqual(self.record("2027-01-05T09:00"), (["2027-01-04"], []))
+        self.conn.execute("DELETE FROM rounds")
+        since = self.booked("2027-01-04T15:00", "2027-01-02T09:00", source_id="since")
+        self.conn.execute("DELETE FROM rounds")
+        self.move(since, "2027-01-04T09:00", "rejected")
+        with self.pressed("2027-01-04T17:00"):
+            interviews.add_round(self.conn, since, {"at": "2027-01-04T15:00", "kind": "onsite"})
+        self.assertEqual(self.record("2027-01-05T09:00"), (["2027-01-04"], []), "one added after the closing was held")
+        self.conn.execute("DELETE FROM rounds")
+        back = self.booked("2026-12-22T15:00", "2026-12-05T09:00", source_id="back")
+        self.move(back, "2026-12-08T09:00", "withdrawn")
+        self.move(back, "2026-12-21T09:00", "applied")
+        self.assertEqual(self.record("2026-12-21T10:00"), ([], []))
+        self.assertEqual(self.record("2026-12-23T10:00"), (["2026-12-22"], []), "one after it was opened again was held")
+
+    def test_with_only_the_day_known_that_day_counts(self):
+        job = self.booked("2027-01-04T15:00", "2027-01-02T09:00")
+        self.move(job, "2027-01-05T09:00", "rejected", on=date(2027, 1, 4))
+        self.assertEqual(self.record("2027-01-05T10:00"), (["2027-01-04"], []))
+        self.conn.execute("DELETE FROM rounds")
+        untimed = self.booked("2027-01-04", "2027-01-02T09:00", source_id="2")
+        self.move(untimed, "2027-01-04T09:00", "rejected")
+        self.assertEqual(self.record("2027-01-05T10:00"), (["2027-01-04"], []))
+
+    def test_undo_of_the_closing_puts_it_back_on(self):
+        job = self.booked("2026-12-15T15:00", "2026-12-08T09:00")
+        with self.pressed("2026-12-08T09:05"):
+            before = tracking.before_change(self.conn, job)
+            store.set_status(self.conn, job, "withdrawn")
+            tracking.keep_undo(self.conn, job, before)
+        with mock.patch.object(tracking, "_too_long_ago", return_value=False):
+            tracking.undo(self.conn, job)
+        self.assertEqual(self.record("2026-12-21T09:00"), (["2026-12-15"], []))
+
+    def test_no_last_contact_and_no_interview_comes_of_one(self):
+        job = self.booked("2026-12-15T15:00", "2026-12-08T09:00")
+        self.move(job, "2026-12-08T09:05", "withdrawn")
+        self.assertNotIn(job, companies._touched(self.conn)[1])
+        row, = export.rows(self.conn)
+        self.assertEqual((row["Outcome"], row["First interview"]), ("You withdrew after a reply", ""))
+        with self.pressed("2026-12-20T09:00"):
+            interviews.add_round(self.conn, job, {"at": "2026-12-07T15:00", "kind": "phone_screen"})
+        self.assertEqual(companies._touched(self.conn)[1][job], "2026-12-07")
+        self.assertEqual(export.rows(self.conn)[0]["Outcome"], "You withdrew after an interview")
+
+
 class AContactsYear(Base):
     """A note logged for a day last January was counted this January (its line had no year)."""
 

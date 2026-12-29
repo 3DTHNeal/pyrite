@@ -9,6 +9,7 @@ import tempfile
 import tomllib
 import unittest
 import unittest.mock as mock
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from support import CFG, CODE_ROOT, FACTS_STILL_EXAMPLE, WORKSPACE, WORKSPACE_TODOS, Base
@@ -114,6 +115,65 @@ class Seed(unittest.TestCase):
     def test_a_day_written_without_quotes_is_a_day(self):
         said, todos = self.seed_said(b'[[application]]\ncompany = "Initech"\ntitle = "Engineer"\napplied_on = 2026-11-02\n')
         self.assertEqual((said, todos, self.statuses()), ("Added 1 existing application.", [], {"Initech": "applied"}))
+
+    def seed(self, *rows):
+        """What `pyrite seed` says of these applications, and each on record since: its company, place, status and day."""
+        (self.root / "profile" / "seed.toml").write_text("\n".join(
+            "[[application]]\n" + "\n".join(f'{key} = "{value}"' for key, value in row.items()) for row in rows), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.suppress(SystemExit):
+            cli.main(["seed"])
+        with contextlib.closing(store.connect(self.path)) as conn:
+            return out.getvalue(), sorted(tuple(row) for row in conn.execute(
+                "SELECT company, location, status, COALESCE(applied_day, '') FROM jobs"))
+
+    def add(self, **job):
+        with contextlib.closing(store.connect(self.path)) as conn:
+            fields = {"source_key": "manual", "source_id": "1", "first_seen": store.now(), "last_seen": store.now(), "status": "new", **job}
+            conn.execute(f"INSERT INTO jobs ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})", tuple(fields.values()))
+            conn.commit()
+
+    def test_every_application_is_recorded_or_named(self):
+        # One in another place, one on a prospect and one with a day to come were left out, or taken, without a word.
+        self.add(company="Harbor Tile", title="Tile Setter")
+        today = datetime.now().astimezone().date()
+        first, second, third, late = (str(today + timedelta(days=days)) for days in (-20, -13, -12, 300))
+        packer = {"company": "Marlow Packaging", "title": "Machine Operator"}
+        rows = ({**packer, "location": "Madison, WI", "applied_on": first}, {**packer, "location": "Verona, WI", "applied_on": second},
+                {"company": "Harbor Tile", "title": "Tile Setter", "applied_on": third},
+                {"company": "Typo Works", "title": "Fitter", "applied_on": late})
+        said, jobs = self.seed(*rows)
+        self.assertEqual(jobs, [("Harbor Tile", "", "applied", third), ("Marlow Packaging", "Madison, WI", "applied", first),
+                                ("Marlow Packaging", "Verona, WI", "applied", second)])
+        self.assertIn("Added 2 existing applications.\nRecorded as applied: Harbor Tile: Tile Setter, on job 1, which Pyrite already had.", said)
+        self.assertIn(f"Skipped Typo Works: Fitter, since its applied_on, {late}, hasn't come yet.", said)
+        self.assertEqual([todo["what"] for todo in doctor._seed_todos(self.root)],
+                         [f"applied_on for Typo Works: Fitter in profile/seed.toml, {late}, hasn't come yet."])
+        said, again = self.seed(*rows[:3])
+        self.assertEqual((said, again), ("Added 0 existing applications.\n", jobs))
+        said, again = self.seed(rows[0], rows[0])
+        self.assertEqual(again, jobs)
+        self.assertIn("Left out Marlow Packaging: Machine Operator, since profile/seed.toml has it twice.", said)
+
+    def test_one_on_record_already_isnt_added_again(self):
+        today = datetime.now().astimezone().date()
+        day, other = str(today - timedelta(days=20)), str(today - timedelta(days=9))
+        row = {"company": "Marlow Packaging", "title": "Machine Operator", "location": "Madison, Wisconsin", "applied_on": day}
+        sent = {"company": "Marlow Packaging", "title": "Machine Operator", "status": "applied", "applied_at": f"{day}T12:00:00+00:00", "applied_day": day}
+        for place in ("Madison, WI", "Madison", "", "Madison, WI, US"):
+            with self.subTest(place):
+                self.add(**sent, location=place)
+                said, jobs = self.seed(row)
+                self.assertEqual((said, len(jobs)), ("Added 0 existing applications.\n", 1))
+                said, jobs = self.seed({**row, "applied_on": other})
+                self.assertEqual(len(jobs), 1)
+                self.assertIn(f"Left out Marlow Packaging: Machine Operator, applied {other}, since job 1 has it as sent on {day}.", said)
+                self.path.unlink()
+        # One it brought in keeps to its own line once you've put its place right.
+        self.seed(row)
+        with contextlib.closing(store.connect(self.path)) as conn:
+            conn.execute("UPDATE jobs SET location = 'Monona, WI'")
+            conn.commit()
+        self.assertEqual(self.seed(row)[0], "Added 0 existing applications.\n")
 
     def test_a_folder_that_isnt_there_is_skipped_and_named_not_a_crash(self):
         (self.root / "profile" / "seed.toml").write_text(

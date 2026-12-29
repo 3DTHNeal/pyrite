@@ -38,7 +38,7 @@ def days(start: Any, end: Any) -> tuple[date | None, date | None]:
 
 def outcome(job: Any, interviewed: bool) -> str:
     """What came of an application that has ended, with how far it got, or "" for one still open. `interviewed` is
-    whether it got you an interview (interviews.interviewed)."""
+    whether it got you an interview that wasn't called off."""
     status = job["status"]
     if status == "accepted":
         return "Took the offer"
@@ -58,7 +58,7 @@ def outcome(job: Any, interviewed: bool) -> str:
 def rows(conn, start: date | None = None, end: date | None = None) -> list[dict[str, str]]:
     """Each application sent from `start` to `end`, both included, by the day it was here, oldest first."""
     found = []
-    talked, first_round = interviews.interviewed(conn), interviews.interview_days(conn, booked=True)
+    talked, first_round = interviews.interviewed(conn) - interviews.none_held(conn), interviews.interview_days(conn, booked=True)
     for job in conn.execute(f"SELECT * FROM jobs WHERE {store.SENT} ORDER BY applied_at, id"):
         applied = store.day_applied(job)
         if (start and applied < start) or (end and applied > end):
