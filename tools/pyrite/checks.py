@@ -2128,7 +2128,7 @@ def check_text(
         invented = number_findings(measured, known_numbers) if numbers_found else []
         judged = [*guard["unsupported"], *(pattern for pattern, _where in blocked),
                   *(rf"(?<!\w){re.escape(said)}(?!\w)" for said in (*novel, *borrowed, *(found.text.strip() for found in invented)))]
-        warnings += unlike_said_warnings([row for row in claimed_text.splitlines() if row.strip() not in exempt], _without_terms(sources, cfg), label,
+        warnings += unfound_warnings([row for row in claimed_text.splitlines() if row.strip() not in exempt], _without_terms(sources, cfg), label,
                                          judged, set_aside_text, warnings)
     warnings += tool_warnings(body, sources, "" if kind == "letter" else f"{posting}\n{written_from}", label, [*novel, *denied_terms, *borrowed, *employer_at])
     if borrowed:
@@ -4096,7 +4096,7 @@ def figure_warnings(body: str, sources: str, label: str) -> tuple[list[str], str
             if not (_roughly_given(figure, row, sources, quotes) if figure.kind == figures.SHARE else figures.holds(_figures_given(sources), figure)):
                 sentence = next((said for said in _sentences(row) if row[figure.start:figure.end] in said), row)
                 quoted = " ".join(_BULLET.sub("", sentence, count=1).replace("\u2044", "/").split())[:160]
-                other = f"it for that. They have it for something else: {quotes[0][:LIMIT_QUOTE]!r}" if quotes else "that"
+                other = f"it for that. They have it for something else: {quotes[0][:LIMIT_QUOTE]!r}" if quotes and not figure.rough else "that"
                 warnings.append(f"{label} gives {figure.said}, {figure.read()}, in {quoted!r}, and no line of your sources gives {other}. "
                                 "If it's true, add it to your fact bank; if not, change the line.")
         for q in figures.respelled(row):
@@ -5922,7 +5922,6 @@ _NO_JOB = re.compile(r"(?:keep\s+(?:in|up)|stay|talk|speak|think|hear|miss|meet|
                      r"want|see|admire|value|rely|wish|love|enjoy|like|understand|reali[sz]e|recogni[sz]e|credit|thank|owe|compare|plan|intend|count|bring|offer|draw|need|"
                      r"regret|appreciate|respect|recommend|refer|mention|describe|list|include|cite|attach|welcome|trust|find|consider|ask|say|tell|"
                      r"mean|care|carry)\b", re.I)
-_NO_JOB_ROOTS = frozenset(_root(_stem(word)) for word in re.findall(r"\w+", _NO_JOB.pattern) if len(word) > 3)
 _SURE_THAT = re.compile(r"\s*(?!\w+ing\b)[\w'’-]+\s+(?:that|the|this|my|your|our)\b")  # "I am confident the bench work at ... fits".
 _AT_THE_NAME = re.compile(r"(?:(?:\b(?:at|for|with|by|in|of)|^)\s+(?:the\s+)?|\bthe\s+|^\s*)$", re.I)
 _OPENS_WITH_IT = re.compile(r"(?:^|[,;:—–]\s*|\s(?:and|but)\s+)\W*(?P<lead>(?:[\w'’&/+#.-]+\s+){0,10}?)(?:at|with|for|in|of)\s+(?:the\s+)?$", re.I)
@@ -5956,15 +5955,36 @@ _WHO_DOES = re.compile(r"\bwho\s+(?:\w+ly\s+)?(?P<verb>[a-z]+s)\b(?P<rest>[^.;:]
 _MY_TEAM = re.compile(rf"\b[Mm]y\s+(?:team|staff|crew)(?:\s+of\s+\w+)?\s+(?:{_GOING_ON}\s+)?(?P<verb>[a-z]+s)\b")
 
 
-def _works_now(said: str) -> bool:
-    """Whether a sentence says you're at work now, with nobody named that it's for."""
-    if any(not _NOT_AT_WORK.match(m["what"]) for m in _GOES_ON.finditer(said)):
+# Family, friends and what's done for no pay.
+_AT_HOME = re.compile(r"\b(?:parents?|mother|father|mom|dad|brothers?|sisters?|uncle|aunt|cousins?|grand\w+|kids?|child(?:ren)?|sons?|daughters?|wife|"
+                      r"husband|partner['’]s|"
+                      r"family|friends?|neighbou?r\w*|church|volunteer\w*|hobby|weekends?|at\s+home|(?:in|at|through|during)\s+(?:high\s+school|"
+                      r"school|college))\b", re.I)
+# Leading people, or answering for a place, which is a job whatever the trade.
+_LEADS = re.compile(r"\b(?:lead|manag|runn?|supervis|direct|overs[ae]e|head|own|employed|responsible|in\s+charge)", re.I)
+_ITS_WAY = re.compile(r"\b(?:best|well|better|the\s+(?:same\s+)?way|by\s+\w+ing|by\s+example)\b", re.I)
+# What's done beside a job: "I coach a youth soccer team", "I write code on weekends".
+_BESIDE_A_JOB = re.compile(rf"{_AT_HOME.pattern}|\b(?:youth|teen\w*|soccer|football|baseball|softball|basketball|hockey|little\s+league|league|"
+                           rf"scouts?|clubs?|choir|band|troops?|"
+                           r"shelter|pantry|food\s+(?:bank|drive)|charity|open[- ]source|meet-?ups?|(?:satur|sun)days?|evenings|condo|household|"
+                           r"side\s+projects?|for\s+fun)\b", re.I)
+
+
+def _works_now(said: str, record: str) -> bool:
+    """Whether a sentence says you're at work now, with nobody named that it's for: leading people, or what your record has you doing."""
+    if _BESIDE_A_JOB.search(said):
+        return False
+    held = _roots_on_record(_fact_rows(record))
+
+    def a_job(did: str) -> bool:
+        return not _ITS_WAY.search(did) and (bool(_LEADS.match(did)) or len((_said_roots(did) - _MADE_ROOTS) & held) > 1)
+    if any(not _NOT_AT_WORK.match(m["what"]) and a_job(m["what"]) for m in _GOES_ON.finditer(said)):
         return True
     for m in _MY_TEAM.finditer(said):
         if m["verb"] not in ("was", "has", "always", "says", "plus") and not _past(m["verb"]):
             return True
     for m in _WHO_DOES.finditer(said):
-        if m["verb"] not in ("was", "has", "is", "always") and _WITH_PEOPLE.match(m["rest"].strip()):
+        if m["verb"] not in ("was", "has", "is", "always") and _WITH_PEOPLE.match(m["rest"].strip()) and a_job(m["verb"] + m["rest"]):
             return True
     for m in _I_DO.finditer(said):
         rest = re.split(r"[.;:]|,?\s+(?:but|because|since|so|when|while|after|if|and\s+I|where|as)\b", said[m.end():m.end() + 120])[0]
@@ -5972,13 +5992,13 @@ def _works_now(said: str) -> bool:
         if m["short"] in ("'m", "’m") or m["verb"] == "am":
             what = re.sub(rf"^\s*(?:{_GOING_ON},?\s+)?", "", f"{m['verb']} {rest.strip()}" if m["short"] else rest)
             act = re.match(rf"{_AN_ACT}\w+ing\b", what, re.I)
-            if (act and (now or _WITH_PEOPLE.search(what)) and not _NOT_AT_WORK.match(what) and not _past(what.split()[0])
+            if (act and (now or _WITH_PEOPLE.search(what)) and not _NOT_AT_WORK.match(what) and not _past(what.split()[0]) and a_job(what)
                     or now and re.match(r"(?:an?|the)\s+(?!former)", what) and _ENDS_IN_A_TITLE.search(what)):
                 return True
         # "I make the team faster" is no job, and "I lead the team" is.
-        elif _does_now(m, "") and not _NOT_WORK.match(m["verb"]) and m["verb"] != "hold" and (now or _WITH_PEOPLE.match(rest.strip()) and (
-                not re.match(r"\s*the\b", rest) or re.match(r"(?:lead|manage|run|supervise|direct|oversee|head)\b", m["verb"]))
-                or m["verb"] == "work" and re.match(r"\s+(?:full|part)[- ]time\b", rest)):
+        elif _does_now(m, "") and not _NOT_WORK.match(m["verb"]) and m["verb"] != "hold" and (
+                m["verb"] == "work" and re.match(r"\s+(?:full|part)[- ]time\b", rest) or a_job(m["verb"] + rest) and (
+                    now or _WITH_PEOPLE.match(rest.strip()) and (not re.match(r"\s*the\b", rest) or _LEADS.match(m["verb"])))):
             return True
     return False
 
@@ -6123,7 +6143,7 @@ def still_there_warnings(rows: Iterable[str], record: str, label: str, set_aside
             if there:
                 warnings.append(f"{label} says you still work at {there[0]} in {quoted!r}, and your record has you leaving in {there[1]}. "
                                 "Put it in the past, or correct your record.")
-            elif over and (_MY_POST.search(said) or _works_now(said)):
+            elif over and (_MY_POST.search(said) or _works_now(said, record)):
                 warnings.append(f"{label} speaks of a job you have now in {quoted!r}, and your record has the last one ending in {over}. "
                                 "Put it in the past, or correct your record.")
     return list(dict.fromkeys(warnings))
@@ -6649,42 +6669,80 @@ def unlike_warnings(rows: Iterable[str], sources: str, label: str, patterns: lis
 
 # What a letter's or an answer's sentence says you did: "I" or "we" with a verb in the past, or that verb opening an answer.
 _WE_DID = re.compile(rf"\b(?:I|we|We)(?:['’]ve|\s+have)?(?:\s+{_ADVERB})*\s+(?P<verb>[a-z][\w'’-]*)|^\W*(?P<opens>[A-Z][a-z'’-]+)\b")
-# When, how many and that it was work, which says nothing of what the work was.
-_OF_ANY_JOB = _said_roots("work worked working job jobs role career month months year years week weeks day time times later earlier before after first last "
-                          "left spent took made another other each every one two three four five six seven eight nine ten eleven twelve twenty")
+# Work done for somebody or put before them, by the root of its verb. What you learned, saw, used or were part of says less.
+_FOR_OTHERS = frozenset(map(_root, [
+    "build", "rebuild", "rebuilt", "design", "redesign", "develop", "create", "write", "rewrite", "rewrote", "launch", "ship", "sell", "founded",
+    "co-founded", "open", "sign", "negotiate", "secure", "win", "publish", "author", "co-author", "present", "speak", "give", "lead", "manage", "run",
+    "direct", "consult", "advise", "audit", "implement", "migrate", "install", "deliver", "raise", "save", "land", "train", "serve", "invent", "patent",
+    "license", "acquire", "produce", "edit", "supply", "represent"]))
+# A publication, an award, a product or a business somebody else runs. Each is said the same in any trade, and a record that has one names it.
+# "The new software" and "our clinic" are where you worked, so neither counts, and a business only as one of others: "a bank", "restaurants".
+_PUBLIC = (r"(?:papers?|articles?|textbooks?|books?(?=\s+(?:on|about|called|titled)\b|\W*$)|stud(?:y|ies)|journals?|patents?|keynotes?|conferences?|"
+           r"documentar(?:y|ies)|awards?|prizes?|medals?|grants?|"
+           r"software|platforms?|apps?|curricul(?:um|a)|campaigns?|start-?ups?|mergers?)")
+_BUSINESS = (r"(?:compan(?:y|ies)|corporations?|banks?|airlines?|hospitals?|clinics?|agenc(?:y|ies)|firms?|chains?|universit(?:y|ies)|governments?|nonprofits?|"
+             r"manufacturers?|retailers?|restaurants?|hotels?|factor(?:y|ies)|plant|(?<=\w\s)(?<!ing\s)plants|distributors?|clients?|insurers?|pharmac(?:y|ies)|brands?|districts?|studios?)")
+_CLAIMED_THING = re.compile(rf"(?<![\w'’-])(?:(?P<thing>{_PUBLIC})(?!\s+(?:clubs?|fairs?|drives?|reports?|shel(?:f|ves)|lists?|guides?|halls?|groups?|"
+                            rf"orders?|charts?)\b)|"
+                            rf"(?P<business>{_BUSINESS}))(?![\w'’-])", re.I)
+_WON = re.compile(r"(?:award|prize|medal)s?", re.I)
+_ONE_OF_THEM = re.compile(r"\b(?:an?|other|several|many|some|few|dozens\s+of|hundreds\s+of|\d+|two|three|four|five|six|seven|eight|nine|"
+                          r"ten)\s+(?:[\w'’-]+\s+){0,3}$", re.I)
+_THEIR_OWN = re.compile(r"(?:\b(?:the|our|my|its|his|her|their|this|that|each|every|whole|same)|\w['’]s?)\s+(?:[\w'’-]+\s+){0,2}$", re.I)
+_CLAIM_ENDS = re.compile(r"[;:—]|\b(?:when|because|after|before|while|until|since|so|if|but|though|although|where|than|like|instead)\b", re.I)
+# Where it was, not what it was: "I trained at a hospital", "I wrote to three companies".
+_ONLY_WHERE = re.compile(r"\s+(?:at|in|from|with|to|near|through)\b", re.I)
 _OF_THE_READER = re.compile(r"\b(?:you|yours?|this\s+(?:letter|note|form|application|answer))\b", re.I)
 
 
-def unlike_said_warnings(rows: Iterable[str], sources: str, label: str, patterns: list[str], set_aside_text: Callable[[str], str],
-                         given: Iterable[str] = ()) -> list[str]:
-    """The same as unlike_warnings for a sentence of a letter or an answer that says what you did. Such a sentence is told in its own words, so
-    it's named only where no line of the sources shares two words with it and three of its words are in none of them. What you thought or
-    liked, what you haven't done and what's about the reader is no such claim. A sentence a warning of `given`
-    quotes already is said once."""
+def _not_on_record(claim: str, held: frozenset[str]) -> list[str]:
+    """The publications, awards, products and businesses that a claim of work names and the record doesn't, each as the claim has it."""
+    found: list[str] = []
+    for m in _CLAIMED_THING.finditer(claim):
+        name, before = m[0], claim[max(0, m.start() - 60):m.start()]
+        if not _WON.fullmatch(name) and not _ONE_OF_THEM.search(before) and (_THEIR_OWN.search(before) or m["business"] and not name.endswith("s")):
+            continue
+        root = _root(_stem(name))
+        if root not in held and not any(len(root) >= 5 and other.startswith(root) or len(other) >= 5 and root.startswith(other) for other in held):
+            found.append(f'"{name.lower()}"')
+    return list(dict.fromkeys(found))
+
+
+def unfound_warnings(rows: Iterable[str], sources: str, label: str, patterns: list[str], set_aside_text: Callable[[str], str],
+                     given: Iterable[str] = ()) -> list[str]:
+    """A warning for each sentence of a letter or an answer that says you did work with something out in the world that the record never
+    names: a paper, an award, an app, a client. A letter tells much that no record has, such as what you noticed or how you came to the work,
+    so nothing else in one is asked about. A sentence a warning of `given` quotes already is said once."""
     known = _fact_rows(sources)
     if len(known) < FEW_FACTS:
         return []
+    held = _roots_on_record(known)
     warnings: list[str] = []
     for row in rows:
         if row.lstrip().startswith(("#", "= ", "@ ")) or DATE_LINE.fullmatch(row.strip()):
             continue
         for sentence in _sentences(_BULLET.sub("", row, count=1)):
-            did = [m for m in _WE_DID.finditer(sentence) if m["verb"] or label == "Answer"]
-            verbs = [(m["verb"] or m["opens"]).lower() for m in did]
-            if (not any(_past(verb) and _root(_stem(verb)) not in _NO_JOB_ROOTS for verb in verbs) or _OF_THE_READER.search(sentence)
-                    or _DENIES.search(sentence) or any(mentions(pattern, sentence) for pattern in patterns)):
+            if (not _CLAIMED_THING.search(sentence) or _OF_THE_READER.search(sentence) or _AT_HOME.search(sentence) or _DENIES.search(sentence)
+                    or any(mentions(pattern, sentence) for pattern in patterns)):
                 continue
-            said = frozenset(root for root in _said_roots(set_aside_text(sentence)) if not root[0].isdigit()) - _OF_ANY_JOB
-            if len(said) > 3 and len(said - _roots_on_record(known)) > 2 and max(len(said & one) for one in _each_rows_roots(known)) < 2 and not any(
-                    " ".join(sentence.split())[:60] in one for one in given):
-                warnings.append(f"{label} says {' '.join(sentence.split())[:160]!r}, and no line of your sources says anything like it. "
-                                "If the line is true, add it to your fact bank; if not, take it out.")
+            said = set_aside_text(sentence)
+            missing: list[str] = []
+            for m in _WE_DID.finditer(said):
+                verb = (m["verb"] or m["opens"]).lower()
+                holds = verb == "hold" and re.match(r"[^.,;]{0,30}\bpatents?\b", said[m.end():])
+                if not m["verb"] and label != "Answer" or not holds and (not _past(verb) or _root(verb) not in _FOR_OTHERS):
+                    continue
+                if verb not in ("spoke", "presented", "consulted") and _ONLY_WHERE.match(said, m.end()):
+                    continue
+                missing += _not_on_record(_CLAIM_ENDS.split(said[m.end():m.end() + MEASURE_REACH], maxsplit=1)[0], held)
+            if missing and not any(" ".join(sentence.split())[:60] in one for one in given):
+                warnings.append(f"{label} says {' '.join(sentence.split())[:160]!r}, and Pyrite can't find {_or(list(dict.fromkeys(missing))[:4])} on your "
+                                "record. If the line is true, add it to your fact bank; if not, take it out.")
     return list(dict.fromkeys(warnings))
 
 
-@functools.lru_cache(maxsize=16)
-def _each_rows_roots(known: tuple[_Fact, ...]) -> tuple[frozenset[str], ...]:
-    return tuple(_said_roots(one.said) for one in known)
+def _or(said: list[str]) -> str:
+    return " or ".join(filter(None, (", ".join(said[:-1]), said[-1])))
 
 
 def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None = None,

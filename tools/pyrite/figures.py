@@ -23,7 +23,7 @@ MULTIPLE, SHARE, NUMBER, SUM = "multiple", "share", "number", "sum"
 class Figure(NamedTuple):
     """One figure: where it stands in its line, as it's written, and what it is. A share is a part of one, and a sum
     is known only by how many figures long it is. A share said to be more than, nearly or about its amount may be any from
-    `low` to `high`, and one that something was cut `to` is what's left of it."""
+    `low` to `high`, and one that something was cut `to` is what's left of it. A `rough` one gives no amount, "most of"."""
     start: int
     end: int
     said: str
@@ -32,11 +32,14 @@ class Figure(NamedTuple):
     low: float = 0
     high: float = 0
     left: bool = False
+    rough: bool = False
 
     def read(self) -> str:
         """What the figure is, as a warning says it."""
         if self.kind == SUM:
             return f"a sum {self.amount:.0f} figures long"
+        if self.rough:
+            return "or over half" if self.low < 0.6 else "or close to all"
         if self.kind == SHARE:
             return f"or {int(100 * self.amount + 0.5)}%"
         return f"or {self.amount:,.12g}{'x' if self.kind == MULTIPLE else ''}"
@@ -91,6 +94,36 @@ _WHILE = re.compile(rf"\b(?:for|in|within|over|last|past|next|first|final|after|
 _NAMES = re.compile(r"\b(?:phase|tier|level|type|class|stage|version|page|part|step|gen|generation|group|category|grade|season|section|"
                     r"question|SIL|ASIL)s?\s+$", re.I)
 NEAR = 40  # How far before and after a figure is read for what it says.
+
+# "Most of the people I hired had been promoted" and "resolved nearly all of our open tickets": a share in a word, of what came of the work. What
+# most of them were or did all day, "most of my patients were elderly", is no result, nor is most of a time or of one thing.
+_MOST = re.compile(r"\b(?P<said>(?P<all>(?:nearly|almost|virtually|practically)\s+(?:all|every\s+one))(?:\s+of)?|(?:the\s+)?(?:(?:vast|great|"
+                   r"large)\s+)?majority\s+of|most\s+of)\s+"
+                   r"(?:(?:the|our|my|its|their|those|these)\s+)?(?:(?!of\b)[\w'’-]+\s+){0,2}?"
+                   r"(?!(?:years|days|weeks|months|hours|nights|mornings|afternoons|evenings|weekends|holidays|summers|winters|times)\b)"
+                   r"(?:[\w'’-]+[^\Ws]s|people|children|women|men|staff)\b", re.I)
+_CAME_OF_IT = (r"(?:promoted|stayed|passed|improved|said(?!\s+(?:the\s+same|so|it|yes|no|hello)\b)|reported|returned|recovered|renewed|re-?signed|"
+               r"finished|completed|graduated|adopted|switched|retained|exceeded|beat|"
+               r"reached|gained|dropped|fell|rose|grew|closed|resolved|solved|approved|accepted|funded|certified|licensed|rated|recommended|won|doubled|tripled|"
+               r"eliminated|automated|converted|cleared|cured|hired|placed\s+in|met\s+(?:their|the|our)|came\s+back|went\s+on\s+to|moved\s+(?:up|on\s+to|into))")
+_RESULT_AFTER = re.compile(rf"[^.;:]{{0,80}}?(?<!\bI )(?<!\bwe )(?<!\b[Ww]ho )\b{_CAME_OF_IT}\b", re.I)
+_RESULT_BEFORE = re.compile(r"(?:\b(?:I|we|and|we['’]ve|I['’]ve|have)\s+(?:\w+ly\s+)?|^\W*)(?:automated|eliminated|removed|resolved|solved|closed|"
+                            r"cleared|retained|kept|converted|"
+                            r"won\s+back|recovered|renewed|promoted|cut|replaced|collected)\s+$", re.I)
+_OPENS_CLAUSE = re.compile(r"(?:^\W*|[,;:—–]\s*|\b(?:and|but|that|so|where|because|until|which|when|while|then|now|today)\s+"
+                           r"|^\W*(?:by|within|in|after|at|since|over|last|this)\b[^.;:]{0,30}\s)$", re.I)
+# How a source says such a share, or one that makes it true: "every order went out the same day".
+_ROUGHLY = re.compile(r"\b(?:(?P<all>(?:(?:nearly|almost|virtually|practically)\s+)?(?:all|every|each|everyone))|most|majority)\b", re.I)
+
+
+def _in_a_word(text: str) -> Iterator[Figure]:
+    """The shares a line gives in a word, of what came of the work."""
+    for m in _MOST.finditer(text):
+        before = text[max(0, m.start() - NEAR):m.start()]
+        if _RESULT_BEFORE.search(before) or _OPENS_CLAUSE.search(before) and _RESULT_AFTER.match(text, m.end()):
+            low, amount = (0.85, 0.95) if m["all"] else (0.5, 0.75)
+            yield Figure(m.start("said"), m.end("said"), m["said"].lower(), SHARE, amount, low, 1.0, rough=True)
+
 
 _MONEY = re.compile(r"(?P<sign>[$€£])\s?(?P<money>\d{1,3}(?:\.\d{3}){2,4}|\d{2,3}\.\d{3}|\d\.000)(?![\d,]|\.\d)")
 _DOTTED = re.compile(r"(?<![\w.,$€£-])(?<![$€£] )(?P<dotted>\d{1,3}(?:\.\d{3}){2})(?![\w-]|[.,]\d)")
@@ -164,6 +197,7 @@ def _found(text: str) -> Iterator[Figure]:
     for m in _WORD_TIMES.finditer(text):
         yield Figure(m.start(), m.end("word") + len(" times"), text[m.start():m.end("word") + len(" times")], MULTIPLE, _ONES.get(m["word"].lower(), 10))
     yield from _shares(text)
+    yield from _in_a_word(text)
     for pattern, name in ((_MONEY, "money"), (_DOTTED, "dotted"), (_UNDERSCORED, "under")):
         for m in pattern.finditer(text):
             yield Figure(m.start(), m.end(), m[0], NUMBER, float(re.sub(r"[._]", "", m[name])))
@@ -175,7 +209,8 @@ def _found(text: str) -> Iterator[Figure]:
 
 
 # What each figure has in it, so a line with none is passed by at once.
-_ANY = re.compile(r"fold\b|[x×]\d|\btimes\b|-times|hal(?:f|ves)\b|(?:third|quarter|fourth|fifth|sixth|seventh|eighth|ninth|tenth)s?\b|"
+_ANY = re.compile(r"fold\b|[x×]\d|\btimes\b|-times|hal(?:f|ves)\b|\bmost\s+of\b|\bmajority\s+of\b|\b(?:all|every\s+one)\b|(?:third|quarter|fourth|"
+                  r"fifth|sixth|seventh|eighth|ninth|tenth)s?\b|"
                   r"\d\s?[/⁄]\s?\d|\d\.\d{3}|\d_\d|figure|\d[Oo]", re.I)
 
 
@@ -278,6 +313,7 @@ class Given(NamedTuple):
     shares: tuple[float, ...]
     numbers: frozenset[float]
     sums: frozenset[int]
+    roughly: tuple[float, ...] = ()
 
 
 _WORD_MULTIPLE = re.compile(r"\b(?:(?P<two>doubl\w+|twice)|(?P<three>tripl\w+|thrice)|(?P<four>quadrupl\w+)|(?P<half>halv\w+|half))\b", re.I)
@@ -330,9 +366,13 @@ def given(sources: str, dates: re.Pattern[str] | None = None) -> Given:
     shares: set[float] = set()
     numbers: set[float] = set()
     sums: set[int] = set()
+    roughly: set[float] = set()
     for row in sources.splitlines():
         found = quantities(row)
+        roughly.update(1.0 if m["all"] else 0.75 for m in _ROUGHLY.finditer(row))
         for figure in _found(row):
+            if figure.rough:
+                continue
             said.add(_plain(figure.said))
             {MULTIPLE: multiples, SHARE: shares, NUMBER: numbers, SUM: sums}[figure.kind].add(figure.amount)  # type: ignore[attr-defined]
         shares.update(figure.amount for figure in _shares(row, sure=True))
@@ -373,7 +413,7 @@ def given(sources: str, dates: re.Pattern[str] | None = None) -> Given:
                 if low > 0 and _part_of_whole(row, beside, i, sizes):
                     shares.update((low / high, 1 - low / high))
                     multiples.add(high / low)
-    return Given(frozenset(said), tuple(sorted(multiples)), tuple(sorted(shares)), frozenset(numbers), frozenset(sums))
+    return Given(frozenset(said), tuple(sorted(multiples)), tuple(sorted(shares)), frozenset(numbers), frozenset(sums), tuple(sorted(roughly)))
 
 
 def _size(amount: float, measured: units.Amount | None) -> float:
@@ -382,6 +422,8 @@ def _size(amount: float, measured: units.Amount | None) -> float:
 
 def holds(sources: Given, figure: Figure) -> bool:
     """Whether the sources give the figure in some form: a share to the nearest percent either way, so 66% is two thirds."""
+    if figure.rough:
+        return about(sources, figure)
     if _plain(figure.said) in sources.said:
         return True
     if figure.kind == SHARE:
@@ -393,6 +435,8 @@ def holds(sources: Given, figure: Figure) -> bool:
 
 def _as_said(sources: Given, figure: Figure) -> Iterable[float]:
     """The shares the sources give, and for a figure that something was cut to, what each of them leaves."""
+    if figure.rough:
+        return [*sources.shares, *sources.roughly]
     return [*sources.shares, *(1 - share for share in sources.shares)] if figure.left else sources.shares
 
 

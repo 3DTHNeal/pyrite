@@ -710,56 +710,77 @@ class Overdue(unittest.TestCase):
                 assert_linear(self, lambda n, piece=piece: checks.overdue_warnings(piece * n, "Resume", self.TODAY), 2000)
 
 
-class UnlikeAnythingSaid(unittest.TestCase):
-    """A letter's or an answer's sentence saying you did a thing the record has nothing like. It's told in its own words, so most ways to tell a true
-    thing are quiet, and it only ever warns."""
+class NotOnRecord(unittest.TestCase):
+    """A letter's or an answer's sentence saying you did work with something out in the world that your record never names: a paper, an award, an
+    app, a client. A letter also tells much that's true and on no record, so all else is left alone, and it only ever warns."""
 
-    MADE_UP = ("I negotiated supplier contracts that saved two plants from closing.", "I rewrote the payroll system for a hospital group.",
-               "I gave keynote talks at three robotics conferences.", "I published a paper on battery chemistry.", "We won the national design award twice.",
-               "I trained nurses on the infusion pump software.", "I've audited pharmacies and written up what they stored wrongly.",
-               "I handled press interviews after the recall.")
-    TOLD = ("I managed a team of 7 firmware and test engineers.", "I built the hardware-in-the-loop bench that now runs 212 tests on every merge.",
-            "We ran those tests on each merge, which kept bad builds off the robots.", "Before that I spent five years at Lakeshore Instruments writing embedded software.",
-            "I replaced a PID loop someone had tuned by hand with a calibrated model.", "I traced a slow boot to how the controller loaded, and got it down to 9 seconds.",
-            "I hired 4 engineers, and 2 of them were promoted.", "I left Northbridge Robotics in October 2026.", "I kept my hands in the code the whole time I managed.",
-            "I worked with test engineers daily.", "I put the tests where the team would see them fail.", "My team owned the motor-control firmware.")
-    NO_SUCH_CLAIM = ("I heard about the role from a former colleague.", "I read your posting twice, and the bench work caught my eye.", "I have never worked in medical devices, but I learn fast.",
-                     "I thought about what your team needs in its first six months.", "I enjoyed the days when I could walk down to the floor and watch the robots run.",
-                     "Patients trust a pharmacy that explains its paperwork.", "I would like to publish a paper on battery chemistry one day.")
+    MADE_UP = (("I negotiated supplier contracts that saved two plants from closing.", ("plants",)), ("I rewrote the payroll system for a hospital group.", ("hospital",)),
+               ("I gave keynote talks at three robotics conferences.", ("keynote", "conferences")), ("I published a paper on battery chemistry.", ("paper",)),
+               ("We won the national design award twice.", ("award",)), ("I've audited pharmacies and written up what they stored wrongly.", ("pharmacies",)),
+               ("I shipped firmware for infusion pumps used in hospitals.", ("hospitals",)), ("I designed the mobile app for an airline.", ("airline",)),
+               ("I hold a patent on gear teeth.", ("patent",)), ("I consulted for law firms on storage.", ("firms",)), ("I wrote a book on lean warehousing.", ("book",)),
+               ("I founded a startup that sold to a larger company.", ("startup", "company")), ("We launched a skincare line sold in pharmacies.", ("pharmacies",)))
+    # True of somebody with the record they're beside, though it says none of them.
+    NURSE = ("- Ran the unit's flu clinic", "- Trained 6 new nurses", "- Cared for 5 patients a shift", "- Charted vitals", "- Bathed and fed residents", "- Ran a register",
+             "- B.S. in Nursing, State University, 2014")
+    CREW = ("- Led a crew of 9 on second shift", "- Routed 14 trucks a day", "- Rewrote the pick list so orders ship the same day", "- Picked 120 lines an hour",
+            "- Counted stock each month", "- High school diploma, 2013")
+    TRUE = ((NURSE, ("I took over the flu clinic when nobody else wanted it.", "I taught new nurses to look at the person before the monitor.",
+                     "I started as an aide, and I earned my nursing degree at night.", "I moved from a register to a hospital floor in two years.",
+                     "I sat with families on the hardest days and explained what came next.", "I caught a medication error before it reached a patient.",
+                     "I volunteered at a food pantry during the pandemic.", "I decided to become a nurse after my grandmother's stroke.",
+                     "I gave a short talk to the new hires on hand washing.", "I trained the whole unit on the new software.", "I trained at a hospital across town.",
+                     "I opened the clinic doors at six so shift workers could come.", "I handled angry visitors without calling security.")),
+            (CREW, ("I built a shelf for the scanners so nobody lost one again.", "I designed a simple board that showed which trucks were waiting.",
+                    "I wrote the closing checklist that is still taped to the door.", "I saved the company a trailer rental by moving two racks.",
+                    "I drove a forklift in the rain more nights than I can count.", "I built my first website for my uncle's restaurant.", "I ran a book club at lunch.",
+                    "I managed three people twice my age and learned from all of them.", "I negotiated with drivers who wanted to jump the line.")),
+            (tuple(SOURCES.splitlines()), (
+                "I managed a team of 7 firmware and test engineers.", "I built the hardware-in-the-loop bench that now runs 212 tests on every merge.",
+                "We ran those tests on each merge, which kept bad builds off the robots.", "Before that I spent five years at Lakeshore Instruments writing embedded software.",
+                "I sketched the first version on a whiteboard with two mechanics.", "I wrote the document new hires still read in their first week.",
+                "I presented our results to the board twice.", "I turned down a promotion to stay close to the code.", "I rebuilt an old motorcycle, wiring harness and all.",
+                "I wrote firmware for the small motors in the wheels.", "I presented the failure to our customers in person.", "I handled press interviews after the recall.")))
+    NO_SUCH_CLAIM = ("I heard about the role from a former colleague.", "I read your posting twice, and the bench work caught my eye.", "I have never worked for a hospital, but I learn fast.",
+                     "I met two of your engineers at a conference in May.", "I launched an app like yours once.", "Patients trust a pharmacy that explains its paperwork.",
+                     "I would like to publish a paper on battery chemistry one day.", "I read a book on gears.")
 
     def said(self, line, kind, sources=SOURCES):
         errors, warnings = checks.check_text(line, kind, CFG, sources, "Acme", "Staff Engineer", record=SOURCES)
-        return [one for one in warnings if "anything like it" in one], errors
+        self.assertFalse([one for one in warnings if "anything like it" in one])
+        return [one for one in warnings if "Pyrite can't find" in one], errors
 
-    def test_what_the_record_has_nothing_like_warns_and_blocks_nothing(self):
-        for line in self.MADE_UP:
+    def test_what_the_record_never_names_warns_by_its_name_and_blocks_nothing(self):
+        for line, names in self.MADE_UP:
             for kind in ("letter", "answer"):
                 with self.subTest(line, kind=kind):
-                    found, _errors = self.said(line, kind)
-                    self.assertEqual(len(found), 1)
-                    self.assertIn(line, found[0])
+                    found, errors = self.said(line, kind)
+                    self.assertEqual([re.findall(r'"([^"]+)"', one.partition("Pyrite can't find")[2]) for one in found], [list(names)])
+                    self.assertFalse([error for error in errors if "can't find" in error])
+        self.assertEqual(self.said("I published a paper on battery chemistry.", "letter")[0], [
+            "Cover letter says 'I published a paper on battery chemistry.', and Pyrite can't find \"paper\" on your record. If the line is true, add it to your "
+            "fact bank; if not, take it out."])
 
-    def test_a_true_thing_told_in_other_words_and_what_claims_nothing_are_quiet(self):
-        for line in (*self.TOLD, *self.NO_SUCH_CLAIM):
-            for kind in ("letter", "answer"):
-                with self.subTest(line, kind=kind):
-                    self.assertEqual(self.said(line, kind)[0], [])
+    def test_a_true_line_and_one_that_claims_no_such_thing_are_quiet(self):
+        for record, lines in (*self.TRUE, (tuple(SOURCES.splitlines()), self.NO_SUCH_CLAIM)):
+            for line in lines:
+                for kind in ("letter", "answer"):
+                    with self.subTest(line, kind=kind):
+                        self.assertEqual(self.said(line, kind, "\n".join(record))[0], [])
 
-    def test_a_short_record_leaves_when_and_that_it_was_work_alone(self):
-        short = "\n".join(("- Ran the front office and booked patients for 3 dentists", "- Led a crew of 9 on the packing line", "- Kept the line's safety log",
-                           "- Trained new packers", "- Routed 14 trucks a day", "- Answered drivers' calls overnight", "Fabrikam Foods"))
-        for line, count in (("I have worked in food packing for ten years.", 0), ("The job I left in 2024 taught me patience.", 0),
-                            ("Five years ago I moved to another city.", 0), ("I published a paper on battery chemistry.", 1)):
+    def test_a_record_that_names_it_in_any_form_settles_it(self):
+        for fact, line in (("Published 2 papers on gears", "I published a paper on battery chemistry."), ("Sold to 40 hospitals", "I sold pumps to a hospital."),
+                           ("Ran campaigns for 3 agencies", "I launched a campaign for an agency.")):
             with self.subTest(line):
-                self.assertEqual(len(self.said(line, "letter", short)[0]), count)
+                self.assertEqual(self.said(line, "letter", f"{SOURCES}\n- {fact}")[0], [])
 
     def test_too_short_a_record_to_judge_by_says_nothing(self):
-        self.assertEqual(self.said(self.MADE_UP[0], "letter", "- Wrote firmware in C\n")[0], [])
+        self.assertEqual(self.said(self.MADE_UP[0][0], "letter", "- Wrote firmware in C\n")[0], [])
 
     def test_a_long_letter_takes_linear_time(self):
-        for piece in ("I published a paper on battery chemistry. ", "I published papers ", "I have "):
+        for piece in ("I published a paper on battery chemistry. ", "I published papers ", "I have ", "I built two large new ", "I sold a "):
             with self.subTest(piece):
-                assert_linear(self, lambda n, piece=piece: checks.unlike_said_warnings([piece * n], SOURCES, "Cover letter", [], str), 40)
+                assert_linear(self, lambda n, piece=piece: checks.unfound_warnings([piece * n], SOURCES, "Cover letter", [], str), 40)
 
 
 class StillThere(unittest.TestCase):
@@ -842,7 +863,8 @@ class StillThere(unittest.TestCase):
         "I manage 12 people and two shifts.", "Firmware manager who leads a team of 7.", "My team ships firmware every two weeks.",
         "My team of 7 currently runs the bench.", "Today I supervise six technicians.", "I run three stores.", "I am now the operations manager.",
         "I work full time as a manager.", "I am currently responsible for two sites.", "In the lab I currently own the release process.",
-        "I write firmware and currently lead a team of 7.", "Practice manager, now overseeing 3 clinics.", "I supervise a crew of 14.")
+        "I write firmware and currently lead a team of 7.", "Practice manager, now overseeing 3 clinics.", "I supervise a crew of 14.",
+        "I currently write motor-control firmware for robots.")
     # Out of work, and saying what you do for a living, what you want, or what you do besides.
     NOT_AT_WORK = (
         "I write motor-control firmware, and I make the team around it faster.", "I build test benches.", "I am a firmware engineer.", "I am currently looking for a new role.",
@@ -855,7 +877,12 @@ class StillThere(unittest.TestCase):
         "I can start now.", "Firmware engineer with 14 years on robots.", "Manager experienced in leading teams of 7.", "I see a team that ships.", "I want to manage people again.",
         "I hope to lead a team.", "I was managing a team of 7 when we launched.", "I am the person a team calls at 2 a.m.", "I still write code every week.",
         "I am relocating to Madison now.", "I keep a small lab at home.", "I manage by asking questions.", "I run marathons.", "I write clear handoffs for the next shift.",
-        "Your team now runs on three sites, which is why I am writing.", "I am currently between jobs.", "I am finishing a course now.", "I meet people where they are.")
+        "Your team now runs on three sites, which is why I am writing.", "I am currently between jobs.", "I am finishing a course now.", "I meet people where they are.",
+        # Beside a job, or how you'd do one.
+        "I coach a youth soccer team of 12.", "I currently write open-source code on weekends.", "I lead a team best when I write code too.",
+        "I run a team the way I run a test bench: with data.", "I build small robots at home these days.", "I currently teach Sunday school to a group of ten.",
+        "I train a crew of volunteers at the shelter.", "I currently restore old trucks.", "I currently play on two teams.", "I organize a crew of friends for trail cleanup.",
+        "I run a meetup for 3 teams of developers.", "I currently help two neighbors with their taxes.", "I mentor three interns through a course.")
 
     def test_work_said_as_going_on_warns_only_once_every_job_is_over(self):
         for line in self.NOT_AT_WORK:
