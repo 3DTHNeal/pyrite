@@ -256,11 +256,18 @@ def undo_round(conn, job_id: int, round_id: int, moment: datetime | None = None)
     number = conn.execute("INSERT INTO rounds (id, job_id, at, kind, with_whom, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                           (number, *(row[name] for name in ("job_id", "at", "kind", "with_whom", "notes", "created_at")))).lastrowid
     names = {f"round-{round_id}": f"round-{number}"}
+    # One left that day which the removal left off, and which has no note now, had its interview put back on the record since,
+    # so there it stays, this round with it.
+    that_day = str(row["at"])[:10]
+    noted = {activity for (activity,) in conn.execute("SELECT activity FROM work_search_off WHERE day = ?", (that_day,))}
+    beside = {f"round-{each}" for each in day_rounds(conn, number, that_day)}
+    put_back = any(activity in beside and activity not in noted for activity, _day, _at in after["off"])
     for activity, day, _at in after["off"]:
         if [activity, day] not in [entry[:2] for entry in before["off"]]:
             conn.execute("DELETE FROM work_search_off WHERE activity = ? AND day = ?", (activity, day))
-    conn.executemany("INSERT OR IGNORE INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)",
-                     [(names.get(activity, activity), day, at) for activity, day, at in before["off"]])
+    if not put_back:
+        conn.executemany("INSERT OR IGNORE INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)",
+                         [(names.get(activity, activity), day, at) for activity, day, at in before["off"]])
     conn.execute("DELETE FROM events WHERE id = ? AND kind = 'round_removed'", (kept["event"],))
     conn.execute("DELETE FROM meta WHERE key = ?", (key,))
     if _around(conn, job_id, [number], row["at"][:10])["step"] == after["step"]:

@@ -400,6 +400,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["also_listed"] = discover.also_listed(conn, job, cfg)
     job["added_by_you"] = job["source_key"] in tracking.ADDED_BY_YOU
     job["can_remove"] = job["added_by_you"] and not job["app_folder"]
+    job["on_work_record"] = job["can_remove"] and worksearch.goes_with(conn, cfg, job_id)
     job["can_go_back"] = job["status"] in tracking.AFTER_REPLY
     job["can_unsend"] = tracking.undo_takes_applied(conn, get_job(conn, job_id))
     job["pay_editable"] = job["added_by_you"] or tracking.pay_is_yours(conn, store.get_job(conn, job_id))

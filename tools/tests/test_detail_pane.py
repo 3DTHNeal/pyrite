@@ -9,7 +9,7 @@ from pathlib import Path
 import support
 from support import CFG, Base
 
-from pyrite import demo, interviews, server, store
+from pyrite import demo, interviews, server, store, worksearch
 
 assert support  # imported first, for the throwaway workspace
 
@@ -351,6 +351,23 @@ class PuttingItRight(Browsing):
 
         self.assertEqual(self.browse(look), ("Umbrella Systems", "2026-12-24"))
         self.assertIsNone(self.conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job,)).fetchone())
+
+    def test_remove_says_when_its_activities_come_off_the_work_search_record(self):
+        def look(browser, base, job):
+            page, asked = browser.new_page(viewport={"width": 1920, "height": 1080}), []
+            page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+            self.open(page, base, job)
+            self.more(page, "Remove")
+            return asked
+        for name, sent, on, says in (("sent", True, True, True), ("never sent", False, True, False), ("with Work search off", True, False, False)):
+            with self.subTest(name):
+                job = server.add_manual_job(self.conn, CFG, "Umbrella Systems", f"Controls Lead {name}")
+                if sent:
+                    server.apply_action(self.conn, job, {"action": "applied_without_draft"}, CFG)
+                self.conn.commit()
+                with mock.patch.object(worksearch, "on", return_value=on):
+                    asked, = self.browse(lambda browser, base, job=job: look(browser, base, job))
+                self.assertEqual("Its activities come off your work search record." in asked, says, asked)
 
     def test_a_boards_posting_offers_only_its_closing_date_and_missing_pay(self):
         job = self.conn.execute("SELECT id FROM jobs WHERE status = 'new' AND source_key NOT IN ('manual', 'seed') LIMIT 1").fetchone()[0]

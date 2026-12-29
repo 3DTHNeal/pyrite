@@ -533,6 +533,26 @@ class InterviewRounds(Base):
         self.assertEqual(self.interviews(), [(f"round-{third}", "interview", date(2026, 11, 12)),
                                              (f"round-{moved}", "interview", date(2026, 11, 13))])
 
+    def test_undoing_a_rounds_removal_leaves_what_you_put_back_since_on_the_record(self):
+        for name, since, counted in (("nothing since", [], 0), ("put back", ["on"], 1), ("put back and taken off again", ["on", "off"], 0)):
+            with self.subTest(name):
+                job = self.add(source_id=name, company=f"Initech {name}", status="interviewing", applied_at=local_noon("2026-11-02"))
+                stays, goes = (interviews.add_round(self.conn, job, {"at": f"2026-11-12T{hour}:00", "kind": "technical"}) for hour in ("09", "13"))
+                worksearch.remove(self.conn, f"round-{stays}")
+                interviews.delete_round(self.conn, job, goes)
+                for step in since:
+                    worksearch.remove(self.conn, f"round-{stays}", undo=step == "on")
+                interviews.undo_round(self.conn, job, goes)
+                self.assertEqual(len([item for item in worksearch.activities(self.conn, THURSDAY) if item["kind"] == "interview" and item["job_id"] == job]), counted)
+        # One added since is off with the day, and has no note of its own till the removal passes it one.
+        job = self.add(source_id="later", company="Quillmesh", status="interviewing", applied_at=local_noon("2026-11-02"))
+        goes = interviews.add_round(self.conn, job, {"at": "2026-11-12", "kind": "technical"})
+        worksearch.remove(self.conn, f"round-{goes}")
+        interviews.add_round(self.conn, job, {"at": "2026-11-12", "kind": "onsite"})
+        interviews.delete_round(self.conn, job, goes)
+        interviews.undo_round(self.conn, job, goes)
+        self.assertEqual([item for item in worksearch.activities(self.conn, THURSDAY) if item["kind"] == "interview" and item["job_id"] == job], [])
+
     def test_an_interview_taken_off_stays_off_when_its_round_is_put_later_that_day(self):
         job, now = self.interviewing(), datetime(2026, 11, 19, 12)
         with mock.patch.object(store, "now", return_value="2026-11-19T15:00:00+00:00"):
