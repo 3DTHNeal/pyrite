@@ -11,6 +11,24 @@ from typing import NamedTuple
 
 SECTION = re.compile(r"##\s+.*\b(?:education|academic|degrees?|qualifications|schooling|studies)\b", re.I)
 
+# The letters that hold a degree's field as well, and the words they stand for beside "Bachelor of Science in" and the like.
+_WITH_FIELD = tuple((re.compile(rf"(?<![\w.])(?:{pattern})(?![\w])"), level, kind, frozenset(field.split())) for pattern, level, kind, field in (
+    (r"B\.?S\.?N\.?", "bachelor", "science", "nursing"),
+    (r"M\.?S\.?N\.?", "master", "science", "nursing"),
+    (r"B\.?S\.?E\.?E\.?", "bachelor", "science", "electrical engineering"),
+    (r"M\.?S\.?E\.?E\.?", "master", "science", "electrical engineering"),
+    (r"B\.?S\.?M\.?E\.?", "bachelor", "science", "mechanical engineering"),
+    (r"M\.?S\.?M\.?E\.?", "master", "science", "mechanical engineering"),
+    (r"B\.?S\.?C\.?S\.?", "bachelor", "science", "computer science"),
+    (r"M\.?S\.?C\.?S\.?", "master", "science", "computer science"),
+    (r"B\.?S\.?B\.?A\.?", "bachelor", "science", "business administration"),
+    (r"B\.?S\.?W\.?", "bachelor", "", "social work"),
+    (r"B\.?\s?Tech\.?", "bachelor", "technology", "technology"),
+    (r"B\.?\s?Com\.?", "bachelor", "commerce", "commerce"),
+    (r"M\.?Ed\.?", "master", "education", "education"),
+    (r"A\.?D\.?N\.?|A\.?S\.?N\.?", "associate", "", "nursing"),
+    (r"A\.?\s?A\.?\s?S\.?", "associate", "", "applied science"),
+))
 # Each way a degree is written, as its level and its kind. A kind left out, as in "bachelor's degree", fits any of its level.
 _DEGREES = tuple((re.compile(rf"(?<![\w.])(?:{pattern})(?![\w])", flags), level, kind) for pattern, level, kind, flags in (
     (r"Ph\.?\s?D\.?|D\.?\s?Phil\.?|Doctor of Philosophy", "doctor", "philosophy", re.I),
@@ -34,10 +52,12 @@ _DEGREES = tuple((re.compile(rf"(?<![\w.])(?:{pattern})(?![\w])", flags), level,
     (r"B\.?F\.?A\.?|Bachelor of Fine Arts", "bachelor", "fine arts", 0),
     (r"B\.\s?S\.?\s?[cC]?\.?|BSc?|BSN|BSEE|BSME|BSCS|Bachelor(?:'s|’s)? of Science", "bachelor", "science", 0),
     (r"B\.\s?A\.?|BA|Bachelor(?:'s|’s)? of Arts", "bachelor", "arts", 0),
+    (r"Bachelor of Technology", "bachelor", "technology", 0),
+    (r"Bachelor of Commerce", "bachelor", "commerce", 0),
     (r"bachelor(?:'s|’s|s)?(?: degree)?(?= in\b)|bachelor(?:'s|’s|s)? degree|bachelor(?:'s|’s)|bachelor of", "bachelor", "", re.I),
     (r"A\.\s?A\.?\s?S?\.?|A\.\s?S\.?|AAS?|ADN|associate(?:'s|’s|s)? degree|associate(?:'s|’s)|associate (?:of|in)(?= \w)", "associate", "", re.I),
-    (r"high school diploma|GED|G\.E\.D\.", "school", "", re.I),
-    (r"certificate(?= (?:in|of)\b)|diploma", "certificate", "", re.I),
+    (r"high school (?:diploma|equivalency(?: diploma)?)|GED|G\.E\.D\.", "school", "", re.I),
+    (r"certificate(?= (?:in|of)\b)|(?<=\w )certificate(?=\s*(?:$|[,;|(]|\s[-–—]))|diploma", "certificate", "", re.I),
 ))
 # Two letters that are also a state's: a degree only where they open the line or go on to its field, "MS in Robotics".
 _STATE_TOO = re.compile(r"^\W*(M[SA])(?=\s*(?:,|in\b|\|))|(?<![\w.,])(?<!, )(M[SA])(?= in\b)")
@@ -45,7 +65,7 @@ _HONORS = re.compile(r"\b(?P<latin>summa|magna)\s+cum\s+laude\b|\bcum\s+laude\b|
                      r"|\bhon(?:ou?r)?s\b|\bfirst[- ]class\b", re.I)
 _SCHOOL = re.compile(r"\b(?:University|Universit\w+|Univ|College|Institute|School|Academy|Polytechnic|Seminary|Conservatory)\b")
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
-_BREAK = re.compile(r"\s*[,;|·•()\[\]:]\s*|\s+[-–—/]\s+|\s+(?:at|from)\s+(?=(?:the\s+)?[A-Z])")
+_BREAK = re.compile(r"\s*[,;|·•()\[\]:]\s*|\.\s+(?=\x00)|\s+[-–—/]\s+|\s+(?:at|from)\s+(?=(?:the\s+)?[A-Z])")
 _WORD = re.compile(r"[^\W\d_]+(?:['’&][^\W\d_]+)*")
 _SMALL = frozenset(("of", "the", "and", "in", "at", "for", "with", "a", "an", "degree", "major", "majoring", "minor", "double", "from", "graduated", "earned",
                     "completed", "s", "university", "univ", "college", "school", "institute", "honors", "honours", "program", "department", "expected",
@@ -56,7 +76,8 @@ _NO_FIELD = re.compile(r"(?i:expected|in progress|graduat\w+|completed|gpa|with|
 
 
 class Degree(NamedTuple):
-    """What one line says of a degree. `named` is the words of its field and its school, without the ordinary ones."""
+    """What one line says of a degree. `named` is the words of its field and its school, without the ordinary ones, and `words` all
+    its words, with those its letters stand for: "BSN" gives nursing."""
     degrees: frozenset[tuple[str, str]]
     named: tuple[str, ...]
     years: frozenset[str]
@@ -66,7 +87,7 @@ class Degree(NamedTuple):
 
 
 # Said right after a degree, what makes it somebody else's, or no degree at all: "mentored two master's students".
-_NOBODYS = r"(?!\s+(?:students?|candidates?|programs?|programmes?|thes[ei]s|holders?|level|graduates?|interns?|projects?|applicants?|or\s+equivalent)\b)"
+_NOBODYS = r"(?!\s+(?:students?|candidates?|programs?|programmes?|thes[ei]s|holders?|level|graduates?|interns?|projects?|applicants?|touch|or\s+equivalent)\b)"
 _YOUR_OWN = re.compile(_NOBODYS)
 
 
@@ -74,7 +95,7 @@ def _found(text: str) -> list[tuple[int, int, str, str]]:
     """Each degree a line names, as (start, end, level, kind), the first way of writing it that fits."""
     found: list[tuple[int, int, str, str]] = []
     taken = bytearray(len(text))
-    for pattern, level, kind in _DEGREES:
+    for pattern, level, kind in (*((letters, level, kind) for letters, level, kind, _field in _WITH_FIELD), *_DEGREES):
         for m in pattern.finditer(text):
             if not any(taken[m.start():m.end()]):
                 found.append((m.start(), m.end(), level, kind))
@@ -111,8 +132,11 @@ def read(line: str) -> Degree | None:
         before = i == 0 and len(parts) > 1 and "\x00" in parts[1] and len(bare.split()) <= 5
         if bare and (_SCHOOL.search(part) or (beside or before) and not _NO_FIELD.match(bare)):
             named += _words(bare)
+    words = {m[0].lower() for m in _WORD.finditer(text)}
+    for start, end, _level, _kind in found:
+        words.update(*(field for letters, _of, _by, field in _WITH_FIELD if letters.fullmatch(text, start, end)))
     return Degree(frozenset((level, kind) for _start, _end, level, kind in found), tuple(dict.fromkeys(named)), frozenset(_YEAR.findall(text)),
-                  honors, frozenset(m[0].lower() for m in _WORD.finditer(text)),
+                  honors, frozenset(words),
                   "".join(m[0][0] for m in _WORD.finditer(text) if m[0][0].isupper()).lower())
 
 
@@ -121,7 +145,8 @@ def _gives(held: Degree, said: Degree) -> bool:
     def known(word: str) -> bool:
         return (word in held.words or len(word) >= 3 and any(other.startswith(word) for other in held.words)
                 or 2 <= len(word) <= 5 and word in held.initials)
-    return (all(any(level == other and (not kind or not of or kind == of) for other, of in held.degrees) for level, kind in said.degrees)
+    return (all(any((level == other or level == "certificate" and other == "school") and (not kind or not of or kind == of) for other, of in held.degrees)
+                for level, kind in said.degrees)
             and all(map(known, said.named)) and said.years <= held.years
             and all(kind in held.honors or kind == "honors" and bool(held.honors) for kind in said.honors))
 
@@ -178,6 +203,10 @@ def unlike(line: str, record: str, sources: str) -> str | None:
     held = on_record(record, sources)
     if any(_gives(degree, said) for _line, degree in held):
         return None
+    # Two degrees on one line, "MBA, Oak College, 2021. B.S., Physics, Iowa State University", are each held to a line of the record.
+    each = [read(part) for part in re.split(r"(?<=\w)[.;]\s+(?=[A-Z])|\s+\|\s+", line)] if len(said.degrees) > 1 else []
+    if len(each) > 1 and all(one and len(one.degrees) == 1 and any(_gives(degree, one) for _line, degree in held) for one in each):
+        return None
     levels = {level for level, _kind in said.degrees}
     return max(held, default=("", said), key=lambda one: (len(set(said.named) & one[1].words), bool(levels & {level for level, _kind in one[1].degrees}),
                                                           -len(one[0])))[0]
@@ -189,19 +218,23 @@ _HELD_WORDS = (
     ("a master's degree", "master", re.compile(rf"\bmaster(?:['’]s(?:\s+degree)?|s\s+(?=degree|in\b)(?:degree)?)(?!\w){_NOBODYS}", re.I)),
     ("a bachelor's degree", "bachelor", re.compile(rf"\bbachelor(?:['’]s(?:\s+degree)?|s\s+(?=degree|in\b)(?:degree)?)(?!\w){_NOBODYS}", re.I)),
 )
-_CLEARANCE = re.compile(r"\b(?:(?:top[- ]secret|secret|security|public\s+trust|DoD|TS/SCI|TS|Q)(?:/SCI)?\s+)+clearance\b|\bTS/SCI\b", re.I)
-_BY_HONORS = re.compile(r"\b(?:with\s+(?:(?:high|highest|first[- ]class)\s+)?(?:honou?rs|distinction)|(?:(?:summa|magna)\s+)?cum\s+laude)\b", re.I)
+_CLEARANCE = re.compile(r"\b(?:(?:top[- ]secret|secret|security|public\s+trust|DoD|TS/SCI|TS|Q)(?:/SCI)?\s+)+clearance\b(?!\s+process\b)|\bTS/SCI\b", re.I)
+_BY_HONORS = re.compile(r"\b(?:with\s+(?:(?:high|highest|first[- ]class)\s+)?(?:honou?rs|distinction)|(?:(?:summa|magna)\s+)?cum\s+laude)\b"
+                        r"(?!\s+students?\b)", re.I)
 _HAVE = r"(?:hold|have|held|had|earned|completed|received|finished|got|did|obtained|maintain|carry|bring)"
 _BETWEEN = (r"(?:\s+(?!(?:with|who|that|for|of|whose|no|not|never|toward|towards|to|asked?|asks|without"
             r"|than|colleagues?|managers?|students?)\b)[\w'’-]+){0,5}?\s+")
 _YOURS = re.compile(rf"(?:\bI(?:['’]ve)?(?:\s+(?:also|still|currently|now|already|have|both))*\s+{_HAVE}|\bmy|\bI(?:['’]m|\s+am)\s[^.;:]{{0,60}}?\bwith)"
                     rf"(?:{_BETWEEN})$|\b(?:my|and\s+my)\s+$", re.I)
 _BULLETS_OWN = re.compile(rf"^\W*(?:(?:{_HAVE}|with){_BETWEEN})?$"
-                          r"|^(?!.*\b(?:for|people|colleagues?|managers|students?|teams?|engineers|someone|mentor\w*|work\w*|hir\w+|led|manag\w+)\b).*"
+                          r"|^(?!.*\b(?:for|people|colleagues?|managers|students?|teams?|engineers|nurses|staff|teachers|analysts|technicians|someone|mentor\w*|precept\w*|supervis\w*|coach\w*|recruit\w*|work\w*|hir\w+|led|manag\w+)\b).*"
                           r"\bwith(?:\s+(?:an?|active|current|both)){0,2}\s+$", re.I)
 _GRADUATED = re.compile(r"\bI\b[^.;:]{0,80}\b(?:graduated|finished|completed|earned|degree|studied)\b[^.;:]{0,60}$|^\W*graduated\b[^.;:]{0,60}$", re.I)
 _NOT_SAID = re.compile(r"\b(?:not|no|never|without|lack\w*|if|hope|plan|want|would|will|could|considering|toward|towards|pursuing|instead"
-                       r"|rather)\b|n['’]t\b", re.I)
+                       r"|rather|neither|nor)\b|n['’]t\b"
+                       # Still under way, or not begun: "am working on my master's degree", "my next step is a master's degree".
+                       r"|\b(?:work(?:ing)?\s+on|stud(?:y|ying)\s+for|start(?:ed|ing)?|beg(?:in|an|un)|beginning|enrolled\s+in)\s+(?:my|an?|the)\s+$"
+                       r"|\bmy\s+(?:next\s+\w+|goal|aim)\s+is\b", re.I)
 NEAR = 120
 
 

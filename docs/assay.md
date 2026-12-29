@@ -256,7 +256,7 @@ It warns when a line stands under the wrong employer, and names both.
 It warns, and quotes the line:
 
 - **A job you've left.** A sentence that says you still work at an employer your master resume has you leaving, as "I currently lead firmware at Northbridge Robotics", "My current employer, ..." or "I have worked at Lakeshore Instruments since 2012". It reads only sentences with "I" or "my", and an employer where one role goes on isn't one you've left.
-- **A degree unlike yours.** A line under a resume's Education whose degree, field, school, year or honors isn't on one line of your master resume's, with the nearest line quoted. "BS", "Bachelor of Science" and "bachelor's" are one degree, and a part may be left out.
+- **A degree unlike yours.** A line under a resume's Education whose degree, field, school, year or honors isn't on one line of your master resume's, with the nearest line quoted. "BS", "Bachelor of Science" and "bachelor's" are one degree, as "BSN" and "Bachelor of Science in Nursing" are, and a part may be left out.
 - **A degree, honors or a clearance no source names.** "I hold a master's degree", "I graduated with honors" and "I hold a secret clearance". One the posting asks for, or somebody else's, isn't read as yours.
 
 ### On record, but not for that

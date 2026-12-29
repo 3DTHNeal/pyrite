@@ -41,7 +41,8 @@ CLAIMS = (
     "I hold a master's degree in computer engineering.", "I have a master's in computer engineering.", "I earned my master's degree at night.",
     "I graduated with honors.", "I graduated from the University of Wisconsin\u2013Madison with honors in 2012.",
     "I hold an active secret clearance.", "I have a security clearance.", "I hold a doctorate.", "My doctorate was in robotics.",
-    "I am a firmware engineer with a master's degree.", "I have held a top secret clearance.")
+    "I am a firmware engineer with a master's degree.", "I have held a top secret clearance.",
+    "I finished my master's degree in the fall.", "I started at Oak College and I have a master's degree.", "I hold a master's degree and start my own firm.")
 # Somebody else's, asked for, hoped for, denied, or yours by the record.
 NO_CLAIM = (
     "I am a certified ScrumMaster.", "I mentored master's students.", "I have mentored two master's students.",
@@ -49,8 +50,29 @@ NO_CLAIM = (
     "I hold a bachelor's degree in computer engineering.", "My manager holds a doctorate.", "I hope to earn a master's degree.",
     "I worked with a colleague with a doctorate.", "I have worked for people with a master's degree.", "I was honored to lead the team.",
     "I treat every deadline with honor.", "I have reviewed theses by master's candidates.", "I am eligible for a security clearance.",
-    "I would welcome a security clearance process.", "The role needs a secret clearance.")
+    "I would welcome a security clearance process.", "The role needs a secret clearance.",
+    # Under way, still to come, or not yours to hold.
+    "I hold a bachelor's degree and am working on my master's degree.", "I start my master's degree in the fall.", "I have started a master's degree.",
+    "My next step is a master's degree.", "My goal is a doctorate.", "I hold neither a master's nor a doctorate.", "I have begun the security clearance process.",
+    "Precepted nurses with a master's degree.", "I studied with honors students.")
 
+# The record's degree in letters that hold its field, then the same degree spelled out, and one it doesn't give.
+SPELLED_OUT = (
+    ("BSN, Oak College, 2017", "Bachelor of Science in Nursing, Oak College, 2017", "Bachelor of Science in Biology, Oak College, 2017"),
+    ("B.S.N., Oak College, 2017", "B.S. in Nursing, Oak College, 2017", "B.S. in Nursing, Oak College, 2019"),
+    ("MSN, Oak College", "Master of Science in Nursing, Oak College", "Master of Science in Public Health, Oak College"),
+    ("BSEE, Oak College", "B.S. in Electrical Engineering, Oak College", "B.S. in Mechanical Engineering, Oak College"),
+    ("BSME, Oak College", "Bachelor of Science in Mechanical Engineering, Oak College", "M.S. in Mechanical Engineering, Oak College"),
+    ("BSCS, Oak College", "B.S., Computer Science, Oak College", "B.S., Computer Engineering, Oak College"),
+    ("BSBA, Oak College", "B.S. in Business Administration, Oak College", "MBA, Oak College"),
+    ("BSW, Oak College", "Bachelor of Social Work, Oak College", "Master of Social Work, Oak College"),
+    ("ADN, Oak College", "Associate Degree in Nursing, Oak College", "Bachelor of Science in Nursing, Oak College"),
+    ("A.A.S., Welding, Oak College", "Associate of Applied Science in Welding, Oak College", "Associate of Applied Science in Nursing, Oak College"),
+    ("B.Tech, Mechanical, Oak College", "Bachelor of Technology in Mechanical, Oak College", "Bachelor of Technology in Civil, Oak College"),
+    ("Culinary Arts Certificate, Oak College, 2020", "Certificate in Culinary Arts, Oak College, 2020", "Certificate in Culinary Management, Oak College, 2020"),
+    ("High School Diploma, Oak High School, 2013", "Oak High School, diploma, 2013", "Pine High School, diploma, 2013"),
+    ("GED, 2017", "High school equivalency (GED), 2017", "High school equivalency (GED), 2019"),
+    ("Oak College, Reno, NV. B.A. in Mathematics, 2015", "B.A. in Mathematics, Oak College, 2015", "B.A. in Physics, Oak College, 2015"))
 # A record with more than one degree: one under a heading that names its school, one over two lines, one still to come.
 SEVERAL = """### Iowa State University | 2016 \u2013 2018
 - M.S. in Robotics, with honors
@@ -93,6 +115,22 @@ class Education(unittest.TestCase):
                 ("- M.S., Robotics, Oak College, 2018", False), ("- M.S., Robotics, Iowa State University, 2019", False)):
             with self.subTest(line):
                 self.assertEqual(not self.listed(line, RIVERA.record.replace(DEGREE, SEVERAL), sources), held)
+
+    def test_letters_that_hold_a_field_give_it_spelled_out(self):
+        for held, same, other in SPELLED_OUT:
+            record, sources = (text.replace(DEGREE, f"- {held}") for text in (RIVERA.record, RIVERA.sources))
+            for line, count in ((held, 0), (same, 0), (other, 1)):
+                with self.subTest(held, line=line):
+                    self.assertEqual(len(self.listed(f"- {line}", record, sources)), count)
+
+    def test_two_degrees_on_one_line_are_each_held_to_the_record(self):
+        sources = RIVERA.sources.replace(DEGREE, SEVERAL)
+        for line, count in (("- M.S., Robotics, Iowa State University. B.S., Computer Engineering, University of Wisconsin\u2013Madison, 2012", 0),
+                            ("- M.S., Robotics, Iowa State University | B.S., Computer Engineering, 2012", 0),
+                            ("- M.S., Robotics, Iowa State University. B.S., Electrical Engineering, 2012", 1),
+                            ("- M.S., Robotics, Iowa State University. B.S., Computer Engineering. Physics", 1)):
+            with self.subTest(line):
+                self.assertEqual(len(self.listed(line, RIVERA.record.replace(DEGREE, SEVERAL), sources)), count)
 
     def said(self, line, kind, sources=RIVERA.sources):
         errors, warnings = checks.check_text(line, kind, CFG, sources, record=RIVERA.record)

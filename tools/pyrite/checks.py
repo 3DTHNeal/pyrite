@@ -5845,7 +5845,7 @@ _MINE_NOW = re.compile(rf"{_MY_JOB}(?P<what>(?:,?\s+[\w'’&/+#.-]+){{0,10}}?),?
 _IS_MINE_NOW = re.compile(rf"(?:,|\s+is)\s+{_MY_JOB}", re.I)
 # What makes it something other than a job held there now: a clause of its own, one that's over, or no work.
 _NOT_NOW = re.compile(r"\b(?:I|that|which|who|whom|what|where|when|while|after|before|since|from|left|leaving|no|not|never|longer|former|formerly|ex|was"
-                      r"|were|until|like|unlike|than|years?|recently|previously|built|made|written|started|learned|retired)\b", re.I)
+                      r"|were|until|like|unlike|than|years?|recently|previously|built|made|written|started|learned|retired|grew)\b", re.I)
 _NOT_WORK = re.compile(r"\s*(?:\w+ed|had|was|were|did|led|ran|held|kept|built|wrote|taught|keep|talk|speak|think|use|hear|miss|meet|volunteer|mentor|consult"
                        r"|advise|look|search|apply|live|reside|seek|remember|believe|feel|know|hope|want|have|see|carry|admire|value|draw|rely|wish|get|love|enjoy|stay"
                        r"|understand|reali[sz]e|recogni[sz]e|credit|thank|owe|compare|plan|intend|collaborate|count|stand)\b", re.I)
