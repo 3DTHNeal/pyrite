@@ -225,6 +225,35 @@ def without(text: str) -> str:
     return blanked(text, read_by_the_assay(text))
 
 
+class Decades(NamedTuple):
+    """How long a line says something went on, in decades: where, as it's written, the years it comes to, the least that makes it true,
+    and what it was."""
+    start: int
+    said: str
+    years: int
+    least: float
+    of: str
+
+
+# "A decade", "two decades" and "more than a decade and a half", and "decades of", which is two at least. "The past decade" is a time and
+# no length, and nor is "a decade ago" or "a decade-old system".
+_DECADES = re.compile(rf"\b(?:(?:(?P<above>{_ABOVE})|(?P<below>{_BELOW}|the\s+better\s+part\s+of)|{_ABOUT})\s+)?"
+                      rf"(?:(?P<count>an?(?:\s+full)?|{'|'.join(_ONES)}|[1-9])\s+decades?(?P<half>\s+and\s+a\s+half)?|(?P<many>(?:several\s+)?decades)(?=\s+(?:of|in)\b))\b"
+                      r"(?![\s-]+(?:old|ago|later|earlier|before|from\s+now)\b)", re.I)
+_LASTING = re.compile(r"\s+(?:(?:of|in|as|with|leading|managing|building|working\s+(?:in|on|with))\s+)(?P<of>[^.,;:()]{1,80}?)"
+                      r"(?=[.,;:()]|\s+(?:and|at|with|who|that|to|across|for)\b|$)", re.I)
+
+
+def decades(text: str) -> Iterator[Decades]:
+    """Each length of time one line gives in decades."""
+    for m in _DECADES.finditer(text):
+        word = (m["count"] or "").lower().split(" ")[0]
+        years = 20 if m["many"] else 10 * (int(word) if word.isdigit() else _ONES.get(word, 1)) + (5 if m["half"] else 0)
+        of = _LASTING.match(text, m.end())
+        least = years * 0.85 if m["below"] else years if m["above"] else years - 0.5
+        yield Decades(m.start(), m[0], years, least, text[m.end():of.end()].strip() if of else "")
+
+
 class Given(NamedTuple):
     """What the sources give, in every form a figure may be checked against."""
     said: frozenset[str]
@@ -269,7 +298,7 @@ def _part_of_whole(row: str, counted: list[Quantity], i: int, sizes: tuple[float
     if other.start - one.end > NEAR or not _JOINED.search(row, one.end, other.start):
         return False
     if row[one.end:other.start].strip() == "/":
-        return not any(0 <= k and k + 1 < len(counted) and row[counted[k].end:counted[k + 1].start].strip() == "/" for k in (i - 1, i + 1))
+        return not any(k >= 0 and k + 1 < len(counted) and row[counted[k].end:counted[k + 1].start].strip() == "/" for k in (i - 1, i + 1))
     ranged = sizes[0] < sizes[1] and _RANGE.fullmatch(row, one.end, other.start)
     return not ranged or bool(_WENT.search(row, max(0, one.start - NEAR), one.start))
 

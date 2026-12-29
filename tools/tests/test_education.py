@@ -167,5 +167,72 @@ class Education(unittest.TestCase):
                                                             education.claims(f"I hold {piece * n}", RIVERA.sources)), 200)
 
 
+class Standing(unittest.TestCase):
+    """Whether you may work somewhere, and hold a clearance: only you know, so a draft that says so where no source does warns."""
+
+    ONLY_YOU = "Only you can say that."
+    # (the line, what it's said to say)
+    CLAIMED = (
+        ("I am a US citizen and do not need sponsorship.", "you're a US citizen and you don't need sponsorship"), ("I hold a green card.", "you have a green card"),
+        ("I am legally authorized to work in the US.", "you're authorized to work"), ("I am a permanent resident.", "you're a permanent resident"),
+        ("I'm a citizen of Canada and would need sponsorship.", "you're a citizen and you need sponsorship"),
+        ("I am on an H-1B visa.", "you're on a visa or need one"), ("I became an American citizen in 2020.", "you're an American citizen"),
+        ("No sponsorship needed.", "you don't need sponsorship"), ("I will not require visa sponsorship now or in the future.", "you don't need sponsorship"),
+        ("I have the right to work in the UK.", "you're authorized to work"), ("I am eligible to work in the United States.", "you're authorized to work"),
+        ("I graduated in 2012, am a US citizen, and write firmware.", "you're a US citizen"), ("I hold dual citizenship.", "you're a citizen"),
+        ("Firmware engineer, U.S. citizen, authorized to work in the United States without sponsorship.",
+         "you're a U.S. citizen, you don't need sponsorship and you're authorized to work"))
+    CLEARED = ("I have an active clearance.", "I am cleared at the secret level.", "I hold a secret clearance.", "US citizen with an active clearance.")
+    # Somebody else's, work done on it, or the word for another thing.
+    NOT_YOURS = (
+        "I like your visa sponsorship program.", "I helped 40 nurses with green card applications.",
+        "I processed visa sponsorship cases and led sponsorship of the hackathon.", "I set clearance between the gears to 0.2 mm.",
+        "You ask for a US citizen, and I can answer that on the form.", "I built Visa payments for citizen developers.", "I have no security clearance.",
+        "I am authorized to work on live circuits.", "I am eager to work with you.", "Cleared a backlog of 60 defects.",
+        "I am eligible for a security clearance.", "The clearance process is familiar to me.", "I would welcome a security clearance process.")
+
+    def said(self, line, kind="letter", fact=""):
+        errors, warnings = checks.check_text(line, kind, CFG, f"{RIVERA.sources}\n- {fact}", record=RIVERA.record)
+        self.assertEqual([error for error in errors if self.ONLY_YOU in error], [])
+        return [warning for warning in warnings if self.ONLY_YOU in warning]
+
+    def test_what_no_source_says_of_you_warns_in_every_draft(self):
+        for line, says in self.CLAIMED:
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    found = self.said(line, kind)
+                    self.assertEqual(len(found), 1, found)
+                    self.assertIn(f" says {says} in ", found[0])
+        self.assertEqual(self.said("I hold a green card."), [
+            "Cover letter says you have a green card in 'I hold a green card.', and no line of your sources does. Only you can say that."])
+
+    def test_a_clearance_is_said_once_however_its_put(self):
+        for line in self.CLEARED:
+            with self.subTest(line):
+                warnings = checks.check_text(line, "letter", CFG, RIVERA.sources, record=RIVERA.record)[1]
+                self.assertEqual(len([w for w in warnings if "clearance, and" in w or "a clearance in" in w or "a security clearance in" in w]), 1, warnings)
+
+    def test_somebody_elses_or_another_thing_by_the_name_doesnt(self):
+        for line in self.NOT_YOURS:
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    self.assertEqual(self.said(line, kind), [])
+
+    def test_a_source_that_has_it_settles_it_and_one_that_says_the_opposite_doesnt(self):
+        for line, fact, count in (
+                ("I am a US citizen and need no sponsorship.", "US citizen", 0),
+                ("I am authorized to work in the US.", "Work authorization: US citizen, no sponsorship needed", 0),
+                ("I have an active clearance.", "Secret clearance, active", 0), ("I hold a green card.", "Permanent resident since 2019", 0),
+                ("I do not need sponsorship.", "Needs H-1B sponsorship", 1), ("I am a US citizen.", "Permanent resident since 2019", 1),
+                ("I am a US citizen.", "Not a US citizen", 1), ("I hold a green card.", "Helped 40 nurses with green card applications", 1)):
+            with self.subTest(line, fact=fact):
+                self.assertEqual(len(self.said(line, fact=fact)), count)
+
+    def test_a_long_line_takes_linear_time(self):
+        for piece in ("US citizen ", "no visa ", "need ", "secret top secret ", "authorized to ", "not a permanent ", "and cleared at the "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: education.standing(f"I am {piece * n}", f"{RIVERA.sources}\n- {piece * n}"), 200)
+
+
 if __name__ == "__main__":
     unittest.main()
