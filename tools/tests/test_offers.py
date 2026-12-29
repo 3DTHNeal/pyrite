@@ -233,6 +233,52 @@ class Accepting(Offered):
         self.assertEqual(store.get_job(self.conn, new)["status"], "accepted")
 
 
+class MailAfterwards(Offered):
+    """Mail from the employer whose offer you took (#951)."""
+    LINE = "From Dana Okafor <dana@contoso.com> | Subject: Your offer | Date: 2026-12-10 16:30:00 UTC"
+
+    def taken(self, start=None):
+        job = self.offer(company="Contoso", title="Controls Engineer")
+        self.act(job, action="accept")
+        if start is not None:
+            self.act(job, action="offer_terms", terms={"start": (date.today() + timedelta(days=start)).isoformat()})
+        store.log_event(self.conn, job, store.REPLY_DETECTED, self.LINE)
+        return job
+
+    def seen(self, job):
+        """Whether the job shows it, and whether To do lists it."""
+        state = server.build_state(self.conn, CFG)
+        shown = next(one for one in state["jobs"] if one["id"] == job)["possible_reply"]
+        panel = server.job_detail(self.conn, job, CFG)["possible_reply"]
+        self.assertEqual(bool(shown), bool(panel))
+        return bool(shown), any(order["kind"] == "Possible reply" for order in state["orders"])
+
+    def test_it_leaves_to_do_after_the_first_day_and_the_job_30_days_after_it(self):
+        for start, expected in ((None, (True, True)), (5, (True, True)), (0, (True, True)), (-1, (True, False)), (-30, (True, False)), (-31, (False, False))):
+            with self.subTest(start=start):
+                job = self.taken(start)
+                self.assertEqual(self.seen(job), expected)
+                self.act(job, action="reopen")
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+
+    def test_an_email_that_may_be_about_another_job_stays_on_to_do_for_it(self):
+        job = self.taken(-10)
+        other = self.add(company="Contoso", title="Test Technician", source_id="2")
+        store.set_status(self.conn, other, "applied")
+        store.log_event(self.conn, other, store.REPLY_DETECTED, self.LINE)
+        self.assertEqual(self.seen(job), (True, True))
+
+    def test_logging_a_reply_never_takes_the_acceptance_back(self):
+        job = self.taken()
+        for kind in server.HEARD_BACK:
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "You took this offer"):
+                self.act(job, action="heard_back", kind=kind, reply=self.LINE)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "accepted")
+        self.act(job, action="dismiss_reply", reply=self.LINE)
+        self.assertEqual((store.get_job(self.conn, job)["status"], self.seen(job)), ("accepted", (False, False)))
+
+
 class WrapUp(Offered):
     def setUp(self):
         super().setUp()
@@ -287,6 +333,12 @@ class WrapUp(Offered):
         self.act(self.taken, action="wrap_up", which="drafts")
         self.assertEqual(wrap(), [])
         self.assertIn("Wrap up", server.INBOX_CAUSES)
+
+    def test_wrapping_up_starts_with_mail_that_may_take_the_offer_back(self):
+        store.log_event(self.conn, self.taken, store.REPLY_DETECTED, "From HR <hr@wonka.com> | Subject: Your offer | Date: 2026-12-10 16:30:00 UTC")
+        said = [order["detail"] for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Wrap up"]
+        self.assertEqual(len(said), 1)
+        self.assertTrue(said[0].startswith("Read the mail from Wonka first. 4 applications are still in play"), said)
 
     def test_the_offer_stands_until_you_apply_somewhere_again(self):
         # The applications from before it was taken don't count, however close: they were part of the search it ended.
@@ -397,6 +449,37 @@ class OfferPage(Base):
             return said
         self.assertEqual(self.browse(look), ["An offer from Quillmesh, with your answer due tomorrow"]
                          + ["An offer from Quillmesh, with its next step tomorrow"] * 2)
+
+    def test_mail_about_the_offer_you_took_shows_there_with_dismiss_alone(self):
+        """#951: whatever it says, nothing on the page logs it over the acceptance."""
+        job = self.add(company="Contoso", title="Controls Engineer", status="offer", applied_at="2026-12-01T12:00:00+00:00", offer_at=store.now())
+        offers.accept(self.conn, job)
+        line = MailAfterwards.LINE
+        store.log_event(self.conn, job, store.REPLY_DETECTED, line)
+        self.conn.execute("INSERT INTO reply_mail (detail, ts, kind, excerpt) VALUES (?, ?, 'response', 'Your start has to move.')", (line, store.now()))
+
+        def look(browser, base):
+            page = browser.new_page()
+            page.goto(f"{base}/#pipeline/offer")
+            strip = page.wait_for_selector(".offer-taken .reply-strip")
+            wrap = page.inner_text(".offer-split-side")
+            said = [strip.query_selector(".reply-actions").inner_text().split("\n")]
+            page.click(".offer-taken .offer-name")
+            page.wait_for_selector("#drawer .reply-actions")
+            said += [page.inner_text("#drawer .reply-actions").split("\n"), page.inner_text("#drawer .callout:has(.reply-actions)")]
+            page.click("#drawer .reply-actions button")
+            page.wait_for_selector("#drawer .reply-actions", state="detached")
+            page.wait_for_selector(".offer-taken .reply-strip", state="detached")
+            return *said, wrap, page.inner_text(".offer-split-side")
+
+        strip, panel, words, wrap, after = self.browse(look)
+        first = "Read the mail from Contoso first"
+        self.assertTrue(wrap.startswith(first), wrap)
+        self.assertIn("Reopen as an offer", wrap)
+        self.assertNotIn(first, after)
+        self.assertEqual((strip, panel), (["Dismiss"], ["Dismiss"]))
+        self.assertIn("If the offer fell through, press Reopen.", words)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "accepted")
 
     def test_two_offers_are_compared_and_taking_one_wraps_up_the_rest(self):
         demo.load(self.conn, CFG)

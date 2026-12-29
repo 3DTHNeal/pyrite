@@ -121,7 +121,7 @@ class Prospects(test_announce.InTheBrowser):
 
     TITLES = "() => [...document.querySelectorAll('#radar tbody tr[data-id] .linkish')].map((el) => el.textContent)"
 
-    def test_it_splits_a_track_and_works_with_no_track_picked(self):
+    def test_it_splits_a_role_type_and_works_with_none_picked(self):
         def steps(page):
             seen = {}
             for value in ("own", "people", "work"):
@@ -138,7 +138,7 @@ class Prospects(test_announce.InTheBrowser):
         seen = self.look(steps)
         self.assertEqual((seen["own"], seen["people"], seen["work"]), ([titles[0]], [titles[1], titles[3]], [titles[2]]))
         self.assertEqual((seen["both"], seen["all"]), ([titles[1]], 4))
-        self.assertIn("filtered by track and role", seen["count"])
+        self.assertIn("filtered by role type and IC or manager", seen["count"])
 
     def test_it_is_remembered_and_each_row_says_which_it_is(self):
         def steps(page):
@@ -150,11 +150,11 @@ class Prospects(test_announce.InTheBrowser):
         self.assertEqual(value, "people")
         self.assertEqual([json.dumps(t).count("People manager") for t in tracks], [1, 1])
 
-    def test_the_panel_says_it_beside_the_track(self):
+    def test_the_panel_says_it_beside_the_role_type(self):
         def steps(page):
             page.click("#radar tbody tr[data-id] .linkish")
             page.wait_for_selector("#drawer dl.facts")
-            return page.evaluate("() => [...document.querySelectorAll('#drawer dl.facts dt')].find((el) => el.textContent === 'Track').nextElementSibling.textContent")
+            return page.evaluate("() => [...document.querySelectorAll('#drawer dl.facts dt')].find((el) => el.textContent === 'Role type').nextElementSibling.textContent")
         self.assertEqual(self.look(steps), "AI systems · Individual contributor")
 
 

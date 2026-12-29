@@ -13,7 +13,7 @@ that: nothing here may import from outside this package except a short list of s
 - `terms`: specialist terms the sources never use, and terms borrowed from a reference text that isn't evidence.
 - `names`: confidential names, blocked however they're split, joined, pluralized or respelled with digits.
 - `titles`: titles and credentials put together from real words, which no title of the evidence gives whole.
-- `claims`: unsupported claims, and when a sentence names one only to deny it.
+- `claims`: unsupported claims, however their percentages are written, and when a sentence names one only to deny it.
 - `links`: web addresses, domains and emails the sources don't write.
 - `binding`: each figure held to the facts a passage cites, read by their ids, rather than to any fact anywhere.
 - `seal`: hashes that tie a verdict to the exact text, sources and rules it judged, and to this version of the checker.
@@ -39,5 +39,8 @@ A tool builds its own gate from these, adding the rules particular to what it wr
 # whole units, and the measured policy does: 62 cents is $0.62, and evidence giving 30 cents supports $0.30. A figure in
 # cents is matched at that scale only, and never as one written in whole units: 62 cents is no $62 and no $620,000, nor
 # 620 of anything. A bare 62 may be in cents by a unit stated elsewhere, so it and 62 cents hold each other. It adds
-# `numbers.readings`, each way evidence may hold a figure, and `numbers.evidence_in`, evidence from quantities read.
-__version__ = "1.10.0"
+# `numbers.readings`, each way evidence may hold a figure, and `numbers.evidence_in`, evidence from quantities read. 1.11
+# reads a number written in a way that can't be anything else: USD900K, $3.000.000 and 7_000 hours. One dot before
+# three digits, 7.000 hours, is read both ways. "35-percent" is a percentage, and the ones of "weekly 1:1s" are no figures.
+# It adds `claims.mentions`, which finds a pattern with a percentage however the text or the pattern writes it.
+__version__ = "1.11.0"

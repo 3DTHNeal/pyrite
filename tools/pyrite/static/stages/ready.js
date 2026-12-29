@@ -46,6 +46,7 @@ function readyLineNote() {
 function readyDue(job) {
   const days = job.days_to_deadline;
   const on = dayName(job.deadline);
+  if (days < 0 && job.deadline_later) return firstDayGone(job);
   if (days < 0) return `it took applications at least until ${on}, so it may close any day`;
   if (job.deadline_firm === false) return `it takes applications at least until ${on}, ${dueText(job.deadline)}, and may close after that`;
   if (days === 0) return `it closes today, ${on}`;
@@ -64,12 +65,13 @@ function readyHolds(job) {
   if (job.kept_copy) add("warn", "Sent already?", job.kept_copy);
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined && days < 0 && job.deadline_firm !== false) {
-    add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed${job.deadline_kept ? "" : ", so the next board check passes on it"}. Check it's still up before you send.`, "deadline");
+    const passed = bothDaysGone(job) ? bothDays(job).replace(/\.$/, "") : `The posting's stated deadline, ${dayName(job.deadline)}, has passed`;
+    add("bad", "Deadline passed", `${passed}${job.deadline_kept ? "" : ", so the next board check passes on it"}. Check it's still up before you send.`, "deadline");
   }
   if ((job.scam_signs || []).length) {
     add("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't. Check it on the company's own site before you apply, or pass on it.`);
   }
-  if (job.scam_alert) add("bad", "Possible scam", `Mail naming ${job.company} looked like a scam: ${job.scam_alert.reasons.join("; ")}.`);
+  if (job.scam_alert) add("bad", "Possible scam", scamSaid(job, job.company));
   for (const blocker of job.blockers || []) {
     // A label written as the reason's own opening isn't said twice, and one cut short with … is the reason's start.
     const label = blockerLabel(job, blocker);
@@ -77,7 +79,7 @@ function readyHolds(job) {
     else add("bad", label, blocker.startsWith(label) ? blocker.slice(label.length).replace(/^[.:?!]\s*/, "") : blocker, "blocker");
   }
   const same = job.same_title_applied;
-  if (same) add("bad", "Same title sent", `You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`, "history");
+  if (same) add("bad", "Same title sent", `You applied for ${same.title} here on ${shortDate(appliedDay(same))}. This may be another listing of the same job.`, "history");
   if (job.over_limit) {
     add("warn", `${job.applied_here} sent here`, `You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`, "history");
   }

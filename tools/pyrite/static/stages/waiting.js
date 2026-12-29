@@ -100,7 +100,7 @@ function waitingSplit(ctx) {
 
 // Whole calendar days since a job was sent, as the bars draw it. The next step's date is a calendar day, so the bar
 // counts the same way and a notch a week after applying sits on the week's line.
-const waitingDaysOut = (job) => Math.max(-daysUntil(job.applied_at), 0);
+const waitingDaysOut = (job) => Math.max(-daysUntil(appliedDay(job)), 0);
 
 // How many days after applying its next step falls, or null without a date.
 const waitingStepDay = (job) => (job.next_action_date ? waitingDaysOut(job) + daysUntil(job.next_action_date) : null);
@@ -205,7 +205,7 @@ function waitingNext(job) {
 // What else is true of a job, beyond the group it's in: a warning about it, and a note you've logged.
 function waitingPills(job, kind, state) {
   const pills = [];
-  if (job.scam_alert) pills.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
+  if (job.scam_alert) pills.push(pill("bad", "Possible scam", scamSaid(job)));
   if ((job.changed_after_sending || []).length) pills.push(pill("bad", "Changed after sending", `${noLongerMatch(job.changed_after_sending)} the sent copy`));
   if (job.posting_closed_at && kind !== "down") pills.push(pill("bad", "Posting down", `The posting came down ${dueText(job.posting_closed_at)}.`));
   if (state && state !== kind && state !== "down") pills.push(pill(WAITING_KINDS[state].tone, WAITING_KINDS[state].label));
@@ -338,8 +338,8 @@ function waitingRow(ctx, job, scale, kind) {
     h("div", { class: "waiting-line" },
       h("div", { class: "waiting-who" },
         stageOpen(job, { class: "waiting-open" }, h("span", { class: "waiting-co" }, job.company), " ", h("span", { class: "waiting-ti" }, job.title)),
-        h("span", { class: "waiting-sub" }, h("span", {}, `Applied ${shortDate(job.applied_at)}`), waitingPills(job, kind, job.chase))),
-      h("div", { class: "waiting-time", title: `Applied ${dayName(job.applied_at)}` },
+        h("span", { class: "waiting-sub" }, h("span", {}, `Applied ${shortDate(appliedDay(job))}`), waitingPills(job, kind, job.chase))),
+      h("div", { class: "waiting-time", title: `Applied ${dayName(appliedDay(job))}` },
         waitingStrip(job, scale), h("span", { class: "waiting-age" }, waitingAge(job.days_since_applied))),
       waitingNext(job),
       h("div", { class: "waiting-tools" }, update)),

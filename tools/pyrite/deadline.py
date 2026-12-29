@@ -422,6 +422,22 @@ _BY_THEN = re.compile(r"\b(?:by|until|till|through|thru)\s*$", re.I)
 _TAKEN = re.compile(
     rf"\b(?:tak(?:e|ing)|accept(?:ed|ing)?|consider(?:ed|ing)?|receiv(?:e|ed|ing)|open|welcome)\b[^.;\n]{{0,40}}?\b(?:{_APPLYING}|applicants?)\b"
     rf"[^.;\n]{{0,40}}?\b(?:by|until|till|through|thru)\b|\b(?:apply|{_APPLYING})\b[^.;\n]{{0,60}}?\b(?:by|until|till|through|thru)\b", re.I)
+# The same right before a day, for the day a posting says it still takes applications until, beside its closing date
+# (_later_day). It's shown as a second day, so it has to be about this job's applications, and plain.
+_STILL_TAKEN = re.compile(
+    rf"(?:\b(?:tak(?:es?|ing)|accept(?:s|ing)?|consider(?:s|ing)?|receiv(?:es?|ing)|welcom(?:es?|ing))\b[^.;\n]{{0,40}}?\b(?:{_APPLYING}|applicants?|submissions?|them)\b"
+    rf"|\bapply(?:ing)?\b|\b(?:{_APPLYING}|submissions?)\b[^.;\n]{{0,30}}?\b(?:taken|accepted|considered|received|welcomed?|open)\b"
+    r"|\b(?:posting|vacancy|role|position|job|listing|advert|application (?:window|period))\b[^.;\n]{0,40}?\bopen\b)"
+    r"[^.;\n]{0,60}?\b(?:until|till|through|thru|up to)\b"
+    r"(?:[\s,(]+(?:at least|the|end of|close of|business|midnight|noon|on|\d{1,2}(?::\d\d)?\s?[ap]\.?m\b\.?|(?-i:[A-Z]{2,4})"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?!\w))*"
+    r"[\s,(]*$", re.I)
+# What makes such a day one for only some, or not a promise: "Internal candidates may apply until January 8".
+_FOR_SOME = re.compile(
+    r"\b(?:internal(?:ly)?|external(?:ly)?|late|priority|early|employees?|staff|referr\w*|rounds?|next|(?-i:may)|might|could|would|if|unless"
+    r"|possibl[ey]|not|never|cannot|no longer)\b"
+    r"|n['’]t\b", re.I)
+_LATER_READ = 240  # How far back from a day its sentence is read for these.
 _IS_THE_START = re.compile(r"\W*(?:is|as)\s+(?:the|a|your)\s+(?:start|first day)\b", re.I)
 # What makes a later day two sentences on another closing date: "We've extended this! New date: January 31, 2027".
 _NEW_DAY = re.compile(r"\b(?:new|deadline|clos(?:es?|ing)|appl(?:y|ying|ications?)|extend\w*|extension)\b", re.I)
@@ -1170,6 +1186,25 @@ def _day_beside(own: str, following: str, then: str, end: int, when: date, today
     return found
 
 
+def _later_day(description: str, when: date, today: date | None, days_first: bool) -> tuple[date, bool] | None:
+    """The first day after a posting's closing date that it says it still takes applications until, wherever it says so, as a
+    board leaves the first day up and adds "Because of the holidays, we'll take applications until January 8, 2027": the first
+    still to come, or the last once they've all gone by. With whether its year is a guess. None for none, and for one that's
+    only for some, or only may be."""
+    named = [(*each, False) for each in _dates(description, days_first)] + ([(*each, True) for each in _guessed(description, today)] if today else [])
+    found = None
+    for start, end, day, guessed in sorted((each for each in named if each[2] > when), key=lambda each: (each[2], not each[3])):
+        since = max(0, start - _LATER_READ)
+        said = _SENTENCE_END.split(description[since:start])[-1]
+        ends = _SENTENCE_END.search(description, end, end + _LATER_READ)
+        whole = said + description[start:ends.start() if ends else end + _LATER_READ]
+        if _STILL_TAKEN.search(said) and not _FOR_SOME.search(whole) and not _SOMETHING_ELSE.search(said):
+            found = day, guessed
+            if today is None or day >= today:
+                break
+    return found
+
+
 def _blanked(found: re.Match[str]) -> str:
     return " " * len(found.group(0))
 
@@ -1192,8 +1227,16 @@ def to_keep(description: str, today: date | None = None, place: str = "",
     by (`for_stored`): only one that can drop a job."""
     found = _in_posting(description, today, place, nearby._stamp("place"), tuple(places), link or "")
     if found and found.unsure:
-        found = _stated(description, today, place, tuple(places), link or "")
+        held, found = found.held, _stated(description, today, place, tuple(places), link or "")
+        if held and found:
+            found = found._replace(firm=found.firm and (today is None or found.when >= today))
     return (found.when.isoformat(), found.firm) if found else (None, True)
+
+
+def held(description: str, today: date, place: str = "", places: tuple[str, ...] = (), link: str = "") -> tuple[str, str]:
+    """The closing date gone by of a posting that says it takes applications until a later day, and that day, or "" for each."""
+    found = _in_posting(description, today, place, nearby._stamp("place"), tuple(places), link or "")
+    return (found.when.isoformat(), found.later.isoformat()) if found and found.held and found.later else ("", "")
 
 
 def sentence(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = (), link: str = "") -> str:
@@ -1211,6 +1254,10 @@ class _Reading(NamedTuple):
     moved: bool = False  # The posting says it's the new date, in place of an older one.
     old: bool = False  # The posting says it's the old one.
     unsure: bool = False  # Not in words that can drop a job (_stated).
+    floor: bool = False  # Worded as a floor, such as "at least until".
+    later: date | None = None  # The day after it that the posting says it still takes applications until (_later_day).
+    held: bool = False  # It has gone by, and that later day hasn't, or may not have, so it doesn't pass on the job.
+    put_off: bool = False  # It isn't worded as a floor, it has gone by, and the later day is still to come.
 
 
 # The dashboard reads every job's deadline on each refresh, from text that rarely changes. The Census list's time is
@@ -1220,17 +1267,30 @@ def _in_posting(description: str, today: date | None, place: str, _places: FileS
                 yours: tuple[str, ...] = (), link: str = "") -> _Reading | None:
     """What `in_posting` says, with where the words that give the date are, and whether it's a closing date gone by."""
     best: _Reading | None = None
-    for found in _closing_dates(description or "", today, place, yours, link):
+    each = list(_closing_dates(description or "", today, place, yours, link))
+    for found in each:
         # A floor gives way to a later firm date, as "Applications close March 1" after a priority date of January 15 is the
         # real closing date. Any date gives way to a later one once it has gone by, since a job is never passed on while its
         # posting names a day still to come, or where the posting says which of them is the new one.
         if best is None or (found.when > best.when and (found.moved or best.old or (found.firm and not best.firm)
                                                         or (today is not None and best.when < today))):
             best = found
-    if best is None or not (best.firm or best.unsure):
+    if best is None:
+        return None
+    past = today is not None and best.when < today
+    if named := _later_day(description, best.when, today, day_first(description, place, yours, link)):
+        later, guessed = named
+        best = best._replace(later=later)
+        # A job is never passed on while a day it's put off to is still to come, or may be, where its year is a guess. A later
+        # day that's a closing date of its own is read as one, above. Once both have gone by the first counts as it would
+        # alone, though a floor holds nothing open any more.
+        if past and today and later not in [found.when for found in each]:
+            over = later < today
+            if not over or guessed or best.floor or not (best.firm or best.unsure or best.gone):
+                return best._replace(firm=False, gone=over, held=True, put_off=not (over or best.floor))
+    if not (best.firm or best.unsure):
         return best
     stated = _stated(description, today, place, yours, link)
-    past = today is not None and best.when < today
     if stated and stated.firm and (stated.when <= best.when or (past and today and stated.when < today)):
         return best._replace(unsure=False)
     return best._replace(unsure=True, firm=best.firm and not past, gone=past)
@@ -1315,8 +1375,9 @@ def _closing_dates(description: str, today: date | None, place: str, yours: tupl
         # open past until it's filled. One it may close before once it's filled is still the last day.
         soft = bool(_SOFT.search(f"{sentences[-1]} {cue.group(0)} {near}")) or bool(named.get("received") and not _MUST.search(cue.group(0)))
         # "Or until the position is filled" sits past the stop, so the floor test reads the whole sentence.
-        floor = (unsure or doubted or soft or bool(_FLOOR.search(_CLOSES_EARLY.sub(" ", cue.group(0) + own)))
-                 or bool(_AT_LEAST.search(after)) or _stays_open(following))
+        worded = (soft or bool(_FLOOR.search(_CLOSES_EARLY.sub(" ", cue.group(0) + own)))
+                  or bool(_AT_LEAST.search(after)) or _stays_open(following))
+        floor = unsure or doubted or worded
         # "The office closes on December 24" says nothing of the posting, so the floor stands, and with no floor it's no
         # closing date either (#474). Anything else that closes, as "This opportunity closes on 3 February", or nothing
         # at all, as the label "Closing on 3 February", is the posting (func-closes-on).
@@ -1339,7 +1400,7 @@ def _closing_dates(description: str, today: date | None, place: str, yours: tupl
         before, ended = True, cue.end() + _date_end(near)
         gone = not floor and guessed and today is not None and when < today
         yield _Reading(when, not floor and not gone, gone, (cue.start(), cue.end() + end),
-                       moved or bool(_NEW_LABEL.search(sentences[-1])), bool(_OLD_LABEL.search(sentences[-1])), cue.re is _SHOWN_CUE)
+                       moved or bool(_NEW_LABEL.search(sentences[-1])), bool(_OLD_LABEL.search(sentences[-1])), cue.re is _SHOWN_CUE, worded)
 
 
 def _own_and_next(rest: str) -> tuple[str, str]:
@@ -1480,8 +1541,10 @@ def read_notes(folder: Path) -> tuple[str | None, list[str]]:
 def for_job(description: str, folder: Path | None, today: date, closes_on: str | None = None, place: str = "",
             places: tuple[str, ...] = (), link: str = "") -> dict[str, Any]:
     """A job's deadline and the things to settle before applying. Returns deadline (ISO or None), deadline_firm,
-    days_to_deadline, deadline_gone, deadline_unsure, blockers as whole sentences, and blocker_labels, the short label of each, keyed by its sentence,
-    which a list shows in its place.
+    days_to_deadline, deadline_gone, deadline_unsure, deadline_later (ISO or None: the day after the deadline that the
+    posting says it still takes applications until, which keeps the job until it has gone by too), deadline_later_days (to
+    that one), deadline_put_off (a closing date has gone by and that day hasn't), blockers as whole sentences, and
+    blocker_labels, the short label of each, keyed by its sentence, which a list shows in its place.
 
     A deadline in the notes wins: it was read from the whole posting, or set by you, where the posting's own words
     are matched by pattern. The posting's is the fallback for a job with no notes yet. Notes that restate the
@@ -1503,8 +1566,11 @@ def for_job(description: str, folder: Path | None, today: date, closes_on: str |
     # A closing date gone by that has no year, or is only in words that may be about something else (`deadline_unsure`): not a
     # floor, though no surer a reason to pass on the job.
     gone = bool(read and read.gone and when == posted and not closes_on)
+    later = read.later if read and when == posted and not closes_on else None
     return {"deadline": when, "deadline_firm": firm, "days_to_deadline": days, "deadline_gone": gone,
             "deadline_unsure": bool(gone and read and read.unsure),
+            "deadline_later": later.isoformat() if later else None, "deadline_later_days": (later - today).days if later else None,
+            "deadline_put_off": bool(later and read and read.put_off),
             "blockers": [whole for _label, whole in blockers], "blocker_labels": {whole: label for label, whole in blockers}}
 
 
@@ -1515,9 +1581,16 @@ def for_stored(job: dict[str, Any], folder: Path | None, today: date, places: tu
     yours, board = job.get("closes_on"), job.get("board_closes_on")
     # Keep it overruled the posting's own words, and the date is among them, so only one you set passes on the job (#775).
     kept = bool(job.get("kept_anyway")) and not yours
-    found = for_job(job.get("description") or "", folder, today, yours or board, job.get("location") or "", places, job.get("url") or "")
+    place, link = job.get("location") or "", job.get("url") or ""
+    found = for_job(job.get("description") or "", folder, today, yours or board, place, places, link)
+    if board and not yours:
+        # The board's date with a later day beside it in the board's own words passes on the job only when it does there.
+        read = for_job(job.get("board_text") or job.get("description") or "", None, today, None, place, places, link)
+        if read["deadline"] == board and read["deadline_later"]:
+            found.update({key: value for key, value in read.items() if key.startswith("deadline")})
     if board == "" and not yours:
-        found.update(deadline=None, deadline_firm=True, days_to_deadline=None, deadline_gone=False, deadline_unsure=False)
+        found.update(deadline=None, deadline_firm=True, days_to_deadline=None, deadline_gone=False, deadline_unsure=False,
+                     deadline_later=None, deadline_later_days=None, deadline_put_off=False)
     return {**found, "deadline_kept": kept}
 
 
@@ -1537,6 +1610,11 @@ def decide_soon(info: dict[str, Any], window: int = DECIDE_DAYS) -> bool:
     if days < 0:
         return not info.get("deadline_firm", True) and not info.get("deadline_gone") and days >= -FLOOR_GRACE_DAYS
     return days <= window
+
+
+def both_gone(info: dict[str, Any]) -> bool:
+    """Whether a posting's closing date and the later day it says it takes applications until have both gone by."""
+    return bool(info.get("deadline_later")) and (info.get("deadline_later_days") or 0) < 0
 
 
 def label(iso: str) -> str:

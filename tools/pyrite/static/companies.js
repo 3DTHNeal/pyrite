@@ -334,7 +334,7 @@ function renderCompany(c) {
   const gone = h("details", { class: "company-gone", open: companyOpened.has(goneKey) }, h("summary", {}, `Passed${parts.gone.some((job) => job.left_out) ? ", left out" : ""} or taken down (${parts.gone.length})`));
   const drawGone = () => { if (gone.open && gone.children.length === 1) gone.append(goneList()); };
   const goneList = () => h("ul", { class: "company-jobs" }, parts.gone.map((job) => companyJob(job, parts.gone.map((j) => j.id),
-    [job.status === "new" ? "Posting came down" : jobOutcome(job), shortDate(job.closed_out_at || job.posting_closed_at || job.status_changed_at), clip(closingNote(job), TABLE_REASON)])));
+    [job.status === "new" ? "Posting came down" : jobOutcome(job), shortDate(jobDay(job, job.closed_out_at || job.posting_closed_at || job.status_changed_at)), clip(closingNote(job), TABLE_REASON)])));
   gone.addEventListener("toggle", () => {
     if (gone.open) companyOpened.add(goneKey);
     else companyOpened.delete(goneKey);
@@ -351,8 +351,8 @@ function renderCompany(c) {
       shortPlace(job.location, job.near_place), job.age_days === null || job.age_days === undefined ? "" : `posted ${daysAgo(job.age_days)}`], "Nothing open that you haven't acted on."),
     companyWatched(c),
     companyPart(c, "play", "In play", parts.play, (job) => [job.status === "needs_fix" ? "Blocked by the fact check" : statusName(job.status),
-      job.applied_at ? `applied ${shortDate(job.applied_at)}` : "", job.next_action ? clip(`next: ${job.next_action}${job.next_action_date ? `, ${shortDate(job.next_action_date)}` : ""}`, TABLE_REASON) : ""]),
-    companyPart(c, "before", "Applied before", parts.before, (job) => [h("span", { class: "company-outcome" }, jobOutcome(job)), `applied ${shortDate(job.applied_at)}`,
+      job.applied_at ? `applied ${shortDate(appliedDay(job))}` : "", job.next_action ? clip(`next: ${job.next_action}${job.next_action_date ? `, ${shortDate(job.next_action_date)}` : ""}`, TABLE_REASON) : ""]),
+    companyPart(c, "before", "Applied before", parts.before, (job) => [h("span", { class: "company-outcome" }, jobOutcome(job)), `applied ${shortDate(appliedDay(job))}`,
       job.interview_at ? "interviewed" : "", job.closed_out_at && closedOn(job) ? `closed ${closedOn(job)}` : "", clip(closingNote(job), TABLE_REASON)]),
     parts.gone.length ? gone : null));
   markOpenJob();

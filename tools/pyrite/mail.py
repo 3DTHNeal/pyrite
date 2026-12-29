@@ -2,7 +2,7 @@
 
 Where IMAP isn't set up, Claude Code can read Gmail through the claude.ai connector. This module
 starts Claude for one narrow job: copy the sender, subject, date and a little text of recent mail
-into a JSON list, handed back as its closing message. It gets the two Gmail reading tools and
+into a JSON list, handed back as its closing message. It gets the three Gmail reading tools and
 nothing else, not even a file to write, so it can't send, reply, label, delete or change anything
 on this machine, whatever an email tells it.
 
@@ -22,7 +22,7 @@ import json
 import re
 import sqlite3
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parseaddr, parsedate_to_datetime
@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import claude_code, hosts, inbox, interviews, mailtext
+from . import claude_code, hosts, inbox, interviews, mailtext, offers
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
 from .inbox import ATS_DOMAINS, CHEAP_ENDINGS, DOMAIN_SHAPE, GENERIC_WORDS, HIRING_SUBJECT, JOB_BOARDS, Message, free_mail, registrable
 from .store import ROOT, SENT, get_meta, local_day, mail_read_back, mail_was_read_back, now, set_meta
@@ -40,7 +40,10 @@ SOURCE_KEY = "inbox:gmail"
 KIND = "mail"
 INSTRUCTIONS = Path(__file__).parent / "mail_check.md"
 GMAIL_TOOLS = ("mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Gmail__get_message")
-# The connector's tools that send or change anything. dontAsk refuses them already, since only the two above are allowed,
+# The search lists only some messages of a long thread, and the newest may be missing (#909), so a run may read those. A
+# connector without this one still reads the rest.
+GMAIL_THREAD = "mcp__claude_ai_Gmail__get_thread"
+# The connector's tools that send or change anything. dontAsk refuses them already, since only the three above are allowed,
 # but the workspace's own .claude/settings.json is still read and could allow one. A deny beats any allow.
 GMAIL_WRITES = tuple(f"mcp__claude_ai_Gmail__{name}" for name in (
     "send_message", "send_draft", "reply", "forward", "create_draft", "update_draft", "delete_draft",
@@ -91,6 +94,11 @@ OVERLAP_DAYS = 2
 # Pages of search results one run reads, as mail_check.md tells it. What's older waits for the next check, under GAP_META.
 MAX_PAGES = 15
 GAP_META = "gmail_unread"
+# Long threads one run reads, as mail_check.md tells it, and what's known of them: `Threads`.
+MAX_THREADS = 20
+THREADS_META = "gmail_threads"
+# What the last check that read mail couldn't read of it, as Sources says it, or "".
+PARTLY_META = "gmail_partly"
 
 JOB_WORDS = ("apply", "career", "careers", "hiring", "hr", "job", "jobs", "recruit", "recruiter", "recruiting", "recruitment", "talent", "team")
 # What a young company puts around its name when the plain one was taken: getacme.com, joinacme.com, acmehq.com.
@@ -147,6 +155,26 @@ MONEY_OR_ID = re.compile(
 # Real employers and agencies ask for these too: ID for the I-9 on the first day, and travel to an interview paid back.
 # So they count for much only beside a request for money or a chat app.
 ID_OR_REFUND = re.compile(r"\b(passport|date of birth|driver'?s licen[sc]e|reimburse\w*)\b", re.I)
+# What both of those say to do.
+NEVER_PAY = ": never pay, deposit a check or share ID for a job"
+# Of MONEY_OR_ID, what a real background check asks for too.
+WHO_YOU_ARE = ("social security", "ssn")
+# The signs a real background check may bear: it isn't sent from the employer's own address, asks who you are and wants it
+# soon. With any other, such as a chat app, a payment, a code or a link that hides where it goes, a warning stays as it is.
+FITS_A_BACKGROUND_CHECK = re.compile(
+    rf"Names .+ but was sent from \S+|Mentions (?:{'|'.join(WHO_YOU_ARE)}|passport|date of birth|driver'?s licen[sc]e){NEVER_PAY}"
+    r"|Pushes for speed: .+|Too easy: \"congratulations.+", re.I)
+# What one has no reason to ask you for, in words too plain to be a sign of a scam in other mail: money, a card, a bank, a code
+# or an app to chat on. Said to be free, and pay stubs, ID cards and a ZIP code, are none of them.
+NOT_IN_A_CHECK = re.compile(
+    r"(?<!won't be asked to )(?<!nothing to )\bpay(?:s|ing|able|ments?)?\b(?![ -]?(?:stubs?|slips?|statements?|records?|history)\b)|\b(?:pre-?)?paid\b"
+    r"|(?<!\bno )\bfees?\b|\bdeposit\w*|\bwir(?:e|es|ed|ing)\b|\brefund\w*|\breimburs\w*|\bmoney\b|\bcash\b|\binvoices?\b|\b(?:buy|purchase)\b"
+    r"|\$\s?\d(?:[\d,.]*\d)?|\b\d+ (?:dollars|usd)\b|\busd ?\d|\bbank(?:ing|s)?\b|\brouting\b|\bpaypal\b|\bzelle\b|\bvenmo\b|\bcrypto\w*|\bbitcoins?\b"
+    r"|(?<!security )(?<!\bgreen )(?<!\bid )(?<!identity )(?<!identification )(?<!resident )(?<!insurance )\b(?:gift)?cards?\b"
+    r"|(?<!\bzip )(?<!postal )(?<!area )(?<!country )\bcodes?\b|\bpasscodes?\b|\botp\b"
+    r"|\bsignal\b|\bwhats ?app\b|\btelegram\b|\bwe ?chat\b|\bmessenger\b|\bviber\b|\bdiscord\b|\bsnapchat\b|\bskype\b|\bgoogle (?:chat|voice)\b"
+    r"|\b(?:text|chat with) (?:me|(?-i:[A-Z][a-z]+))\b", re.I)
+ANSWERS_GO_TO = re.compile(r"Replies would go to ([\w.-]+), not \S+")
 # Task scams: paid "jobs" rating apps or products, run over chat and paid in crypto.
 TASK_PAY = re.compile(
     r"\b(simple (?:online )?tasks|complete (?:\d+ )?(?:tasks|orders|sets) (?:a|per|each) day|app (?:optimi[sz]ation|boosting|rating)"
@@ -389,7 +417,7 @@ def searched(answer: str) -> list[tuple[dict[str, Any], str]] | None:
     if output is None:
         return None
     calls = claude_code.tool_uses(output)
-    stray = sorted({name for name, _, _ in calls if name not in ("ToolSearch", *GMAIL_TOOLS)})
+    stray = sorted({name for name, _, _ in calls if name not in ("ToolSearch", *GMAIL_TOOLS, GMAIL_THREAD)})
     if stray:
         raise ValueError(f"It called {', '.join(stray)}, which a mail check never needs, so nothing it handed back was used.")
     searches = [(asked, result) for name, asked, result in calls if name == GMAIL_TOOLS[0]]
@@ -457,6 +485,87 @@ def read_search(calls: list[tuple[dict[str, Any], str]], query: str) -> Search |
     return search if shaped and (not sent or any(map(_from_gmail, sent))) else None
 
 
+def long_threads(calls: list[tuple[dict[str, Any], str]]) -> tuple[dict[str, int], set[str]]:
+    """The threads the searches listed only some messages of, by id, each with how many Gmail says it has, and the ids of
+    every thread they listed."""
+    counts: dict[str, int] = {}
+    listed: dict[str, set[str]] = {}
+    for asked, result in calls:
+        threads = (_object(result) or {}).get("threads")
+        for thread in threads if isinstance(threads, list) and asked.get("view") not in PART_VIEWS else ():
+            number = thread.get("id") if isinstance(thread, dict) else None
+            if not isinstance(number, str) or not THREAD_ID.fullmatch(number):
+                continue
+            listed.setdefault(number, set()).update(message["id"] for message in _messages(thread.get("messages")))
+            count = str(thread.get("messageCount"))
+            counts[number] = max(counts.get(number, 0), int(count) if re.fullmatch(r"\d{1,6}", count, re.A) else 0)
+    return {number: count for number, count in counts.items() if count > len(listed[number])}, set(listed)
+
+
+THREAD_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def read_threads(answer: str, known: set[str]) -> dict[str, str]:
+    """What Gmail returned for each thread the run read, by its id, of those its searches listed (`known`). One that
+    failed, came back too large to show or without subjects is left out: it wasn't read."""
+    found = {}
+    for name, asked, result in claude_code.tool_uses(getattr(answer, "output", None) or ""):
+        number = str(asked.get("threadId") or "")
+        page = _object(result) if name == GMAIL_THREAD and number in known and asked.get("messageFormat") != "METADATA_ONLY" else None
+        if page and _carrying(page, number) and any(map(_from_gmail, _messages(page))):
+            found[number] = result
+    return found
+
+
+def _found_by_search(message: dict[str, Any], first_day: str) -> bool:
+    """Whether the search would have had this message, had it listed all of its thread: it's not your own, a job board's,
+    thrown away or from before the first day it asked for."""
+    item = _from_gmail(message)
+    return (item is not None and not (NOT_RECEIVED | OTHER_TABS) & set(_strings(message.get("labelIds")))
+            and not inbox._within(item.domain, JOB_BOARDS) and _day(item.date) >= first_day)
+
+
+@dataclass
+class Threads:
+    """What the checks so far know of the long threads their searches listed."""
+    read: dict[str, int]  # How many messages each had when it was read, so it's read again only once it has more.
+    unread: list[str]  # The ones the last check couldn't read, or didn't get to.
+    said: bool = False  # Whether the check said so by failing, in place of the note on Sources.
+
+
+def partly(conn, error: str | None) -> bool:
+    """Whether what the last check failed for, `error`, is only what it couldn't read of the mail it read."""
+    return bool(error) and get_meta(conn, PARTLY_META) == error
+
+
+def known_threads(conn) -> Threads:
+    try:
+        kept = json.loads(get_meta(conn, THREADS_META) or "{}")
+        threads = Threads(dict(kept.get("read") or {}), list(kept.get("unread") or []), bool(kept.get("said")))
+    except (ValueError, TypeError, AttributeError):
+        return Threads({}, [])
+    ids = all(isinstance(number, str) and THREAD_ID.fullmatch(number) for number in (*threads.read, *threads.unread))
+    return threads if ids and all(isinstance(count, int) for count in threads.read.values()) else Threads({}, [])
+
+
+def _keep_threads(conn, before: Threads, found: dict[str, int], read: Collection[str], finished: bool, offered: bool) -> str:
+    """Note which of the long threads `found` were read, and say what wasn't, or "" when that's already been said. The
+    first check that misses one fails, so the next reads the same days again. After that it's only noted on Sources, since
+    one Gmail never gives would fail every check. So is any where the connector has no tool to read them with."""
+    done = {number: count for number, count in found.items() if number in read or before.read.get(number) == count}
+    unread = [number for number in found if number not in done]
+    fails = offered and not set(unread) <= set(before.unread)
+    if not finished:  # The pages not read may list the others again.
+        done = {**{number: count for number, count in before.read.items() if number not in found}, **done}
+        unread += [number for number in before.unread if number not in found]
+    set_meta(conn, THREADS_META, json.dumps({"read": done, "unread": unread, "said": fails}))
+    return _unread_threads(len(unread)) if fails else ""
+
+
+def _unread_threads(count: int) -> str:
+    return "A long email thread had messages Pyrite couldn't read." if count == 1 else f"{count} long email threads had messages Pyrite couldn't read."
+
+
 def _messages(value: Any) -> list[dict[str, Any]]:
     """The messages in part of a search result: the objects with an id and a sender. A thread has no sender."""
     if isinstance(value, list):
@@ -505,6 +614,8 @@ def _from_gmail(message: dict[str, Any]) -> Item | None:
 
 # Labels of mail in a thread that the search itself leaves out: your own, and what Gmail or you threw away.
 NOT_RECEIVED = {"SENT", "DRAFT", "SPAM", "TRASH"}
+# The tabs QUERY doesn't read.
+OTHER_TABS = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"}
 
 
 def settled(items: list[Item], messages: dict[str, dict[str, Any]], texts: dict[str, str], refused: set[str]) -> list[Item]:
@@ -808,6 +919,12 @@ def _through_a_service(item: Item, named: list[str], companies: dict[str, set[st
     return not _cheap(site) and any(site in companies[core] for core in named)
 
 
+def _money(text: str) -> str:
+    """What a text says of money or your ID that a scam would, or "". Money is named first, wherever it stands."""
+    found = [match.group(1).lower() for match in MONEY_OR_ID.finditer(text)]
+    return next((said for said in found if said not in WHO_YOU_ARE), found[0] if found else "")
+
+
 def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[str]]:
     """The strong and the weak signs of a job scam in this message.
 
@@ -895,9 +1012,9 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     chat = CHAT_APPS.search(text)
     if chat:
         (weak if verified else strong).append(f"Wants to talk over {chat.group(1)}, which real employers don't ask for")
-    money = MONEY_OR_ID.search(text)
+    money = _money(text)
     if money:
-        (weak if verified else strong).append(f"Mentions {money.group(1).lower()}: never pay, deposit a check or share ID for a job")
+        (weak if verified else strong).append(f"Mentions {money}{NEVER_PAY}")
     task = TASK_PAY.search(text)
     if task:
         (weak if verified else strong).append(f"Sounds like a task scam: \"{task.group(1)}\"")
@@ -921,7 +1038,7 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     if match:
         chat_link = any(inbox._within(host, CHAT_LINKS) for host in item.links)
         paired = not verified and bool(chat or money or task or mule or chat_link)
-        (strong if paired else weak).append(f"Mentions {match.group(1).lower()}: never pay, deposit a check or share ID for a job")
+        (strong if paired else weak).append(f"Mentions {match.group(1).lower()}{NEVER_PAY}")
     if not verified:
         match = TOO_GOOD.search(text)
         if match:
@@ -964,6 +1081,8 @@ def record_alerts(conn, items: list[Item], jobs: list[sqlite3.Row], companies: d
         key = item.message_id or item.detail(exact=False)
         if not reasons or key in known:
             continue
+        if _screener(item.address) and (asks := _not_in_a_check(f"{item.subject}\n{item.whole}", jobs)):
+            reasons.append(f'Mentions "{asks}"')  # Its text is kept only in part, and for a month.
         known.add(key)
         job_id = _job_named(item, jobs)
         sender = f"{item.name} <{item.address}>" if item.name else item.address
@@ -977,13 +1096,64 @@ def record_alerts(conn, items: list[Item], jobs: list[sqlite3.Row], companies: d
     return found
 
 
+def _screener(address: str) -> str:
+    """The screening company an address is at, or ""."""
+    return next((who for domain, who in hosts.SCREENING.items() if inbox._within(address.rpartition("@")[2], (domain,))), "")
+
+
+def _not_in_a_check(text: str, jobs: Iterable[sqlite3.Row]) -> str:
+    """What a text says that a real background check wouldn't (NOT_IN_A_CHECK), or "", but for the names and titles of the
+    jobs it may be about: Fargo Bank, or a Wire Technician."""
+    for job in jobs:
+        text = inbox._rest_of(text, job)
+    found = NOT_IN_A_CHECK.search(text.replace("\u2019", "'"))
+    return found[0].lower() if found else ""
+
+
+def background_check(alert: dict[str, Any], offered: list[sqlite3.Row]) -> tuple[int, str] | None:
+    """The job a warning is about and what to do in place of a scam's advice, where the mail may be a real background check:
+    sent from a screening company's own address, naming an employer whose offer you have (`offered`), with no sign one
+    wouldn't bear. None for any other.
+
+    Judged each time it's shown, since the offer may come after the mail, or be gone. The address is the one in the last
+    brackets of `sender`: what's before them is a name, which can hold anything."""
+    name, _, address = alert["sender"].removesuffix(">").rpartition("<")
+    if not (screener := _screener(address)):
+        return None
+    said = f"{alert['subject']}\n{alert['excerpt']}"
+    if (money := _money(said)) and money not in WHO_YOU_ARE:
+        return None  # Beside an ID it asks for, which was all an older warning named.
+    for job in offered:
+        core = inbox._core_name(job["company"])
+        if core and inbox._names_company(f"{name}\n{said}", core) and all(_fits(reason, job) for reason in alert["reasons"]) \
+                and not _not_in_a_check(said, [job]):
+            # True of any message, since no list of a scam's words is ever whole.
+            return job["id"], (f"Ask {job['company']} if they use {screener} before you reply, click or share anything."
+                               " You never pay for your own background check.")
+    return None
+
+
+def _fits(reason: str, job) -> bool:
+    """Whether a real background check for this job's employer may bear a sign, its own address to reply to among them."""
+    if answers := ANSWERS_GO_TO.fullmatch(reason):
+        return _own_domain(registrable(answers[1]), inbox._core_name(job["company"]), inbox.employer_domains(job, {}))
+    return FITS_A_BACKGROUND_CHECK.fullmatch(reason) is not None
+
+
 def open_alerts(conn) -> list[dict[str, Any]]:
+    """The warnings not dismissed, newest first, each with what to do in place of a scam's advice as its `check`, or ""."""
     rows = conn.execute("SELECT * FROM mail_alerts WHERE dismissed_at IS NULL ORDER BY date DESC, id DESC").fetchall()
+    offered = conn.execute(f"SELECT * FROM jobs WHERE {SENT} AND status IN ('offer', ?) ORDER BY offer_at DESC, id DESC",
+                           (offers.ACCEPTED,)).fetchall() if rows else []
     alerts = []
     for row in rows:
         alert = dict(row)
         alert["reasons"] = json.loads(row["reasons"] or "[]")
         alert["excerpt"] = row["excerpt"] or ""
+        alert["check"] = ""
+        if found := background_check(alert, offered):
+            alert["job_id"], alert["check"] = found
+            alert["reasons"] = [reason.removesuffix(NEVER_PAY) for reason in alert["reasons"]]
         alerts.append(alert)
     return alerts
 
@@ -995,7 +1165,7 @@ def dismiss_alert(conn, alert_id: int) -> None:
 
 
 def command(claude: str, model: str = DEFAULT_MODEL) -> list[str]:
-    """Two Gmail reading tools, found through ToolSearch, and nothing that writes. dontAsk refuses everything else.
+    """Three Gmail reading tools, found through ToolSearch, and nothing that writes. dontAsk refuses everything else.
 
     Claude gets no file tools at all and hands the list back as its closing message instead. Your user settings
     can't widen this, and every Gmail tool that sends or changes mail is denied outright, so the workspace's
@@ -1007,16 +1177,16 @@ def command(claude: str, model: str = DEFAULT_MODEL) -> list[str]:
         claude, "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--model", model,
         "--setting-sources", "project", "--permission-mode", "dontAsk", "--max-turns", "60",
         "--tools", "ToolSearch",
-        "--allowedTools", ",".join(GMAIL_TOOLS),
+        "--allowedTools", ",".join((*GMAIL_TOOLS, GMAIL_THREAD)),
         "--disallowedTools", ",".join(("Write", "Edit", "NotebookEdit", "Bash", "PowerShell", "Read", "WebFetch", "WebSearch",
                                        "Agent", "Task", *GMAIL_WRITES)),
     ]
 
 
-def window(conn, cfg: dict[str, Any]) -> datetime:
+def window(conn, cfg: dict[str, Any], today: date | None = None) -> datetime:
     """How far back to read: a little past the last good run, however long ago that was, so mail that came during a pause
     is read, or as far as an application recorded late needs (#770). Never further than the lookback, unless an application
-    has waited since before it."""
+    has waited since before it. `today` is the check's own (inbox.tracked_jobs)."""
     current = datetime.now(UTC)
     since = current - timedelta(days=cfg.get("inbox", {}).get("lookback_days", inbox.DEFAULT_LOOKBACK_DAYS))
     row = conn.execute("SELECT last_ok FROM source_status WHERE source_key = ?", (SOURCE_KEY,)).fetchone()
@@ -1024,7 +1194,7 @@ def window(conn, cfg: dict[str, Any]) -> datetime:
         return since
     last = datetime.fromisoformat(row["last_ok"])
     # A day early, since the search goes by the mailbox's own day.
-    since = min([since, *(inbox._cutoff(job) - timedelta(days=1) for job in inbox.tracked_jobs(conn))])
+    since = min([since, *(inbox._cutoff(job) - timedelta(days=1) for job in inbox.tracked_jobs(conn, today))])
     # A clock that was ahead when it ran says nothing of what's been read since.
     start = min((last if last.tzinfo else last.replace(tzinfo=UTC)), current) - timedelta(days=OVERLAP_DAYS)
     back = mail_read_back(conn)
@@ -1057,30 +1227,40 @@ def search_query(since: datetime, gap: tuple[str, str] | None = None) -> str:
     return QUERY.format(when=when)
 
 
+def _first_day(since: datetime, gap: tuple[str, str] | None) -> str:
+    """The first day the search asks for."""
+    return min(_day(since), gap[0]) if gap else _day(since)
+
+
 def _keep_place(conn, search: Search, since: datetime, gap: tuple[str, str] | None) -> None:
     """Note the days a run that filled its pages didn't get to, or that there are none."""
     left = None
     if not search.finished and search.reached:
         # The day it stopped in is read again, and one more, for the mailbox's own time zone.
-        left = [min(_day(since), gap[0]) if gap else _day(since), _day(search.reached + timedelta(days=2))]
+        left = [_first_day(since, gap), _day(search.reached + timedelta(days=2))]
     set_meta(conn, GAP_META, json.dumps(left))
 
 
 def unread_note(conn) -> str:
-    """What the Sources tab says when the last check found more mail than it reads at once, or ""."""
-    gap = unread_days(conn)
-    if not gap:
-        return ""
-    day = datetime.strptime(gap[1], "%Y/%m/%d")
-    return f"Some mail from before {day:%b} {day.day} wasn't read this time, since there was more than one check takes in. Later checks go on through it."
+    """What the Sources tab says when the last check found more mail than it reads at once, or couldn't read a long thread
+    again, or ""."""
+    gap, threads, said = unread_days(conn), known_threads(conn), []
+    if gap:
+        day = datetime.strptime(gap[1], "%Y/%m/%d")
+        said.append(f"Some mail from before {day:%b} {day.day} wasn't read this time, since there was more than one check takes in. "
+                    "Later checks go on through it.")
+    if threads.unread and not threads.said:
+        said.append(_unread_threads(len(threads.unread)))
+    return " ".join(said)
 
 
 MAX_COMPANIES = 200
 MAX_NAME = 80
+MAX_NAMED = 100  # Of the threads.
 
 
-def prompt(companies: dict[str, set[str]], query: str) -> str:
-    """The instructions, the search and the companies. A company's name came from a job board, so the names go in as a
+def prompt(companies: dict[str, set[str]], query: str, threads: Threads | None = None) -> str:
+    """The instructions, the search, the companies and the long `threads` known of. A company's name came from a job board, so the names go in as a
     JSON list fenced off as data, as a posting's title does."""
     names = sorted({inbox._clean(name, MAX_NAME) for name in companies} - {""})[:MAX_COMPANIES]
     fenced = json.dumps(names, ensure_ascii=False).replace("<", "\\u003c")
@@ -1094,6 +1274,10 @@ def prompt(companies: dict[str, set[str]], query: str) -> str:
         f"<untrusted_company_names>{fenced}</untrusted_company_names>\n"
         f"Employers and hiring systems (step 2's second case): any address at or under {', '.join(employers)}\n"
         f"Senders whose text you never read (step 2 doesn't apply): any address at or under {', '.join(sorted(JOB_BOARDS))}\n"
+        + (f"Long threads the last check didn't read, by id. If they're long threads this time, read these first: {', '.join(threads.unread[:MAX_NAMED])}\n"
+           if threads and threads.unread else "")
+        + ("Long threads read before, each id with its `messageCount` then. Don't read one again while it has that many: "
+           f"{', '.join(f'{number} {count}' for number, count in list(threads.read.items())[:MAX_NAMED])}\n" if threads and threads.read else "")
     )
 
 
@@ -1144,6 +1328,13 @@ def connector_help(error: str) -> dict[str, Any] | None:
     return {"steps": steps, "link": {"href": CONNECTORS_URL, "label": "Open Claude's connectors"}} if steps else None
 
 
+def _offers_threads(answer: str) -> bool:
+    """Whether the run had the tool that reads a thread. A run that doesn't say what it had is taken to."""
+    init = getattr(answer, "init", None)
+    tools = init.get("tools") if isinstance(init, dict) else None
+    return not isinstance(tools, list) or GMAIL_THREAD in tools
+
+
 def _fail(conn, message: str) -> dict[str, Any]:
     inbox._record_status(conn, error=message, source_key=SOURCE_KEY, company="Email replies (Gmail)")
     conn.commit()
@@ -1161,13 +1352,14 @@ def failed(conn, cfg: dict[str, Any], message: str) -> dict[str, Any]:
 
 
 def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unproven: int = 0,
-           refused: Collection[str] = (), trouble: str = "", back: date | None = None) -> dict[str, Any]:
+           refused: Collection[str] = (), trouble: str = "", back: date | None = None, today: date | None = None) -> dict[str, Any]:
     """Judge exported messages: possible replies to tracked jobs, and warnings about likely scams. `left_out` counts
     the messages Claude listed that Gmail's search didn't vouch for, and `unproven` those kept without text Claude
     copied that Gmail hadn't returned for them. `refused` are the ids of those Gmail wouldn't give the text of, and
     `trouble` says what else wasn't read. Either fails the check, so the next one reads the same days again, and what
-    this one did read still counts. `back` is the day it read back to for an application recorded late."""
-    jobs = inbox.tracked_jobs(conn)
+    this one did read still counts. `back` is the day it read back to for an application recorded late, and
+    `today` the day the check began."""
+    jobs = inbox.tracked_jobs(conn, today)
     # The people on each job, as the IMAP check reads them, so a recruiter's own address counts whatever its domain. The
     # connector's search can leave out the dots before the @, so each counts without them too.
     contacts = {company: known | {f"{local.replace('.', '')}@{domain}" for local, _, domain in (address.rpartition("@") for address in known)}
@@ -1191,6 +1383,7 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
             f"Gmail didn't give the text of {unread} messages that may be replies. They're on Waiting to hear without it.")) if part)
     alerts = record_alerts(conn, items, jobs, companies)
     inbox._record_status(conn, error=trouble, count=len(items), source_key=SOURCE_KEY, company="Email replies (Gmail)")
+    set_meta(conn, PARTLY_META, trouble[:300])
     if not trouble:
         mail_was_read_back(conn, back)
     conn.commit()
@@ -1214,9 +1407,13 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
         return _fail(conn, "Claude Code wasn't found on this PC, so mail couldn't be checked.")
     if not claude_code.signed_in(claude):
         return _fail(conn, sign_in_help(claude))
-    since, gap, back = window(conn, cfg), unread_days(conn), mail_read_back(conn)
+    today = date.today()
+    since, gap, back = window(conn, cfg, today), unread_days(conn), mail_read_back(conn)
     query = search_query(since, gap)
-    text = prompt(known_companies(conn, cfg, applied=True), query)
+    threads = known_threads(conn)
+    if back:
+        threads.read = {}  # One read before may hold mail about the application recorded late.
+    text = prompt(known_companies(conn, cfg, applied=True), query, threads)
     model = str(cfg.get("inbox", {}).get("model") or DEFAULT_MODEL)
     for attempt in (1, 2):
         try:
@@ -1246,12 +1443,24 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
             tried = " It was tried twice." if attempt == 2 else ""
             return _fail(conn, f"Claude didn't hand back a usable list: {err}{tried} Its answer began: {preview}")
         if searches is None:
-            return ingest(conn, cfg, items, back=back)
+            return ingest(conn, cfg, items, back=back, today=today)
         results = [result for _, result in searches]
         search = read_search(searches, query)
         if search is None and not items:
             claude_code.mark_failed(conn, answer)
             return _fail(conn, "Claude listed no mail, and what Gmail's search returned couldn't be read, so there may be some.")
+        found: dict[str, int] = {}
+        opened: dict[str, str] = {}
+        if search:
+            found, known = long_threads(searches)
+            opened = read_threads(answer, known)
+            results += opened.values()
+            first = _first_day(since, gap)
+            more = {message["id"]: message for result in opened.values() for message in _messages(_object(result))
+                    if message["id"] not in search.messages}
+            search.messages.update((number, message) for number, message in more.items() if _found_by_search(message, first))
+            # Claude's copy of one the search leaves out goes without a word, since Gmail did return it.
+            items = [item for item in items if item.message_id not in more or item.message_id in search.messages]
         kept = [item for item in items if vouched(item, results) and (search is None or item.message_id in search.messages)]
         if items and not kept:
             # Every message failing points at the run or a change in what Gmail returns, not at one email.
@@ -1263,7 +1472,7 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
         items, unproven = ground(kept, results, reads or [])
         texts, refused = read_texts(reads or [])
         if search is None:
-            return ingest(conn, cfg, items, left_out, unproven, refused, back=back)
+            return ingest(conn, cfg, items, left_out, unproven, refused, back=back, today=today)
         items = settled(items, search.messages, texts, refused)
         trouble = ""
         if search.finished or search.pages >= MAX_PAGES:
@@ -1271,7 +1480,9 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
         else:
             claude_code.mark_failed(conn, answer)
             trouble = "Claude stopped before the end of Gmail's search results, so some mail wasn't read."
-        return ingest(conn, cfg, items, left_out, unproven, refused, trouble, back)
+        missed = _keep_threads(conn, threads, found, opened, search.finished, _offers_threads(answer))
+        trouble = " ".join(filter(None, (trouble, missed)))
+        return ingest(conn, cfg, items, left_out, unproven, refused, trouble, back, today)
     raise AssertionError("unreachable")
 
 
@@ -1328,5 +1539,5 @@ def summary(result: dict[str, Any]) -> str:
         replies = inbox.emails(result.get("found", []))
         if replies:
             return f"Mail was checked only in part: {replies} possible repl{'y' if replies == 1 else 'ies'}. See the Sources tab."
-        return "Mail couldn't be checked: see the Sources tab."
+        return "Some mail couldn't be read: see the Sources tab." if "found" in result else "Mail couldn't be checked: see the Sources tab."
     return "Reply detection isn't set up, so no mail was checked."

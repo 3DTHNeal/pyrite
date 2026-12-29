@@ -4,6 +4,7 @@ import tomllib
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
 from pyrite import profile, steps
+from test_add_boxes import SAVE, OnProfile
 
 lf = support.lf
 
@@ -374,3 +375,168 @@ class TwoStints(support.ProfileSection):
         result = self.draft("history", {"employers": employers})
         self.assertEqual(result["notes"], [])
         self.assertIn("#### Staff Engineer", self.experience(result))
+
+
+class NoJob(support.ProfileSection):
+    """A ### heading with no job under it, such as a career break's, listed by its words and taken off on the page."""
+
+    BREAK = "### Career break | 2016 – 2017\n- Cared for a parent\n\nand took two courses\n"
+
+    def files_are(self, **texts):
+        for key, text in texts.items():
+            (self.root / profile.FILES[key]).write_bytes(text.encode())
+        self.load()
+
+    def resume_with(self, block, before="### Lakeshore Instruments"):
+        text = profile.read("resume").replace("\r\n", "\n")
+        self.assertIn(before, text)
+        self.files_are(resume=text.replace(before, block + before, 1))
+        return text
+
+    def listed(self):
+        return [(row["file"], row["text"]) for row in self.view["jobless"]]
+
+    def take(self, *rows):
+        return self.draft("history", {"employers": self.employers(), "taken": list(rows)})
+
+    def test_a_career_break_is_listed_and_taken_off_with_its_lines_alone(self):
+        was = self.resume_with(self.BREAK)
+        self.assertEqual(self.listed(), [("resume", "Career break | 2016 – 2017")])
+        result = self.take(*self.view["jobless"])
+        self.assertEqual((list(result["changes"]), lf(result, "resume"), result["count"]), (["resume"], was, 1))
+        self.assertNotIn("### Career break | 2016 – 2017", result["preview"]["headings"])
+        self.save(result)
+        self.assertEqual(self.listed(), [])
+        self.assertIn(self.BREAK, [profile.kept("resume", entry["stamp"]).replace("\r\n", "\n")
+                                   for entry in profile.history() if entry["key"] == "resume"][0])
+
+    def test_nothing_is_taken_off_unasked(self):
+        self.resume_with(self.BREAK)
+        self.assertEqual(self.draft("history", {"employers": self.employers()})["changes"], {})
+
+    def test_only_a_heading_with_no_job_is_listed(self):
+        self.assertEqual(self.listed(), [])
+        # An employer the Timeline has, one whose job it lacks, a section's own heading and a hidden one.
+        self.resume_with("### LAKESHORE INSTRUMENTS\n- Early work\n### Quillmesh\n#### Technician\n- Built probes\n"
+                         "<!--\n### Hidden\n-->\n### Principal Firmware Engineer | Ternbase\n- Wrote firmware\n")
+        text = profile.read("resume")
+        self.files_are(resume=text + "\n## Projects\n### Widget\n- Made it\n")
+        self.assertEqual(self.listed(), [])
+
+    def test_a_heading_with_a_title_and_dates_is_a_job_the_timeline_lacks(self):
+        for block, text in (("### Fargo Pumps | Service Technician | 2012 – 2014\n- Rebuilt pumps\n", "Fargo Pumps | Service Technician | 2012 – 2014"),
+                            ("### Fargo Pumps\nService Technician, 2012 – 2014\n- Rebuilt pumps\n", "Fargo Pumps"),
+                            ("### Fargo Pumps | 2012 – 2014\nService Technician\n", "Fargo Pumps | 2012 – 2014")):
+            with self.subTest(block=block):
+                was = profile.read("resume")
+                self.resume_with(block)
+                self.assertEqual(self.listed(), [])
+                self.assertEqual([(row["file"], row["text"]) for row in self.view["unlisted"]], [("resume", text)])
+                with self.assertRaisesRegex(ValueError, "Reload and try again"):
+                    self.take(self.view["unlisted"][0])  # Nothing takes its bullets with it.
+                self.files_are(resume=was)
+
+    def test_dates_or_a_title_word_alone_dont_make_a_job(self):
+        self.resume_with(self.BREAK + "### Travel\nWorked as a cook in a hostel, 2018 – 2019.\n### Sabbatical\n- Kitchen Manager, 2011 – 2012\n")
+        self.assertEqual([text for _, text in self.listed()], ["Career break | 2016 – 2017", "Travel", "Sabbatical"])
+        self.assertEqual(self.view["unlisted"], [])
+
+    def test_a_hidden_comment_and_the_next_job_stay(self):
+        note = "<!-- keep\n\n### this\n-->\n"
+        was = self.resume_with("### Career break <!-- ask Dana -->\n- Cared for a parent\n" + note + "- Took a course\n")
+        result = self.take(*self.view["jobless"])
+        self.assertEqual(lf(result, "resume"),
+                         was.replace("### Lakeshore", "<!-- ask Dana -->\n" + note + "### Lakeshore", 1))
+
+    def test_one_of_two_with_the_same_words_goes_alone(self):
+        one, two = "### Career break\n- Cared for a parent\n", "### Career break\n- Took a course\n"
+        self.resume_with(one + two)
+        self.assertEqual(len(self.listed()), 2)
+        after = lf(self.take(self.view["jobless"][1]), "resume")
+        self.assertIn(one, after)
+        self.assertNotIn(two, after)
+
+    def test_one_in_the_timeline_goes_too_and_line_endings_stay(self):
+        facts = profile.read("facts").replace("\r\n", "\n")
+        lakeshore = "- **Lakeshore Instruments,**"
+        self.assertIn(lakeshore, facts)
+        # Its heading over the next employer isn't one with no job, so the break comes after them all.
+        after = facts.index("\n", facts.index(lakeshore)) + 1
+        section = facts[after:].split("\n## ", 1)[0]
+        with_break = facts.replace(section, section.rstrip("\n") + "\n### Career break\nCared for a parent.\n", 1)
+        self.files_are(facts=with_break.replace("\n", "\r\n"), resume=profile.read("resume").replace("\r\n", "\n"))
+        self.assertEqual(self.listed(), [("facts", "Career break")])
+        result = self.take(*self.view["jobless"])
+        self.assertEqual(list(result["changes"]), ["facts"])
+        self.assertNotIn("Career break", result["changes"]["facts"])
+        self.assertNotIn("Cared for a parent", result["changes"]["facts"])
+        self.assertEqual(result["changes"]["facts"].replace("\r\n", "").count("\n"), 0)
+
+    def test_a_line_such_as_education_after_it_isnt_its_own(self):
+        facts = profile.read("facts").replace("\r\n", "\n")
+        education = next(line for line in facts.splitlines() if line.startswith("- **Education:**"))
+        for block in ("### Sabbatical year\nWalked the coast.\n\n", "### Sabbatical year\n- Walked the coast.\n"):
+            with self.subTest(block=block):
+                self.files_are(facts=facts.replace(education, block + education, 1))
+                self.assertEqual(self.listed(), [("facts", "Sabbatical year")])
+                after = lf(self.take(*self.view["jobless"]), "facts")
+                self.assertEqual(after.replace("\n\n", "\n"), facts.replace("\n\n", "\n"))
+        # With nothing between them, the line is the heading's.
+        self.files_are(facts=facts.replace(education, f"### Education\n\n{education}", 1))
+        self.assertEqual(self.listed(), [])
+
+    def test_a_heading_that_moved_is_refused(self):
+        self.resume_with(self.BREAK)
+        row = self.view["jobless"][0]
+        for wrong in ({**row, "line": row["line"] + 1}, {**row, "text": "Career break"}, {**row, "file": "letter"}, "Career break"):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "Reload and try again"):
+                self.take(wrong)
+
+    def test_an_employer_changed_in_the_same_save_changes_too(self):
+        self.resume_with(self.BREAK)
+        employers = self.employers()
+        employers[1]["name"] = "Lakeshore Labs"
+        result = self.draft("history", {"employers": employers, "taken": self.view["jobless"]})
+        self.assertEqual(result["count"], 2)
+        self.assertNotIn("Career break", lf(result, "resume"))
+        self.assertIn("- Cut motion-controller boot time from 42 s to 9 s.\n### Lakeshore Labs |", lf(result, "resume"))
+
+
+class NoJobPage(OnProfile):
+    """The same on the page, by keyboard."""
+
+    def test_take_it_off_and_keep_it(self):
+        resume = "# Jordan Lee\n\n## Experience\n### Quillmesh\n#### Technician | | Jan 2018 – Mar 2020\n- Built probes\n" \
+                 "### Career break | 2016 – 2017\n- Cared for a parent\n### Fargo Pumps | Service Technician | 2012 – 2014\n- Rebuilt pumps\n" \
+                 "\n## Education\n- B.S., 2015\n"
+        facts = profile.read("facts").replace("\r\n", "\n")
+        for key, text in (("resume", resume), ("facts", facts.replace("## Timeline\n", "## Timeline\n- **Quillmesh,** Technician, Jan 2018 – Mar 2020\n", 1))):
+            (self.root / profile.FILES[key]).write_bytes(text.encode())
+        review = "document.querySelector('.profile-review').textContent.includes('Cared for a parent')"
+
+        def look(page, go):
+            wide = []
+            for width in (1400, 390):
+                page.set_viewport_size({"width": width, "height": 900})
+                go("history")
+                row = page.locator(".profile-jobless")
+                self.assertIn("Career break | 2016 – 2017", row.inner_text())
+                job = page.locator(".callout", has_text="Not in your Timeline")
+                self.assertEqual((job.locator("li").inner_text(), job.get_by_role("button").count()),
+                                 ("Fargo Pumps | Service Technician | 2012 – 2014 in your master resume", 0))
+                self.assertIn("If it was a job, add it above.", job.inner_text())
+                wide.append(page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth"))
+            button = row.get_by_role("button")
+            said = [button.inner_text()]
+            button.focus()
+            for there in ("", "!", ""):
+                page.keyboard.press("Enter")
+                page.wait_for_function(f"() => {there}{review}")
+                said.append(page.evaluate("() => document.activeElement.innerText"))
+            page.click(SAVE)
+            page.wait_for_function("() => !unsavedWork()")
+            go("history")
+            return wide, said, page.locator(".profile-jobless").count()
+
+        self.assertEqual(self.browse(look), ([True, True], ["Take it off", "Keep it", "Take it off", "Keep it"], 0))
+        self.assertEqual(profile.read("resume").replace("\r\n", "\n"), resume.replace("### Career break | 2016 – 2017\n- Cared for a parent\n", ""))

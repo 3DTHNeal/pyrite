@@ -190,6 +190,11 @@ def _day_of(raw: Any) -> date | None:
         return None
 
 
+def starts(row) -> date | None:
+    """The day a job's row says you'd start, or None when its terms give none."""
+    return _day_of((read(row) or {}).get("start"))
+
+
 def answer_day(job: dict[str, Any]) -> date | None:
     """The day an offer needs your answer by, from its terms, as the state has them. Its next step can hold that day too, and
     one you moved nearer yourself counts. None for a job that isn't an offer still open, or has no day written down."""
@@ -306,5 +311,7 @@ def orders(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
              _count(drafts, "draft hasn't", "drafts haven't") + " been sent" if drafts else ""]
     said = " and ".join(part for part in parts if part)
     how = "Tell each employer you're withdrawing, then record it on the Offer page" if apps else "Pass on them on the Offer page"
+    # Mail that may be from them may take the offer back, which is no time to withdraw from the rest.
+    first = f"Read the mail from {taken['company']} first. " if taken.get("possible_reply") else ""
     return [{"rank": TODO_DUE, "kind": "Wrap up", "job_id": None, "tab": "pipeline/offer",
-             "text": f"You took the offer from {taken['company']}", "detail": f"{said[:1].upper()}{said[1:]}. {how}."}]
+             "text": f"You took the offer from {taken['company']}", "detail": f"{first}{said[:1].upper()}{said[1:]}. {how}."}]

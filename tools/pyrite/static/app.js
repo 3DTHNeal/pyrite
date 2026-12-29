@@ -63,6 +63,19 @@ function agoWords(iso) {
 
 const shortDate = (iso) => (iso ? toDate(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: toDate(iso).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }) : "");
 
+// The day you applied, as it was where you sent it (store.day_applied): the stamp is in UTC, and falls on another day read
+// in another time zone. One from before the day was kept goes by its stamp. Jobs are still put in order by the stamp.
+const appliedDay = (job) => job.applied_day || job.applied_at;
+// The day of anything else stamped on a job, such as a line in its timeline: the one kept for the application or the closing
+// (store.DAY_OF) where it was made with either, and otherwise its own. A board check closes a job without keeping the day, so
+// one further off than time zones are was an earlier closing's. The spreadsheet's is companies.day_came().
+function jobDay(job, stamp) {
+  const madeWith = (at) => stamp && at && Math.abs(toDate(stamp) - toDate(at)) <= 5000;
+  if (madeWith(job.applied_at)) return appliedDay(job);
+  const kept = madeWith(job.closed_out_at) && job.closed_out_day;
+  return kept && Math.abs(Date.parse(kept) - Date.parse(job.closed_out_at.slice(0, 10))) <= 86400000 ? kept : stamp;
+}
+
 function daysAgo(days) {
   if (days === null || days === undefined) return "";
   if (days <= 0) return "today";
@@ -468,7 +481,7 @@ async function jobAction(id, body) {
   const job = state && state.jobs.find((j) => j.id === id);
   const status = job ? movesTo(job, body) : "";
   const answer = await sendAction(id, body);
-  if (status) moveNow(id, status);
+  if (status) moveNow(id, status, body.date || (body.action === "status" && job.kept_on) || "");
   else settleNow(id, body);
   return answer;
 }
@@ -557,7 +570,8 @@ const wholeRows = new Map();
 // A job at a new status on the page, with what store.set_status changes with it: the dates it stamps and the follow-up
 // it sets or clears. It leaves the to-do list, whose items were for where it was, and is counted at its new stage. An
 // offer you take is the one the Offer page wraps up after. The next state brings the rest.
-function moveNow(id, status) {
+// `day` is the one given for an application, which is today's otherwise.
+function moveNow(id, status, day = "") {
   const job = state && state.jobs.find((j) => j.id === id);
   if (!job || job.status === status) return;
   // The state has a closed job never sent as a short row, which no other view can draw (#801). Undo puts back the row it
@@ -571,14 +585,15 @@ function moveNow(id, status) {
   const heard = ["responded", "interviewing", "offer", "accepted"].includes(status);
   const open = ACTIVE.includes(status);
   if (status === "applied") {
-    Object.assign(job, { applied_at: job.applied_at || now, next_action: "Follow up", next_action_date: localToday((state.run && state.run.follow_up_days) || 7) });
-    if (job.days_since_applied === null || job.days_since_applied === undefined) job.days_since_applied = 0;
+    const on = (!job.applied_at && day) || localToday();
+    if (!job.applied_at) Object.assign(job, { applied_at: on === localToday() ? now : `${on}T12:00:00+00:00`, applied_day: on, days_since_applied: -daysUntil(on) });
+    Object.assign(job, { next_action: "Follow up", next_action_date: localToday(((state.run && state.run.follow_up_days) || 7) + daysUntil(on)) });
   }
   if (heard || (status === "rejected" && job.applied_at)) job.response_at = job.response_at || now;
   if ((heard && job.next_action === "Follow up") || !open) Object.assign(job, { next_action: "", next_action_date: null });
   if (status === "interviewing") job.interview_at = job.interview_at || now;
   if (status === "offer" || status === "accepted") job.offer_at = job.offer_at || now;
-  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now, chase: "",
+  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now, closed_out_day: open ? null : localToday(), chase: "",
     step_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
   if (status === "accepted") state.taken = id;
   else if (state.taken === id) state.taken = null;
@@ -805,7 +820,7 @@ const boardGone = (hint) => h("div", { class: "source-help" }, h("p", {}, hint),
 function renderSweep() {
   const run = state.last_run;
   const failed = state.sources.filter((s) => s.last_error && !isMail(s));
-  const mailFailed = state.sources.some((s) => s.last_error && isMail(s));
+  const mailFailed = state.sources.filter((s) => s.last_error && isMail(s));
   const parts = [];
   if (run) {
     const reposted = run.stats.reposted ? `, ${run.stats.reposted} reposted` : "";
@@ -843,8 +858,9 @@ function renderSweep() {
     const line = `${plural(failed.length, "source")} failing: ${named.join("; ")}${more}`;
     nodes.push(" ", h("span", { class: "alert" }, /[.!?…]$/.test(line) ? line : `${line}.`), " ", openSourcesLink());
   }
-  if (mailFailed) {
-    nodes.push(" ", h("span", { class: "alert" }, "Mail couldn't be checked: see the Sources tab."));
+  if (mailFailed.length) {
+    nodes.push(" ", h("span", { class: "alert" }, mailFailed.every((s) => s.partly) ? "Some mail couldn't be read: see the Sources tab."
+      : "Mail couldn't be checked: see the Sources tab."));
     if (!failed.length) nodes.push(" ", openSourcesLink());
   }
   fill($("sweep"), nodes);
@@ -1445,11 +1461,26 @@ const dayName = (iso) => toDate(iso).toLocaleDateString(undefined, { weekday: "s
 // A day gone by that the posting gives in words that may not be its closing date, as "accepted through" is.
 const tookUntil = (job) => `The posting takes applications until ${dayName(job.deadline)}, and that has passed, so it may close any day. Check it's still up.`;
 
+// The day after its closing date that a posting says it still takes applications until, beside the first, which is the one to go by.
+const laterDay = (job) => (job.deadline_later ? ` It also says it takes applications until ${dayName(job.deadline_later)}.` : "");
+
+// Both days once the first has gone by, and once the later one has too (deadline.both_gone).
+const bothDaysGone = (job) => Boolean(job.deadline_later) && job.deadline_later_days < 0;
+const bothDays = (job) => `The posting took applications until ${dayName(job.deadline)}, then until ${dayName(job.deadline_later)}, and both have passed.`;
+const firstDayGone = (job) => `${job.deadline_put_off ? "its deadline was" : "it took applications at least until"} ${dayName(job.deadline)}, and it also says it takes applications until ${dayName(job.deadline_later)}`;
+
 // When the posting stops taking applications. Only worth showing until you've sent one.
 function deadlinePill(job) {
   const days = job.days_to_deadline;
   if (days === null || days === undefined || !NOT_SENT.includes(job.status)) return null;
   const on = shortDate(job.deadline);
+  if (bothDaysGone(job)) {
+    const next = job.deadline_firm === false ? "No board check passes on it for that. Check it's still up."
+      : job.deadline_kept ? "You kept it anyway, so no board check passes on it."
+        : "The next board check passes on it for that. Undo the pass if it's still up.";
+    return pill("muted", `Deadline ${shortDate(job.deadline_later)} passed`, `${bothDays(job)} ${next}`);
+  }
+  if (days < 0 && job.deadline_later) return pill(job.decide_soon ? "warn" : "muted", "May close any day", `${capitalized(firstDayGone(job))}.`);
   if (days < 0 && job.deadline_unsure) return pill("muted", "May close any day", tookUntil(job));
   if (days < 0 && job.deadline_gone) {
     return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed. It gives no year, so no board check passes on it. Check it's still up.");
@@ -1462,12 +1493,12 @@ function deadlinePill(job) {
   // A floor to come, such as a priority date, isn't when it closes, so it isn't "Apply by" and never turns red.
   if (job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", `Open until at least ${on}`,
-      `It takes applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date: it may stay open after it, so applying by then is safest.`);
+      `It takes applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date: it may stay open after it, so applying by then is safest.${laterDay(job)}`);
   }
   const label = days === 0 ? "Apply today" : days === 1 ? "Apply by tomorrow" : `Apply by ${on}`;
   // Red when it's urgent, amber while there's still time to tailor before it closes, which is when to decide.
   return pill(days <= 2 ? "bad" : job.decide_soon ? "warn" : "muted", label,
-    `The posting gives ${dayName(job.deadline)} as its deadline${job.decide_soon ? ". Decide now: tailor it or pass." : ""}`);
+    `The posting gives ${dayName(job.deadline)} as its deadline.${laterDay(job)}${job.decide_soon ? " Decide now: tailor it or pass." : ""}`);
 }
 
 // Your limit on applications at one company, which doesn't count where they asked for more.
@@ -1478,7 +1509,7 @@ function historyPills(job) {
   if (job.applied_at) return [];
   const pills = [];
   const same = job.same_title_applied;
-  if (same) pills.push(pill("bad", "Same title sent", `You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of it.`));
+  if (same) pills.push(pill("bad", "Same title sent", `You applied for ${same.title} here on ${shortDate(appliedDay(same))}. This may be another listing of it.`));
   if (job.applied_here) {
     pills.push(pill(job.over_limit ? "warn" : "muted", `${job.applied_here} sent here`,
       `Applications already sent to ${job.company}. ${sentLimit(job)}`));
@@ -1595,7 +1626,7 @@ function cardMeta(job) {
   const sent = !NOT_SENT.includes(job.status);
   const meta = [...urgentPills(job)];
   if (job.possible_reply) meta.push(pill("warn", "Possible reply"));
-  if (job.scam_alert) meta.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
+  if (job.scam_alert) meta.push(pill("bad", "Possible scam", scamSaid(job)));
   if (job.priority && !sent) meta.push(pill("info", "Your pick", "You asked for this one next"));
   else if (!sent && addedPill(job)) meta.push(addedPill(job));
   if (job.score && !sent) meta.push(h("span", { class: "score", title: SCORE_MEANS }, `Score ${job.score}`));
@@ -1885,9 +1916,9 @@ function saveRadarFilters() {
 }
 
 // The filters that leave postings out, with the word the count line uses for each. Sorting hides nothing.
-const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "track"], ["radar-manages", "role"], ["radar-place", "location"], ["radar-show", "listing"]];
+const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "role type"], ["radar-manages", "IC or manager"], ["radar-place", "location"], ["radar-show", "listing"]];
 
-// On a phone the filters are one fold beside Sort, with the filters by track, IC or manager, location and listing and the line on
+// On a phone the filters are one fold beside Sort, with the filters by role type, IC or manager, location and listing and the line on
 // Priority in it too, so the first job isn't two-thirds of a screen down (#691). Moved rather than drawn twice, so each
 // box keeps its value and what listens to it.
 const RADAR_PICKS = ["radar-track", "radar-manages", "radar-place", "radar-show"];
@@ -1939,11 +1970,12 @@ function noProspects(prospects, out) {
 }
 
 function renderRadar() {
-  const tracks = [...new Set(state.jobs.map((j) => j.track).filter(Boolean))].sort();
+  // One you added whose title is under none of your role types has "Added by you" in its place (score.ADDED_TRACK), which is none to pick.
+  const tracks = [...new Set(state.jobs.map((j) => j.track).filter((name) => name && name !== "Added by you"))].sort();
   const trackSel = $("radar-track");
   const picked = trackSel.value || trackSel.dataset.saved || "";
   delete trackSel.dataset.saved;
-  fill(trackSel, h("option", { value: "" }, "Any track"), tracks.map((t) => h("option", { value: t }, t)));
+  fill(trackSel, h("option", { value: "" }, "Any role type"), tracks.map((t) => h("option", { value: t }, t)));
   trackSel.value = tracks.includes(picked) ? picked : "";
 
   const query = searchText($("radar-search").value.trim());
@@ -2026,7 +2058,8 @@ function renderRadar() {
       h("th", { class: "num", title: "Score plus points for a recent posting, for one in your area, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost" }, "Priority"),
       h("th", { class: "num", title: SCORE_MEANS }, "Score"),
       ["Company", "Title", "Location"].map((c) => h("th", {}, c)),
-      h("th", { class: "col-track" }, "Track"),
+      // As wide as the names under it, on two lines over short ones, so the heading never folds the column sooner.
+      h("th", { class: "col-track" }, h("span", { style: "display: block; width: min-content; min-width: 100%; white-space: normal" }, "Role type")),
       h("th", {}, "Pay"),
       h("th", { class: "col-posted" }, "Posted"),
       h("th", { class: "col-signals" }, "Signals"),
@@ -2041,7 +2074,7 @@ function renderRadar() {
         h("td", { class: "num" }, j.rank),
         h("td", { class: "num muted" }, j.score),
         h("td", {}, clamped(j.company)),
-        // In a narrow frame the track, the signals and the age fold in under the title, so the pinned buttons never
+        // In a narrow frame the role type, the signals and the age fold in under the title, so the pinned buttons never
         // cover them. Only one copy of each shows at a time.
         h("td", {}, h("button", { class: "linkish clamp", type: "button", title: j.title }, j.title),
           j.seen ? null : h("span", { class: "visually-hidden" }, "Not opened yet"),
@@ -2119,11 +2152,11 @@ function passEmployerButton(job) {
 }
 
 // Tailor and Pass are pinned to the frame's right edge, so a table too wide for its frame would run its last columns
-// under them. Instead it folds columns in under each title, Track first, then Signals, then Posted, until it fits. Track
+// under them. Instead it folds columns in under each title, Role type first, then Signals, then Posted, until it fits. Role type
 // folds as well when a title is squeezed to three lines. It measures rather than going by the window's width, since the fonts on hand and the postings decide what fits. Past
 // the last fold, and always on a phone, each row is a block instead, with nothing beside it to scroll to (#633, #889).
 const RADAR_FOLDS = ["track-folded", "signals-folded", "posted-folded"];
-const RADAR_TITLE = 220;  // Pixels. Any narrower and a title of three lines, where it may be cut off, is worth folding Track for.
+const RADAR_TITLE = 220;  // Pixels. Any narrower and a title of three lines, where it may be cut off, is worth folding Role type for.
 const RADAR_BLOCKS = "blocks";
 const radarPhone = matchMedia("(max-width: 640px)");
 function fitRadar() {
@@ -2133,7 +2166,7 @@ function fitRadar() {
   if (radarPhone.matches) return void table.classList.remove(...RADAR_FOLDS);
   if (!frame.clientWidth) return;  // Hidden, so fitted once it's shown.
   table.classList.remove(...RADAR_FOLDS);
-  // The table fits by squeezing the title first, the one column a posting is picked by. Only Track gives way to that:
+  // The table fits by squeezing the title first, the one column a posting is picked by. Only Role type gives way to that:
   // the marks and the date under a title would make its row taller than the wrapping did.
   const titles = [...table.querySelectorAll("td:nth-child(5) .linkish")];
   const room = titles.length ? titles[0].parentElement.clientWidth : 0;
@@ -2179,7 +2212,7 @@ const closingNote = (job) => job.closing_note || (job.status === "passed" ? job.
 
 // The day a job closed. An earlier application added with its outcome has only the day it was sent on record, and its
 // closing is stamped with that, so then it isn't known (interviews.closing_known).
-const closedOn = (job) => (job.closed_out_at && job.closed_out_at === job.applied_at ? "" : shortDate(job.closed_out_at || job.status_changed_at));
+const closedOn = (job) => (job.closed_out_at && job.closed_out_at === job.applied_at ? "" : shortDate(jobDay(job, job.closed_out_at || job.status_changed_at)));
 
 function renderArchive() {
   const all = state.jobs.filter((j) => CLOSED_LABELS[j.status]);
@@ -2199,7 +2232,7 @@ function renderArchive() {
       return h("tr", { "data-id": j.id, onclick: () => openJob(j.id, ids) },
         h("td", { class: "nowrap" }, jobOutcome(j)), h("td", {}, clamped(j.company)),
         h("td", {}, h("button", { class: "linkish clamp", type: "button" }, j.title)),
-        h("td", { class: "nowrap" }, j.applied_at ? shortDate(j.applied_at) : "No"),
+        h("td", { class: "nowrap" }, j.applied_at ? shortDate(appliedDay(j)) : "No"),
         h("td", { class: "nowrap" }, closedOn(j) || "Not known"),
         h("td", { title: note.length > TABLE_REASON ? note : null }, clip(note, TABLE_REASON)));
     })
@@ -4595,7 +4628,7 @@ function frozenBlock(job) {
   const gotIt = changed.length ? h("button", { class: "btn", type: "button",
     title: "Stop showing this for the files as they are now. It shows again if they change.",
     onclick: () => tryAct(job.id, { action: "acknowledge_changes" }, "Couldn't save that") }, "Got it") : null;
-  const on = shortDate(job.applied_at);
+  const on = shortDate(appliedDay(job));
   const title = changed.length ? "Changed after sending" : files.length ? `What you sent on ${on}` : `You applied on ${on}`;
   const shown = [resume, letter].filter(Boolean);
   // Two copies of one kind, as an application sent twice may have, are told apart by their names.
@@ -5210,15 +5243,17 @@ function beforeApplyBlock(job) {
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined) {
     const on = dayName(job.deadline);
-    lines.push(days < 0 && job.deadline_firm === false && !job.deadline_gone ? `It took applications at least until ${on}, so it may close any day.`
+    lines.push(bothDaysGone(job) ? `${bothDays(job)} Check it's still up before you spend time on it.` : days < 0 && job.deadline_later ? `${capitalized(firstDayGone(job))}.`
+      : (days < 0 && job.deadline_firm === false && !job.deadline_gone ? `It took applications at least until ${on}, so it may close any day.`
       : days < 0 && job.deadline_unsure ? tookUntil(job)
       : days < 0 ? `The posting's stated deadline, ${on}, has passed. Check it's still up before you spend time on it.`
         : job.deadline_firm === false ? `It takes applications at least until ${on}${days === 0 ? ", today" : days === 1 ? ", tomorrow" : `, in ${days} days`}. That's a floor, not a closing date, so applying by then is safest.`
         : days === 0 ? `Apply today. The posting gives ${on} as its deadline.`
-          : `Apply by ${on}${days === 1 ? ", tomorrow" : `, in ${days} days`}.`);
+          : `Apply by ${on}${days === 1 ? ", tomorrow" : `, in ${days} days`}.`)
+      + laterDay(job));
   }
   const same = job.same_title_applied;
-  if (same) lines.push(`You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`);
+  if (same) lines.push(`You applied for ${same.title} here on ${shortDate(appliedDay(same))}. This may be another listing of the same job.`);
   if (job.over_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
   const blockers = job.blockers || [];
   // The ones that are dealbreakers come first when they're what holds it back, ahead of the deadline too.
@@ -5534,7 +5569,7 @@ function replyJobs(line, jobs, lead, list) {
   const at = (job) => job.company.trim().toLowerCase();
   const across = jobs.some((job) => at(job) !== at(jobs[0]));
   const title = (job) => (across ? `${job.company}: ${job.title}` : job.title);
-  const dated = (job) => (job.applied_at ? `${title(job)}, applied ${shortDate(job.applied_at)}` : title(job));
+  const dated = (job) => (job.applied_at ? `${title(job)}, applied ${shortDate(appliedDay(job))}` : title(job));
   const alone = (name) => (job) => jobs.filter((other) => name(other) === name(job)).length === 1;
   const name = (job) => (alone(title)(job) ? title(job) : alone(dated)(job) ? dated(job) : `${dated(job)}, job ${job.id}`);
   return h("div", { class: "reply-jobs" }, lead ? h("span", { class: "muted" }, lead) : null, h("ul", {}, jobs.map((job) => h("li", {},
@@ -5668,7 +5703,14 @@ function replyStrip(job) {
 // Mail naming the company that looked like a scam, at the top of the panel on every tab, whether or not there's a possible
 // reply to read: what it warns of matters most when you're about to act on the job.
 const scamWarning = (job) => (job.scam_alert ? h("div", { class: "callout bad scam-warning" }, pill("bad", "Possible scam"),
-  ` Mail naming ${job.company} looked like a scam: ${job.scam_alert.reasons.join("; ")}.`) : null);
+  ` ${scamSaid(job, job.company)}`) : null);
+
+// What a warning's mark says too, on a card and each stage's page. One that may be a real background check says what to ask
+// the employer (mail.background_check).
+const scamSaid = (job, company = "this company") => {
+  const { reasons, check } = job.scam_alert;
+  return `Mail naming ${company} looked like a scam: ${reasons.join("; ")}.${check ? ` ${check}` : ""}`;
+};
 
 function replyBlock(job) {
   const reply = replyShown(job);
@@ -5703,7 +5745,8 @@ function replyBlock(job) {
         toast(press.done(answer), press.undo(answer));
       } }) }, press.label), job.id))),
     h("p", {}, `An automatic match${looks ? " on the sender and company, and a guess at what it says from its words" : ""}, which changes nothing by itself. `
-      + `${looks ? "Read" : "Check the address it's from, read"} the email, then update the status if it's real.${more}`),
+      + (job.status === "accepted" ? `Check the address it's from and read the email. If the offer fell through, press Reopen.${more}`
+        : `${looks ? "Read" : "Check the address it's from, read"} the email, then update the status if it's real.${more}`)),
     reply.excerpt ? [h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)] : null);
 }
 
@@ -6896,18 +6939,19 @@ async function openJob(id, list, advance = false, still = () => true) {
   } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL
     : job.unread_source ? "Check again before you send it" : jobStatus(job);
   const facts = [["Status", status], ["Location", [job.location || "Not stated", " ", NOT_SENT.includes(job.status) ? outsidePills(job) : null]], ["Also listed in", (job.also_listed || []).join("; ")], ["Pay", job.comp],
-    ["Track", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
+    ["Role type", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
     ["Listed for", !job.first_posted_at || job.first_posted_at === job.posted_at ? (job.age_days === null ? "" : job.age_days === 0 ? "Posted today" : plural(job.age_days, "day")) : ""],
     ["Reposted", job.reposts ? `${job.reposts} time${job.reposts > 1 ? "s" : ""}${job.last_reposted_at ? `, last ${shortDate(job.last_reposted_at)}` : ""}` : ""],
     ["Re-dated", job.redates ? `${job.redates} time${job.redates > 1 ? "s" : ""}` : ""],
-    ["Applied", job.applied_at ? `${shortDate(job.applied_day || job.applied_at)} (${daysAgo(job.days_since_applied)})` : ""],
-    ["Heard back", job.response_at ? shortDate(job.response_at) : ""],
-    ["Offer", job.offer_at ? shortDate(job.offer_at) : ""]].filter(([, value]) => value);
+    ["Applied", job.applied_at ? `${shortDate(appliedDay(job))} (${daysAgo(job.days_since_applied)})` : ""],
+    ["Heard back", job.response_at ? shortDate(jobDay(job, job.response_at)) : ""],
+    ["Offer", job.offer_at ? shortDate(jobDay(job, job.offer_at)) : ""]].filter(([, value]) => value);
 
   const dayCounts = new Map();
-  job.events.forEach((e) => dayCounts.set(shortDate(e.ts), (dayCounts.get(shortDate(e.ts)) || 0) + 1));
+  const eventDay = (e) => shortDate(jobDay(job, e.ts));
+  job.events.forEach((e) => dayCounts.set(eventDay(e), (dayCounts.get(eventDay(e)) || 0) + 1));
   const blocks = {
     // What's happening with it now and what you'd do next. In the order you apply: what could stop you, then the posting
     // and the files to upload, then where it stands.
@@ -6974,7 +7018,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
+        h("time", {}, eventWhen(e, eventDay(e), dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
         e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };
@@ -7068,7 +7112,7 @@ async function removeRound(job, r) {
 // What to ask before a round goes on a day before the one you applied, or "". In January the old year is an easy slip, so
 // both days are said with theirs. It asks and doesn't refuse, since some employers talk to you before you apply.
 function beforeApplied(job, day, ask) {
-  const applied = job.applied_day || job.applied_at;
+  const applied = appliedDay(job);
   const year = (iso) => toDate(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   return !applied || toDate(day) >= new Date(toDate(applied).getFullYear(), toDate(applied).getMonth(), toDate(applied).getDate()) ? ""
     : `That round is on ${year(day)}, before the day you applied, ${year(applied)}. Check the year. ${ask}`;
@@ -7408,9 +7452,9 @@ const jobStatus = (job) => (job.left_out ? LEFT_OUT : statusName(job.status));
 // When an entry of the timeline was: its day, and its time where that day has others, so a run's tries aren't read as part
 // of a later rewrite (#611). An application recorded for a day given without a time is stamped noon UTC (tracking.py).
 const DAY_ONLY = /T12:00:00\+00:00$/;
-function eventWhen(e, dayCounts) {
-  const day = shortDate(e.ts);
-  if (DAY_ONLY.test(e.ts) || dayCounts.get(day) < 2) return day;
+// A time read here says nothing on a day that's another one here, as the day you applied can be on a trip.
+function eventWhen(e, day, dayCounts) {
+  if (DAY_ONLY.test(e.ts) || day !== shortDate(e.ts) || dayCounts.get(day) < 2) return day;
   return `${day}, ${toDate(e.ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
 }
 
@@ -7994,10 +8038,12 @@ $("add-form").addEventListener("submit", async (e) => {
   $("add-error").textContent = "";
   try {
     const applied = $("add-applied").checked;
-    const { id, existing, status, same, application, was, applied_at: sent } = await api("/api/jobs", {
+    const added = await api("/api/jobs", {
       company: field("company"), title: field("title"), url: field("url"), location: field("location"), description: field("description"),
       anyway: addAnyway, applied_on: applied ? field("applied-on") : "", outcome: applied ? field("outcome") : "",
     });
+    const { id, existing, status, same, application, was } = added;
+    const sent = appliedDay(added);
     if (same) {
       askSameRole(same);
       return;

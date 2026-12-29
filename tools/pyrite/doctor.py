@@ -429,11 +429,11 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     # What a blank search.toml leaves empty, and what each stops. An example's copy has both, so it's named above instead.
     if not cfg.get("track"):
         todos.append({"what": "profile/search.toml lists no roles under [[track]], so a board check keeps no postings.",
-                      "fix": "Add a [[track]] for each kind of role you want, with the title words that name it in plain words, "
+                      "fix": "Add a [[track]] for each role type you want, with the title words that name it in plain words, "
                              "such as titles = [\"data engineer\"]. A blank search.toml shows the form in a comment where "
                              "they go.", "step": "roles",
                       "title": "You haven't said what roles you want, so a board check keeps no postings.",
-                      "detail": "Add each kind of role in Roles you want, in the words job titles use, such as data engineer."})
+                      "detail": "Add each role type in Roles you want, in the words job titles use, such as data engineer."})
     for track, name, spelled in score.unknown_industries(cfg):
         todos.append({"what": f"The role type {track} in profile/search.toml is only for postings in “{name}”, but no "
                               "[[promote.industry]] is called that, so it takes no posting for it.",

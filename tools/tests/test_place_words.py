@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -149,6 +150,113 @@ class ATieToTheTown(unittest.TestCase):
                                      location=self.DAYTON, confirmed=confirmed)[1]
         self.assertTrue([warning for warning in warnings if NAMED in warning and "Dayton" in warning], warnings)
 
+    def test_a_job_or_an_address_over_two_lines_says_where_you_lived(self):
+        # #951: the town on one line, and the dates, the state, the phone or the email on the next.
+        fargo, dakota = "I lived in Fargo for four years.", "I lived in North Dakota for four years."
+        for source in (
+                "## Experience\n### Prairie Avionics | Fargo, ND\n**2014 – 2018**\n- Built the test bench.",
+                "### Prairie Avionics | Fargo, ND\n\n*Jun 2014 – May 2018*\n\n- Built the test bench.",
+                "### Prairie Avionics, Fargo, ND\n#### Firmware Engineer | 2014 – 2018\n- Built the test bench.",
+                "### Prairie Avionics – Fargo, North Dakota\n**Firmware Engineer**\n2014 – 2018\n- Built the test bench.",
+                "### Prairie Avionics | 2014 – 2018\n#### Firmware Engineer | Fargo, ND\n- Built the test bench.",
+                "### Prairie Avionics | 2014 – 2018\n**Firmware Engineer**, Fargo, ND\n- Built the test bench.",
+                "### Firmware Engineer (Fargo, ND)\nPrairie Avionics, 2014 – 2018",
+                "### Prairie Avionics | 2012 – 2018\n#### Lead | Dayton, OH | 2016 – 2018\n- Ran it.\n#### Engineer | Fargo, ND\n- Built it.",
+                "# Jordan Ellis\n= Firmware Engineer\nFargo, ND 58102\njordan@example.com\n\n## Summary\nFirmware engineer.",
+                "# Jordan Ellis\n12 Oak St\nFargo, ND 58102\n701 555 0142\n## Summary",
+                "# Jordan Ellis\n\n12 Oak St, Fargo\nND 58102\n\njordan@example.com\n\n## Summary",
+                "# Jordan Ellis\n@ jordan@example.com · 701 555 0142\nAddress: Fargo, ND\n## Summary",
+                "# Jordan Ellis\nFargo, ND · linkedin.com/in/jordan-ellis\njordan@example.com",
+                "# Fact bank\nWhat is true.\n\n## Contact\n- **Location:** Fargo, ND\n- **Email:** jordan@example.com\n\n## Timeline"):
+            for text in (fargo, dakota):
+                with self.subTest(source, text=text):
+                    self.assertEqual(checks.tie_warnings(text, source, "Fargo, ND", "Letter", []), [])
+            # And it's no tie of any other kind, or to any other town.
+            self.assertTrue(checks.tie_warnings("I grew up in Fargo.", source, "Fargo, ND", "Letter", []), source)
+            self.assertTrue(checks.tie_warnings("I lived in Moorhead for four years.", source, "Moorhead, MN", "Letter", []), source)
+        madison = "# Jordan Ellis\nMadison\nWI 53703\njordan@example.com\n\n## Summary"
+        for text in ("I have lived in Madison for ten years.", "I have lived in Wisconsin for ten years."):
+            self.assertEqual(checks.tie_warnings(text, madison, "Madison, WI", "Letter", []), [])
+            self.assertEqual(self.ties(text, sources=f"{SOURCES}\n{madison}", location="Madison, WI"), [])
+
+    def test_lines_that_arent_one_job_or_one_address_say_nothing_together(self):
+        for source in (
+                # Another job's dates, a project named after a town, and a job's own bullets.
+                "### Fargo display rig\n- Built it.\n### Prairie Avionics | Dayton, OH\n**2014 – 2018**\n- Built the test bench.",
+                "### Fargo display rig\n### Prairie Avionics\n**2014 – 2018**", "### Fargo display rig\n**2014 – 2018**\n- Built it.",
+                "### Prairie Avionics | Fargo, ND\n- Built the 2014 test bench.", "### Prairie Avionics | Fargo, ND\n\n## Education\nB.S., 2012",
+                "### Prairie Avionics | 2014 – 2018\n- Built a rig in Dayton\n- Shipped it to a plant in Fargo, ND\n- Kept it up.",
+                "### Prairie Avionics | 2014 – 2018\n#### Engineer | Dayton, OH\nShipped the rig and the drives that go with it to plants in Austin, Fargo, ND",
+                "### Prairie Avionics | 2014 – 2018\n#### Engineer | Dayton, OH | 2014 – 2016\n- Ran it.\n### Teton Drives\n#### Lead | Fargo, ND\n- Built it.",
+                "### Prairie Avionics\n#### Engineer | Dayton, OH | 2014 – 2016\n- Ran it.\n#### Lead | Fargo, ND\n- Built it.",
+                "## Projects | 2014\nFargo, ND",
+                # The employer's address in a master letter, what stands in a summary, and a place you'd move to.
+                "# Jordan Ellis\n@ jordan@example.com · 701 555 0142\n\nDecember 1, 2026\n\nTeton Drives\nFargo, ND 58102\n\nDear Hiring Manager,",
+                "# Jordan Ellis\njordan@example.com\n\nTeton Drives\nFargo, ND 58102\n701 555 0177\n\nDear Hiring Manager,\n## Contact\nDayton, OH",
+                "# Jordan Ellis\njordan@example.com\nWorked with plants in Austin, Fargo, and Dayton.\n## Summary",
+                "# Jordan Ellis\njordan@example.com\nWilling to move to: Fargo, ND\n## Summary", "# Jordan Ellis\njordan@example.com\n## Summary\nFargo, ND",
+                "# Jordan Ellis\nFargo, ND\n\n## Summary\nFirmware engineer.\n\n## Contact\njordan@example.com",
+                # A town of that name in another state.
+                "### Prairie Avionics | Fargo, GA\n**2014 – 2018**", "# Jordan Ellis\nFargo\nGA 31631\njordan@example.com\n## Summary"):
+            for text in ("I lived in Fargo for four years.", "I lived in North Dakota for four years."):
+                with self.subTest(source, text=text):
+                    self.assertEqual(len(checks.tie_warnings(text, source, "Fargo, ND", "Letter", [])), 1)
+
+    def test_only_a_life_an_address_or_a_job_there_says_you_lived_there(self):
+        job = "### Teton Drives | Dayton, OH | 2014 – 2018\n"
+        for source in (
+                # What a job's lines say of its work, and a client's place under it.
+                *(f"{job}{line}" for line in (
+                    "Sold to plants in Fargo", "Built drives in Fargo, ND", "Client site in Fargo, ND", "Never worked in Fargo", "Client site, Fargo, ND",
+                    "**Client: Holt Foods, Fargo, ND**", "*Sold to plants in Austin, Fargo, ND*", "**Fargo, ND**")),
+                "- Commissioned drives at a customer's plant in Fargo, ND, in 2016", "- Shipped the 2014 rig to Fargo, ND", "- Raised yield 4% in Fargo in 2016",
+                "- Customer plant, Fargo, ND, 2016", "Sold to plants in Austin, Fargo, ND 2016", "- Opened the 2017 trade show in Fargo",
+                # A remote job.
+                "### Prairie Avionics | Fargo, ND (Remote)\n**2014 – 2018**", "### Prairie Avionics | 2014 – 2018\n#### Engineer | Remote (HQ in Fargo, ND)",
+                "### Prairie Avionics | Fargo, ND | 2014 – 2018\n#### Engineer | Remote", "### Prairie Avionics | Fargo, ND | Remote | 2014 – 2018",
+                "- Engineer (remote), Prairie Avionics, Fargo, ND, 2014 – 2018",
+                # A role of the same employer's in another town.
+                "### Prairie Avionics | Fargo, ND\n#### Lead | Dayton, OH | 2014 – 2018",
+                # The employer's address in a letter, and others who live there.
+                "# J E\n@ jordan@example.com\n\n500 Main St\nFargo, ND 58102\n\nDear Hiring Manager,", "# J E\njordan@example.com\n\nFargo, ND\n\nDear Hiring Manager,",
+                "- Never lived in Fargo", "- Worked with a supplier based in Fargo, ND", "- My sister lives in Fargo", "- Built home energy meters in Fargo"):
+            for text in ("I lived in Fargo for four years.", "I have lived in North Dakota."):
+                with self.subTest(source, text=text):
+                    self.assertEqual(len(checks.tie_warnings(text, source, "Fargo, ND", "Letter", [])), 1)
+
+    def test_a_life_an_address_or_a_job_there_does_however_its_put(self):
+        for source in (
+                "- Lived in Fargo, ND, 2014 – 2018", "- Grew up near Fargo, ND", "- Born and raised in Fargo", "- Based in Fargo, ND", "- Lives an hour from Fargo",
+                "- Home: Fargo, ND", "- Fargo native", "- I am a firmware engineer based in Fargo", "- Firmware engineer based in Fargo, ND",
+                "Jordan Ellis, Fargo, ND, jordan@example.com", "@ Fargo, ND · jordan@example.com · 701 555 0142",
+                "- **Prairie Avionics,** Firmware Engineer, Fargo, ND, Aug 2012 – Jun 2017", "- Remote Sensing Engineer, Fargo, ND, 2012 – 2017",
+                "- Prairie Avionics, Firmware Engineer, Fargo, ND area, 2012 – 2017", "### Prairie Avionics | Greater Fargo, ND | 2012 – 2017", "- Prairie Avionics, Fargo-Moorhead, ND, 2012 – 2017",
+                "### Prairie Avionics | 2012 – 2017\n#### Engineer | Fargo, ND metro area\n- Built it.",
+                "- Engineer at Prairie Avionics, Fargo, ND, 2012 to 2017", "- Prairie Avionics (Fargo, ND), 2012 – 2017",
+                "### Prairie Avionics, Fargo, ND, 2012 – 2017", "### Plant Engineer in Fargo, ND | 2012 – 2017", "### Prairie Avionics | Fargo, ND\nCustomer Success Manager, 2012 – 2017",
+                "### Prairie Avionics | 2012 – 2020\n#### Engineer | Fargo, ND | 2012 – 2017\n- Built it.\n#### Lead | Remote | 2017 – 2020",
+                "### Prairie Avionics | Fargo, ND (Hybrid)\n03/2012 – 06/2017", "### Prairie Avionics | Fargo, ND | 2012 – Present"):
+            for text in ("I lived in Fargo for four years.", "I have lived in North Dakota."):
+                with self.subTest(source, text=text):
+                    self.assertEqual(checks.tie_warnings(text, source, "Fargo, ND", "Letter", []), [])
+
+    def test_a_job_there_backs_no_longer_than_it_ran(self):
+        old, on = "- Prairie Avionics, Fargo, ND, 2004 – 2006\n- Teton Drives, Dayton, OH, 2007 – 2026", "- Prairie Avionics, Fargo, ND, 2015 – Present"
+        for text, source, backed in (
+                ("I have been living in Fargo since 2015.", old, False), ("I have lived in Fargo for ten years.", old, False),
+                ("I have lived in Fargo for over a decade.", old, False), ("For ten years, I lived in Fargo.", old, False),
+                ("I know Fargo, where I lived for ten years.", old, False), ("I lived in Fargo for two years.", old, True), ("I lived in Fargo.", old, True),
+                ("I lived in Fargo, and I have built robots for ten years.", old, True),
+                ("I have been living in Fargo since 2015.", on, True), ("I have been living in Fargo since 2012.", on, False),
+                ("I have been living in Fargo since 2015.", "- Prairie Avionics, Fargo, ND, 2015 – 2018\n- Teton Drives, Dayton, OH, 2018 – 2026", False),
+                ("I have been living in Fargo since 2015.", "- Prairie Avionics, Fargo, ND, 2014 – 2026", True),
+                ("I have lived in Fargo for ten years.", on, True), ("I have lived in Fargo for thirty years.", on, False),
+                # Two jobs there add up, and your address says it for however long.
+                ("I have lived in Fargo for ten years.", "- Prairie Avionics, Fargo, ND, 2004 – 2009\n### Holt Foods | Fargo, ND\n2009 – 2014", True),
+                ("I have lived in Fargo for thirty years.", "Jordan Ellis | Fargo, ND | jordan@example.com", True)):
+            with self.subTest(text, source=source):
+                self.assertEqual(checks.tie_warnings(text, source, "Fargo, ND", "Letter", [], today=date(2026, 1, 1)) == [], backed)
+
     def test_a_town_by_its_states_two_letters_is_in_that_state(self):
         for line, text, backed in (
                 ("Jordan Ellis | Madison, WI | jordan@example.com", "I have lived in Wisconsin for ten years.", True),
@@ -165,6 +273,10 @@ class ATieToTheTown(unittest.TestCase):
         for piece in ("I have family and friends and a home near Dayton and ", "my sister and my brother and my friends and "):
             assert_linear(self, lambda size, piece=piece: checks.tie_warnings((piece * (size // len(piece) + 1))[:size], "", self.DAYTON, "Letter", []),
                           200 * len(piece))
+        for piece in ("### Prairie Avionics | Fargo, ND\n", "### A, Fargo\nB, Fargo\n", "Fargo, ND\n", "12 Oak, ", "#### Lead | Fargo\n", "# J\n\nFargo\n\n"):
+            with self.subTest(piece):
+                assert_linear(self, lambda size, piece=piece: checks.tie_warnings("I lived in Dayton.", ("### Dayton, OH\n" + piece * (size // len(piece) + 1))[:size],
+                                                                                  self.DAYTON, "Letter", []), 200 * len(piece))
 
 
 class WhereTheJobIs(unittest.TestCase):

@@ -503,6 +503,7 @@ function profileSuggestions(ctx, memo, send, off) {
       h("div", { class: "stack" }, loose.map((s, i) => h("section", { class: "panel stack", "aria-label": s.text }, h("p", {}, s.text), source(s, s.text),
         h("div", { class: "part-actions" }, h("button", { class: "btn small", type: "button", disabled: off, "aria-label": `Add: ${s.text}`, onclick: () => {
           loose.splice(i, 1);
+          found.looseOpen = true;  // This button is in it. The browser may not have said yet that it opened.
           memo.kept[found.suggestions.push(s) - 1] = { text: s.text, section: s.section || titles[0] || "" };
           draw();
           changed(true);
@@ -646,6 +647,7 @@ function profileRescore() {
         const result = await api("/api/profile/rescore", {});
         toast(`Rescored your prospects. The database as it was before is in ${result.backup.folder}.`);
         draw(result, result);
+        refresh();  // Prospects has the old scores until the page reads its state again.
       } catch (err) {
         error.textContent = err.message;
         go.disabled = false;

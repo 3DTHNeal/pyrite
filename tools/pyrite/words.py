@@ -370,11 +370,11 @@ def job(data: dict[str, Any], description: str = "", events: list[dict[str, Any]
         lines.append(plain(data["url"]))
     said = [status_name(data["status"], data.get("left_out")), f"score {data['score']}"]
     if data.get("track"):
-        said.append(f"track {plain(data['track'])}")
+        said.append(f"role type {plain(data['track'])}")
     if data.get("priority"):
         said.append("your pick")
     elif data.get("added") and str(data.get("track") or "").lower() != "added by you":
-        said.append("added by you")  # Unless its track says so already, as one no role type takes does.
+        said.append("added by you")  # Unless its role type says so already, as one no role type takes does.
     lines.append(f"{', '.join(said)}.")
     if data.get("fit"):
         reason = f": {plain(data['fit_reason'])}" if data.get("fit_reason") else "."
@@ -465,7 +465,7 @@ def generic(found: dict[str, Any]) -> str:
     """`pyrite generic --list` for a person: what a generic resume can lean towards, by key, then the ones made."""
     lines = ["What a generic resume can lean towards (pyrite generic --lean KEY):"]
     if not found["leanings"]:
-        lines.append("  Nothing yet: add sections of facts to profile/facts.md, or tracks under Emphasis by track in "
+        lines.append("  Nothing yet: add sections of facts to profile/facts.md, or role types under Emphasis by track in "
                      "profile/run-notes.md.")
     for lean in found["leanings"]:
         where = {"facts": "facts.md", "ai-usage": "ai-usage/review.md"}.get(lean["source"], "run-notes.md")

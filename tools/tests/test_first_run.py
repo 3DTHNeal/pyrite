@@ -997,14 +997,30 @@ class FirstRun(unittest.TestCase):
                                     ["Kept the bench running", "From: “I was who they called about the bench.”"], "Kept the bench running",
                                     "2 left out: they share few words with what you said", True, "1 left out: it shares few words with what you said"])
 
-        with mock.patch.dict(server.PROFILE_WRITES, {"/api/profile/suggest-facts": lambda body: {**self.LINES, "loose": loose}}):
-            def run(page, base):
+        def at_once(page):
+            # The browser says that a fold opened a moment after it does. A line added before that closed the fold on the rest.
+            page.locator(".profile-loose").wait_for()
+            left = page.evaluate("""() => {
+              const fold = document.querySelector(".profile-loose");
+              fold.open = true;
+              fold.querySelector("button").click();
+              return document.querySelector(".profile-loose").open;
+            }""")
+            self.assertTrue(left)
+
+        def run(then):
+            def draft(page, base):
                 page.goto(f"{base}/#profile/import_facts")
                 page.wait_for_selector(".profile-main textarea")
                 page.fill(".profile-main textarea", "I was who they called about the bench.")
                 page.click("button:has-text('Draft facts from this')")
-                look(page)
-            self.browse(run)
+                then(page)
+            self.browse(draft)
+
+        suggest = lambda body: {**self.LINES, "loose": list(loose)}
+        with mock.patch.dict(server.PROFILE_WRITES, {"/api/profile/suggest-facts": suggest}):
+            run(look)
+            run(at_once)
 
     def test_a_draft_that_fails_says_what_to_do(self):
         why = ValueError(factsuggest.REFUSED)

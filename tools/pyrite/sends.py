@@ -27,8 +27,8 @@ ANTHROPIC = "Anthropic"
 BASE_URL = "ANTHROPIC_BASE_URL"
 CLOUDS = {"CLAUDE_CODE_USE_BEDROCK": "Amazon Bedrock", "CLAUDE_CODE_USE_VERTEX": "Google Vertex AI", "CLAUDE_CODE_USE_FOUNDRY": "Microsoft Foundry"}
 
-_PROFILE = ("your fact bank, run notes, approved terms and the model documents your run notes name, or your master resume and letter "
-            "where they name none")
+_PROFILE = ("your fact bank, run notes, approved terms and the model documents your run notes name, with your master resume "
+            "where none of them is a resume, and your master letter where none is either")
 _AI = "your AI usage review's lines when the posting asks for AI skills"
 WEB = "It searches the web, so its searches and the pages it opens go to search providers and those sites"
 SKILLS = "With skill ages on, the skill names new postings ask years of go to a web search too"
@@ -73,9 +73,9 @@ SENDS: dict[str, str] = {
     "worksearch": f"your state's name, and nothing else about you. {WEB}",
     # The board check's mail step, with Gmail as the source: a Claude Code run with the Gmail connector (mail.py).
     "mail": ("the names of the companies you've applied to, and of any you listed with their mail domains, the domains "
-             "of employers and hiring systems whose mail it may read, and the day to search back to. It then reads your "
-             "recent mail through your Gmail connector, so the sender, subject, date and text of the mail it reads go to "
-             "Anthropic too"),
+             "of employers and hiring systems whose mail it may read, the day to search back to, and Gmail's ids of the long "
+             "threads it read or missed before. It then reads your recent mail through your Gmail connector, so the sender, "
+             "subject, date and text of the mail it reads go to Anthropic too"),
 }
 # What a question says a run sends, in one short sentence, where the whole of it is long (#574). The estimate is what
 # you decide on every time, so it comes first, and these follow it; Help's page and test_sends keep the full list above,

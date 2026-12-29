@@ -131,7 +131,7 @@ function interviewingMeta(job, when) {
   if (job.next_action_date) {
     parts.push(dayName(job.next_action_date), h("strong", { class: when === "past" ? "interviewing-late" : "" }, dueText(job.next_action_date)));
   } else if (job.interview_at) {
-    parts.push(`Interviewing since ${shortDate(job.interview_at)}`);
+    parts.push(`Interviewing since ${shortDate(jobDay(job, job.interview_at))}`);
   }
   if (job.days_since_applied !== null && job.days_since_applied !== undefined) {
     parts.push(`${plural(job.days_since_applied, "day")} since you applied`);
@@ -145,7 +145,7 @@ function interviewingPills(job, detail, when) {
   if (when === "past") pills.push(pill("bad", "Act now", "It has passed. Log what came of it: the next step, or the outcome."));
   if (when === "today") pills.push(pill("bad", "Act now", "It's today. To do lists it under Act now, or under How it went once a round on it is over."));
   if (job.possible_reply) pills.push(pill("warn", "Possible reply", replyDetailShown(job.possible_reply.detail)));
-  if (job.scam_alert) pills.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
+  if (job.scam_alert) pills.push(pill("bad", "Possible scam", scamSaid(job)));
   pills.push(interviewingBriefPill(job, detail));
   const gaps = detail ? interviewingGapLabels(detail.notes_md) : [];
   if (gaps.length) pills.push(pill("info", plural(gaps.length, "gap"), `To prepare for, from notes.md:\n- ${gaps.join("\n- ")}`));
@@ -347,10 +347,10 @@ function interviewingNotes(job, detail) {
 function interviewingStory(job, detail) {
   const today = localToday();
   const items = [];
-  const together = job.response_at && job.interview_at && shortDate(job.response_at) === shortDate(job.interview_at);
-  if (job.applied_at) items.push({ at: job.applied_at, text: "Applied" });
-  if (job.response_at && !together) items.push({ at: job.response_at, text: "Heard back" });
-  if (job.interview_at) items.push({ at: job.interview_at, text: "Asked to interview" });
+  const together = job.response_at && job.interview_at && shortDate(jobDay(job, job.response_at)) === shortDate(jobDay(job, job.interview_at));
+  if (job.applied_at) items.push({ at: appliedDay(job), text: "Applied" });
+  if (job.response_at && !together) items.push({ at: jobDay(job, job.response_at), text: "Heard back" });
+  if (job.interview_at) items.push({ at: jobDay(job, job.interview_at), text: "Asked to interview" });
   // Each step you set before this one, on the day it was for. A step set again keeps only its latest date.
   const seen = new Set([job.next_action || ""]);
   for (const event of detail ? detail.events : []) {

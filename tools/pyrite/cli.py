@@ -188,8 +188,8 @@ def cmd_queue(args, conn):
     found = pipeline.queue(conn, cfg, args.limit)
     keep = ("id", "company", "title", "location", "location_kind", "score", "rank", "promoted", "age_days", "reposts", "redates",
             "is_new", "ghost_risk", "ghost_reason", "unconfirmed", "scam_signs", "track", "flags", "fit", "priority", "added", "status", "comp", "url",
-            "deadline", "days_to_deadline", "decide_soon", "pay_low", "pay_high", "pay_too_low", "pay_signs", "rare", "rare_reason", "impossible_asks",
-            "turned_down", "turned_down_reason", "dealbreakers")
+            "deadline", "days_to_deadline", "deadline_later", "decide_soon", "pay_low", "pay_high", "pay_too_low", "pay_signs", "rare", "rare_reason",
+            "impossible_asks", "turned_down", "turned_down_reason", "dealbreakers")
     trim = lambda job: {k: job[k] for k in keep}
     last = found["last"]
     data = {
@@ -2089,7 +2089,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("generic", "write a generic resume for no particular posting, optionally leaning towards a strength",
                 description="Write a one-off resume with no posting behind it, as when a recruiter asks for one without "
                             "a requisition. It can lean towards a strength from your own record: a section of your fact "
-                            "bank or a track under Emphasis by track in your run notes. It passes the same assay as a "
+                            "bank or a role type under Emphasis by track in your run notes. It passes the same assay as a "
                             "tailored draft before it's built. Pyrite doesn't send it anywhere.",
                 epilog="See docs/documents.md under A generic resume.")
     p.add_argument("--lean", metavar="KEY", default="", help="what to lean towards, by its key from --list. Left out, the resume is balanced")

@@ -312,7 +312,7 @@ def _yardstick(track: str, level: str, known: dict[str, list[float]], own: float
     posting's own middle when it's among `known`, and it's left out. A `maybe_local` one isn't among those near you."""
     said = LEVELS.get(level, level)
     words = ([f"other {said} {track} postings", f"other {said} postings"] if level == ENTRY
-             else [f"other {said} {track} postings", f"other {track} postings", "other postings across your tracks"])
+             else [f"other {said} {track} postings", f"other {track} postings", "other postings across your role types"])
     groups = [(group, described, rank == 0 or level == ENTRY)
               for rank, (group, described) in enumerate(zip(_groups(track, level), words, strict=True))]
     seen = "Pyrite has seen"

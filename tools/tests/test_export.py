@@ -8,7 +8,7 @@ import unittest
 import unittest.mock as mock
 import urllib.error
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -73,6 +73,37 @@ class Rows(Sent):
     def test_an_earlier_application_doesnt_give_its_day_as_the_day_it_closed(self):
         self.conn.execute("UPDATE jobs SET closed_out_at = applied_at WHERE company = 'Acme'")
         self.assertEqual(self.rows()[0]["Closed"], "")
+
+    def test_what_came_with_the_application_is_on_its_day_wherever_its_saved(self):
+        # Sent, answered and closed where the day was the one after the stamp's here, recorded in one go or a second apart.
+        stamp, days = "2026-12-10T12:00:00+00:00", {}
+        here = store.local_day(stamp)
+        for number, (status, second) in enumerate((("offer", 0), ("offer", 1), ("rejected", 1))):
+            with self.subTest(status=status, second=second):
+                job = self.sent(f"Trip {number}", "Engineer", "2026-12-10", status)
+                after = stamp.replace("00+", f"0{second}+")
+                there = (here + timedelta(days=1)).isoformat()
+                self.conn.execute("UPDATE jobs SET applied_day = ?, response_at = ?, offer_at = ? WHERE id = ?",
+                                  (there, after, after if status == "offer" else None, job))
+                if status == "rejected":
+                    self.conn.execute("UPDATE jobs SET closed_out_at = ?, closed_out_day = ? WHERE id = ?", (after, there, job))
+                days = next(row for row in self.rows() if row["Employer"] == f"Trip {number}")
+                self.assertEqual([days[key] for key in ("Applied", "Reply recorded", "Offer", "Closed")],
+                                 [there, there, there if status == "offer" else "", there if status == "rejected" else ""])
+
+    def test_the_day_it_closed_is_the_one_kept_and_so_is_a_rejections_reply(self):
+        job = self.conn.execute("SELECT id FROM jobs WHERE company = 'Acme'").fetchone()[0]
+        here = store.local_day("2026-11-20T12:00:00+00:00")
+        kept = (here - timedelta(days=1)).isoformat()
+        self.conn.execute("UPDATE jobs SET closed_out_day = ?, response_at = closed_out_at WHERE id = ?", (kept, job))
+        self.assertEqual([self.rows()[0][key] for key in ("Applied", "Reply recorded", "Closed")], ["2026-11-02", kept, kept])
+        # A day left behind by an earlier closing isn't this one's: no two time zones are more than a day apart.
+        self.conn.execute("UPDATE jobs SET closed_out_day = '2026-11-05' WHERE id = ?", (job,))
+        self.assertEqual([self.rows()[0][key] for key in ("Reply recorded", "Closed")], [here.isoformat()] * 2)
+
+    def test_a_date_that_cant_be_read_is_left_empty(self):
+        self.conn.execute("UPDATE jobs SET response_at = 'soon', offer_at = '2026-11-12' WHERE company = 'Acme'")
+        self.assertEqual([self.rows()[0][key] for key in ("Reply recorded", "Offer", "Closed")], ["", "2026-11-12", "2026-11-20"])
 
     def test_the_days_chosen_count_both_ends_by_the_day_applied(self):
         for start, end, found in (("2026-12-01", "2026-12-15", 2), ("2026-12-02", None, 1), (None, "2026-12-01", 2),

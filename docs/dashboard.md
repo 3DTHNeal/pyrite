@@ -31,7 +31,7 @@ A rail down the left names every view: **To do** first, then **Pipeline** with e
 
 Each shows a count where one helps, such as how many things need you beside To do, **Pipeline** opens the board with every stage side by side, and a stage under it opens that stage's own page ([The stage pages](#the-stage-pages)). To do also has the key numbers on one line beside its name, each with its detail in a tooltip.
 
-On a narrow screen the rail becomes a strip of views across the top. When a window is too narrow for every column, Prospects moves Track, then Signals, then Posted under each title, as many as it takes to fit, so the Tailor and Pass buttons at the right never cover them. Track moves too when long titles are short of room.
+On a narrow screen the rail becomes a strip of views across the top. When a window is too narrow for every column, Prospects moves Role type, then Signals, then Posted under each title, as many as it takes to fit, so the Tailor and Pass buttons at the right never cover them. Role type moves too when long titles are short of room.
 
 On a phone's width each posting is a block instead: its title, then company, place and pay, its marks, and its Priority beside **Tailor** and **Pass**. Search and Sort stay on top there, and **Filters** beside Sort holds the rest, with how many are set. A short window, such as a laptop's at 200% zoom, keeps the filters there too. **How these work**, among the filters, says what each limit keeps.
 
@@ -340,7 +340,7 @@ Two or more offers start with **Terms**, a table of each one's terms side by sid
 
 **Accept this offer** at the foot of a card moves it to Closed as accepted, and **Decline this offer** as withdrawn, each with your note.
 
-Once you've accepted one, the page shows the offer you took, with its terms and notes and **Reopen as an offer** if it falls through, and beside it what's still open: the applications still in play and the drafts not sent, to withdraw from or pass on once you've told each employer, one at a time or all at once, and a link to turn off the daily run ([When an offer comes](applying.md#when-an-offer-comes)).
+Once you've accepted one, the page shows the offer you took, with its terms and notes, any mail from that employer to read ([Reply detection](mail.md)) and **Reopen as an offer** if it falls through, and beside it what's still open: the applications still in play and the drafts not sent, to withdraw from or pass on once you've told each employer, one at a time or all at once, and a link to turn off the daily run ([When an offer comes](applying.md#when-an-offer-comes)).
 
 ## Companies
 
@@ -426,7 +426,7 @@ In the order you'd apply:
 - The posting's link and the files to upload, and **Fill Workday form** where it applies ([Applying and after](applying.md)). Once you've applied, the files are the copies kept of what you sent.
 - Files changed since the assay passed them, a draft the run has stopped retrying, and **Before you send**.
 - **The offer**, for an offer or the one you took.
-- The facts: status, which on a blocked draft is **Blocked by the fact check** and opens Documents, location, pay, track, whether it's an individual contributor's or a manager's, fit and its reason, and when it was found, posted, reposted, applied, heard back and got an offer.
+- The facts: status, which on a blocked draft is **Blocked by the fact check** and opens Documents, location, pay, role type, whether it's an individual contributor's or a manager's, fit and its reason, and when it was found, posted, reposted, applied, heard back and got an offer.
 - **What this stretch is missing**, for a stretch: what the posting asks for that your fact bank doesn't hold, any line of your **Unsupported** list it touches, up to three lines of your fact bank to lead with, word for word, and, until it's sent, whether it's worth the try, from the run that judged it.
 
 A quoted line shows only while it's in `facts.md` exactly as written, outside **Do not use**, **Unsupported** and **Confirmed lines**, and Claude's own sentences show only if they pass what a draft is held to: no term or number your fact bank doesn't hold, a term only the posting uses only where the sentence denies it, and nothing a line under **Unsupported** names unless it's denied.

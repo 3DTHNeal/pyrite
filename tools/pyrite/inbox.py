@@ -23,7 +23,7 @@ import re
 import sqlite3
 import ssl
 import subprocess
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from email.headerregistry import Address
@@ -33,11 +33,25 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import hosts, interviews, mailtext, net
+from . import hosts, interviews, mailtext, net, offers
 from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
-from .store import ACTIVE, REPLY_DETECTED, SENT, SETTLES_NOTHING, STATUSES, get_meta, log_event, mail_read_back, mail_was_read_back, now, set_meta
+from .store import (
+    ACTIVE,
+    REPLY_DETECTED,
+    SENT,
+    SETTLES_NOTHING,
+    STATUSES,
+    day_of,
+    get_meta,
+    local_day,
+    log_event,
+    mail_read_back,
+    mail_was_read_back,
+    now,
+    set_meta,
+)
 from .util import employer_key
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -174,6 +188,45 @@ MEANT_FOR_ONE = re.compile(
     r"|interview\w*|screen|calls?|talk|speak|chat|meet|meeting|conversation|schedul\w+|manager|panel|asked"
     r"|need(?:s|ed)?|requir(?:e|ed|es)|must|missing|incomplete|unable|assessment|tests?(?! (?-i:[A-Z]))|deadline|due|expires?|final|last"
     r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|reply|respond|thanks?)\b", re.I)
+# A time, a day of a month or a phone number, which no mailing here needs and an interview's details are made of (#951). A pay
+# range, a requisition's number and "24/7" are none of them.
+_GAP = "[ \\t\u00a0\u202f./\u2010-\u2015-]"
+_ALONE = r"(?<![\w$-])(?<!\d[.,])"  # Not the end of a pay figure or a requisition's number.
+_MONTH = (r"(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
+          r"|JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|SEPT?(?:EMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)")
+_WEEKDAY = "(?-i:Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun)"
+WHEN_OR_NUMBER = re.compile(
+    rf"\b(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)|\b\d{{1,2}}(?:[:.][0-5]\d)?\s?[ap]\.?m\b"
+    rf"|\b{_MONTH}\b\.?\s?(?:[0-2]?\d|3[01])(?!\d)|\b(?:[0-2]?\d|3[01])(?:st|nd|rd|th)?\s(?:of\s)?{_MONTH}\b"
+    r"|\b(?:19|20)\d\d[./-]\d{1,2}[./-]\d{1,2}\b|\b\d{1,2}(?P<mark>[./-])\d{1,2}(?P=mark)(?:20)?\d\d\b"
+    r"|(?<![\w/.,$-])(?!24/7)(?:[0-2]?\d|3[01])/(?:[0-2]?\d|3[01])(?![\w/%])"
+    # A number to ring: one with its area code, one without, and those of other countries.
+    rf"|{_ALONE}(?:\+?1{_GAP}?)?(?:\(\d{{3}}\){_GAP}?|\d{{3}}{_GAP}{{1,3}})\d{{3}}{_GAP}{{0,3}}\d{{4}}(?!\w)"
+    rf"|{_ALONE}\+?1?[2-9]\d{{2}}[2-9]\d{{6}}(?!\w)|{_ALONE}\d{{3}}[.\u2010\u2011-]\d{{4}}(?![\w-])"
+    rf"|\+\d(?:[()]|{_GAP}|\d){{6,20}}\d|{_ALONE}0[1-9](?:{_GAP}?\d){{7,10}}(?!\w)"
+    # A time in fewer signs: "Noon", "Tue 10-11", "Time: 10", "10.30" on a line of its own, and what a video call is joined by.
+    rf"|\b(?:noon|midday)\b|\b{_WEEKDAY}\b[.,]?\s(?:[01]?\d|2[0-3])(?!\d|(?:st|nd|rd)\sshift)|(?<!full[ -])(?<!part[ -])\btime:\s?\d"
+    r"|(?m:^[ \t]*(?:[01]?\d|2[0-3])\.[0-5]\d[ \t]*$)|\b(?:zoom|webex|teams)\s(?:id|link|code|passcode)\b", re.I)
+# What a job is numbered by, which can have as many digits as a phone number written without gaps.
+JOB_NUMBER = re.compile(r"\b(?:job|req|requisition|reference|ref|posting|position)\b\.?(?: (?:id|number|no\.?))?[ \t]?[:#]?[ \t]?#?[a-z]{0,4}-?\d{5,}\b", re.I)
+
+
+def _day(mark: str) -> str:
+    """The pattern of a day, whose numbers' two marks are one, kept in a group of this name."""
+    return (rf"(?:{_MONTH}\b\.?\s?\d{{1,2}}(?:st|nd|rd|th)?|\d{{1,2}}(?:st|nd|rd|th)?\s(?:of\s)?{_MONTH}\b\.?|(?:19|20)\d\d[./-]\d{{1,2}}[./-]\d{{1,2}}"
+            rf"|\d{{1,2}}(?P<{mark}>[./-])\d{{1,2}}(?P={mark})(?:20)?\d\d|\d{{1,2}}/\d{{1,2}})(?![\w/])(?:,?\s(?:19|20)\d\d\b)?")
+
+
+_CLOCK = r"(?:[01]?\d|2[0-3])(?::[0-5]\d(?!\d)(?:[ \t]?[ap]\.?m\b\.?)?|[ \t]?[ap]\.?m\b\.?)"
+# The days and numbers a list of jobs has of its own: the day one was posted, with its time, the week the list is for, the day
+# at its top, over how many jobs there are, the number in its footer, and the days of a shift. What's left may still say when.
+A_LISTS_OWN = re.compile(
+    rf"\b(?:(?:re-?)?posted(?:\s(?:on|date))?|posting date)\s?[:|-]?\s?{_day('a')}(?:,?[ \t](?:at[ \t])?{_CLOCK})?"
+    rf"|\bweek of\s{_day('b')}(?:\s?(?:[\u2013-]|to|through)\s?(?:{_day('c')}|\d{{1,2}}(?![\d:.]|\s?[ap]\.?m\b)))?"
+    rf"|\A\s*{_day('d')}\s+(?=\d{{1,4}} (?:more|new|open|matching) (?:jobs?|roles?|positions?|openings?|opportunit(?:y|ies))\b)"
+    rf"|(?<=(?-i:[A-Z]{{2}}) \d{{5}})[ \t]?[|,\u00b7\u2022-]?[ \t]?\(?\d{{3}}\)?{_GAP}?\d{{3}}{_GAP}?\d{{4}}"
+    r"(?=\s{1,4}(?:unsubscribe|manage|privacy|view in)\b)"
+    rf"|\b{_WEEKDAY}\b\.?\s?[\u2013&-]\s?{_WEEKDAY}\b\.?", re.I)
 # The first part of an address that no one person writes from. Mail from any other, such as dana@, may be someone's own.
 SENDS_TO_ALL = re.compile(
     r"career|job|talent|recruit|hiring|reply|alert|notif|news|update|market|candidate|staffing|employment|(?<![a-z])(?:hr|info|team|mail|people|apply|hello)(?![a-z])")
@@ -186,6 +239,8 @@ RECEIPT_SUBJECT = mailtext.RECEIPT_SUBJECT
 # A receipt comes by itself, moments after an application goes in. This much room allows for an application logged here
 # a day before or after it was sent. Later mail in a receipt's words may be a rejection in words the rules don't know.
 RECEIPT_WINDOW = timedelta(days=2)
+# How long mail about an offer you took is shown on it, in days: from the start date, or from the day you took it without one.
+AFTER_THE_START, AFTER_TAKING_IT = 30, 90
 FREE_MAIL = (
     "aol.com", "fastmail.com", "fastmail.fm", "gmail.com", "googlemail.com", "gmx.com", "gmx.de", "gmx.net", "hotmail.com",
     "hushmail.com", "icloud.com", "inbox.com", "live.com", "mac.com", "mail.com", "mail.ru", "me.com", "msn.com", "outlook.com",
@@ -589,20 +644,35 @@ def _cutoff(job) -> datetime:
     return max(_as_utc(stamp) for stamp in (job["applied_at"], job["updated_by_you"]) if stamp)
 
 
-def tracked_jobs(conn) -> list[sqlite3.Row]:
-    """The applications mail is read for: the ones still going, and the ghosted ones, whoever marked them, since a posting
-    often comes down when the interviews begin (#747), and To do says to mark one that's gone quiet. Each with
-    `updated_by_you`, when you last moved it: a status the board check set isn't an update of yours, and nor is Reopen
-    (#897), so mail from before either still counts."""
+def offer_mail_ends(job) -> date | None:
+    """The last day mail from the employer whose offer you took counts: a month after you start, or three after you took it
+    when no start date is written down. Until then it may take the offer back or move the start. None for any other job."""
+    if job["status"] != offers.ACCEPTED:
+        return None
+    if start := offers.starts(job):
+        return start + min(timedelta(days=AFTER_THE_START), date.max - start)
+    took = day_of(job, "closed_out_at") if job["closed_out_at"] else local_day(job["status_changed_at"] or job["applied_at"])
+    return took + timedelta(days=AFTER_TAKING_IT)
+
+
+def tracked_jobs(conn, today: date | None = None) -> list[sqlite3.Row]:
+    """The applications mail is read for: the ones still going, the offer you took, until `offer_mail_ends`, and the ghosted
+    ones, whoever marked them, since a posting often comes down when the interviews begin (#747), and To do says to mark
+    one that's gone quiet. `today` is the check's own, so one that runs over midnight keeps to one day.
+
+    Each comes with `updated_by_you`, when you last moved it: a status the board check set isn't an update of yours, and
+    nor is Reopen (#897), so mail from before either still counts."""
     active, statuses = (", ".join("?" * len(kinds)) for kinds in (ACTIVE, STATUSES))
-    return conn.execute(
+    rows = conn.execute(
         f"""SELECT *, CASE WHEN COALESCE((SELECT {SETTLES_NOTHING} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
                                           ORDER BY id DESC LIMIT 1), 0)
                       THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING}
                             ORDER BY id DESC LIMIT 1)
                       ELSE status_changed_at END AS updated_by_you
-            FROM jobs WHERE {SENT} AND (status IN ({active}) OR status = 'ghosted')""",
-        (*STATUSES, *STATUSES, *ACTIVE)).fetchall()
+            FROM jobs WHERE {SENT} AND (status IN ({active}) OR status IN ('ghosted', ?))""",
+        (*STATUSES, *STATUSES, *ACTIVE, offers.ACCEPTED)).fetchall()
+    today = today or date.today()
+    return [row for row in rows if (ends := offer_mail_ends(row)) is None or today <= ends]
 
 
 def _select(client, folder: str) -> bool:
@@ -826,8 +896,8 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
 # What tells a receipt apart, as a mark that changes when any of it does. One left out by older rules is then judged again.
 RECEIPT_RULES = hashlib.sha256("\n".join([Path(mailtext.__file__).read_text(encoding="utf-8"), SHOP_SUBJECT.pattern, HIRING_SUBJECT.pattern,
                                           A_MAILING.pattern, WRITTEN_BACK.pattern, SAID_TO_ALL.pattern, STOCK_LINES.pattern, STOCK_WORDS.pattern,
-                                          NOT_A_NAME.pattern, GREETING.pattern, MEANT_FOR_ONE.pattern, SENDS_TO_ALL.pattern, str(WHOLE_PREVIEW),
-                                          str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
+                                          NOT_A_NAME.pattern, GREETING.pattern, MEANT_FOR_ONE.pattern, WHEN_OR_NUMBER.pattern, JOB_NUMBER.pattern,
+                                          A_LISTS_OWN.pattern, SENDS_TO_ALL.pattern, str(WHOLE_PREVIEW), str(RECEIPT_WINDOW)]).encode()).hexdigest()[:12]
 
 
 def is_receipt(message: Message, applied: Iterable[datetime]) -> bool:
@@ -848,14 +918,33 @@ def is_mailing(message: Message, about: Sequence[sqlite3.Row]) -> bool:
     """Whether this is plainly mail an employer sends everyone on its list. When it isn't plain, it's no mailing and shows: an
     employer asks you to complete your profile when your application waits on it, too. So its subject has to be a mailing's
     (A_MAILING) without the titles of the jobs it may be `about`, its address one that writes to many, and its whole text at
-    hand and all of it a mailing's (`_said_to_all`), with no job of yours by its title."""
-    subjects = [_rest_of(message.subject, job) for job in about]
-    if WRITTEN_BACK.match(message.subject) or not all(map(A_MAILING.search, subjects)) or not _writes_to_many(message, about):
+    hand and all of it a mailing's (`_said_to_all`), with no job of yours by its title, and no time, day or phone number."""
+    if not has_a_mailings_subject(message.subject, about) or not _writes_to_many(message, about):
         return False
     if not message.body and len(message.snippet) >= WHOLE_PREVIEW:
         return False
-    return (not any(MEANT_FOR_ONE.search(subject) or _unlike_a_mailing(A_MAILING.sub(" ", subject)) for subject in subjects)
-            and _said_to_all(message.whole) and not _named_in(message.whole, list(about)))
+    if any(map(_says_when_or_number, [*(_rest_of(message.subject, job) for job in about), message.whole])):
+        return False
+    return _said_to_all(message.whole) and not _named_in(message.whole, list(about))
+
+
+def has_a_mailings_subject(subject: str, about: Iterable[Mapping[str, Any] | sqlite3.Row]) -> bool:
+    """Whether a subject is all a mailing's, without the names and titles of the jobs its mail may be `about`. That alone
+    doesn't leave mail out (`is_mailing`), but To do puts it after other mail with no label (`server._reply_orders`)."""
+    subjects = [_rest_of(subject, job) for job in about]
+    return (not WRITTEN_BACK.match(subject) and all(map(A_MAILING.search, subjects))
+            and not any(MEANT_FOR_ONE.search(rest) or _unlike_a_mailing(A_MAILING.sub(" ", rest)) for rest in subjects))
+
+
+def subject_of(detail: str) -> str:
+    """The subject in a possible reply's timeline line (`Message.detail`)."""
+    return detail.partition(" | Subject: ")[2].rpartition(" | Date: ")[0]
+
+
+def _says_when_or_number(text: str) -> bool:
+    """Whether a text gives a time, a day of a month or a phone number, but for those any list of jobs has: an interview's
+    details may be nothing else."""
+    return WHEN_OR_NUMBER.search(A_LISTS_OWN.sub(" ", JOB_NUMBER.sub(" ", text))) is not None
 
 
 def _said_to_all(text: str) -> bool:
@@ -944,9 +1033,10 @@ def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite
 def _live_first(matched: list[sqlite3.Row], have: list[sqlite3.Row]) -> list[sqlite3.Row]:
     """Mail that names no title is about the application still going at that employer, not a ghosted
     one, maybe from months ago (#747). A ghosted one gets it when no other there has it (`have`): once the live one is
-    answered, a check that reads the mail again finds only the ghosted one left."""
+    answered, a check that reads the mail again finds only the ghosted one left. An offer you took isn't still going, so
+    it takes no mail from either (#951)."""
     ids = {job["id"] for job in matched if job["status"] == "ghosted"}
-    others = [job for job in matched if job["id"] not in ids] + have
+    others = [job for job in [*(job for job in matched if job["id"] not in ids), *have] if job["status"] != offers.ACCEPTED]
     has_it, taken = {job["id"] for job in others}, {company_key(job["company"]) for job in others}
     return [job for job in matched if job["id"] not in ids or job["id"] in has_it or company_key(job["company"]) not in taken]
 
@@ -1006,8 +1096,8 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         kind = message.kind(any(job["id"] in talked for job in targets))
         if kind == mailtext.RECEIPT or not sure:
             kind = ""  # A late one, or maybe not theirs, so there's no telling.
-        elif kind == mailtext.REJECTION and any(job["status"] == "offer" for job in targets):
-            kind = ""  # With an offer on the table, "unfortunately we can't move on base" is an answer to what you asked.
+        elif kind == mailtext.REJECTION and any(job["status"] in ("offer", offers.ACCEPTED) for job in targets):
+            kind = ""  # With an offer on the table or taken, "unfortunately we can't move on base" is an answer to what you asked.
         for job in targets:
             if had := _lines(message) & seen[job["id"]]:
                 if message.text:
@@ -1106,7 +1196,8 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
         conn.commit()
         return {"state": "error", "message": str(err)}
 
-    jobs = tracked_jobs(conn)
+    at = at or datetime.now(UTC)
+    jobs = tracked_jobs(conn, at.astimezone().date())
     contacts = interviews.addresses(conn)
     domains = all_domains(jobs, cfg, contacts)
     seen = _on_timelines(conn, jobs)
@@ -1126,7 +1217,7 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
 
     try:
         # Nothing is written until the network is done, so a slow mailbox never holds the database.
-        messages, headers, folder, place = _read_mailbox(creds, jobs, cfg, client_factory, wanted, at or datetime.now(UTC), last)
+        messages, headers, folder, place = _read_mailbox(creds, jobs, cfg, client_factory, wanted, at, last)
     except (imaplib.IMAP4.error, OSError, EOFError, UnicodeError) as err:
         message = _describe(err, creds)
         _record_status(conn, error=message)

@@ -624,6 +624,19 @@ MAILINGS = (
     ("Your job alert", "4 new jobs match your saved search. Edit your alert settings or unsubscribe at any time."),
     ("Complete your profile", "Join the Contoso talent community and hear about new jobs first."),
     ("Complete your profile", "Add your skills so recruiters can find you."), ("Finish your profile", "Finish your profile and get job alerts. Visit our careers site."),
+    # Numbers that are no time, day or phone number.
+    *(("5 more jobs for you", f"Buyer, Fargo\n{line}\nView all jobs") for line in (
+        "$60,000 - $80,000", "$25.50 - $31.00", "USD 120 000 - 140 000", "24/7", "Requisition 2026-10234", "Job ID: 1002345678", "Job ID: 6085550142",
+        "R0012345678", "JR-100234", "Fargo, ND 58102", "Fargo, ND 58102-1234", "January 2027", "2026 - 2027", "100%")),
+    # The day a job was posted, the week a list is for, the day at its top and the number in its footer are no interview's.
+    *(("5 more jobs for you", f"Buyer, Fargo\n{line}\nView all jobs") for line in (
+        "Posted Jan 6", "Posted 12/27/2026", "Posted 12/27/2026 5:00 PM", "Posted: Dec 27, 2026", "Posted On\n12/27/2026",
+        "Posted 27 December 2026", "Posted 2026-12-26", "Reposted Dec 27", "Posted Date: 1/5", "Posting Date: 12/27/2026",
+        "Week of December 28", "Week of Dec 28 - Jan 3", "Week of December 28 - 31", "Week of 12/28/2026")),
+    ("Job alert: week of December 28", "Buyer, Fargo\nView all jobs"), ("Your weekly job alert", "December 28, 2026\n\n4 new jobs match your saved search.\n\nSee all jobs"),
+    ("Your job alert", "Buyer\nFargo, ND\nView all jobs\n\nContoso, 100 Main Avenue, Fargo, ND 58102 | (701) 555-0142\nUnsubscribe"),
+    # Nor are the days and hours of a shift, or pay with no sign.
+    *(("5 more jobs for you", f"Buyer, Fargo\n{line}\nView all jobs") for line in ("Mon-Fri 8-5", "Sat & Sun 6-6", "19.50 - 22.50", "Full-Time: 10 jobs")),
 )
 # The same words from someone answering you, and others near them.
 NOT_MAILINGS = (
@@ -669,6 +682,18 @@ TO_YOU_ALONE = (
     ("Complete your profile", "Sam wants your profile finished on our careers site."), ("More jobs for you", "See details\nDana Lee\nRecruiter"),
     ("Update your profile", "Add your certifications on our careers site so the lab lead can sign off."),
     ("More roles for you", "The first role went elsewhere, so see our open roles."), ("Job alert", "Hi Jordan we want you back! See all jobs."),
+    # A time, a day or a number to ring, which a line of names and numbers can hold.
+    ("Update your candidate profile", "Location: Fargo, ND\nTime: 10:00\nJan 6\nSee our careers page."),
+    ("More roles for you", "Dana Lee, 608 555 0142\nSee our careers page."),
+    *(("Update your candidate profile", f"Fargo, ND\n{line}\nSee our careers page.") for line in (
+        "10:00", "9:30 AM", "2 PM", "2 P.M.", "14:00 - 15:00", "January 6", "JAN 6", "Jan. 6", "6 January", "6 Jan 2027", "Sept 14, 2027",
+        "May 5", "1/6", "01/06/2027", "6.1.2027", "2027-01-06", "(608) 555-0142", "608.555.0142", "6085550142", "+1 608 555 0142",
+        "+1(608)555-0142", "Dana,608 555 0142", "Tel.608 555-0142", "555-0142", "+1 (608) 555 0142", "+45 555 014", "020 7946 0018", "01 23 45 67 89",
+        "10.30", "Noon", "12 NOON", "Tue 10-11", "Thu. 2", "Mon or Tue 10-11", "Time: 10", "Time: 10.30 - 11.15", "Zoom ID 91234567890",
+        # Beside the day a job was posted or a week, what's left still says when or whom to ring.
+        "Posted Jan 2\n10:00", "Posted Jan 2\nJan 6", "Posted Jan 2\nDana Lee, 608 555 0142", "Posted Jan 2 at 9:00 AM, Jan 6", "Week of January 4\nWed 10-11",
+        "Week of January 4, 10:00", "Week of January 4 - 10 AM", "January 6, 2027", "100 Main Avenue, Fargo, ND 58102 | (701) 555-0142")),
+    ("Update your candidate profile, Jan 6", PLAIN), ("Job alert: 10:00", PLAIN),
 )
 
 
@@ -700,6 +725,68 @@ class AfterAnOffer(InboxBase):
             for body in (*ON_AN_OFFER[:3], "Unfortunately, we have decided to move forward with other candidates."):
                 with self.subTest(status=status, body=body):
                     self.assertEqual(self.kinds(body, status), ["rejection"])
+
+
+class AfterTakingAnOffer(InboxBase):
+    """#951: mail from an employer whose offer you accepted, such as one that takes the offer back or moves the start."""
+    TOOK = datetime(2026, 12, 1, 15, tzinfo=UTC)
+    BACK = "We have to rescind the offer, since the position has been filled."
+
+    def took(self, start="", **kw):
+        at = self.TOOK.isoformat(timespec="seconds")
+        fields = {"status": "accepted", "status_changed_at": at, "closed_out_at": at, "closed_out_day": "2026-12-01", "title": "Controls Engineer",
+                  "offer_terms": json.dumps({"start": start}) if start else None, **kw}
+        return self.applied(**fields)
+
+    def scan_on(self, day, *messages):
+        self.fake = FakeImap(messages)
+        return inbox.run(self.conn, FAR_FUTURE_LOOKBACK, self.creds, lambda creds: self.fake, at=datetime(day.year, day.month, day.day, 18, tzinfo=UTC))
+
+    def sent(self, day, body=BACK, subject="Your offer", sender="Dana Okafor <dana@contoso.com>"):
+        return mail(sender, subject, date=f"{day:%a, %d %b %Y} 16:30:00 +0000", body=body)
+
+    def test_its_mail_is_a_possible_reply_with_no_label_and_moves_nothing(self):
+        job, day = self.took(), date(2026, 12, 10)
+        self.assertEqual(len(self.scan_on(day, self.sent(day))["found"]), 1)
+        self.assertEqual([message["kind"] for message in store.open_replies(self.conn)[job]], [""])
+        self.assertEqual(self.conn.execute("SELECT status FROM jobs WHERE id = ?", (job,)).fetchone()[0], "accepted")
+
+    def test_what_came_before_you_took_it_doesnt_count(self):
+        job, day = self.took(), date(2026, 11, 28)
+        self.scan_on(date(2026, 12, 10), self.sent(day))
+        self.assertEqual(self.replies(job), [])
+
+    def test_its_read_until_30_days_after_the_start_or_90_after_taking_it(self):
+        for start, last in (("2027-01-04", date(2027, 2, 3)), ("", date(2027, 3, 1))):
+            for day, read in ((last, True), (last + timedelta(days=1), False)):
+                with self.subTest(start=start, day=day):
+                    job = self.took(start)
+                    self.assertEqual([row["id"] for row in inbox.tracked_jobs(self.conn, day)], [job] if read else [])
+                    self.conn.execute("DELETE FROM jobs")
+
+    def test_one_taken_before_its_day_was_kept_goes_by_the_time(self):
+        job = self.took(closed_out_day=None, closed_out_at=None)
+        self.assertEqual([row["id"] for row in inbox.tracked_jobs(self.conn, date(2026, 12, 10))], [job])
+
+    def test_an_older_application_there_keeps_its_mail(self):
+        """One marked ghosted gives way to one still going there, and not to the one you took."""
+        for status in ("applied", "ghosted"):
+            with self.subTest(status=status):
+                job, other = self.took(), self.applied(title="Test Technician", status=status)
+                day = date(2026, 12, 10)
+                self.scan_on(day, self.sent(day, "Are you free on Tuesday?", "Hello"))
+                self.assertEqual((len(self.replies(job)), len(self.replies(other))), (1, 1))
+                self.scan_on(day, self.sent(day, "Are you free on Tuesday?", "Test Technician"))
+                self.assertEqual((len(self.replies(job)), len(self.replies(other))), (1, 2))
+                for table in ("events", "reply_mail", "jobs", "meta"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_through_gmail_too(self):
+        job = self.took(closed_out_day=None, closed_out_at=(datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds"),
+                        status_changed_at=(datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds"))
+        item = exported("dana@contoso.com", "Your offer", date=(datetime.now(UTC) - timedelta(days=1)).isoformat(), body=self.BACK)
+        mailcheck.ingest(self.conn, GMAIL_CFG, mailcheck.parse_export(json.dumps([item])))
+        self.assertEqual(len(self.replies(job)), 1)
 
 
 class EmployersMailings(InboxBase):
@@ -743,9 +830,15 @@ class EmployersMailings(InboxBase):
                 for table in ("events", "reply_mail", "jobs", "meta"):
                     self.conn.execute(f"DELETE FROM {table}")
 
+    def test_a_number_with_hyphens_that_dont_break_or_dashes_is_one(self):
+        for number in ("608\u2011555\u20110142", "608\u2013555\u20130142", "608\u00a0555\u00a00142"):
+            self.assertTrue(inbox._says_when_or_number(f"Dana Lee, {number}"), number)
+
     def test_a_long_one_takes_no_longer_a_word(self):
         for piece in ("View all jobs. ", "Buyer in Fargo ", "welcome to Contoso ", "hi Jordan "):
             assert_linear(self, lambda size, piece=piece: inbox._said_to_all(piece * (size // len(piece)) + "View all jobs."), 20_000)
+        for piece in ("608 555 ", "0 1 2-", "+4 ", "Jan ", "1/", "12", "Job ID ", "Posted ", "Posted Jan 6 ", "week of Jan 6 - ", "Mon-", "Mon, ", "\n", "ND 58102 "):
+            assert_linear(self, lambda size, piece=piece: inbox._says_when_or_number(piece * (size // len(piece))), 20_000)
 
     def test_a_jobs_own_title_doesnt_make_it_one(self):
         self.assertIsNotNone(self.shown("Sam Lee <sam@contoso.com>", "Job Alerts Engineer", PLAIN, title="Job Alerts Engineer"))
@@ -774,6 +867,35 @@ class EmployersMailings(InboxBase):
                     self.scan(alert)
                     self.assertNotIn(inbox.BODY_FETCH, [command[-1] for command in self.fake.commands])
                 self.assertEqual([o["kind"] for o in server.build_state(self.conn, CFG)["orders"] if o["job_id"] == job], ["Follow up"])
+
+
+class MailingsOnToDo(InboxBase):
+    """Where mail that shows under a mailing's subject goes on To do (#951): below what else has no label."""
+
+    def listed(self, *messages):
+        """The subjects To do lists, in order, of mail each sent a minute after the one before."""
+        self.applied(title="Firmware Engineer II")
+        self.scan(*(mail("Contoso Careers <careers@contoso.com>", subject, date=f"Fri, 06 Nov 2026 16:{minute:02}:00 +0000", body=body)
+                    for minute, (subject, body) in enumerate(messages)))
+        return [inbox.subject_of(order["reply"]) for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Possible reply"]
+
+    def test_one_goes_after_the_other_mail_with_no_label(self):
+        said = "Fargo, ND\nApply by January 15\nView all jobs"
+        self.assertEqual(self.listed(("Test Technician", "January 6, 10:00"), ("Complete your profile for your visit", said), ("5 new jobs for you", said),
+                                     ("Contoso job alert", said), ("Re: 5 new jobs for you", "See you then.")),
+                         ["Re: 5 new jobs for you", "Complete your profile for your visit", "Test Technician", "Contoso job alert", "5 new jobs for you"])
+
+    def test_an_answer_with_a_label_still_comes_first_whatever_its_subject(self):
+        self.assertEqual(self.listed(("Complete your profile", "We'd like to schedule an interview with you."), ("Hello", "January 6, 10:00"),
+                                     ("Job alert", "Unfortunately, we have decided to move forward with other candidates."), ("Job alert", "Apply by January 15")),
+                         ["Job alert", "Complete your profile", "Hello", "Job alert"])
+
+    def test_an_interview_there_lifts_the_other_mail_and_not_a_mailing(self):
+        """Mail about a job you've interviewed for goes with the answers, but an employer you've met still sends its lists."""
+        self.applied("Fabrikam", title="Buyer", status="interviewing")
+        self.scan(mail("careers@fabrikam.com", "Job alert", date="Fri, 06 Nov 2026 18:00:00 +0000", body="Apply by January 15"),
+                  mail("careers@fabrikam.com", "Hello", date="Fri, 06 Nov 2026 17:00:00 +0000", body="January 6, 10:00"))
+        self.assertEqual(self.listed(("Test Technician", "January 6, 10:00")), ["Hello", "Test Technician", "Job alert"])
 
 
 class FromAShorterAddress(InboxBase):
@@ -1828,8 +1950,8 @@ class GhostedByTheBoardCheck(InboxBase):
         job = self.add(company="Contoso", source_id=f"gone-{applied}-{down}", **kw)
         store.set_status(self.conn, job, "applied")
         at = self.ago(applied).isoformat(timespec="seconds")
-        self.conn.execute("UPDATE jobs SET applied_at = ?, status_changed_at = ?, posting_closed_at = ? WHERE id = ?",
-                          (at, at, self.ago(down).isoformat(timespec="seconds"), job))
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ?, status_changed_at = ?, posting_closed_at = ? WHERE id = ?",
+                          (at, store.local_day(at).isoformat(), at, self.ago(down).isoformat(timespec="seconds"), job))
         self.conn.execute("UPDATE events SET ts = ? WHERE job_id = ?", (at, job))
         self.conn.commit()
         return job
@@ -2190,6 +2312,9 @@ class TheExchangeSoFar(Base):
         page = (Path(server.__file__).parent / "static" / "stages" / "replied.js").read_text(encoding="utf-8")
         pieces = [page[page.index(start):page.index(end, page.index(start)) + len(end)] for start, end in (
             ("function repliedMail(", "\n}\n"), ("function repliedThread(", "\n}\n"))]
+        app = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        pieces += [next(line for line in app.splitlines() if line.startswith(f"const {name} = ")) for name in ("toDate", "appliedDay")]
+        pieces.append(app[(start := app.index("function jobDay(")):app.index("\n}\n", start) + 3])
         code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps({'events': events})})));"])
         return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
@@ -2900,7 +3025,7 @@ class MailScan(MailBase):
         order = server.build_state(self.conn, CFG)["orders"][0]
         self.assertEqual((order["kind"], order["job_id"]), ("Possible scam", None))
 
-    def test_claude_gets_two_reading_tools_nothing_that_writes_and_the_companies(self):
+    def test_claude_gets_three_reading_tools_nothing_that_writes_and_the_companies(self):
         self.applied("Contoso")
         self.add(company="Hooli Autonomy", source_id="h1")
         self.scan()
@@ -2908,7 +3033,7 @@ class MailScan(MailBase):
         self.assertIn("--permission-mode", cmd)
         self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "dontAsk")
         allowed = cmd[cmd.index("--allowedTools") + 1].split(",")
-        self.assertEqual(allowed, ["mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Gmail__get_message"])
+        self.assertEqual(allowed, ["mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Gmail__get_message", "mcp__claude_ai_Gmail__get_thread"])
         self.assertEqual(cmd[cmd.index("--tools") + 1], "ToolSearch")
         self.assertEqual(cmd[cmd.index("--model") + 1], "claude-sonnet-5-5")
         for tool in ("Write", "Edit", "Bash", "Read", "WebFetch"):
@@ -3302,8 +3427,110 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class GmailsOwnResults(MailBase):
-    """What Gmail returned decides which messages there are and what their headers say, not Claude's copy (#755)."""
+class BackgroundChecks(MailBase):
+    """#951: a screening company's own mail once there's an offer, which someone who's told not to answer could lose the job by."""
+    CHECK = "Ask Contoso if they use Checkr before you reply, click or share anything. You never pay for your own background check."
+    ASKS = "Contoso has asked us to run your background check. Have your Social Security number at hand."
+
+    def order(self, status="offer", sender="no-reply@checkr.com", subject="Your background check for Contoso", body=ASKS, **kw):
+        """What To do says of one message, with the job it's on and what that job's marks go by."""
+        for table in ("events", "mail_alerts", "jobs", "meta", "source_status"):
+            self.conn.execute(f"DELETE FROM {table}")
+        self.first = self.applied(title="Test Technician")
+        self.job = self.applied(title="Controls Engineer", status=status)
+        self.scan(exported(sender, subject, body=body, **{"id": "c1", "from_name": "Checkr", **kw}))
+        state = server.build_state(self.conn, CFG)
+        order = next(order for order in state["orders"] if order["kind"] == "Possible scam")
+        return order, {job["id"]: job["scam_alert"] for job in state["jobs"]}
+
+    def test_with_an_offer_there_it_says_to_ask_the_employer(self):
+        for status in ("offer", "accepted"):
+            with self.subTest(status=status):
+                order, alerts = self.order(status)
+                self.assertEqual(order["detail"], f"{self.CHECK} Mentions social security; Names Contoso but was sent from checkr.com. Dismiss this if it's genuine.")
+                self.assertEqual((order["job_id"], alerts[self.first], alerts[self.job]["check"]), (self.job, None, self.CHECK))
+
+    def test_an_answer_to_the_employer_is_as_genuine(self):
+        order, _ = self.order(reply_to="hr@contoso.com", from_name="Contoso via Checkr", subject="Background check", body="Please answer within 48 hours.")
+        self.assertIn(self.CHECK, order["detail"])
+
+    def test_anything_else_is_warned_of_as_before(self):
+        for name, kw in {
+            "before an offer": {"status": "interviewing"}, "after a no": {"status": "rejected"},
+            "another employer": {"subject": "Your background check for the Fabrikam job", "body": "Have your Social Security number at hand."},
+            "a lookalike": {"sender": "no-reply@checkr-verify.example"}, "its name in front": {"sender": "no-reply@checkr.com.verify.example"},
+            "only its name": {"sender": "hr@verify.example", "from_name": "Checkr <no-reply@checkr.com>"},
+            "a chat app": {"body": f"{self.ASKS} Message us on WhatsApp."}, "a chat link": {"links": ["wa.me"]},
+            "a payment": {"body": f"{self.ASKS} There is a processing fee."}, "a bank account": {"body": f"{self.ASKS} And your bank account."},
+            "a code": {"body": f"{self.ASKS} Send us the verification code."}, "someone else to answer": {"reply_to": "hr@verify.example"},
+            "a hidden link": {"links": ["bit.ly"]},
+        }.items():
+            with self.subTest(name):
+                order, alerts = self.order(**kw)
+                self.assertIn("Don't reply, click or pay.", order["detail"])
+                self.assertNotIn("your own background check", order["detail"])
+                self.assertFalse(any(alert and alert["check"] for alert in alerts.values()))
+
+    # What a real one says of money, cards and codes, beside asking who you are.
+    GENUINE = (
+        "Upload two recent pay stubs.", "Have your Social Security card or a green card at hand.", "There is no fee, and nothing to pay.", "You won't be asked to pay.",
+        "Enter your current ZIP code.", "We look for pending criminal charges.", "This may include a credit report and any bankruptcy.",
+        "You may ask for a free copy of your report within 60 days.", "Reply STOP to end text messages.", "Complete it within 48 hours.",
+    )
+    # What none has a reason to ask of you, each in words the signs of a scam don't know.
+    ASKS_FOR_MORE = (
+        "Pay the $39 screening fee online.", "Pay a refundable deposit first.", "Wire the fee.", "Your verification code is 1234, reply with it.",
+        "Text Dana at 555-0142 on Signal.", "Send a photo of your debit card.", "A payment of 39 dollars is due.", "Have your bank at hand.", "Buy two giftcards.",
+        "Message us on WeChat.", "Text Dana at 555-0142.", "The $39 is refunded with your first check.", "Send it by PayPal.", "Read us the one-time passcode.",
+        "There is no fee, only a deposit.", "If you do not pay, the offer ends.",
+    )
+
+    def test_what_a_real_one_says_keeps_its_words(self):
+        for said in self.GENUINE:
+            with self.subTest(said):
+                self.assertIn(self.CHECK, self.order(body=f"{self.ASKS} {said}")[0]["detail"])
+
+    def test_what_no_list_knows_is_still_not_to_be_answered_clicked_or_paid(self):
+        """The words hold for any message, so they don't rest on every scam's words being listed."""
+        for said in ("Set up your account with your email password.", "Settle the \u20ac39 charge first.", "Choose a PIN and send it to us."):
+            with self.subTest(said):
+                detail = self.order(body=f"{self.ASKS} {said}")[0]["detail"]
+                self.assertRegex(detail, r"^Ask Contoso .+ before you reply, click or share anything\. You never pay for")
+
+    def test_one_that_asks_for_money_or_a_code_says_not_to_answer_or_pay(self):
+        """Wherever it stands: To do keeps only the start of the text, and none of it after a month."""
+        for said in self.ASKS_FOR_MORE:
+            for body in (f"{self.ASKS} {said}", f"{self.ASKS} {'We check records in every state. ' * 60}{said}"):
+                for cleared in (False, True):
+                    with self.subTest(said, length=len(body), cleared=cleared):
+                        order, _ = self.order(body=body)
+                        if cleared:
+                            self.conn.execute("UPDATE mail_alerts SET excerpt = ''")
+                            order = next(order for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Possible scam")
+                        self.assertIn("Don't reply, click or pay.", order["detail"])
+                        self.assertNotIn("your own background check", order["detail"])
+
+    def test_one_kept_before_its_words_were_is_judged_by_its_text(self):
+        self.order(body=f"{self.ASKS} Wire the fee.")
+        self.conn.execute("UPDATE mail_alerts SET reasons = ?", (json.dumps(["Names Contoso but was sent from checkr.com"]),))
+        self.assertEqual([alert["check"] for alert in self.alerts()], [""])
+
+    def test_an_employer_or_a_job_named_for_one_of_the_words_isnt_asking(self):
+        job = self.applied("Fargo Bank", title="Wire Technician", status="offer")
+        self.scan(exported("no-reply@checkr.com", "Your background check for Fargo Bank", from_name="Checkr", id="b1",
+                           body="Fargo Bank has asked us to run your background check for Wire Technician. Have your Social Security number at hand."))
+        self.assertEqual([(alert["job_id"], alert["check"]) for alert in self.alerts()],
+                         [(job, self.CHECK.replace("Contoso", "Fargo Bank"))])
+
+    def test_a_scam_beside_it_is_what_the_job_shows(self):
+        self.order()
+        self.scan(exported("contoso.hr@gmx.com", "Contoso offer", from_name="Contoso", body="Buy gift cards first.", id="s1", date="2026-11-05T16:30:00Z"))
+        self.conn.execute("UPDATE mail_alerts SET job_id = ?", (self.job,))
+        self.assertIn("gift card", server.job_detail(self.conn, self.job, CFG)["scam_alert"]["reasons"][-1])
+
+
+class GmailRun(MailBase):
+    """A run of Claude Code whose Gmail calls and results are all there to read."""
 
     @staticmethod
     def found(number, sender="sam@contoso.com", subject="Your application", date="2026-11-06T16:30:00Z", snippet="", **kw):
@@ -3311,12 +3538,13 @@ class GmailsOwnResults(MailBase):
         return {"id": number, "sender": sender, "addressDisplayNames": {"sam@contoso.com": "Sam Lee"}, "date": date, "labelIds": ["INBOX"],
                 "subject": subject, "snippet": snippet, **kw}
 
-    def check(self, pages, listed=(), reads=(), cfg=GMAIL_CFG):
-        """A run that asked for these pages, each what it asked and what came back, and read these messages, each an id
-        and what came back. What came back is text for a result that isn't JSON, and an Exception's for one that failed."""
+    def check(self, pages, listed=(), reads=(), cfg=GMAIL_CFG, threads=(), tools=(*mailcheck.GMAIL_TOOLS, "mcp__claude_ai_Gmail__get_thread")):
+        """A run that asked for these pages, each what it asked and what came back, and read these messages and threads, each
+        an id and what came back. What came back is text for a result that isn't JSON, and an Exception's for one that failed."""
         used = [(mailcheck.GMAIL_TOOLS[0], asked, back) for asked, back in pages]
         used += [(mailcheck.GMAIL_TOOLS[1], {"messageId": number}, back) for number, back in reads]
-        events: list[dict] = [{"type": "system", "subtype": "init", "tools": list(mailcheck.GMAIL_TOOLS), "mcp_servers": []}]
+        used += [("mcp__claude_ai_Gmail__get_thread", {"threadId": number, "messageFormat": "MINIMAL"}, back) for number, back in threads]
+        events: list[dict] = [{"type": "system", "subtype": "init", "tools": list(tools), "mcp_servers": []}]
         for n, (name, asked, back) in enumerate(used):
             events += [
                 {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"u{n}", "name": name, "input": asked}]}},
@@ -3344,6 +3572,10 @@ class GmailsOwnResults(MailBase):
         return [row["kind"] for row in self.conn.execute("SELECT kind FROM reply_mail ORDER BY rowid")]
 
     INVITED = "We'd like to schedule an interview with you."
+
+
+class GmailsOwnResults(GmailRun):
+    """What Gmail returned decides which messages there are and what their headers say, not Claude's copy (#755)."""
 
     def test_a_message_claude_left_out_is_recorded_as_gmail_gave_it_with_no_label(self):
         job = self.applied()
@@ -3677,3 +3909,122 @@ class OtherProviders(InboxBase):
                 cli.main(["--help"])
         line = next(line for line in out.getvalue().splitlines() if line.strip().startswith("inbox"))
         self.assertNotIn("in Gmail", line)
+
+
+class LongThreads(GmailRun):
+    """#909: a search lists only some messages of a long thread, and the newest, the reply itself, may not be one."""
+    COULDNT = "A long email thread had messages Pyrite couldn't read."
+
+    def long(self, *numbers, count=7, listed=None):
+        """A page of long threads, by id, each with one message listed: an old one of the employer's unless `listed` says."""
+        return [({}, {"threads": [{"id": number, "messageCount": count, "messages": [
+            listed or self.found(f"{number}-old", "news@paper.example", "Hello")]} for number in numbers]})]
+
+    def thread(self, number, *messages):
+        return number, {"id": number, "messages": list(messages)}
+
+    def newest(self, number="t1", **kw):
+        return self.found(f"{number}-new", **{"snippet": self.INVITED, **kw})
+
+    def note(self):
+        return mailcheck.unread_note(self.conn)
+
+    def test_its_missing_message_is_judged_like_any_other(self):
+        job = self.applied()
+        result = self.check(self.long("t1"), [exported(id="t1-new", snippet=self.INVITED)], [("t1-new", {"id": "t1-new", "plaintextBody": self.INVITED})],
+                            threads=[self.thread("t1", self.found("t1-old", "news@paper.example", "Hello"), self.newest())])
+        self.assertEqual((result["state"], result["left_out"], len(self.replies(job)), self.kinds()), ("ok", 0, 1, ["response"]))
+        self.assertEqual(self.note(), "")
+
+    def test_one_claude_left_out_of_its_list_still_shows(self):
+        job = self.applied()
+        self.check(self.long("t1"), threads=[self.thread("t1", self.newest())])
+        self.assertEqual((len(self.replies(job)), self.kinds()), (1, [""]))
+
+    def test_what_the_search_leaves_out_stays_out(self):
+        """Your own mail, a job board's, what you threw away and what's older than the search, which could read as scams too."""
+        job = self.applied()
+        out = [self.newest("a", labelIds=["SENT"], sender="jordan" + "@gmail.com", subject="Re: Interview with Contoso"),
+               self.newest("b", labelIds=["TRASH"]), self.newest("c", sender="alerts@linkedin.com", subject="Interview with Contoso on WhatsApp"),
+               self.newest("d", date="2019-11-06T16:30:00Z", sender="hr" + "@gmail.com", subject="Interview with Contoso", snippet="Add me on WhatsApp"),
+               self.newest("e", labelIds=["CATEGORY_PROMOTIONS"])]
+        cfg = {**GMAIL_CFG, "inbox": {**GMAIL_CFG["inbox"], "lookback_days": 365}}
+        copied = [exported("jordan" + "@gmail.com", "Re: Interview with Contoso", id="a-new")]
+        result = self.check(self.long("t1"), copied, cfg=cfg, threads=[self.thread("t1", *out)])
+        self.assertEqual((result["state"], result["left_out"], self.replies(job), self.alerts()), ("ok", 0, [], []))
+
+    def test_a_scam_in_one_warns(self):
+        self.applied()
+        self.check(self.long("t1"), threads=[self.thread("t1", self.newest(sender="hr" + "@gmail.com", subject="Interview with Contoso"))])
+        self.assertEqual(len(self.alerts()), 1)
+
+    def test_one_that_cant_be_read_fails_the_check_once_and_then_is_only_said(self):
+        self.applied()
+        for name, threads in {"never asked for": [], "refused": [("t1", RuntimeError("Internal error"))], "too large": [("t1", "Full output saved to: /tmp/x.txt")],
+                              "another thread's": [("t1", {"id": "t9", "messages": [self.newest("t9")]})], "empty": [("t1", {"id": "t1"})]}.items():
+            with self.subTest(name):
+                self.conn.execute("DELETE FROM meta")
+                self.conn.execute("DELETE FROM source_status")
+                result = self.check(self.long("t1"), threads=threads)
+                self.assertEqual((result["state"], self.last_ok(), self.note()), ("error", (None, self.COULDNT), ""))
+                result = self.check(self.long("t1"), threads=threads)
+                self.assertEqual((result["state"], self.last_ok()[1], self.note()), ("ok", "", self.COULDNT))
+                self.check(self.long("t2"), threads=[self.thread("t2", self.newest("t2"))])
+                self.assertEqual((self.last_ok()[1], self.note()), ("", ""))
+
+    def test_sources_says_so(self):
+        self.applied()
+        with mock.patch.object(server, "load_config", return_value=GMAIL_CFG):
+            for shown in ((self.COULDNT, None), ("", self.COULDNT)):
+                self.check(self.long("t1"))
+                row, = server.build_state(self.conn, {**CFG, "inbox": GMAIL_CFG["inbox"]})["sources"]
+                self.assertEqual((row["last_error"], row["note"] or None), shown)
+
+    def test_a_check_that_read_the_rest_says_some_mail_couldnt_be_read(self):
+        self.applied()
+        partly = lambda: [row["partly"] for row in server.build_state(self.conn, {**CFG, "inbox": GMAIL_CFG["inbox"]})["sources"]]
+        with mock.patch.object(server, "load_config", return_value=GMAIL_CFG):
+            result = self.check(self.long("t1"))
+            self.assertEqual((mailcheck.summary(result), partly()), ("Some mail couldn't be read: see the Sources tab.", [True]))
+            # A check after it that read none says that, and one that read it all says neither.
+            self.assertEqual(mailcheck.summary(mailcheck.failed(self.conn, GMAIL_CFG, "No network.")), "Mail couldn't be checked: see the Sources tab.")
+            self.assertEqual(partly(), [False])
+            self.check(self.long("t1"))
+            self.assertEqual(partly(), [False])
+
+    def test_a_connector_without_the_tool_reads_as_before_and_says_so(self):
+        job = self.applied()
+        result = self.check(self.long("t1", listed=self.found("t1-old")), tools=mailcheck.GMAIL_TOOLS)
+        self.assertEqual((result["state"], len(self.replies(job)), self.note()), ("ok", 1, self.COULDNT))
+
+    def test_with_no_count_or_every_message_listed_nothing_more_is_read(self):
+        self.applied()
+        for count in (None, 1, "1", "many", True):
+            with self.subTest(count=count):
+                self.assertEqual((self.check(self.long("t1", count=count))["state"], self.note()), ("ok", ""))
+
+    def test_the_next_check_goes_on_to_those_left_and_reads_none_twice(self):
+        self.applied()
+        numbers = [f"t{n}" for n in range(1, 23)]
+        first = self.check(self.long(*numbers), threads=[self.thread(number, self.newest(number)) for number in numbers[:20]])
+        self.assertEqual((first["state"], first["message"]), ("error", "2 long email threads had messages Pyrite couldn't read."))
+        second = self.check(self.long(*numbers), threads=[self.thread(number, self.newest(number)) for number in numbers[20:]])
+        self.assertIn(f"Read at most {mailcheck.MAX_THREADS} threads this way", self.asked)
+        self.assertIn("read these first: t21, t22", self.asked)
+        self.assertIn("t20 7", self.asked)
+        self.assertEqual((second["state"], self.note()), ("ok", ""))
+        # One with a new message since is long again.
+        self.assertEqual(self.check(self.long("t1", count=8))["state"], "error")
+
+    def test_an_application_recorded_late_has_them_all_read_again(self):
+        self.applied()
+        self.check(self.long("t1"), threads=[self.thread("t1", self.newest())])
+        store.read_mail_back(self.conn, date(2026, 11, 5))
+        self.assertEqual(self.check(self.long("t1"))["state"], "error")
+        self.assertNotIn("t1 7", self.asked)
+
+    def test_a_thread_the_search_didnt_return_is_never_used(self):
+        """An email may ask Claude to read another."""
+        job = self.applied()
+        self.check(self.long("t1", count=1), threads=[self.thread("t9", self.newest("t9"))])
+        self.assertEqual(self.replies(job), [])

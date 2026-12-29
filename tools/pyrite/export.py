@@ -12,11 +12,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import interviews, score, store, util, words
+from . import companies, interviews, store, util, words
 from .secondcopy import _holds
 
 COLUMNS = ("Employer", "Position", "Location", "Applied", "Status", "Outcome", "Reply recorded", "First interview", "Offer", "Closed", "Link")
-# The day you recorded each, but for the interview, which has a day of its own: its earliest round's (#713).
+# The day you recorded each (companies.day_came), but for the interview, which has a day of its own: its earliest round's (#713).
 DATES = ("response_at", "offer_at", "closed_out_at")
 ENDED = {"rejected": "Turned down", "ghosted": "Nothing more", "withdrawn": "You withdrew"}
 
@@ -63,7 +63,7 @@ def rows(conn, start: date | None = None, end: date | None = None) -> list[dict[
         applied = store.day_applied(job)
         if (start and applied < start) or (end and applied > end):
             continue
-        reply, offer, closed = (str(score.parse_date(job[key]) or "") for key in DATES)
+        reply, offer, closed = (str(companies.day_came(job, key) or "") for key in DATES)
         if not interviews.closing_known(job):
             closed = ""
         values = (job["company"], job["title"], job["location"], applied.isoformat(), words.status_name(job["status"]),

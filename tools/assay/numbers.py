@@ -7,12 +7,14 @@ list of facts, such as a filing whose tables state their unit once in a heading:
 gives more exactly or at another scale, and still nothing is worked out. It also sets aside what such evidence writes in
 digits without measuring anything, such as dates, years and act numbers, reads an accounting negative, (103,567), as
 its number, and reads scale as widely as such evidence writes it: EUR 2.4m, $40-50M, 27 thousands. `not_measured` says
-what a policy sets aside, and where. A policy may also read thousands grouped by spaces, 58 000, as one number, and
-a figure in cents, 62 cents, as the same amount in whole units, $0.62, and as nothing else: not $62, and not
-$620,000 at another scale."""
+what a policy sets aside, and where. The default also reads a number written in a way that can't be anything else as
+that number: USD900K, $3.000.000 and 7_000 hours, as `Policy.forms` describes. A policy may also read thousands grouped by
+spaces, 58 000, as one number, and a figure in cents, 62 cents, as the same amount in whole units, $0.62, and as nothing
+else: not $62, and not $620,000 at another scale."""
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from .findings import Finding
 
@@ -21,11 +23,12 @@ from .findings import Finding
 # A lowercase m, or a letter after a space, is a scale only after a currency sign, as in $3m, $3 MM or $3 mil: on its own
 # 30m is as often minutes, 5 mil a film thickness and 300 K a temperature.
 # A number may start at its decimal point, as in .83 seconds.
-NUMBER = re.compile(
-    r"(?:(?P<money>[$€£])\s?|(?<![\w.]))(?P<digits>\d[\d,]*(?:\.\d+)?|\.\d+)"
+_NUMBER = (
+    r"(?:(?P<money>[$€£]{code})\s?|(?<![\w.]))(?P<digits>\d[\d,]*(?:\.\d+)?|\.\d+)"
     r"(?:\s?(?P<word>(?i:thousand|million|billion|trillion|bn))\b|(?P<letter>K|k|M|MM|B)\b"
     r"|(?(money)\s?(?P<cash>(?i:mm|mil|mn|k|m|b))\b|(?!)))?"
 )
+NUMBER = re.compile(_NUMBER.replace("{code}", ""))
 # A scale letter after a space with no currency sign, as in 212 K, could be a unit or a scale: 300 K is a temperature,
 # and 212 K a salary. It's read as the bare number, as before, but a bare number in the evidence doesn't support it: the
 # evidence must write it the same way, or hold it at that scale. "212 tests" doesn't approve a "212 K" that means $212,000.
@@ -43,17 +46,20 @@ _DIGITS = r"\d[\d,]*(?:\.\d+)?|\.\d+"
 _WIDE_SCALE = (r"\s?(?P<word>(?i:thousands?|millions?|billions?|trillions?|bn))\b|(?P<letter>K|k|M|MM|B)\b"
                r"|(?(money)\s?(?P<cash>(?i:mm|mil|mn|k|m|b))\b|(?!))")
 NUMBER_WIDE = re.compile(rf"(?:(?P<money>{CURRENCY})\s?|(?<![\w.]))(?P<digits>{_DIGITS})(?:{_WIDE_SCALE})?")
+# A percentage joined to its word by a hyphen, as before a noun: a 35-percent gain, a 5-percentage-point rise.
+_HYPHENED_PERCENT = r"[-\u2010\u2011](?i:percent(?:age)?(?:[\s-]points?)?\b|per[\s-]cent\b|pct\b)"
 # A range whose scale or percent sign is written once, after its second figure: $40-50M is 40 million to 50 million,
 # 1.2-1.8% is two percentages, and RMB 31-38m is two amounts in millions. The dash stands against both figures or has
 # a space on each side, so the minus of "500 -3%" isn't one.
-_PERCENT_SIGN = r"\s*(?:%|(?i:percent(?:age)?(?:\s+points?)?\b|per\s?cent\b|pct\b|pp\b|p\.p\.))"
+_PERCENT_SIGN = r"(?:\s*(?:%|(?i:percent(?:age)?(?:\s+points?)?\b|per\s?cent\b|pct\b|pp\b|p\.p\.))|" + _HYPHENED_PERCENT + ")"
 RANGE = re.compile(
     rf"(?:(?P<money>{CURRENCY})\s?|(?<![\w.]))(?P<a>{_DIGITS})(?:[-–]| [-–] )(?P<second>{CURRENCY}\s?)?(?P<b>{_DIGITS})"
     rf"(?:(?P<percent>{_PERCENT_SIGN})|{_WIDE_SCALE})"
 )
 # A percentage spelled out is still a percentage, and so is a change in percentage points.
 PERCENT = re.compile(
-    r"(\d[\d,]*(?:\.\d+)?)\s*(?:%|percent(?:age)?(?:\s+points?)?\b|per\s?cent\b|pct\b|pp\b|p\.p\.)", re.I
+    r"(\d[\d,]*(?:\.\d+)?)(?:\s*(?:%|percent(?:age)?(?:\s+points?)?\b|per\s?cent\b|pct\b|pp\b|p\.p\.)"
+    rf"|{_HYPHENED_PERCENT})", re.I
 )
 # Multiples, fractions and orders of magnitude claimed in words are measurements too, in any form of the word: doubled,
 # doubling, twice as fast, cut in half, by a third, half the users. Words that only look like one are left alone: a third
@@ -142,6 +148,35 @@ NEGATIVE = re.compile(r"(?<![\w.)])\((\d[\d,]*(?:\.\d+)?)\)(?![\d(]|\.\d)")
 # sees it. A policy that reads them so writes each space as a comma, keeping every place in the text.
 SPACED_THOUSANDS = re.compile(r"(?<![\d,.])\d{1,3}(?: \d{3})+(?!\d|,\d)")
 
+# Numbers `Policy.forms` reads, each written in a way that can't be anything else. A currency code in capitals against its
+# digits, with its scale a capital too or its thousands grouped: USD900K, EUR3.000.000. EUR42 is as often a size.
+_CODES = "USD|GBP|RMB|CNY|JPY|HKD|KRW|AUD|EUR|CHF|ILS|CAD|INR|NIS|SGD|SEK|NZD|NOK|DKK|PLN|CZK|MXN|BRL|ZAR|TWD|THB|AED"
+_CODE = (rf"(?<!\w)(?:{_CODES})(?=\d[\d,]*(?:\.\d+)?[KMB]\b"
+         r"|\d{1,3}(?:(?:,\d{3})+(?:\.\d+)?|\.\d{3})(?!\w|[.,]\d|\s(?i:mm|mil|mn|k|m|b)\b))")
+CODED = re.compile(_NUMBER.replace("{code}", f"|{_CODE}"))
+# Thousands grouped by dots after a currency sign or code, $3.000.000, or by underscores there or before a noun, 7_000
+# hours. Two groups after dots with no currency beside them may be a version or the start of an address.
+GROUPED = re.compile(rf"(?:(?P<money>[$€£]|(?<!\w)(?:{_CODES})) ?|(?<![\w.,$€£-])(?<![$€£] ))"
+                     r"[1-9]\d{0,2}(?:(?(money)(?:\.\d{3}){2,}|(?!))|(?:_\d{3})+)(?!\w|[.,]\d)")
+# One dot before three digits, $7.000 or 7.000 hours, is a decimal as often, so a claim's is read both ways (`Quantity.also`).
+ONE_GROUP = re.compile(r"[1-9]\d{0,2}\.\d{3}")
+_NOUN = re.compile(r"\s(?!(?:and|but|for|from|with|within|into|onto|the|this|that|was|were|are|has|had|have|which|while|when|then|than|per|via|over"
+                   r"|under|after|before|since|until|during)\b)[a-z]{3,}")
+_MORE = re.compile(r"\.\d|\s(?:inch(?:es)?|seconds?|volts?|amps?|watts?|ohms?|degrees?|milli\w*)\b")  # More digits, or what a decimal is of.
+_MAY_BE_ONE = re.compile(rf"\d_\d{{3}}|\d\.\d{{3}}\.\d{{3}}|(?:{_CODES})\d")
+# "Weekly 1:1s" are meetings of two, and measure nothing.
+ONE_TO_ONES = re.compile(r"(?<![\w.,:/$€£-])1:1['’]?s\b")
+
+
+def in_digits(text: str, anywhere: bool = False) -> str:
+    """The text with each dot or underscore that groups thousands written as a comma, so every place in the text still
+    holds. With `anywhere`, as evidence is read, digits grouped by underscores need no currency or noun beside them."""
+    def grouped(m: re.Match[str]) -> str:
+        sure = anywhere or m.group("money") or _NOUN.match(text, m.end())
+        return re.sub(r"[._]", ",", m.group(0)) if sure else m.group(0)
+
+    return GROUPED.sub(grouped, text)
+
 
 def value(digits: str, scale: str = "") -> str:
     """A number as one canonical string: 1,500,000 and 1.5M are both 1500000, and 4.0 is 4."""
@@ -216,7 +251,12 @@ class Policy:
     describes, as that amount in whole units, again on both sides: 62 cents is $0.62, and a source's 30 cents holds a
     claim's $0.30. It's matched at its own scale only, whatever `shifts` allows, and never as a figure written in whole
     units: 62 cents is no $62, and no $620,000. A bare 62 may be in cents by a unit stated once elsewhere, as a table
-    headed "cents" states it, so it holds 62 cents and 62 cents holds it, at that scale too (`readings`)."""
+    headed "cents" states it, so it holds 62 cents and 62 cents holds it, at that scale too (`readings`).
+
+    `forms` reads a number written in a way that can't be anything else as that number: an amount with its currency code
+    against it, USD900K, and thousands grouped by dots or underscores, $3.000.000 or 7_000 hours. One dot
+    before three digits, 7.000 hours, is read both ways, and held by either. Evidence that writes one of these holds it as
+    well as what it held. It's off in `MEASURED`, whose pages and tables give such shapes by accident."""
     rounded: bool = False
     shifts: tuple[int, ...] = (0,)
     bare_percent: bool = False
@@ -226,6 +266,7 @@ class Policy:
     wide: bool = False
     spaced_thousands: bool = False
     cents: bool = False
+    forms: bool = True
 
 
 # The same value at the same scale, with every figure read as written. What every caller gets unless it asks otherwise.
@@ -233,7 +274,7 @@ EXACT = Policy()
 # For evidence a person didn't write as a list of facts, such as a filing whose tables are in thousands. Dates, years
 # and the rest of `NOT_MEASURED` are set aside, accounting negatives are read, and scale is read widely.
 MEASURED = Policy(rounded=True, shifts=(0, 3, 6, 9, -3, -6, -9), bare_percent=True, set_aside=tuple(NOT_MEASURED), negatives=True,
-                  wide=True, cents=True)
+                  wide=True, cents=True, forms=False)
 
 
 def not_measured(text: str, policy: Policy = MEASURED) -> list[tuple[str, int, int]]:
@@ -307,6 +348,8 @@ class Quantity:
     # own, as 62M and 62 million are.
     money: bool = False
     scaled: bool = False
+    # For a number with one dot before three digits, 7.000 hours, its other reading, "7000", under a policy that reads `forms`.
+    also: str = ""
 
     def form(self) -> str:
         """How a finding names it: its value, and for a number like 212 K, the letter after it, or for 62 cents, "cents"."""
@@ -360,11 +403,12 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
     `spelled` are views of this: the same patterns, read the same way, with each one's place kept. Under a policy that
     sets figures aside, the text is read as `not_measured` says, and each quantity keeps its place in the text given.
     Under one that reads scale widely, a range is read first, each of its figures at the scale written once. Under one
-    that reads thousands grouped by spaces, 58 000 is one number, and its text is as written."""
-    read, outer, brackets = _as_measured(text, policy)
+    that reads thousands grouped by spaces, 58 000 is one number, and its text is as written. Under one that reads
+    `forms`, as the exact policy does, USD900K and 7_000 hours are numbers too, which the views read as digits alone."""
+    read, outer, brackets = _as_measured(in_digits(text) if policy.forms else text, policy)
     if policy.spaced_thousands:
         read = SPACED_THOUSANDS.sub(lambda m: m.group(0).replace(" ", ","), read)
-    number = NUMBER_WIDE if policy.wide else NUMBER
+    number = NUMBER_WIDE if policy.wide else CODED if policy.forms else NUMBER
 
     def within(first: int, last: int) -> tuple[int, int]:
         """Where a stretch of what was read, from its first character to its last, stands in the text. A negative's
@@ -402,9 +446,12 @@ def quantities(text: str, policy: Policy = EXACT) -> list[Quantity]:
         after = SPACED_LETTER.match(without_percents, m.end()) if plain and not cents else None
         last = (after or cents or m).end() - 1
         start, end = within(places[m.start()], places[last])
+        two_ways = (policy.forms and not scale and ONE_GROUP.fullmatch(m.group("digits")) and not _MORE.match(without_percents, m.end())
+                    and (m.group("money") or _NOUN.match(without_percents, m.end())))
         found.append(Quantity("number", value(m.group("digits"), scale), text[start:end], start, end,
                               *_amount(m.group("digits"), scale), spaced=after.group(1).upper() if after else "",
-                              cents=bool(cents), money=bool(m.group("money")), scaled=bool(scale)))
+                              cents=bool(cents), money=bool(m.group("money")), scaled=bool(scale),
+                              also=m.group("digits").replace(".", "") if two_ways else ""))
     without_numbers, places = _blanked(number, read)
     for m in NUMBER_WORD.finditer(without_numbers):
         start, end = place(m, places)
@@ -453,10 +500,21 @@ def evidence(known: str, amounts_too: bool = True, policy: Policy = EXACT) -> Ev
     """The numbers a known text holds, read the way a draft's are. The exact policy compares them as written and
     never looks at the amounts, so the check leaves those out when that's the policy it was given. What a policy sets
     aside is set aside here too, so a date in the evidence supports no number, and scale is read as widely as the
-    policy reads it. Judge a text by the policy its evidence was read with."""
+    policy reads it. Judge a text by the policy its evidence was read with. Under one that reads `forms`, what the text
+    writes in one of them is held besides what the text holds without."""
+    if policy.forms:
+        plain = evidence(known, amounts_too, replace(policy, forms=False))
+        if not _MAY_BE_ONE.search(known):
+            return plain
+        also = evidence_in([q if amounts_too else replace(q, amount=None) for q in quantities(in_digits(known, anywhere=True), policy)])
+        both: dict[str, Any] = {}
+        for name in (field.name for field in fields(Evidence)):
+            ours, theirs = getattr(plain, name), getattr(also, name)
+            both[name] = ours | theirs if isinstance(ours, frozenset) else tuple(sorted({*ours, *theirs}))
+        return Evidence(**both)
     if policy.set_aside or policy.negatives or policy.wide or policy.spaced_thousands or policy.cents:
         return evidence_in(quantities(known, policy))
-    read = quantities(known) if amounts_too else []
+    read = quantities(known, policy) if amounts_too else []
 
     def amounts(kind: str) -> tuple[Decimal, ...]:
         return tuple(sorted({q.amount for q in read if q.kind == kind and q.amount is not None}))
@@ -553,6 +611,8 @@ def _supported(claim: Quantity, known: Evidence, policy: Policy) -> bool:
     if claim.kind == "number":
         # A number like 212 K is supported by the same writing, or by the evidence holding it at that scale. A number
         # in cents is held only as `readings` reads it: 62 cents is $0.62, never $62.
+        if claim.also and claim.also in known.numbers:
+            return True
         if not claim.cents and ((value(claim.value, claim.spaced) if claim.spaced else claim.value) in known.numbers
                                 or claim.form() in known.spaced):
             return True
@@ -603,10 +663,12 @@ def rounds(known: Evidence, claim: Quantity) -> Decimal | None:
 
 def number_findings(body: str, known: str | Evidence, policy: Policy = EXACT) -> list[Finding]:
     """Each number, percentage, spelled-out number and multiple in body that the known text doesn't hold, in the order
-    they stand. `known` is the evidence as text, or as `evidence` read it when many bodies are judged against it."""
+    they stand. `known` is the evidence as text, or as `evidence` read it when many bodies are judged against it. The
+    ones of "weekly 1:1s" are no figures of the body's."""
     held = known if isinstance(known, Evidence) else evidence(known, amounts_too=policy != EXACT, policy=policy)
+    meetings = {at for m in ONE_TO_ONES.finditer(body) for at in range(*m.span())}
     return [Finding("numbers", q.kind, q.form(), q.text, q.start, q.end)
-            for q in quantities(body, policy) if not _supported(q, held, policy)]
+            for q in quantities(body, policy) if not _supported(q, held, policy) and q.start not in meetings]
 
 
 def number_errors(label: str, body: str, known: str | Evidence, where: str, policy: Policy = EXACT) -> list[str]:

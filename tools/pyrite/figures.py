@@ -1,16 +1,17 @@
-"""Figures a draft writes in ways the assay doesn't read as one: "twentyfold", "x8", "three quarters", "2/3", "$3.000.000",
-"7-figure" and "4O" with a letter for its zero (#285).
+"""Figures a draft writes in ways the assay doesn't read as one, since each is also an ordinary way to say something else:
+"twentyfold", "x8", "three quarters", "2/3", "7-figure" and "€9.000" where a source has a 9 (#285).
 
 The assay blocks a number no source gives, and these pass it without a word. This finds them, says what each one is, and
 whether a source gives that amount in any form. It judges nothing: checks.figure_warnings warns of one that none does. What the
-assay does read is left to it, so a form it learns to read stops being found here by itself.
+assay does read is left to it, so a form it learns to read stops being found here by itself. Numbers it reads so since 1.11,
+"$3.000.000", "7_000 units" and "USD900K", are found by `respelled`, for the checks that have to know what's in them.
 """
 import functools
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
-from assay.numbers import quantities
+from assay.numbers import Quantity, in_digits, quantities
 
 from . import units
 
@@ -130,13 +131,50 @@ _ANY = re.compile(r"fold\b|[x×]\d|\btimes\b|-times|hal(?:f|ves)\b|(?:third|quar
                   r"\d\s?[/⁄]\s?\d|\d\.\d{3}|\d_\d|figure|\d[Oo]", re.I)
 
 
+_CODE = re.compile(r"[A-Z]{3}(?=\d)")  # A currency code against its amount, USD900K.
+
+
+def respelled(text: str) -> list[Quantity]:
+    """The numbers of one line that are written so that their digits alone say something else, "$3.000.000", "9.000" or "USD900K",
+    and that the assay reads by what they say, each once: "7_000 times faster" is a multiple, and its 7,000 no other number."""
+    read = in_digits(text)
+    found = [q for q in quantities(text) if q.also or _CODE.match(q.text) or read[q.start:q.end] != q.text]
+    multiples = {q.start for q in found if q.kind == MULTIPLE}
+    return [q for q in found if q.kind == MULTIPLE or q.start not in multiples]
+
+
+def plainly(q: Quantity) -> str:
+    """A number that respelled() finds as it's written most often, in as many characters: "9,000" for "9.000" and "  $3M" for
+    "USD3M"."""
+    return _CODE.sub("  $", q.text.replace(".", ",") if q.also else in_digits(f"{q.text} units")[:len(q.text)])
+
+
+def read_by_the_assay(text: str) -> list[tuple[int, int]]:
+    """Where one line gives a number that the assay reads by what it says and by nothing else, as "9.000", read as a 9 too, isn't."""
+    return [(q.start, q.end) for q in respelled(text) if not q.also]
+
+
 def unread(text: str) -> list[Figure]:
     """The figures of one line that the assay doesn't read, in the order they stand."""
     if not _ANY.search(text):
         return []
     found = sorted(set(_found(text)))
-    held = [(q.start, q.end) for q in quantities(text) if q.kind == MULTIPLE] if found else []
-    return [figure for figure in found if not any(start < figure.end and figure.start < end for start, end in held)]
+    held = [*read_by_the_assay(text), *((q.start, q.end) for q in quantities(text) if q.kind == MULTIPLE)] if found else []
+    taken = {at for start, end in held for at in range(start, end)}
+    return [figure for figure in found if taken.isdisjoint(range(figure.start, figure.end))]
+
+
+def blanked(text: str, spans: Iterable[tuple[int, int]]) -> str:
+    """One line with a space for each character of these stretches of it."""
+    letters = list(text)
+    for start, end in spans:
+        letters[start:end] = " " * (end - start)
+    return "".join(letters)
+
+
+def without(text: str) -> str:
+    """One line with each number blanked that the assay reads by what it says, so the USD of "USD3M" is no term."""
+    return blanked(text, read_by_the_assay(text))
 
 
 class Given(NamedTuple):

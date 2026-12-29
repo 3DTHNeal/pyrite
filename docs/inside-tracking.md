@@ -10,7 +10,7 @@ Everything lives in the workspace's `data/pyrite.db`, a SQLite file, and in each
 
 | Where | What it holds |
 |---|---|
-| `jobs` | One row per job: the posting as the board gave it, the score, the status, a date stamp for each milestone (`ready_at`, `applied_at`, `response_at`, `interview_at`, `offer_at`, `closed_out_at`), the day you applied and the day it closed as they were where you were (`applied_day`, `closed_out_day`), the next step and its date, your notes, a closing date you set (`closes_on`), the offer's terms (`offer_terms`) and the fingerprints of what was sent (`sent_files`) |
+| `jobs` | One row per job: the posting as the board gave it, the score, the status, a date stamp for each milestone (`ready_at`, `applied_at`, `response_at`, `interview_at`, `offer_at`, `closed_out_at`), the day you applied and the day it closed as they were where you were (`applied_day`, `closed_out_day`), which the page and the spreadsheet show for anything stamped with either, such as a reply recorded as the application was (`jobDay()` in `app.js`, `companies.day_came()`), the next step and its date, your notes, a closing date you set (`closes_on`), the offer's terms (`offer_terms`) and the fingerprints of what was sent (`sent_files`) |
 | `events` | The timeline: one line per thing that happened, with its time, a kind and a detail |
 | `rounds`, `people` | Interview rounds and the people on a job ([`interviews.py`](../tools/pyrite/interviews.py)) |
 | `work_search`, `work_search_off` | Work search activities you logged, and the ones Pyrite counted that you took off the record |
@@ -70,7 +70,7 @@ You send the application yourself, on the employer's site, then press **I applie
 
 Then `set_status(..., "applied")`:
 
-1. Stamps `applied_at` with the day given (`tracking.day_sent()`), or else now, and keeps that day here in `applied_day`, moves the timeline line to it and sets the next step to **Follow up**, `follow_up_days` under `[run]` later.
+1. Stamps `applied_at` with the day given (`tracking.day_sent()`), or else now, and keeps that day here in `applied_day`, which every page shows (`appliedDay()` in `app.js`), moves the timeline line to it and sets the next step to **Follow up**, `follow_up_days` under `[run]` later.
 2. Calls `store.freeze_sent()`, which copies what went to the employer into the folder's `sent/`: `resume.md`, `cover-letter.md` and `answers.md` (`SENT_SOURCES`) and the built `_Resume_` and `_Cover_Letter_` documents (`SENT_BUILD`), nothing else. The copies go into a staging folder moved into place only once every file is in it, so a copy that fails half way, as when Word holds a lock, can't leave a partial `sent/`: it says which document couldn't be copied, and nothing is recorded. Each copy is made read-only and its SHA-256 fingerprint goes into `sent_files`, and a `sent_copy` line says how many were kept.
 
 From then on the job is frozen: `finish_job()` won't rebuild it, or move it for a verdict that was still being reached when it was sent, triage and the run's `queue()` leave it alone whatever its status says, and neither the dashboard nor `pyrite status` will refresh its draft, autofill for it, or put it back among prospects. `store.sent_changes()` compares the folder against the fingerprints, and the panel says **Changed after sending** when they differ; **Got it** records the folder as it is now in `sent_ack`, so the warning returns only if it changes again. Picking **The copy in sent/** as what you sent does the same (#703), since the draft in the folder is then known not to be it.

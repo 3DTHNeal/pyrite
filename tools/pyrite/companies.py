@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import interviews, store
+from . import interviews, score, store
 from .outcomes import company_key
 
 # What each kind of sign says, as a sentence whose subject is the employer.
@@ -34,6 +34,8 @@ SIGN_LASTS = 365
 MAX_NAME = 200
 MAX_NOTE = 2000
 ANSWERED = ("rejected", "accepted")  # Closed by a word between you.
+# How far apart two stamps of one press can be.
+SAME_PRESS = timedelta(seconds=5)
 WAITING = ("shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer")
 
 
@@ -239,13 +241,35 @@ def _touched(conn) -> tuple[set[int], dict[int, str]]:
     return interviews.interviewed(conn, booked=True), days
 
 
+def _made_together(job, key: str, other: str) -> bool:
+    """Whether one press made both of a job's stamps, within the few seconds it takes."""
+    try:
+        return abs(datetime.fromisoformat(job[key]) - datetime.fromisoformat(job[other])) <= SAME_PRESS
+    except (ValueError, TypeError):  # One it hasn't got, or edited by hand.
+        return False
+
+
+def day_came(job, key: str) -> date | None:
+    """The day of one of a job's stamps, as it was where you were when that's known: the day kept with the application or
+    the closing (store.DAY_OF), for what was stamped with either, such as a rejection's reply. Any other is the day it
+    falls on here, or None for one that can't be read. The page's jobDay() is the same rule."""
+    if _made_together(job, key, "applied_at"):
+        return store.day_applied(job)
+    day = score.parse_date(job[key])
+    if job["closed_out_day"] and day and _made_together(job, key, "closed_out_at"):
+        kept = store.day_of(job, "closed_out_at")
+        # A board check closes a job without keeping the day, so one further off than time zones are is an earlier closing's.
+        if abs(datetime.fromisoformat(job["closed_out_at"]).date() - kept) <= timedelta(days=1):
+            return kept
+    return day
+
+
 def _last(jobs: list[dict[str, Any]], signs: list[dict[str, Any]], touched: dict[int, str]) -> str:
     """The last day anything passed between you: an application, a note, an answer, a round or a sign. Giving up on a
     job, as ghosted or withdrawn, isn't one. Empty when nothing has."""
-    stamps = [job[key] for job in jobs if job["applied_at"]
-              for key in ("applied_at", "response_at", "interview_at", "offer_at", *(["closed_out_at"] if job["status"] in ANSWERED else []))
-              if job[key]]
-    days = [store.local_day(stamp).isoformat() for stamp in stamps] + [sign["day"] for sign in signs]
+    dates = [day_came(job, key) for job in jobs if job["applied_at"]
+             for key in ("applied_at", "response_at", "interview_at", "offer_at", *(["closed_out_at"] if job["status"] in ANSWERED else []))]
+    days = [day.isoformat() for day in dates if day] + [sign["day"] for sign in signs]
     return max([*days, *(touched[job["id"]] for job in jobs if job["id"] in touched)], default="")
 
 
@@ -296,6 +320,6 @@ def of_job(conn, job) -> dict[str, Any] | None:
     key = company_key(job["company"])
     if not key:
         return None
-    columns = "id, company, status, applied_at, response_at, interview_at, offer_at, closed_out_at, posting_closed_at"
+    columns = "id, company, status, applied_at, applied_day, response_at, interview_at, offer_at, closed_out_at, closed_out_day, posting_closed_at"
     jobs = [dict(row) for row in conn.execute(f"SELECT {columns} FROM jobs WHERE joined_to IS NULL") if company_key(row["company"]) == key]
     return _one(key, jobs, said(conn).get(key), _touched(conn))

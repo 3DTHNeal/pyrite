@@ -398,9 +398,10 @@ def _changed_since_check(job: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
 
 
 def _scam_alerts(alerts: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
-    """The latest open scam warning that names each job's company, by job id."""
+    """The latest open scam warning that names each job's company, by job id: one that may be a real background check only
+    where there's no other."""
     by_job: dict[int, dict[str, Any]] = {}
-    for alert in alerts:
+    for alert in sorted(alerts, key=lambda alert: bool(alert["check"])):
         if alert["job_id"] is not None:
             by_job.setdefault(alert["job_id"], alert)
     return by_job
@@ -462,9 +463,22 @@ def _closing_notes(conn) -> dict[int, str]:
 
 
 def _deadline_text(job: dict[str, Any]) -> str:
-    days = job["days_to_deadline"]
-    if days is None:
+    """When a job's posting stops taking applications, for To do, with the later day it gives beside that, where it does."""
+    if job["days_to_deadline"] is None:
         return ""
+    if not job.get("deadline_later"):
+        return _first_day_text(job)
+    first, later = deadline.label(job["deadline"]), deadline.label(job["deadline_later"])
+    if deadline.both_gone(job):
+        return f"It took applications until {first}, then until {later}, and both have passed: check the posting is still open."
+    if job["days_to_deadline"] < 0:
+        was = f"Its deadline was {first}" if job.get("deadline_put_off") else f"It took applications at least until {first}"
+        return f"{was}, and it also says it takes applications until {later}."
+    return f"{_first_day_text(job)} It also says it takes applications until {later}."
+
+
+def _first_day_text(job: dict[str, Any]) -> str:
+    days = job["days_to_deadline"]
     label = deadline.label(job["deadline"])
     if days < 0 and not job.get("deadline_firm", True) and not job.get("deadline_gone"):
         return f"It took applications at least until {label}, so it may close any day."
@@ -518,12 +532,23 @@ def _joined(*parts: str) -> str:
 
 
 def _replies(conn) -> dict[int, dict[str, Any]]:
-    """The mail to show on each job, with whether an interview there is logged, when mail with no label may be a no."""
+    """The mail to show on each job, with whether an interview there is logged, when mail with no label may be a no, and
+    whether To do lists it. For an offer you took that's until the day you start, and the job shows it until
+    `inbox.offer_mail_ends`."""
     found, talked = possible_replies(conn), interviews.interviewed(conn, booked=True)
     if not found:
         return {}
+    today, over, started = date.today(), set(), set()
+    for row in conn.execute("SELECT * FROM jobs WHERE status = ?", (offers.ACCEPTED,)):
+        if row["id"] not in found:
+            continue
+        if (ends := inbox.offer_mail_ends(row)) and ends < today:
+            over.add(row["id"])
+        elif (first := offers.starts(row)) and first < today:
+            started.add(row["id"])
+    found = {job_id: reply for job_id, reply in found.items() if job_id not in over}
     named = {row["id"]: {**dict(row), "interviewed": row["id"] in talked} for row in conn.execute(
-        f"SELECT id, company, title, applied_at FROM jobs WHERE id IN ({', '.join('?' * len(found))}) ORDER BY id", tuple(found))}
+        f"SELECT id, company, title, applied_at, applied_day FROM jobs WHERE id IN ({', '.join('?' * len(found))}) ORDER BY id", tuple(found))}
     on: dict[str, list[dict[str, Any]]] = {}  # The jobs each email waits on, those with an interview first.
     for job_id in sorted(found, key=lambda job_id: (job_id not in talked, job_id)):
         for message in found[job_id]["waiting"]:
@@ -531,22 +556,29 @@ def _replies(conn) -> dict[int, dict[str, Any]]:
 
     def with_others(job_id, message):
         return {**message, "also": [job for job in on[message["detail"]] if job["id"] != job_id]}
-    return {job_id: {**with_others(job_id, reply), "interviewed": job_id in talked, "job": named[job_id],
+    return {job_id: {**with_others(job_id, reply), "interviewed": job_id in talked, "job": named[job_id], "to_do": job_id not in started,
                      "shared": sum(len(on[message["detail"]]) > 1 for message in reply["waiting"]),
                      "waiting": [with_others(job_id, message) for message in reply["waiting"]]} for job_id, reply in found.items()}
 
 
 def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     """Each email that may be a reply, once, with every job it still waits on: what reads as an answer or may be about a
-    job you've interviewed for, then the rest, each newest first. Pyrite never picks which of several it's about."""
+    job you've interviewed for, then the rest, then what has no label and a mailing's subject, each newest first. Pyrite
+    never picks which of several it's about. Mail that is only about a job you've started at isn't here."""
     emails: dict[str, dict[str, Any]] = {}
     for reply in replies.values():
+        if not reply["to_do"]:
+            continue
         for message in reply["waiting"]:
             if message["detail"] not in emails:
                 jobs = [job for job in (reply["job"], *message["also"])]
                 emails[message["detail"]] = {**message, "jobs": sorted(jobs, key=lambda job: (not job["interviewed"], job["id"]))}
+
+    def place(one):
+        first = 2 if one["kind"] else 0 if inbox.has_a_mailings_subject(inbox.subject_of(one["detail"]), one["jobs"]) else 1 + one["jobs"][0]["interviewed"]
+        return first, store.reply_date(one["detail"])
     orders = []
-    for mail_ in sorted(emails.values(), key=lambda one: (bool(one["kind"]) or one["jobs"][0]["interviewed"], store.reply_date(one["detail"])), reverse=True):
+    for mail_ in sorted(emails.values(), key=place, reverse=True):
         jobs, looks = mail_["jobs"], REPLY_LOOKS.get(mail_["kind"], "")
         one = jobs[0] if len(jobs) == 1 else None
         at = list({employer_key(job["company"]): job["company"] for job in jobs}.values())
@@ -660,11 +692,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
 
     orders = []
     reach: list[dict[str, Any]] = []
+    advice = "Don't reply, click or pay."
     for alert in alerts:
         # The sender and subject were written by whoever sent the mail, so the page shows them as text only.
         orders.append({"rank": TODO_URGENT, "kind": "Possible scam", "job_id": alert["job_id"], "alert_id": alert["id"],
                        "text": f"{alert['sender']}: {alert['subject'] or '(no subject)'}",
-                       "detail": "; ".join(alert["reasons"]) + ". Don't reply, click or pay. Dismiss this if it's genuine.",
+                       # What to ask the employer goes first, since a narrow window shows only the start.
+                       "detail": joined(alert["check"], f"{'; '.join(alert['reasons'])}.", "" if alert["check"] else advice, "Dismiss this if it's genuine."),
                        "mail_text": alert.get("excerpt") or ""})
     orders += _reply_orders({job["id"]: job["possible_reply"] for job in jobs if job["possible_reply"]})
     for job in jobs:
@@ -1177,8 +1211,8 @@ def _run_settings(cfg) -> dict[str, Any]:
 
 # What the page shows of a closed job you never sent: on Closed, in Go to and at its company, and its place and track in the
 # lists of those. The rest of it is a request away, in its panel. `left_out` is why a board check would now leave it out.
-SHORT_ROW = ("id", "company", "title", "status", "status_changed_at", "closed_out_at", "applied_at", "ready_at", "posting_closed_at",
-             "location", "track", "source_key", "left_out")
+SHORT_ROW = ("id", "company", "title", "status", "status_changed_at", "closed_out_at", "closed_out_day", "applied_at", "ready_at",
+             "posting_closed_at", "location", "track", "source_key", "left_out")
 
 
 def _is_short(row, whole: set[int]) -> bool:
@@ -1350,6 +1384,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # By reason as well, or None where none were counted: mail, and a board last read before they were.
         counted = source.get("left_out") and source["source_key"].split(":", 1)[0] in discover.BOARD_KINDS
         source.update(left_out=sum(out.values()), left_out_why=words.left_out(out), left_out_by=out if counted else None)
+        source["partly"] = source["source_key"] == mail.SOURCE_KEY and mail.partly(conn, source["last_error"])
         if source["source_key"] == mail.SOURCE_KEY and source["last_error"]:
             # A Gmail connector that needs you: what to do, and a link to where it's done.
             source["help"] = mail.connector_help(source["last_error"])
@@ -1890,6 +1925,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         # Hearing back is about an application, and the reply rate counts it against one.
         if not job["applied_at"]:
             raise ValueError("This one hasn't been sent, so there's no reply to log. Mark it applied first if you did apply.")
+        if job["status"] == offers.ACCEPTED:
+            raise ValueError("You took this offer, and logging a reply would undo that. Dismiss the mail, or press Reopen first if the offer fell through.")
         encouraged = body.get("encouraged", False)
         if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
             raise ValueError("Only a rejection can come with encouragement to apply again.")

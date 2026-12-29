@@ -1383,9 +1383,13 @@ def _date_moved(job, before: str, posting: sources.Posting, today: date, places:
         return when if when and sure else ""
     was = firm(before, job["location"] or "") if job["board_closes_on"] is None else job["board_closes_on"]
     now_ = firm(posting.description, posting.location or job["location"] or "")
-    if was == now_:
-        return None
-    return now_, _moved_said(was, now_)
+    if was != now_:
+        return now_, _moved_said(was, now_)
+    # One held open by a later day it gave gives no firm date, but it did give a day, which its notes may have too.
+    held = deadline.held(before, today, job["location"] or "", places, link) if job["board_closes_on"] is None and not was else ("", "")
+    if held[0] and held != deadline.held(posting.description, today, posting.location or job["location"] or "", places, link):
+        return "", _moved_said(held[0], "")
+    return None
 
 
 def _moved_said(was: str, now_: str) -> str:
@@ -1583,10 +1587,11 @@ def ghosting(conn, cfg: dict[str, Any], clock: datetime | None = None) -> dict[i
         held = [date.fromisoformat(row["at"][:10]) for row in rounds if interviews._over(row["at"], clock)]
         # The first of two on one day is the one named, so the posting's own day is, unless something came after it.
         since, counted = max([(local_day(job["posting_closed_at"]), ""),
-                              *([(local_day(job["applied_at"]), "when you applied")] if job["applied_at"] else []),
+                              *([(store.day_applied(job), "when you applied")] if job["applied_at"] else []),
                               *((day, "your last interview") for day in held),
                               *((outreach._sent_day(row), "your last note") for row in outreach._sent(conn, job["id"])),
-                              *([(local_day(job["status_changed_at"]), "your last update")] if job["status_changed_at"] else [])],
+                              *([(local_day(job["status_changed_at"]), "your last update")]
+                                if job["status_changed_at"] and job["status_changed_at"] != job["applied_at"] else [])],
                              key=lambda event: event[0])
         waits = not days or len(held) < len(rounds)
         found[job["id"]] = {"on": None if waits else since + timedelta(days=days), "since": since, "counted": counted}
@@ -1680,7 +1685,9 @@ def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None =
                           if moved and moved == _known_by(job, today, places)[0] else _moved_said(info["deadline"], moved))
                 continue
         set_status(conn, job["id"], "passed",
-                   f"{AUTO_PASSED}, {deadline.label(info['deadline'])}, has gone by. Undo the pass if it's still taking applications.")
+                   f"{AUTO_PASSED}, {deadline.label(info['deadline'])}, has gone by"
+                   + (f", and so has the later day it gave, {deadline.label(info['deadline_later'])}" if info["deadline_later"] else "")
+                   + ". Undo the pass if it's still taking applications.")
         passed.append(job["id"])
     conn.commit()
     return passed

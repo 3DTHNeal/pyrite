@@ -122,7 +122,7 @@ STEPS: tuple[dict[str, Any], ...] = (
      "files": (),
      "meanwhile": "Compare the skill terms under [scoring] keywords in profile/search.toml with the lines of "
                   "profile/facts.md.",
-     "why": "For each kind of role you want, what its postings ask for and how much of your fact bank speaks to it. "
+     "why": "For each role type you want, what its postings ask for and how much of your fact bank speaks to it. "
             "A thin spot that's true of you is worth a fact.",
      "writes": ()},
     {"id": "my_roles", "group": "Resumes and gaps", "label": "My roles", "required": False, "fallback": None,
@@ -156,7 +156,7 @@ STEPS: tuple[dict[str, Any], ...] = (
     {"id": "roles", "group": "Your search", "label": "Roles you want", "required": True, "fallback": None,
      "files": ("config", "run_notes"),
      "meanwhile": "By hand: [[track]] and [scoring] in profile/search.toml hold the same settings.",
-     "why": "The kinds of role Pyrite keeps from the boards. Everything else is dropped before you see it.",
+     "why": "The role types Pyrite keeps from the boards. Everything else is dropped before you see it.",
      "writes": ("search.toml › [[track]] and [scoring]", "run-notes.md › Roles so far and Emphasis by track")},
     {"id": "where", "group": "Your search", "label": "Where you'll work", "required": True, "fallback": None,
      "files": ("config",),

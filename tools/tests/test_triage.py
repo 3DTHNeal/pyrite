@@ -864,8 +864,8 @@ class PostingGone(Base):
         job = self.add(source_id=source_id, **kw)
         store.set_status(self.conn, job, "applied")
         applied = days_ago(down_days + 7 if applied_days is None else applied_days)
-        self.conn.execute("UPDATE jobs SET posting_closed_at = ?, applied_at = ?, status_changed_at = ? WHERE id = ?",
-                          (days_ago(down_days), applied, applied, job))
+        self.conn.execute("UPDATE jobs SET posting_closed_at = ?, applied_at = ?, applied_day = ?, status_changed_at = ? WHERE id = ?",
+                          (days_ago(down_days), applied, store.local_day(applied).isoformat(), applied, job))
         self.conn.execute("UPDATE events SET ts = ? WHERE job_id = ?", (applied, job))
         return job
 
@@ -945,6 +945,16 @@ class PostingGone(Base):
                     self.assertTrue(store.ghosted_by_board_check(self.conn, job))
                     self.assertIn("nothing came back in 14 days" + (f", counted from {counted} on " if counted else ". "), detail)
                 self.conn.execute("UPDATE jobs SET status = 'withdrawn' WHERE id = ?", (job,))
+
+    def test_the_day_you_applied_is_the_one_where_you_sent_it(self):
+        # Sent in another time zone, where the day was the one before the stamp's here.
+        job = self.sent("trip", 20, applied_days=13)
+        self.conn.execute("UPDATE jobs SET status_changed_at = applied_at, applied_day = ? WHERE id = ?",
+                          ((day := date.today() - timedelta(days=14)).isoformat(), job))
+        self.assertIn("on the next board check, counted from when you applied,", self.told(job))
+        self.assertEqual(discover.settle_gone(self.conn, CFG), [job])
+        detail = self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'ghosted'", (job,)).fetchone()[0]
+        self.assertIn(f"counted from when you applied on {day:%b} {day.day}", detail)
 
     def test_the_day_to_do_names_is_the_day_it_happens(self):
         # The board check looks on each day from today to the one named, and marks it on that day and none before.

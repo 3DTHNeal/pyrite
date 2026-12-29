@@ -11,7 +11,7 @@ from typing import Any
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import market, profile, steps, store, tomledit
+from pyrite import dealbreakers, discover, market, nearby, profile, score, steps, store, tomledit
 from pyrite.sections import where as where_section
 
 EXAMPLE_PROFILE = store.EXAMPLE_ROOT / "profile"
@@ -575,6 +575,94 @@ class WhereForm(support.ProfileSection):
         step = next(s for s in profile.view()["steps"] if s["id"] == "where")
         self.assertEqual(step["summary"], "Within 25 miles of Madison, WI, 11 location patterns, remote")
         self.assertNotIn("Until it's built", step["meanwhile"])
+
+
+class WholeState(support.ProfileSection):
+    """A whole state under places counts every town in it, by its name or its code, and none of another's."""
+
+    where = Where.where
+
+    READ = (  # What's listed, the postings' places in it, and those that aren't.
+        (("Ohio", "OH", "ohio", "US-OH", "State of Ohio", "Ohio, USA"),
+         ("Dayton, OH", "US-OH-Dayton", "Dayton, OH, United States", "Columbus, Ohio", "dayton, oh", "Dayton OH 45402", "OH - Dayton", "OH-Dayton",
+          "DAYTON, OHIO", "Dayton or Columbus, OH", "Austin, TX | Dayton, OH", "Austin, TX / Dayton, OH", "Cincinnati, OH/KY", "Delaware, OH", "Ohio",
+          "Central Ohio", "Remote - Ohio"),
+         ("Ohio City, TX", "Fargo, ND", "Oh, hello", "Remote - US", "Hybrid", "")),
+        (("Georgia", "GA"), ("Atlanta, GA", "Macon, Georgia", "Peachtree Center, Georgia", "Georgia"),
+         ("Tbilisi, Georgia", "Batumi, Georgia | Berlin, Germany", "Republic of Georgia", "Georgia, AL")),
+        (("Indiana", "IN"), ("Gary, IN", "Indianapolis, Indiana", "Fort Wayne IN Plant 4"), ("Bengaluru, IN", "WORK IN OFFICE", "Indiana, PA")),
+        (("Delaware", "DE"), ("Wilmington, DE", "Dover, Delaware"), ("Berlin, DE", "Hamburg, DE", "Delaware, OH", "DE PERE, WI")),
+        (("Colorado", "CO"), ("Denver, CO", "Colorado Springs, CO"), ("Bogota, CO", "Colorado City, TX")),
+        (("California", "CA"), ("Fresno, CA", "Los Angeles, California"), ("Toronto, CA", "Toronto, ON, CA", "CA-ON-Toronto", "Tijuana, Baja California, Mexico")),
+        (("Tennessee", "TN"), ("Nashville, TN", "Nashville, TN / Bengaluru, India"), ("Chennai, TN", "Chennai, TN, India")),
+        (("South Carolina", "SC"), ("Charleston, SC",), ("Joinville, SC, Brazil", "BR-SC-Joinville")),
+        (("Virginia", "VA"), ("Richmond, VA", "Virginia Beach"), ("Charleston, West Virginia", "West Virginia University", "VA Hospital, Dayton, OH")),
+        (("Kansas", "KS"), ("Wichita, KS",), ("Kansas City, MO",)),
+        (("Oregon", "OR"), ("Salem, OR", "Salem, OR USA"), ("REMOTE OR OFFICE", "Salem, OR, India", "Oregon, WI")),
+        (("New Mexico", "NM"), ("Santa Fe, NM",), ("New Cairo, Egypt", "New Orleans, LA")),
+        (("NY", "New York State", "State of New York"), ("Buffalo, NY", "Buffalo, New York", "New York, NY"), ("Newark, NJ",)),
+        (("WA", "Washington State"), ("Seattle, WA", "Spokane, Washington"), ("Washington, DC", "Perth, WA, Australia", "AU-WA-Perth")),
+        # By name alone, these two are the city, as they were.
+        (("New York",), ("New York, NY",), ("Buffalo, NY",)),
+        (("Washington",), ("Washington, DC",), ("Seattle, WA",)),
+    )
+
+    def test_every_town_in_a_state_you_list_is_local(self):
+        # The towns called what a state is, which the whole list has and the tests' few lines of it don't.
+        folder = self.root / "places"
+        folder.mkdir()
+        named = "".join(f"{state}\t{town} city\t{at}.5\t-85.5\n" for at, (town, state) in enumerate(
+            (("Delaware", "OH"), ("Indiana", "PA"), ("Oregon", "WI"), ("Georgia", "AL")), 40))
+        (folder / "places.tsv").write_text(support.PLACES + named, encoding="utf-8", newline="\n")
+        places = mock.patch.object(nearby, "folder", lambda: folder)
+        places.start()
+        self.addCleanup(places.stop)
+        for listed, inside, outside in self.READ:
+            for place in listed:
+                cfg = {"location": {"places": [place], "accept_remote": False}}
+                for location, found in (*((each, place) for each in inside), *((each, None) for each in outside)):
+                    with self.subTest(place=place, location=location):
+                        self.assertEqual(score.your_place(location, cfg), found)
+                        self.assertEqual(score.classify_location(location, "", cfg) == "local", found is not None)
+
+    def test_every_state_is_read_by_its_name_and_by_its_code(self):
+        # Before the Census list is here and after, with a town Pyrite knows where the code is a country's too.
+        towns = {"DE": "Wilmington", "IN": "Indianapolis", "IL": "Chicago", "CO": "Denver", "AR": "Little Rock", "ID": "Boise"}
+        for folder in (support.WORKSPACE / "data" / "places", Path("/nonexistent-places")):
+            with mock.patch.object(nearby, "folder", lambda folder=folder: folder):
+                self.assertEqual(nearby.have(), folder.name == "places")
+                for code, name in score.US_STATES.items():
+                    town, other = towns.get(code, "Fairview"), "WI" if code != "WI" else "OH"
+                    for place in (code, f"{name} State" if name in ("New York", "Washington") else name):
+                        with self.subTest(place=place, listed=nearby.have()):
+                            cfg = {"location": {"places": [place]}}
+                            kinds = [score.classify_location(each, "", cfg) for each in (
+                                f"{town}, {code}", f"{town}, {name}", f"US-{code}-{town}", f"Fairview, {other}")]
+                            self.assertEqual(kinds, ["local", "local", "local", "out"])
+
+    def test_a_town_a_list_of_places_or_a_dealbreaker_reads_as_before(self):
+        self.assertIsNone(score.your_place("Dayton, OH", {"location": {"places": ["Columbus, OH"]}}))
+        cfg = {"location": {"places": ["OH"]}, "dealbreakers": {"places": ["Ohio"]}}
+        self.assertEqual(dealbreakers.check({"location": "Dayton, OH"}, cfg), [])
+        self.assertEqual([hit["rule"] for hit in dealbreakers.check({"location": "Columbus, Ohio"}, cfg)], ["places"])
+
+    def test_the_page_answers_the_same_and_says_how_to_write_the_two_that_are_cities(self):
+        tested = self.where(places=["Ohio"], test="Dayton, OH")["preview"]["test"]
+        self.assertEqual((tested["now"], tested["after"], tested["said"]), ("out", "local", "Kept, as a job in your area"))
+        self.assertEqual(tested["why"], "It matches “Ohio”, one of your places.")
+        self.assertEqual(self.where(places=["Ohio"], test="Ohio City, TX")["preview"]["test"]["after"], "out")
+        page = (support.CODE_ROOT / "tools/pyrite/static/profile/where.js").read_text(encoding="utf-8")
+        self.assertIn("For all of New York or Washington state, write NY or WA: the name alone is the city.", page)
+
+    def test_what_the_older_rules_left_out_in_your_state_is_read_again_once(self):
+        cfg = {**support.CFG, "location": {"places": ["Ohio"], "accept_remote": True}}
+        with closing(store.connect(self.root / "data" / "pyrite.db")) as conn:
+            store.set_meta(conn, store.SCORING_VERSION, "14")
+            for sid, place in (("1", "Dayton, OH"), ("2", "Fargo, ND")):
+                conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                             "VALUES ('lever:b', ?, 'location', ?, 'Initech', 'Principal Firmware Engineer', ?, '')", (sid, store.now(), place))
+            self.assertEqual(discover._read_newer_scoring(conn, cfg), {("lever:b", "1")})
+            self.assertEqual(discover._read_newer_scoring(conn, cfg), set())
 
 
 class LeftOut(support.ProfileSection):

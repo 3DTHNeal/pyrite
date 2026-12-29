@@ -5,6 +5,7 @@ import json
 import support
 
 import test_announce
+from pyrite import score
 
 assert support  # imported first, for the throwaway workspace
 
@@ -247,6 +248,45 @@ class TitleRoom(Seeded):
         for title in ("Engineer", "Firmware Engineer"):  # Two words are two lines at most, whatever the fonts.
             self.assertEqual(self.columns(1366, title)["folds"], [], title)
         self.assertEqual(self.columns(1920)["folds"], [])
+
+
+class RoleTypeFilter(Seeded):
+    def test_added_by_you_isnt_a_role_type_to_pick(self):
+        def look(page):
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            return page.evaluate("""(added) => {
+              const job = state.jobs.find((one) => one.status === "new");
+              job.track = added;
+              state.jobs.push({ ...job, id: -1, track: "Firmware" });
+              $("radar-track").dataset.saved = added;
+              renderRadar();
+              return [[...$("radar-track").options].map((one) => one.textContent), $("radar-track").value];
+            }""", score.ADDED_TRACK)
+        options, picked = self.browse(look, "#radar")
+        self.assertEqual((options, picked), (["Any role type", "Firmware"], ""))
+
+
+class HeadedRoleType(Seeded):
+    def test_the_longer_heading_takes_no_more_room_than_track_did(self):
+        def look(page):
+            page.set_default_timeout(8000)
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            found = {}
+            for name in ("QA", "Robotics", "Embedded, controls and simulation"):
+                found[name] = page.evaluate("""(name) => {
+                  state.jobs.forEach((job) => { job.track = name; job.title = "Engineer"; });
+                  renderRadar();
+                  const head = document.querySelector("#radar th.col-track"), wide = () => head.getBoundingClientRect().width;
+                  const said = head.innerText.replace(/\\s+/g, " "), now = wide();
+                  const cut = [...head.children].some((el) => el.scrollWidth > el.clientWidth);
+                  head.textContent = "Track";
+                  return [said, cut, now, wide()];
+                }""", name)
+            return found
+        for name, (said, cut, now, before) in self.browse(look, "#radar", width=1600, height=900).items():
+            with self.subTest(name):
+                self.assertEqual((said, cut), ("ROLE TYPE", False))
+                self.assertLessEqual(now, before)
 
 
 class NothingUnderTheButtons(Seeded):

@@ -8,6 +8,7 @@ read as employers and roles, since Work history edits those, but a line that doe
 than guessed at.
 """
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from assay.binding import fact_ids
@@ -478,6 +479,40 @@ class Doc:
                     lines[index] = bare[:column] + text.strip() + (f" {kept}" if kept else "")
                 elif kept:
                     lines[index] = bare[:len(bare) - len(bare.lstrip())] + kept
+                else:
+                    gone.append((index, index + 1))
+        return lines, gone
+
+    def under(self, row: Row, level: int = 3, ends: Collection[int] = ()) -> list[Row]:
+        """A heading's row and those under it, down to the next heading of `level` or above, or to a line of `ends` with
+        words of the heading's before it, less any blank ones at the end."""
+        rows = self.rows()
+        found = [row]
+        for below in rows[rows.index(row) + 1:]:
+            heading = HEADING.match(below.text)
+            if heading and len(heading[1]) <= level or below.start in ends and any(self.bare(each.start).strip() for each in found[1:]):
+                break
+            found.append(below)
+        while len(found) > 1 and not self.bare(found[-1].start).strip():
+            found.pop()
+        return found
+
+    def without(self, rows: list[Row]) -> tuple[dict[int, str], list[tuple[int, int]]]:
+        """The changes that take these rows out and leave each comment on them: lines to set, and lines to take out."""
+        lines: dict[int, str] = {}
+        gone: list[tuple[int, int]] = []
+        for row in rows:
+            for index in range(row.start, row.end):
+                parts = [(start, start + len(part)) for line, start, part in row.parts if line == index]
+                if not parts:
+                    continue  # Inside a comment.
+                bare, notes, done = self.bare(index), [], 0
+                for start, end in parts:
+                    notes.append(bare[done:start])
+                    done = end
+                kept = " ".join(note.strip() for note in (*notes, bare[done:]) if note.strip())
+                if kept:
+                    lines[index] = kept
                 else:
                     gone.append((index, index + 1))
         return lines, gone

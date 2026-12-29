@@ -223,6 +223,6 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
         job = store.get_job(conn, job_id)
         found = {"id": job_id, "existing": True, "status": job["status"]}
         if application:
-            found.update(application=application, was=was, applied_at=job["applied_at"])
+            found.update(application=application, was=was, applied_at=job["applied_at"], applied_day=job["applied_day"])
         return found
     return {"id": job_id}

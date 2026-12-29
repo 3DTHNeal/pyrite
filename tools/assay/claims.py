@@ -3,9 +3,11 @@ one only to deny it: "I have not led that". A negative that praises the record (
 says the opposite of what it seems to ("no stranger to X"), denies nothing.
 
 Each unsupported claim is found by a pattern. The patterns, and the words that open a denial (`disclaimers`), are
-written by a person beside the fact bank, so the rules and the facts are reviewed together.
+written by a person beside the fact bank, so the rules and the facts are reviewed together. `mentions` finds a pattern in
+a text, a percentage in either being the same however it's written: 35%, 35 percent, 35-percent, 35 per cent or 35 pct.
 """
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from .text import matchable
@@ -57,7 +59,111 @@ ATTRIBUTED = re.compile(
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n")
 
 
-def either_side(sentence: str, match: re.Match[str]) -> tuple[str, str]:
+# A percent sign or its word after a number, in digits or in words, and what joins them. "35 percentage points" and the
+# escape in an address, 35%20, are neither. The word may stand on the next line.
+PERCENT = re.compile(r"(?<=[\w+)])(?P<gap>[^\S\n]*(?:[-\u2010\u2011\n][^\S\n]*)?)(?:%(?![\w%])|(?:percent|per[^\S\n]?cent|per-cent|pct)\b)", re.I)
+# Every way it's written, each of which a pattern may have been.
+PERCENT_WRITTEN = ("%", " %", " percent", "-percent", "percent", " per cent", "-per-cent", " per-cent", "-per cent", " pct", "-pct", "pct")
+# What says a pattern looks for a percentage at all.
+_NAMES_PERCENT = re.compile(r"%|per|pct", re.I)
+# An exception a pattern makes: what mustn't stand before or after a place, and a bracket of characters that mustn't
+# stand there. One that a percentage's sign or word could fall under may let a figure by that another spelling of it doesn't.
+_REFUSES = re.compile(r"\(\?<?!")
+_REFUSED = re.compile(r"\[\^\]?(?:\\.|[^\]\\])*\]", re.S)
+# But one character that mustn't stand before a number or after its sign, `(?<!\d)35%(?!\w)`, is the same in every spelling.
+_ONE = r"(?:\\[dw]|\[\^?\]?(?:\\.|[^\]\\])*\])"
+_ALIKE = re.compile(rf"\(\?<!{_ONE}\)(?=(?:\d|\\d)(?![*?{{]))|(?<=%)\(\?!{_ONE}\)", re.S)
+
+
+@dataclass(frozen=True)
+class Mention:
+    """Where a text says what a pattern looks for: text[start:end], in the text's own words. It answers `start`, `end`,
+    `span` and `group` as the match of a regular expression does, but has no groups besides the whole."""
+    text: str
+    at: tuple[int, int]
+
+    def start(self) -> int:
+        return self.at[0]
+
+    def end(self) -> int:
+        return self.at[1]
+
+    def span(self) -> tuple[int, int]:
+        return self.at
+
+    def group(self, number: int = 0) -> str:
+        if number:
+            raise IndexError("a mention has no groups")
+        return self.text[self.at[0]:self.at[1]]
+
+
+def _makes_exceptions(pattern: re.Pattern[str]) -> bool:
+    """Whether a pattern says what mustn't be there in a way that how a percentage is written may turn on."""
+    said = _ALIKE.sub("", pattern.pattern)
+    letters = sorted(set("".join(PERCENT_WRITTEN)))
+    return bool(_REFUSES.search(said)) or any(not re.match(refused, letter, pattern.flags) for refused in _REFUSED.findall(said) for letter in letters)
+
+
+def mentions(pattern: str | re.Pattern[str], text: str) -> list[Mention]:
+    """Each place a text says what a pattern looks for, in the order they stand. A pattern given as text is read in any
+    case, and a compiled one with its own flags.
+
+    What `re.finditer` finds in the text as written is always among them. For a pattern that names a percentage, the text
+    is also read with its percentages written every other way (`PERCENT_WRITTEN`), so `35%` finds "35 percent" and
+    "35-percent", and `35 percent` finds "35%". What's found so counts only if it takes in a percentage and shares no word
+    with what was found already. A pattern that makes an exception, as `by (?!12\\b)\\d+%` does, is read against the text
+    as written and no other way, so what a person let by stays let by. A mention is always a stretch of the text given and
+    never of a copy, so the text can be cut or marked by it."""
+    looked_for = re.compile(pattern, re.I) if isinstance(pattern, str) else pattern
+    found = [match.span() for match in looked_for.finditer(text)]
+    percents = list(PERCENT.finditer(text)) if _NAMES_PERCENT.search(looked_for.pattern) and not _makes_exceptions(looked_for) else []
+    if percents:
+        taken = {at for start, end in found for at in range(start, end)}
+        respelled = {span for written in PERCENT_WRITTEN for span in _found_written(looked_for, text, percents, written)}
+        for start, end in sorted(respelled, key=lambda span: (span[0], -span[1])):
+            if taken.isdisjoint(range(start, end)):
+                found.append((start, end))
+                taken.update(range(start, end))
+    return [Mention(text, span) for span in sorted(found)]
+
+
+def _found_written(pattern: re.Pattern[str], text: str, percents: list[re.Match[str]], written: str) -> list[tuple[int, int]]:
+    """Where a pattern is found in the text with each percentage written one way, as places in the text itself: each
+    match that takes in the sign or word of a percentage, from its first character to its last."""
+    pieces: list[str] = []
+    # For each percentage, where it stands in the copy, where its word or sign does, and where it stands in the text.
+    swaps: list[tuple[int, int, int, re.Match[str]]] = []
+    last = length = 0
+    for percent in percents:
+        pieces += [text[last:percent.start()], written]
+        start = length + percent.start() - last
+        length = start + len(written)
+        swaps.append((start, start + len(written) - len(written.lstrip(" -")), length, percent))
+        last = percent.end()
+    pieces.append(text[last:])
+
+    found = []
+    at = 0  # The first percentage that doesn't end before the match, which only moves on: matches come in order.
+    for match in pattern.finditer("".join(pieces)):
+        while at < len(swaps) and swaps[at][2] <= match.start():
+            at += 1
+        upto = at
+        while upto < len(swaps) and swaps[upto][1] < match.end():
+            upto += 1
+        if upto == at or match.end() == match.start():
+            continue
+        begins, word, _, first = swaps[at]
+        _, _, ends, final = swaps[upto - 1]
+        if match.start() >= begins:
+            start = first.end("gap") if match.start() >= word else first.start()
+        else:
+            start = first.start() - (begins - match.start())
+        end = final.end() + max(0, match.end() - ends)
+        found.append((start, min(end, percents[upto].start()) if upto < len(percents) else end))
+    return found
+
+
+def either_side(sentence: str, match: re.Match[str] | Mention) -> tuple[str, str]:
     """The words before and after a claim that could deny it."""
     return sentence[max(0, match.start() - DENIAL_WINDOW):match.start()], sentence[match.end():match.end() + DENIAL_WINDOW]
 
@@ -91,7 +197,7 @@ def unsupported(text: str, patterns: list[str], disclaimers: list[str], label: s
     for sentence in SENTENCE.split(text):
         claimed = False
         # Every mention counts, not just the first: "I have not worked under X, but led X audits" claims X.
-        for match in (m for pattern in patterns for m in re.finditer(pattern, sentence, re.I)):
+        for match in (m for pattern in patterns for m in mentions(pattern, sentence)):
             if disclaimed(*either_side(sentence, match), disclaimers):
                 denied.append(match.group(0))
             else:
@@ -104,18 +210,18 @@ def unsupported(text: str, patterns: list[str], disclaimers: list[str], label: s
 def explain(sentence: str, forbidden: list[str], patterns: list[str], disclaimers: list[str]) -> dict[str, Any]:
     """How the confidential and unsupported checks read one piece of text: the text as the checks see it, and each
     match in it as never (confidential), claim (unsupported and claimed) or denied (unsupported, but the sentence denies
-    it). It uses the same patterns and the same reading of a denial as a draft's check, so a sentence that passes here
-    passes there."""
+    it). It uses the same patterns, found by `mentions`, and the same reading of a denial as a draft's check, so a
+    sentence that passes here passes there."""
     text = matchable(sentence)
     hits: list[dict[str, Any]] = []
     for pattern in forbidden:
         hits += [{"start": m.start(), "end": m.end(), "kind": "never", "pattern": pattern}
-                 for m in re.finditer(pattern, text, re.I) if m.end() > m.start()]
+                 for m in mentions(pattern, text) if m.end() > m.start()]
     at = 0
     for part in SENTENCE.split(text):
         at = text.index(part, at)
         for pattern in patterns:
-            for m in re.finditer(pattern, part, re.I):
+            for m in mentions(pattern, part):
                 if m.end() == m.start():
                     continue
                 denied = disclaimed(*either_side(part, m), disclaimers)

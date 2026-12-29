@@ -1,6 +1,7 @@
 """A board edits its posting (#764): what a job you haven't sent takes from it, what it costs to see, and what a draft written
 before it says."""
 import dataclasses
+import shutil
 import unittest
 from datetime import date, timedelta
 from unittest import mock
@@ -187,6 +188,27 @@ class OnABoardThatSendsTheText(Edits):
         self.check(self.posting(text=f"{PAID} You will also write tests. Application deadline: {spelled(gone)} (extended to {spelled(new)}).",
                                 title=f"Lead {TITLE}", sid="2"), self.posting(text=f"{PAID} Application deadline extended from {spelled(old)} to {spelled(new)}."))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 2)
+
+    def test_a_day_put_off_and_put_off_again_keeps_the_job(self):
+        # Its notes held the first day, which had gone by, and nothing said that the board had taken it off.
+        spelled = lambda days: (lambda day: f"{day:%B} {day.day}, {day.year}")(date.today() + timedelta(days=days))
+        put_off = f"{PAID} Application deadline: {spelled(-4)}. We'll take applications until {spelled(9)}."
+        folder = store.ROOT / "applications" / "put-off"
+        folder.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, folder)
+        (folder / "notes.md").write_text(f"# Notes\n\n**Deadline:** {date.today() - timedelta(days=4)}\n", encoding="utf-8")
+        self.found(text=put_off, status="shortlisted")
+        self.conn.execute("UPDATE jobs SET app_folder = 'applications/put-off'")
+        self.conn.commit()
+        first = date.today() - timedelta(days=4)
+        for text in (f"We'll take applications until {spelled(33)}.", "Applications are read on a rolling basis."):
+            with self.subTest(text):
+                self.conn.execute("UPDATE jobs SET description = ?, board_text = NULL, board_closes_on = NULL, status = 'shortlisted'", (put_off,))
+                self.conn.execute("UPDATE listings SET listed_text = ?", (discover._print(put_off),))
+                self.conn.commit()
+                self.check(self.posting(text=f"{PAID} {text}"))
+                self.assertEqual((self.job()["status"], self.job()["board_closes_on"]), ("shortlisted", ""))
+                self.assertIn(f"{first:%b} {first.day}", self.said("closing_moved")[-1])
 
     def test_the_closing_date_says_so_once_and_yours_wins(self):
         first, then = date.today() + timedelta(days=9), date.today() + timedelta(days=40)

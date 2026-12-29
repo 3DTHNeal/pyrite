@@ -28,7 +28,7 @@ This section sets your name, each part of the contact line and the paper size. A
 
 ### Work history
 
-This section edits employers, roles, titles, places and dates, and lines such as Education. Each change is made to its own line of the Timeline in `facts.md`, so notes after the dates and the way you wrote things stay. The same change is made to the matching `###` and `####` headings in `profile/resume.md`, and an employer's dates follow its roles when they matched them before. An employer you worked at twice has a heading for each time, and a change goes only to the one whose dates and roles match. When they don't show which one it is, the resume is left as it was and a note says so. A master resume with no Experience section, no employer headings or no Education section, which no draft can pass without, gets them written from here: the section opens with that change ready to save. Jobs already there under a heading of your own words, such as `## Professional Experience`, stay as they are and that heading becomes `## Experience`. A role is refused if `facts.md` wouldn't read it back as typed, such as a title with a comma that isn't in your master resume. **On every resume** sets `expected_on_resume`.
+This section edits employers, roles, titles, places and dates, and lines such as Education. Each change is made to its own line of the Timeline in `facts.md`, so notes after the dates and the way you wrote things stay. The same change is made to the matching `###` and `####` headings in `profile/resume.md`, and an employer's dates follow its roles when they matched them before. An employer you worked at twice has a heading for each time, and a change goes only to the one whose dates and roles match. When they don't show which one it is, the resume is left as it was and a note says so. A master resume with no Experience section, no employer headings or no Education section, which no draft can pass without, gets them written from here: the section opens with that change ready to save. Jobs already there under a heading of your own words, such as `## Professional Experience`, stay as they are and that heading becomes `## Experience`. A role is refused if `facts.md` wouldn't read it back as typed, such as a title with a comma that isn't in your master resume. A `###` heading with no job under it, such as a career break's, is listed by its words, with **Take it off**: saving takes out the heading and the lines under it, down to the next heading, and leaves any `<!-- comment -->` there. One with a title and dates reads as a job, so it's listed under **Not in your Timeline** instead, for you to add. **On every resume** sets `expected_on_resume`.
 
 ![Work history, with an employer's roles, places and dates as fields and the headings drafts must use beside them](screenshots/profile-history.png)
 
@@ -126,9 +126,9 @@ These checks can miss things, so read each fact before you accept it. Each messa
 
 ### Coverage by role
 
-For each kind of role under Roles you want, what its postings of the last 90 days ask for and how much of your fact bank speaks to it. What a posting asks for is read with the skill terms under `[scoring]` `keywords`, the patterns that score it, and a fact speaks to a term when its line matches the pattern. Each kind of role reads its 300 most recent postings, and shows the share of what they ask for that two or more fact lines back, weighted by how many postings ask, and its **thin** terms: those asked for that one fact line or none backs, the most asked first. **Everything asked** lists every term with how many postings ask and which sections back it. No AI is involved and nothing is written. A thin term that's true of you is worth a fact under Achievements; one that isn't is better left, since the fact check stops drafts claiming it either way.
+For each role type under Roles you want, what its postings of the last 90 days ask for and how much of your fact bank speaks to it. What a posting asks for is read with the skill terms under `[scoring]` `keywords`, the patterns that score it, and a fact speaks to a term when its line matches the pattern. Each role type reads its 300 most recent postings, and shows the share of what they ask for that two or more fact lines back, weighted by how many postings ask, and its **thin** terms: those asked for that one fact line or none backs, the most asked first. **Everything asked** lists every term with how many postings ask and which sections back it. No AI is involved and nothing is written. A thin term that's true of you is worth a fact under Achievements; one that isn't is better left, since the fact check stops drafts claiming it either way.
 
-![Coverage by role, with the share backed and the thin terms for two kinds of role](screenshots/profile-coverage.png)
+![Coverage by role, with the share backed and the thin terms for two role types](screenshots/profile-coverage.png)
 
 ### My roles
 
@@ -150,7 +150,7 @@ This section edits `profile/resume.md` and `profile/cover-letter.md`: the headli
 
 ### Generic resume
 
-A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts, a track from your run notes or, while it's sealed, your [AI usage review](ai-usage.md), or no lean for a balanced one, and **Write one**. It runs in the background, won't start while another run that has Claude write is going, and is built only if it passes the assay. Each one made is listed with its lean and the assay's verdict, with links to its documents while that verdict is a pass that still holds. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
+A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts, a role type from your run notes or, while it's sealed, your [AI usage review](ai-usage.md), or no lean for a balanced one, and **Write one**. It runs in the background, won't start while another run that has Claude write is going, and is built only if it passes the assay. Each one made is listed with its lean and the assay's verdict, with links to its documents while that verdict is a pass that still holds. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
 
 ![Generic resume, with a choice of what it leans towards and none made yet](screenshots/profile-generic.png)
 
@@ -166,7 +166,7 @@ The sections under **Your search** decide which postings Pyrite keeps. Lists in 
 
 ### Roles you want
 
-This section edits the kinds of role Pyrite keeps: each `[[track]]` in `search.toml`, and the `[scoring]` lists that go with them.
+This section edits the role types Pyrite keeps: each `[[track]]` in `search.toml`, and the `[scoring]` lists that go with them.
 
 ![Roles you want, with the first role type's job titles and patterns](screenshots/profile-roles.png)
 

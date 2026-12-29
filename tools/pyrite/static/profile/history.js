@@ -14,6 +14,7 @@ profileStep("history", {
         })),
         other: data.timeline.other.map((o) => ({ line: o.line, label: o.label, text: o.text })),
         expected: data.expected.map((x) => ({ ...x })),
+        taken: [],
       };
     }
     const form = memo.form;
@@ -24,7 +25,7 @@ profileStep("history", {
       profileShowReview(review, result, err);
       if (result) fill(preview, previewOf(result.preview));
     });
-    const changed = () => send({ employers: form.employers, other: form.other, expected: form.expected });
+    const changed = () => send({ employers: form.employers, other: form.other, expected: form.expected, taken: form.taken });
 
     const input = (value, label, onInput, attrs = {}) => {
       const el = h("input", { type: "text", value, "aria-label": label, disabled: off, ...attrs });
@@ -85,6 +86,35 @@ profileStep("history", {
         h("p", {}, "These Timeline lines don't read as an employer or a labelled line, so they stay as they are. Drafts can still use them."),
         h("ul", {}, data.timeline.unread.map((u) => h("li", {}, u.text))))
       : null;
+    // A heading such as a career break's: named by its words, and taken off with what's under it.
+    const jobless = (head) => {
+      const button = h("button", { class: "btn small", type: "button", disabled: off, onclick: () => {
+        form.taken = form.taken.includes(head) ? form.taken.filter((x) => x !== head) : [...form.taken, head];
+        show();
+        changed();
+      } });
+      const words = h("div", {});
+      const show = () => {
+        const going = form.taken.includes(head);
+        fill(words, h(going ? "s" : "span", {}, head.text), where(head));
+        fill(button, going ? "Keep it" : "Take it off");
+        button.setAttribute("aria-label", `${going ? "Keep it" : "Take it off"}: ${head.text}`);
+      };
+      show();
+      return h("div", { class: "row profile-jobless" }, words, h("span", { class: "spacer" }), button);
+    };
+    const where = (head) => h("small", { class: "muted" }, head.file === "resume" ? " in your master resume" : " in your facts");
+    // One with a title and dates is likely a job, so it's named, and nothing here takes it off.
+    const unlisted = data.unlisted.length
+      ? h("div", { class: "callout info" }, h("b", {}, "Not in your Timeline"),
+        h("p", {}, "If it was a job, add it above."),
+        h("ul", {}, data.unlisted.map((head) => h("li", {}, head.text, where(head)))))
+      : null;
+    const joblessList = data.jobless.length
+      ? [h("h3", { class: "profile-sub" }, "Headings with no job under them"),
+        h("p", { class: "muted" }, "Such as a career break. Taking one off takes the lines under it too, and the file as it was stays in History."),
+        h("div", { class: "stack" }, data.jobless.map(jobless))]
+      : null;
     const heading = data.heading_source;
     const source = heading.path && !heading.written
       ? h("div", { class: "callout info" }, h("b", {}, `Every draft's headings are checked against ${heading.path}.`),
@@ -109,7 +139,7 @@ profileStep("history", {
       main: h("div", { class: "stack profile-form" },
         source,
         h("p", { class: "muted" }, "Newest first. Dates as Jan 2023, 1/2023 or 2023; leave To empty for a role you're in now. A note after the dates in facts.md stays as it is."),
-        h("div", {}, addEmployer), list, unread,
+        h("div", {}, addEmployer), list, unlisted, joblessList, unread,
         h("h3", { class: "profile-sub" }, "Education, certifications and other lines"),
         others,
         h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => {

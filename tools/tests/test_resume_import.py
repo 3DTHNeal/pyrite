@@ -3,6 +3,7 @@ import base64
 import contextlib
 import importlib.util
 import io
+import itertools
 import json
 import re
 import shutil
@@ -783,6 +784,399 @@ class Pdfs(Tmp):
         found = resumeimport.draft(self.dir / "r.pdf", "Alex Rivera")
         self.assertEqual(headings(found.text), headings(EXAMPLE.read_text(encoding="utf-8")))
         self.assertEqual(found.problems, [])
+
+
+class Columns(Tmp):
+    """Resumes in two columns, from the text pdftotext -layout gave for each page, kept in fixtures/columns."""
+
+    FOLDER = Path(__file__).parent / "fixtures" / "columns"
+    JOBS = ["### Contoso", "#### Operations Manager | Fargo, ND | Jan 2021 – Present",
+            "### Quillmesh", "#### Shift Supervisor | Duluth, MN | Jun 2018 – Dec 2020",
+            "### Ternbase", "#### Warehouse Associate | Moorhead, MN | Aug 2015 – May 2018"]
+    REACH = "@ Fargo, ND · (701) 555-0142 · jordan.ellis@example.com"
+    LINK = " · linkedin.com/in/jordan-ellis-example"
+
+    def read(self, name, text=None, own="Jordan Ellis\n"):
+        """The draft from a page laid out as in the file `name`. `own` is what pdftotext gives in its own order."""
+        text = text or (self.FOLDER / f"{name}.txt").read_bytes()
+
+        def pdftotext(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, text if "-layout" in cmd else own.encode(), b"")
+
+        with mock.patch.object(shutil, "which", return_value="pdftotext"), mock.patch.object(subprocess, "run", side_effect=pdftotext):
+            return resumeimport.draft(self.write("r.pdf", ""), "Jordan Ellis")
+
+    def test_each_column_is_read_by_itself(self):
+        for name, reach, jobs in (("left", self.REACH + self.LINK, self.JOBS), ("right", self.REACH + self.LINK, self.JOBS), ("strip", self.REACH, self.JOBS),
+                                  ("table", self.REACH + self.LINK, self.JOBS), ("signs", self.REACH, self.JOBS), ("under", self.REACH, self.JOBS),
+                                  ("two-pages", self.REACH + self.LINK, self.JOBS + self.MORE)):
+            with self.subTest(name=name):
+                found = self.read(name)
+                self.assertEqual(found.text.splitlines()[0], "# Jordan Ellis")
+                self.assertEqual([row for row in found.text.splitlines() if row.startswith("@")], [reach])
+                self.assertEqual([row for row in found.text.splitlines() if row.startswith(("### ", "#### "))], jobs)
+                self.assertIn("- Kept the forklift logs for a fleet of 8.\n", found.text)
+                self.assertIn("- Forklift certified\n" if name != "strip" else "Forklift certified, SQL and Excel", found.text)
+                self.assertEqual([note for note in found.notes if "two columns" not in note and "in capitals" not in note], [])
+
+    def test_the_sections_beside_your_jobs_come_after_them_whole(self):
+        found = self.read("left").text
+        self.assertEqual(re.findall(r"(?m)^## .*", found), ["## Summary", "## Experience", "## Skills", "## Education", "## Certifications"])
+        self.assertTrue(found.endswith("## Certifications\n- OSHA 30, 2019\n- Lean Green Belt, 2021\n"), found)
+        self.assertIn("= Operations Manager\n", found)
+        # What runs across the page under them stays a section of its own.
+        self.assertTrue(self.read("under").text.endswith("## Education\n- B.S., Business Administration, Lakeview State University, with a year "
+                                                         "abroad and a minor in statistics, 2015\n"))
+
+    def test_details_named_by_a_word_or_a_sign_go_on_the_contact_line(self):
+        found = self.read("labels")
+        self.assertIn("\n@ Fargo, ND 58102 · (701) 555-0142 · jordan.ellis@example.com\n", found.text)
+        self.assertIn("## Contact\n- United States citizen\n", found.text)  # What isn't a way to reach you isn't lost.
+        self.assertIn("1200 Elm Street", " ".join(found.notes))
+
+    def test_only_an_address_that_goes_on_takes_the_line_under_it(self):
+        for said, reach in ((("jordan.ellis@example.com", "she/her"), ["jordan.ellis@example.com"]),
+                            (("jordan.ellis@", "example.com"), ["jordan.ellis@example.com"]),
+                            (("linkedin.com/in/jordan-", "ellis"), ["linkedin.com/in/jordan-ellis"]),
+                            (("Email", "jordan.ellis@example.com", "(701) 555-0142"), ["jordan.ellis@example.com", "(701) 555-0142"])):
+            with self.subTest(said=said):
+                found, _ = resumeimport._contact_details([resumeimport.Line(text) for text in said])
+                self.assertEqual([line.text for line in found], reach)
+
+    def test_a_column_with_no_usual_heading_over_its_jobs(self):
+        # The jobs show which column is which, and a skill that ends in "experience" isn't a heading over any.
+        for was, now in (("EXPERIENCE", "WHERE I WORKED"), ("Safety audits", "Retail experience")):
+            page = (self.FOLDER / "left.txt").read_text(encoding="utf-8")
+            self.assertIn(was, page)
+            found = self.read("", page.replace(was, now).encode()).text
+            with self.subTest(now=now):
+                self.assertTrue(found.startswith(f"# Jordan Ellis\n= Operations Manager\n{self.REACH}{self.LINK}\n"), found)
+
+    def test_jobs_that_run_from_one_column_into_the_next(self):
+        found = self.read("jobs-in-both")
+        self.assertEqual([row for row in found.text.splitlines() if row.startswith(("### ", "#### "))],
+                         [*self.JOBS, "### Kestrel Foods", "#### Dock Lead | Bismarck, ND | Mar 2012 – Jul 2015"])
+
+    def test_columns_that_cant_be_told_apart_are_refused(self):
+        for name in ("three", "touching"):
+            with self.subTest(name=name), self.assertRaisesRegex(resumeimport.Refused, r"can't tell which lines belong together\. Import the \.docx"):
+                self.read(name, own="Jordan Ellis\nContoso\nOperations Manager, Jan 2021 – Present\n")
+
+    MORE = ["### Kestrel Foods", "#### Dock Lead | Bismarck, ND | Mar 2012 – Jul 2015", "### Osprey Freight",
+            "#### Loader | Minot, ND | May 2009 – Feb 2012", "### Harbor Lane", "#### Stock Clerk | Minot, ND | Jun 2006 – Apr 2009"]
+
+    def heads(self, found):
+        return [row for row in found.text.splitlines() if row.startswith(("### ", "#### "))]
+
+    def under(self, found, employer):
+        return found.text.split(f"### {employer}\n")[1].split("\n### ")[0].split("\n\n")[0].splitlines()[1:]
+
+    def test_a_sidebar_that_runs_on_to_the_next_page(self):
+        # Its second column starts three characters from where the first page's does, with no heading there.
+        found = self.read("runs-on")
+        self.assertEqual(self.heads(found), [*self.JOBS, *self.MORE])
+        self.assertTrue(found.text.endswith("- Customs\n- Yard moves\n- Night shift\n- Union rules\n- First aid\n"), found.text[-300:])
+
+    def test_a_page_that_goes_on_and_doesnt_part_is_refused(self):
+        for name, why in (("runs-on-apart", "one skill beside a job"), ("side-left-over", "skills alone, after the jobs have ended"),
+                          ("changes-sides", "the jobs on the other side"), ("jobs-after", "jobs after Education, with no heading")):
+            with self.subTest(why=why), self.assertRaisesRegex(resumeimport.Refused, "side by side in columns"):
+                self.read(name)
+
+    def test_a_second_page_in_one_column_is_read_after_the_first(self):
+        # Text to the right that a page in one column has too isn't a sign of a second.
+        text = (self.FOLDER / "left.txt").read_text(encoding="utf-8").rstrip("\f\n")
+        page = ("Dock Lead                                                Mar 2012 – Jul 2015\nKestrel Foods                                                  Bismarck, ND\n"
+                "• Loaded 30 trucks a day with a crew of five, and kept the dock log and the yard board.\n")
+        found = self.read("", f"{text}\n\f{page}\f".encode())
+        self.assertEqual(self.heads(found), [*self.JOBS, *self.MORE[:2]])
+        with self.assertRaises(resumeimport.Refused):
+            self.read("", f"{text}\n\f{page.replace('crew of five, and', 'crew of five         and')}\f".encode())
+
+    def test_a_job_that_runs_over_to_the_top_of_the_next_column_keeps_its_bullets(self):
+        for name in ("over-the-top", "over-the-top-wide"):
+            with self.subTest(name=name):
+                found = self.read(name)
+                self.assertTrue(found.text.startswith("# Jordan Ellis\n= Operations Manager\n@ Fargo, ND · (701) 555-0142 · jordan.ellis@example.com\n\n## Summary\n"
+                                                      "Operations manager with ten years in"), found.text[:300])
+                self.assertEqual(self.heads(found), self.JOBS)
+                self.assertEqual(self.under(found, "Quillmesh"), ["- Led a night crew of 11 through a move.", "- Rewrote the count sheet for the whole site."])
+                self.assertEqual(len(found.notes), 1, found.notes)
+
+    def test_bullets_drawn_as_shapes_are_known_by_being_set_in(self):
+        found = self.read("drawn")
+        self.assertEqual(self.heads(found), [*self.JOBS, *self.MORE])
+        self.assertEqual(self.under(found, "Quillmesh"), ["- Led a night crew of 11 through a move.", "- Rewrote the count sheet for the whole site.",
+                                                          "- Extra duty number 0 at the site of Quillmesh."])
+        self.assertEqual([note for note in found.notes if "have no mark" in note],
+                         ["Your jobs' bullets have no mark in this PDF's text, so each line set in under a job was read as one. Check where each starts."])
+
+    ONE = ("Jordan Ellis\nFargo, ND | jordan.ellis@example.com\n\nEXPERIENCE\nContoso, Fargo, ND\nOperations Manager, Jan 2021 – Present\n{0}\n"
+           "Quillmesh, Duluth, MN\nShift Supervisor, Jun 2018 – Dec 2020\n{1}\n")
+
+    def test_bullets_drawn_as_shapes_in_one_column(self):
+        found = self.read("", self.ONE.format("   Ran the dock and the yard, with the help of two carriers, the day crew and\n   everyone else\n   Hired nine",
+                                              "   Counted stock").encode())
+        self.assertEqual(self.heads(found), self.JOBS[:4])
+        self.assertIn("\n- Ran the dock and the yard, with the help of two carriers, the day crew and everyone else\n- Hired nine\n### Quillmesh", found.text)
+        # Lines set in unevenly are centred, or something else that isn't a list, and are left as they are.
+        for one, two in (("   Ran the dock", "        Counted stock"), ("• Ran the dock", "   and the yard")):
+            with self.subTest(one=one):
+                self.assertNotIn("have no mark", " ".join(self.read("", self.ONE.format(one, two).encode()).notes))
+
+    def test_a_sentence_with_no_mark_isnt_an_employer(self):
+        for said in ("Trained 6 shift leads.", "Led a night crew of 11 through a move."):
+            with self.subTest(said=said):
+                found = self.read("", self.ONE.format(said, "Counted the stock.").replace("Quillmesh, Duluth, MN\nShift Supervisor,",
+                                                                                          "Shift Supervisor, Quillmesh,").encode())
+                self.assertEqual([row for row in self.heads(found) if row.startswith("### ")], ["### Contoso", "### Quillmesh"])
+                self.assertEqual(self.under(found, "Contoso"), [said])
+                self.assertIn(f"Kept as written under 'Operations Manager', since it reads as a sentence: {said!r}", found.notes)
+        found = self.read("", self.ONE.format("- Ran the dock", "- Counted stock").replace("Contoso", "Friends of the Harbor, Inc.").encode())
+        self.assertIn("### Friends of the Harbor, Inc.\n", found.text)
+
+    def test_a_pages_number_and_your_name_over_it_arent_a_job(self):
+        found = self.read("numbered")
+        self.assertEqual(self.heads(found), [*self.JOBS, *self.MORE])
+        self.assertNotIn("Page 2", found.text)
+        read = resumeimport._without_page_numbers
+        self.assertEqual(read("Jordan Ellis\nEducation\n2015\fJordan Ellis | 2 of 3\nB.S.\nPage 2"), "Jordan Ellis\nEducation\n2015\f\nB.S.\n")
+        self.assertEqual(read("Jordan Ellis\fDock Lead   Page 2\n2014"), "Jordan Ellis\fDock Lead   Page 2\n2014")
+
+    def test_an_employer_under_its_dates_is_the_job_aboves(self):
+        # A PDF can set a title's dates, out to the right, on a line of their own under it.
+        rows = ["Jordan Ellis", "Fargo, ND | jordan.ellis@example.com", "EXPERIENCE", "Operations Manager                    Jan 2021 – Present", "Contoso | Fargo, ND",
+                "• Ran the dock", "Shift Supervisor", "                                      Jun 2018 – Dec 2020", "Quillmesh | Duluth, MN", "• Counted stock"]
+        self.assertEqual(self.heads(self.read("", "\n".join(rows).encode())), self.JOBS[:4])
+
+    def test_a_month_run_into_the_state_before_it(self):
+        rows = self.ONE.format("• Ran the dock", "• Counted stock").replace("Quillmesh, Duluth, MN\nShift Supervisor, Jun", "Shift Supervisor\nQuillmesh, Duluth, MNJun")
+        self.assertEqual(self.heads(self.read("", rows.encode())), self.JOBS[:4])
+
+    def test_bullets_beside_other_text_are_a_second_column(self):
+        # The one job in it starts further left than its bullets do. Without that job, nothing says where the column starts.
+        left = ["Jordan Ellis", "Fargo, ND", "(701) 555-0142", "jordan.ellis@example.com", "EXPERIENCE", "Operations Manager, Contoso", "Jan 2021 – Present",
+                "• Ran the dock", "• Hired nine", "Shift Supervisor, Quillmesh", "Jun 2018 – Dec 2020"]
+        right = ["  • Led a night crew", "  • Counted stock", "  • Kept the logs", "Warehouse Associate, Ternbase, Aug 2015 – May 2018", "  • Picked orders", "  • Packed them"]
+        found = self.read("", "\n".join(f"{one:<40}{two}".rstrip() for one, two in itertools.zip_longest(left, right, fillvalue="")).encode())
+        self.assertEqual([row.split(" |")[0] for row in self.heads(found)], [row.split(" |")[0] for row in self.JOBS])
+        self.assertEqual(self.under(found, "Quillmesh"), ["- Led a night crew", "- Counted stock", "- Kept the logs"])
+        with self.assertRaises(resumeimport.Refused):
+            self.read("", "\n".join(f"{one:<40}{two}".rstrip() for one, two in itertools.zip_longest(left, right[:3], fillvalue="")).encode())
+
+    def test_what_isnt_a_headline_isnt_read_as_one(self):
+        top = "Jordan       Ellis\nFargo, ND | (701) 555-0142 | linkedin.com/in/jordan-\nellis-example\n{0}\nEXPERIENCE\nContoso, Fargo, ND\nOperations Manager, Jan 2021 – Present\n• Ran the dock\n"
+        for said in ("SKILLS Scheduling, inventory", "Jun 2018 – Dec 2020", "• Counted stock"):
+            with self.subTest(said=said):
+                found = self.read("", top.format(said).encode())
+                self.assertTrue(found.text.startswith("# Jordan Ellis\n@ Fargo, ND · (701) 555-0142 · linkedin.com/in/jordan-ellis-example\n"), found.text)
+                self.assertTrue(any(said.lstrip("• ") in note for note in found.notes), found.notes)
+        self.assertIn("\n= Operations Manager\n", self.read("", top.format("Operations Manager").encode()).text)
+
+    def test_a_word_with_a_space_in_it_is_named(self):
+        rows = self.ONE.format("• Ran the dock", "• Counted stock")
+        for was, now, said in (("Contoso", "T ernbase", "T ernbase"), ("Shift Supervisor", "Shif t Supervisor", "Shif t")):
+            with self.subTest(now=now):
+                notes = self.read("", rows.replace(was, now).encode()).notes
+                self.assertTrue(any(note.startswith(f"'{said}' may be one word") for note in notes), notes)
+        self.assertEqual(self.read("", rows.encode()).notes, [])
+
+    def test_dates_that_run_over_to_the_next_line_are_named(self):
+        found = self.read("", self.ONE.format("• Ran the dock", "• Counted stock").replace("Jun 2018 – Dec 2020", "Jun 2018 – Dec").encode())
+        self.assertIn("'Shift Supervisor, Jun 2018 – Dec' has dates that stop short, so if it's a job, it wasn't read as one.", found.notes)
+
+    def test_headings_set_out_to_the_left_are_one_column(self):
+        found = self.read("headings-left")
+        self.assertEqual([row for row in found.text.splitlines() if row.startswith(("## ", "### ", "#### "))],
+                         ["## Experience", *self.JOBS, "## Education", "## Skills"])
+        self.assertEqual(found.notes, [])
+
+    def test_a_list_of_skills_in_two_isnt_a_page_in_two(self):
+        rows = ["Jordan Ellis", "Fargo, ND | jordan.ellis@example.com", "", "Skills", "Scheduling            Leadership", "Forklift              Training",
+                "Safety audits         Technologies", "", "Experience", "Operations Manager                                      Jan 2021 – Present",
+                "Contoso | Fargo, ND", "• Run two shifts of 24 people across a site of 90,000 square feet."]
+        found = self.read("", "\n".join(rows).encode())
+        self.assertEqual(re.findall(r"(?m)^#+ .*", found.text), ["# Jordan Ellis", "## Skills", "## Experience", *self.JOBS[:2]])
+
+    TOP = "Jordan Ellis\nFargo, ND | jordan.ellis@example.com\n\n"
+
+    def test_a_date_at_the_foot_of_a_page_isnt_its_number(self):
+        degree = "B.S., Business, Lakeview State University"
+        for date in ("05/2009", "5/2009", "5/09", "12/08", "09/2005 - 05/2009", "05/15/2009", "2009"):
+            with self.subTest(date=date):
+                said = self.read("", f"{self.TOP}EDUCATION\n{degree}                          {date}\n\f".encode()).text
+                self.assertIn(degree, said)
+                self.assertIn(resumeimport._dates(date)[0] or date, said)
+        # A job's dates on a line of their own at the foot of the first page.
+        rows = self.ONE.format("• Ran the dock", "• Counted stock").replace("Shift Supervisor, Jun 2018 – Dec 2020\n", "Shift Supervisor\n06/2018 - 12/2020\n\f")
+        self.assertEqual(self.heads(self.read("", rows.encode())), self.JOBS[:4])
+
+    def test_a_page_is_numbered_by_its_own_number_alone(self):
+        read = resumeimport._without_page_numbers
+        for one, two in (("1", "2"), ("1/2", "2/2"), ("- 1 -", "- 2 -"), ("Jordan Ellis   1", "Jordan Ellis | 2/2"), ("Page 1/2", "2 of 2")):
+            with self.subTest(two=two):
+                self.assertEqual(read(f"Jordan Ellis\nEducation\n{one}\n\fB.S.\n{two}\n\f"), "Jordan Ellis\nEducation\n\fB.S.\n\f")
+        for kept in ("2", "2/1", "1/3", "OSHA 30   1", "OSHA 30 | Page 1"):  # On the only page, and beside what nothing else says.
+            with self.subTest(kept=kept):
+                self.assertEqual(read(f"Jordan Ellis\nEducation\n{kept}"), f"Jordan Ellis\nEducation\n{kept}")
+
+    LONG = ("Scheduling for teams of ten or more", "Excel, Word and Outlook every day", "Front desk and phone service daily",
+            "Stock counts and weekly ordering too", "First aid and CPR, renewed yearly", "Clear notes for the next shift")
+
+    def test_a_list_set_in_two_is_still_one_column(self):
+        jobs = self.ONE.format("• Ran the dock", "• Counted stock").split("EXPERIENCE\n")[1]
+        two = [f"{one:<46}{other}" for one, other in zip(self.LONG[::2], self.LONG[1::2], strict=True)]
+        dots = [f"• {one:<44}• {other}" for one, other in zip(self.LONG[::2], self.LONG[1::2], strict=True)]
+        labels = [f"{label:<18}• {one:<18}• {other}" for label, one, other in (("Office", "Filing", "Phones"), ("Computer", "Excel", "Word"), ("Languages", "English", "Spanish"))]
+        for heading, rows in (("KEY SKILLS", two), ("KEY SKILLS", dots), ("KEY ACHIEVEMENTS", two), ("WHAT I BRING", dots), ("SKILLS", labels)):
+            with self.subTest(heading=heading, row=rows[0]):
+                found = self.read("", (self.TOP + f"{heading}\n" + "\n".join(rows) + f"\n\nEXPERIENCE\n{jobs}").encode())
+                self.assertEqual(self.heads(found), self.JOBS[:4])
+                self.assertEqual(found.notes, [])
+                for said in self.LONG if rows is not labels else ("Filing", "Excel", "Spanish"):
+                    self.assertIn(said, found.text)
+
+    def test_a_list_in_two_over_dates_set_to_the_right_is_still_one_column(self):
+        # What's right of the gap has bullets and dates, as a column of jobs does, but the dates belong to the line on their left.
+        dots = "\n".join(f"• {one:<44}• {other}" for one, other in zip(self.LONG[::2], self.LONG[1::2], strict=True))
+        for under in (f"\nTECHNICAL SKILLS\n{dots}\n\nEDUCATION\nB.S., Business\n{' ' * 70}2004 – 2008\n",
+                      f"\nSKILLS\nScheduling{' ' * 36}Filing\n\nEXPERIENCE\nDock Lead{' ' * 61}Mar 2012 – Jul 2015\nKestrel Foods, Bismarck, ND\n{dots}\n"):
+            with self.subTest(under=under[:10]):
+                found = self.read("", (self.ONE.format("• Ran the dock", "• Counted stock") + under).encode())
+                self.assertEqual(self.heads(found), [*self.JOBS[:4], *(self.MORE[:2] if "Dock Lead" in under else [])])
+                self.assertNotIn("two columns", " ".join(found.notes))
+                self.assertNotIn("Scheduling", "".join(self.under(found, "Quillmesh")))
+
+    def test_a_page_that_starts_in_a_list_set_in_two_is_still_one_column(self):
+        # The second half of the list starts right under the dates of the job below it, after the bar before them.
+        moved = "\n".join(f"• Moved load {n} to a new door." for n in range(20))
+        for mark in " |", " ·", ",":
+            job = f"Dock Lead{mark} Kestrel Foods{mark} Bismarck, ND{mark} Mar 2012 – Jul 2015"
+            two = [f"{'• ' + one:<{job.index('Mar')}}• {other}" for one, other in zip(self.LONG[::2], self.LONG[1::2], strict=True)]
+            page = "\n".join([*two[:2], job, *two, "", "EDUCATION", "B.S., Business, 2008"])
+            with self.subTest(mark=mark):
+                found = self.read("", f"{self.ONE.format('• Ran the dock', moved)}\f{page}\n\f".encode())
+                self.assertEqual(self.heads(found)[:4], self.JOBS[:4])
+                self.assertIn("### Kestrel Foods\n#### Dock Lead | Bismarck, ND | Mar 2012 – Jul 2015\n", found.text)
+
+    def test_a_short_second_page_with_a_list_in_two_leaves_the_first_in_order(self):
+        # Taken by itself, the second page is in two. The file isn't, and its own order would part each title from its dates.
+        page = "SKILLS\n" + "\n".join(f"{one:<46}{other}" for one, other in [*zip(self.LONG[::2], self.LONG[1::2], strict=True)] * 2)
+        moved = "\n".join(f"• Moved load {n} to a new door." for n in range(20))
+        found = self.read("", f"{self.ONE.format('• Ran the dock', moved)}\f{page}\n\f".encode(), own="Jordan Ellis\n")
+        self.assertEqual(self.heads(found), self.JOBS[:4])
+
+    def test_a_table_of_contact_details_under_your_name_is_one_column(self):
+        rows = self.ONE.format("• Ran the dock", "• Counted stock").replace("Fargo, ND | jordan.ellis@example.com\n",
+                                                                            "Contact            Operations Manager\n(701) 555-0142     jordan.ellis@example.com\n")
+        found = self.read("", rows.encode())
+        self.assertEqual(self.heads(found), self.JOBS[:4])
+        self.assertIn("(701) 555-0142 · jordan.ellis@example.com", found.text)
+
+    def test_an_employer_or_a_title_set_in_under_a_job_isnt_a_bullet(self):
+        jobs = (("Contoso", "Operations Manager", "Jan 2021 – Present"), ("Ternbase, Inc.", "Office manager", "Jun 2018 – Dec 2020"))
+        for done in ((), ("Ran the dock with two carriers", "Hired nine")):
+            did = "".join(f"      {row}\n" for row in done)
+            under = [f"- {row}" for row in done]
+            for name, rows in (("employer", [f"{title:<50}{dates}\n   {employer}\n{did}" for employer, title, dates in jobs]),
+                               ("employer, then its town", [f"{title:<50}{dates}\n   {employer}\n   Fargo, ND\n{did}" for employer, title, dates in jobs]),
+                               ("title", [f"{employer:<50}{dates}\n   {title}\n{did}" for employer, title, dates in jobs])):
+                with self.subTest(name=name, done=done):
+                    found = self.read("", (self.TOP + "EXPERIENCE\n" + "".join(rows)).encode())
+                    self.assertEqual([row.split(" |")[0] for row in self.heads(found)],
+                                     [f"{mark} {said}" for employer, title, _ in jobs for mark, said in (("###", employer), ("####", title))])
+                    self.assertEqual(re.findall(r"(?m)^- .*", found.text), under * 2)
+
+    def test_what_was_done_under_a_title_with_no_dates_of_its_own_is_kept(self):
+        rows = [*self.TOP.splitlines(), "EXPERIENCE", "Contoso    Jan 2021 – Present", "Operations Manager", "Ran the dock and the yard, with two carriers", "Fargo, ND",
+                "• Hired nine", "Quillmesh    Jun 2018 – Dec 2020", "Shift Supervisor", "Counted stock and kept the logs"]
+        found = self.read("", "\n".join(rows).encode()).text
+        self.assertIn("### Contoso | Jan 2021 – Present\n#### Operations Manager | Fargo, ND\nRan the dock and the yard, with two carriers\n- Hired nine\n"
+                      "### Quillmesh | Jun 2018 – Dec 2020\n#### Shift Supervisor |\nCounted stock and kept the logs\n", found)
+
+    def test_bullets_with_no_mark_or_full_stop_stay_apart(self):
+        said = ("Answered 60 calls a day and booked visits for nine staff", "Cut the wait for supplies from five days to two",
+                "Kept records for 300 accounts with no late filing")
+        found = self.read("", self.ONE.format("\n".join(f"  {row}" for row in said), "  Counted stock and kept the logs for every truck in the\n  yard").encode())
+        self.assertEqual(self.under(found, "Contoso"), [f"- {row}" for row in said])
+        self.assertEqual(self.under(found, "Quillmesh"), ["- Counted stock and kept the logs for every truck in the yard"])
+
+    def test_an_employer_that_ends_in_inc_is_read_with_no_town(self):
+        rows = self.ONE.format("• Ran the dock", "• Counted stock").replace("Quillmesh, Duluth, MN\nShift Supervisor, Jun 2018 – Dec 2020",
+                                                                            "Shift Supervisor          Jun 2018 – Dec 2020\n{0}")
+        for name in ("Corvid Freight, Inc.", "Corvid Freight Co."):
+            with self.subTest(name=name):
+                self.assertIn(f"### {name}\n#### Shift Supervisor | | Jun 2018 – Dec 2020\n- Counted stock\n", self.read("", rows.format(name).encode()).text)
+        self.assertNotIn("### Sold", self.read("", rows.format("Sold parts made by Corvid Freight, Inc.").encode()).text)
+
+    def test_a_subheading_under_a_title_isnt_its_employer(self):
+        rows = [*self.TOP.splitlines(), "EXPERIENCE", "Contoso, Aug 2015 – Present", "Operations Manager | Fargo, ND, Jan 2021 – Present", "Safety and records",
+                "• Ran the dock", "Shift Supervisor | Fargo, ND, Aug 2015 – Dec 2020", "Night crew", "• Counted stock"]
+        found = self.read("", "\n".join(rows).encode())
+        self.assertEqual([row for row in self.heads(found) if row.startswith("### ")], ["### Contoso | Aug 2015 – Present"])
+        self.assertIn("Safety and records\n- Ran the dock\n", found.text)
+        self.assertIn("Read 'Safety and records' as part of 'Operations Manager' at 'Contoso'. If it's another employer, this job is under the wrong one.", found.notes)
+        # An employer and its town is one, though another is named above it.
+        found = self.read("", "\n".join(rows).replace("Safety and records", "Quillmesh | Duluth, MN").encode())
+        self.assertIn("### Quillmesh\n", found.text)
+
+    def test_a_title_the_import_doesnt_know_isnt_over_the_jobs_around_it(self):
+        # It's read as an employer with dates of its own, and none of the other jobs' dates fall within those.
+        known = [("Office Manager", "Contoso Prints"), ("Receptionist", "Ternbase Foods"), ("Shift Supervisor", "Brightwater Motion")]
+        unknown = [("Phlebotomist", "Quillmesh Studio"), ("Paralegal", "Kestrel Law"), ("Surveyor", "Osprey Land")]
+        orders = {"one first": [unknown[0], *known], "three first": [*unknown, *known], "one in the middle": [known[0], unknown[0], *known[1:]],
+                  "two in the middle": [known[0], *unknown[:2], *known[1:]], "every other one": [job for both in zip(unknown, known, strict=True) for job in both]}
+        spans = {"years": lambda n: f"{2018 - 2 * n} – {'Present' if not n else 2020 - 2 * n}",
+                 "months of one year": lambda n: f"{resumeimport.MONTHS[10 - 2 * n]} 2020 – {'Present' if not n else f'{resumeimport.MONTHS[11 - 2 * n]} 2020'}",
+                 "figures": lambda n: f"{11 - n:02}/2020 – {'Present' if not n else f'{12 - n:02}/2020'}"}
+        for (order, jobs), (written, span) in itertools.product(orders.items(), spans.items()):
+            rows = [row for n, (title, employer) in enumerate(jobs) for row in (f"{title}          {span(n)}", employer, f"• Did thing {n}")]
+            with self.subTest(order=order, written=written):
+                found = self.read("", "\n".join([*self.TOP.splitlines(), "EXPERIENCE", *rows]).encode())
+                for n, job in enumerate(jobs):
+                    if job in known:
+                        self.assertRegex(found.text, rf"### {job[1]}\n#### {job[0]} \| \| .+\n- Did thing {n}\n")
+
+    def test_an_employer_isnt_over_a_job_from_before_it(self):
+        rows = [*self.TOP.splitlines(), "EXPERIENCE", "Contoso          2018 – Present", "Office Manager", "• Ran the desk", "Receptionist          2014 – 2018",
+                "Quillmesh Labs", "• Took calls"]
+        self.assertIn("### Quillmesh Labs\n#### Receptionist | | 2014 – 2018\n", self.read("", "\n".join(rows).encode()).text)
+
+    def test_a_line_left_in_a_job_that_could_be_its_employer_is_named(self):
+        said = "Read {!r} as part of {!r} at {!r}. If it's another employer, this job is under the wrong one."
+        # Two jobs at once, the first with a title the import doesn't know: the second's dates fall within the first's.
+        rows = [*self.TOP.splitlines(), "EXPERIENCE", "Phlebotomist          2010 – Present", "Quillmesh Labs", "• Drew blood", "Office Manager          2014 – 2018",
+                "Contoso Prints", "• Ran the desk"]
+        found = self.read("", "\n".join(rows).encode())
+        self.assertIn("Contoso Prints\n- Ran the desk\n", found.text)
+        self.assertIn(said.format("Contoso Prints", "Office Manager", "Phlebotomist"), found.notes)
+        # A bullet, a sentence or the next job's title couldn't be.
+        for under in ("• Ran the desk", "Ran the desk and the mail room for both of the shops.", "Shift Supervisor          2012 – 2014"):
+            with self.subTest(under=under):
+                found = self.read("", "\n".join([*rows[:-2], under, "• Took calls"]).encode())
+                self.assertEqual([note for note in found.notes if " as part of " in note], [])
+
+    def test_a_towns_area_is_a_place(self):
+        found = self.read("", self.ONE.format("• Ran the dock", "• Counted stock").replace("Duluth, MN", "Duluth, MN area").encode())
+        self.assertIn("### Quillmesh\n#### Shift Supervisor | Duluth, MN area | Jun 2018 – Dec 2020\n", found.text)
+
+    def test_the_first_jobs_dates_can_come_after_what_was_done_there(self):
+        rows = [*self.TOP.splitlines(), "EXPERIENCE", "Contoso", "Operations Manager", "Ran the dock and the yard.", "Jan 2021 – Present", "Fargo, ND"]
+        self.assertEqual(self.heads(self.read("", "\n".join(rows).encode()))[0], "### Contoso")
+
+    def test_windows_line_endings_change_nothing(self):
+        for name in ("left", "right", "two-pages"):
+            unix = (self.FOLDER / f"{name}.txt").read_bytes().replace(b"\r\n", b"\n")
+            with self.subTest(name=name):
+                self.assertEqual(self.read("", unix.replace(b"\n", b"\r\n")).text, self.read("", unix).text)
+
+    def test_a_long_page_takes_time_in_step_with_its_length(self):
+        def read(times):
+            rows = [f"Skill {n % 7}        word    Ran the dock {n}    EXPERIENCE" for n in range(times)]
+            resumeimport._splits(rows)
+            resumeimport._signs_of_columns("\n".join(rows))
+            resumeimport._with_drawn_bullets(["EXPERIENCE", *(f"{'   ' * (n % 3 > 0)}Dock Lead, Jan 2012 – May 2013" for n in range(times))], [])
+        support.assert_linear(self, read, 500)
 
 
 class Command(Tmp):

@@ -69,7 +69,7 @@ def errors_as_they_were(label: str, body: str, known: str, where: str) -> list[s
 
 class ReadsEachNumberOnce(unittest.TestCase):
     def test_the_reader_finds_what_the_views_find(self):
-        lines = corpus()
+        lines = [line for line in corpus() if not respelled(line)]
         self.assertGreater(len(lines), 500)
         for line in lines:
             read = numbers.quantities(line)
@@ -108,10 +108,15 @@ class ReadsEachNumberOnce(unittest.TestCase):
         self.assertEqual(numbers._amount("1.2.3"), (None, 0, 0))
 
 
+def respelled(line: str) -> bool:
+    """Whether a line has a number read by what it says since 1.11, such as USD900K or 7_000 hours, which the views don't read, or 1:1s."""
+    return bool(numbers.ONE_TO_ONES.search(line)) or numbers.quantities(line) != numbers.quantities(line, Policy(forms=False))
+
+
 def unchanged(line: str) -> bool:
-    """Whether a line's verdict should be as it was. A number with a scale letter after a space, as in 300 K, is the one
-    deliberate change since, and `SpacedScale` tests it on its own."""
-    return not numbers.spaced_forms(line)
+    """Whether a line's verdict should be as it was. The deliberate changes since are a number with a scale letter after a
+    space, as in 300 K, which `SpacedScale` tests on its own, and a respelled one, which test_figures_read does."""
+    return not numbers.spaced_forms(line) and not respelled(line)
 
 
 class TheSameVerdictAsBefore(unittest.TestCase):
@@ -462,7 +467,8 @@ class Wide(unittest.TestCase):
             self.assertEqual(body[f.start:f.end], f.text)
 
     def test_the_exact_policy_reads_none_of_it(self):
-        for body in ("A cash part of EUR 2.4m.", "A profit of RMB208.31 million.", "Settled with 27 thousands ordinary shares.",
+        # But a code against its digits, RMB208.31, which nothing else reads at all, is an amount since 1.11.
+        for body in ("A cash part of EUR 2.4m.", "A profit of RMB 208.31 million.", "Settled with 27 thousands ordinary shares.",
                      "Guidance of $40-50M.", "A margin of 1.2-1.8%.", "Sales of ¥6.2B."):
             with self.subTest(body):
                 self.assertNotEqual(numbers.quantities(body, MEASURED), numbers.quantities(body))

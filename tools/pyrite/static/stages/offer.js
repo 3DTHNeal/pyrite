@@ -108,9 +108,9 @@ async function offerSaved(job, part, save, said) {
 }
 
 // Where a job still in play stands, in a few words.
-const offerWhen = (job) => (job.status === "offer" ? `Offer ${shortDate(job.offer_at || job.status_changed_at)}`
-  : job.status === "interviewing" ? `Interviewing since ${shortDate(job.interview_at || job.status_changed_at)}`
-    : job.status === "responded" ? `Replied ${shortDate(job.response_at || job.status_changed_at)}` : `Applied ${shortDate(job.applied_at)}`);
+const offerWhen = (job) => (job.status === "offer" ? `Offer ${shortDate(jobDay(job, job.offer_at || job.status_changed_at))}`
+  : job.status === "interviewing" ? `Interviewing since ${shortDate(jobDay(job, job.interview_at || job.status_changed_at))}`
+    : job.status === "responded" ? `Replied ${shortDate(jobDay(job, job.response_at || job.status_changed_at))}` : `Applied ${shortDate(appliedDay(job))}`);
 
 // ---- Pay on one scale ----
 
@@ -242,9 +242,9 @@ function offerHead(job, level) {
   const where = job.location_kind === "local" ? (job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local")
     : job.location_kind === "remote" ? "Remote" : job.location_kind === "elsewhere" ? "Outside your area" : "";
   const flags = [
-    job.status === "accepted" ? pill("good", `Accepted ${shortDate(job.closed_out_at || job.status_changed_at)}`, job.closing_note || null) : null,
+    job.status === "accepted" ? pill("good", `Accepted ${shortDate(jobDay(job, job.closed_out_at || job.status_changed_at))}`, job.closing_note || null) : null,
     job.possible_reply ? pill("warn", "Possible reply", "Mail that may be about this job") : null,
-    job.scam_alert ? pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`) : null,
+    job.scam_alert ? pill("bad", "Possible scam", scamSaid(job)) : null,
   ].filter(Boolean);
   return h("header", { class: "offer-head" },
     h(level, { class: "offer-title" }, stageOpen(job, { class: "offer-name", title: "Open its panel" },
@@ -472,12 +472,12 @@ function offerEmployer(job, detail, ctx) {
 // they decide.
 function offerProcess(job) {
   const steps = [...OFFER_STEPS, ...(job.status === "accepted" ? [["closed_out_at", "Accepted"]] : [])].filter(([key]) => job[key]);
-  const took = job.applied_at && job.offer_at ? offerDaysBetween(job.applied_at, job.offer_at) : null;
+  const took = job.applied_at && job.offer_at ? offerDaysBetween(appliedDay(job), jobDay(job, job.offer_at)) : null;
   const said = [took !== null ? `It took ${plural(took, "day")} from applying.` : "",
-    job.offer_at ? `The offer came ${dueText(job.offer_at)}.` : ""].filter(Boolean).join(" ");
+    job.offer_at ? `The offer came ${dueText(jobDay(job, job.offer_at))}.` : ""].filter(Boolean).join(" ");
   return [
     steps.length ? h("ol", { class: "offer-steps" }, steps.map(([key, label]) => h("li", {},
-      h("span", {}, label), h("time", { datetime: job[key] }, shortDate(job[key]))))) : null,
+      h("span", {}, label), h("time", { datetime: jobDay(job, job[key]) }, shortDate(jobDay(job, job[key])))))) : null,
     said ? h("p", { class: "muted" }, said) : null,
   ];
 }
@@ -639,6 +639,9 @@ function offerWrapUp(ctx, taken) {
   const names = unsent.length <= 4 ? offerList(unsent.map((j) => j.company))
     : `${unsent.slice(0, 3).map((j) => j.company).join(", ")} and ${unsent.length - 3} more`;
   return [
+    // It may take the offer back, or move the start.
+    taken.possible_reply ? h("div", { class: "callout" }, h("strong", {}, `Read the mail from ${taken.company} first`),
+      h("p", {}, "If the offer fell through, use Reopen as an offer instead, and withdraw from nothing.")) : null,
     stageSection("Still in play",
       play.length ? `${capitalized(offerCounts(play))}. Withdrawing is something you tell each employer. Once you have, record it here, one at a time or all at once. Pyrite sends nothing.` : null,
       play.length ? h("div", { class: "panel offer-play-box" }, offerPlayList(ctx, play, (job) => offerWrapRow(job, note)), all ? h("div", { class: "row offer-wrap-all" }, all) : null)
