@@ -8,7 +8,7 @@ import support
 from support import CFG
 
 import test_announce
-from pyrite import gaps, interviews, offers, server, store
+from pyrite import gaps, interviews, offers, pagestate, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -205,7 +205,7 @@ class ReadyOnce(test_announce.InTheBrowser):
             "Kestrel": {}, "Quill": {"gaps_answered": ("Team size", "Rust", "Safety certification")}, "Halcyon": {"gaps_answered": ()},
             "Pemberton": {"status": "needs_fix"}, "Fenwick": {"status": "shortlisted"}, "Alder": {"posting_closed_at": store.now()}, "Orrery": {}, "Marlow": {}}.items()}
         changed = {jobs["Orrery"]}
-        with mock.patch.object(server, "_changed_since_check", side_effect=lambda job, cfg: ["resume.md"] if job["id"] in changed else []), \
+        with mock.patch.object(pagestate, "_changed_since_check", side_effect=lambda job, cfg: ["resume.md"] if job["id"] in changed else []), \
                 mock.patch.object(server.refresh, "states", return_value={jobs["Marlow"]: {"state": "running"}}):
             state = server.build_state(self.conn, CFG)
         self.assertEqual({name: [o["kind"] for o in self.items(state, job)] for name, job in jobs.items()},

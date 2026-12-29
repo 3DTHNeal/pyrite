@@ -19,7 +19,7 @@ from pathlib import Path
 import support
 
 import test_announce
-from pyrite import cli, dashkey, launch, server, store
+from pyrite import cli, dashkey, launch, pagestate, server, store
 
 
 class KeyFile(unittest.TestCase):
@@ -245,7 +245,8 @@ class Refused(test_announce.InTheBrowser):
         def look(page):
             name = page.evaluate("lastState()")
             other = page.evaluate(self.HELD)
-            with mock.patch.object(server, "ROOT", Path(self.tmp.name) / "another"):
+            with mock.patch.object(server, "ROOT", Path(self.tmp.name) / "another"), \
+                    mock.patch.object(pagestate, "ROOT", Path(self.tmp.name) / "another"):
                 held = support.Held(page, "**/api/state")
                 page.reload()
                 held.out()

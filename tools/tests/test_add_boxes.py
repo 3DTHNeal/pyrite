@@ -10,7 +10,7 @@ from pathlib import Path
 
 import support
 
-from pyrite import doctor, profile, server, store, workspace
+from pyrite import doctor, pagestate, profile, server, store, workspace
 from pyrite.sections import roles
 
 SAVE = ".profile-foot button:has-text('Save')"
@@ -34,6 +34,7 @@ class OnProfile(unittest.TestCase):
         workspace._start_setup(self.root)
         for patcher in (mock.patch.object(store, "ROOT", self.root), mock.patch.object(store, "IS_EXAMPLE", False),
                         mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "ROOT", self.root),
+                        mock.patch.object(pagestate, "ROOT", self.root),
                         mock.patch.object(store, "CONFIG_PATH", self.root / "profile" / "search.toml"),
                         mock.patch.object(store, "DB_PATH", self.root / "data" / "pyrite.db"),
                         mock.patch.object(doctor, "mail_check", return_value={"ok": None, "what": "Off", "fix": ""}),

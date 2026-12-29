@@ -10,7 +10,7 @@ from pathlib import Path
 
 from support import CFG, WORKSPACE_TODOS, Base, ClaudeRun, OnThePage, assert_linear  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import daily, dealbreakers, pipeline, profile, score, server, settings, store, words
+from pyrite import daily, dealbreakers, pagestate, pipeline, profile, score, server, settings, store, words
 
 
 def with_rules(**rules):
@@ -386,7 +386,7 @@ class Saving(unittest.TestCase):
         self.assertIs(server.PROFILE_WRITES["/api/settings/dealbreakers/preview"], server._preview_dealbreakers)
         page = server._save_dealbreakers(self.body(contract=True))
         self.assertTrue(page["dealbreakers"]["values"]["contract"])
-        self.assertIn(("Dealbreakers", "Settings", "settings/dealbreakers"), [(place["label"], place["where"], place["tab"]) for place in server._places()])
+        self.assertIn(("Dealbreakers", "Settings", "settings/dealbreakers"), [(place["label"], place["where"], place["tab"]) for place in pagestate._places()])
 
 
 class FieldReport(OnThePage, ClaudeRun):

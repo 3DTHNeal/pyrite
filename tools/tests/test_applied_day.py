@@ -46,7 +46,7 @@ class TheDayGiven(Days):
         self.assertIsNone(self.press(date=ago(3)))
         self.assertEqual((self.day(), self.day("status_changed_at"), self.lines("applied")), (ago(3), ago(3), [ago(3)]))
         self.assertEqual((self.row()["next_action"], self.row()["next_action_date"]), ("Follow up", ago(3 - CFG["run"]["follow_up_days"])))
-        self.assertEqual(server.quiet_days_since(self.row()["applied_at"]), 3)
+        self.assertEqual(store.quiet_days_since(self.row()["applied_at"]), 3)
         self.assertTrue(json.loads(self.row()["sent_files"]), "the copy is kept all the same")
         self.assertEqual(self.lines("sent_copy"), [ago(0)], "made today, and it says so")
         self.assertEqual(self.week_of(ago(3)), [ago(3)])

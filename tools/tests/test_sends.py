@@ -12,7 +12,7 @@ from pathlib import Path
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, MODEL, ClaudeRun, page_scripts
 
-from pyrite import answers, daily, generic, guide, outreach, prep, refresh, sends, server, spend, store, tasks
+from pyrite import answers, daily, generic, guide, outreach, pagestate, prep, refresh, sends, server, spend, store, tasks
 
 PAGE = store.CODE_ROOT / "docs" / f"{sends.PAGE}.md"
 
@@ -41,7 +41,7 @@ class Words(unittest.TestCase):
                          ({"CLAUDE_CODE_USE_VERTEX": "true"}, "Google Vertex AI"), ({"CLAUDE_CODE_USE_FOUNDRY": "1"}, "Microsoft Foundry"),
                          ({"CLAUDE_CODE_USE_BEDROCK": "0"}, "Anthropic")):
             with self.subTest(env), mock.patch.dict("os.environ", {**clean, **env}):
-                for said in (*sends.view(TheMailCheck.GMAIL, root).values(), *sends.brief(CFG, root).values(), server.judge_sends()):
+                for said in (*sends.view(TheMailCheck.GMAIL, root).values(), *sends.brief(CFG, root).values(), pagestate.judge_sends()):
                     self.assertTrue(said.startswith(f"Sends to {who}, through Claude Code: "), said)
                     self.assertEqual("Anthropic" in said, who == "Anthropic", said)
 
@@ -280,8 +280,8 @@ class OnThePage(unittest.TestCase):
         self.assertEqual(set(state["sends"]), set(sends.view(CFG, store.ROOT)))
         # The Judge item says it too, in short, since its button asks with the whole of it.
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
-        self.assertIn(server.judge_sends(), judge["detail"])
-        self.assertIn("fact bank, run notes", server.judge_sends())
+        self.assertIn(pagestate.judge_sends(), judge["detail"])
+        self.assertIn("fact bank, run notes", pagestate.judge_sends())
 
     def test_every_question_that_spends_also_says_what_it_sends(self):
         # Wherever a question carries a run's estimate, it carries what that run sends, after it (#574).

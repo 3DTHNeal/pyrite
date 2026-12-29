@@ -15,7 +15,7 @@ from support import CFG, CODE_ROOT, FACTS_STILL_EXAMPLE, WORKSPACE, WORKSPACE_TO
 
 import pyrite
 from assay import factbank
-from pyrite import checks, cli, dashkey, doctor, launch, pipeline, score, server, store, tasks, workspace
+from pyrite import checks, cli, dashkey, doctor, launch, pagestate, pipeline, score, server, store, tasks, workspace
 from pyrite.workspace import INIT_EXAMPLE_HEADER, INIT_NAMED_FILES
 
 SEED = ('[[application]]\ncompany = "Acme Robotics"\ntitle = "Principal Engineer"\napplied_on = "2026-11-02"\n\n'
@@ -732,8 +732,8 @@ class SetupGuard(Base):
         with mock.patch.object(doctor, "workspace_todos", return_value=left):
             orders = server.build_state(self.conn, CFG)["orders"]
             self.assertEqual([order["tab"] for order in orders[:3]], ["profile/roles", "profile/achievements", None])
-            with mock.patch.object(server, "IS_EXAMPLE", True):
-                self.assertEqual(server._setup_orders(CFG), [])
+            with mock.patch.object(pagestate, "IS_EXAMPLE", True):
+                self.assertEqual(pagestate._setup_orders(CFG), [])
 
 
 class CommandLine(unittest.TestCase):
@@ -889,9 +889,8 @@ class Init(unittest.TestCase):
         self.assertEqual((found[0]["severity"], found[0].get("step")), ("info", None))
         self.assertIn(f"chmod 700 {self.folder.resolve()}", found[0]["detail"])
         # Not a Finish setup item on To do, which would stand on every workspace made before this.
-        with mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "ROOT", self.folder), \
-                mock.patch.object(doctor, "workspace_todos", return_value=found):
-            self.assertEqual(server._setup_orders(self.cfg()), [])
+        with mock.patch.object(doctor, "workspace_todos", return_value=found):
+            self.assertEqual(pagestate._setup_orders(self.cfg()), [])
         # `pyrite doctor` says it as a note, not a thing to do.
         with mock.patch.object(doctor, "workspace_todos", return_value=found), \
                 mock.patch.object(doctor, "tool_checks", return_value=[]), mock.patch.object(cli, "ROOT", self.folder), \
