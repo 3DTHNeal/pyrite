@@ -652,7 +652,7 @@ def back_a_stage(conn, job_id: int, follow_up_days: int = 7) -> str:
         if kind in earlier and ACTIVE.index(kind) < here:
             to = kind
             break
-    set_status(conn, job_id, to, "Moved back a stage", follow_up_days)
+    set_status(conn, job_id, to, store.MOVED_BACK, follow_up_days)
     if job["next_action"]:
         # Applied sets the follow-up reminder, which mustn't replace a step you wrote or one a round set.
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (job["next_action"], job["next_action_date"], job_id))

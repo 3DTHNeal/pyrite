@@ -248,7 +248,7 @@ DRAFTER_VERSION = "3"
 # resume doesn't have.
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "27"  # 27: more after an employer's name passes, and a job you've left or another degree is worth a look
+CHECKS_VERSION = "28"  # 28: a bare yes, C++ with only C on record, a rough share and a legal status are worth a look
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".

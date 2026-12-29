@@ -7131,7 +7131,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, eventDay(e), dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
+        h("time", {}, eventWhen(e, eventDay(e), dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed", "read_as_receipt", "came_before"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
         e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };

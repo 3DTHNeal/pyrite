@@ -125,7 +125,8 @@ EDITED = "posting_changed"  # Its board changed what the posting says, other tha
 # The best place first: a job open in several is the one nearest what you want.
 BEST_PLACE = ("local", "remote", "unknown", scoring.ELSEWHERE)
 UNPROMPTED_EVENTS = ("found", LEFT_OUT, LET_IN, MOVED, CLOSING_MOVED, EDITED, OTHER_SPELLING, "linked", "reposted", "redated", "posting_down",
-                     "posting_up", "seen", REPLY_DETECTED, "triage_failed", "tailor_failed", "limit_cut", store.NO_VERDICT, store.NO_TEXT)
+                     "posting_up", "seen", REPLY_DETECTED, "triage_failed", "tailor_failed", "limit_cut", store.NO_VERDICT, store.NO_TEXT, store.READ_AS_RECEIPT,
+                     store.CAME_BEFORE)
 
 
 # How many postings stored or left out without their text a day's board checks ask for, and where they keep their place:
