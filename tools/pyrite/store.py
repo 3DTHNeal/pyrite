@@ -181,10 +181,10 @@ AUTO_WAITING = "The posting is back up, so this is waiting to hear again"
 BY_BOARD_CHECK = (f"((kind = 'ghosted' AND detail LIKE '{AUTO_GHOSTED} on %nothing came back in %') "
                   f"OR (kind = 'applied' AND detail = '{AUTO_WAITING}'))")
 # How Reopen notes its status. It logs nothing the mail said, so it settles none either: on a job marked ghosted with an
-# invitation waiting, it's the first button there.
+# invitation waiting, it's the first button there, and on an offer you took, the one to press when mail takes it back.
 REOPENED = "Reopened"
 # A status line neither you nor the mail had a say in, which settles no mail. One with no detail is a plain status.
-SETTLES_NOTHING = f"COALESCE({BY_BOARD_CHECK} OR kind = 'applied' AND detail = '{REOPENED}', 0)"
+SETTLES_NOTHING = f"COALESCE({BY_BOARD_CHECK} OR kind IN ('applied', 'offer') AND detail = '{REOPENED}', 0)"
 # Logged when you reach out about an application, such as a note to the hiring manager. It doesn't change the status.
 REACHED_OUT = "reached_out"
 # Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
@@ -2211,10 +2211,15 @@ MAIL_BACK_DAYS = 90
 
 
 def read_mail_back(conn, day: date) -> None:
+    """Have the next check read back to `day`. For today, only when a check has passed today's mail over already."""
     today = local_day(now())
     day = max(day, today - timedelta(days=MAIL_BACK_DAYS))
     held = mail_read_back(conn)
-    if day < today and (held is None or day < held):
+    if day == today:
+        last = conn.execute("SELECT MAX(last_ok) FROM source_status WHERE source_key LIKE 'inbox:%'").fetchone()[0]
+        if not last or local_day(last) < today:
+            return
+    if day <= today and (held is None or day < held):
         set_meta(conn, MAIL_READ_BACK, day.isoformat())
 
 
@@ -2303,9 +2308,10 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
         offers.step_again(conn, job_id)
     if at or day != today:
         conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
-        if status == "applied":
-            read_mail_back(conn, day)
+    if status == "applied" and (day != today or not job["applied_at"]):
+        read_mail_back(conn, day)
     if status == "applied" and not job["applied_at"]:
+        first_sent(conn, job_id)
         # From here on the documents are the record of what was sent, so keep a copy and freeze the draft.
         try:
             freeze_sent(conn, job_id, keep=keep)
@@ -2316,6 +2322,31 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
             name = Path(err.filename).name if isinstance(err.filename, str) else "A document"
             raise ValueError(f"{name} couldn't be copied, so nothing was recorded. Close it if it's open in another "
                              f"program, then try again. ({err.strerror or err})") from err
+
+
+# The jobs first recorded as sent since the last field report, and which report that was. An application's line in the
+# timeline is dated the day it was sent, which may be before the report, so it can't say.
+SENT_SINCE = "sent_since_report"
+
+
+def sent_since_report(conn) -> set[int]:
+    """The jobs first recorded as sent since the last field report, whatever day each was sent. One put back at Waiting to
+    hear since, by Reopen or Back a stage, isn't among them."""
+    report = conn.execute("SELECT id, ts FROM briefings ORDER BY id DESC LIMIT 1").fetchone()
+    if report is None:
+        return set()
+    held = json.loads(get_meta(conn, SENT_SINCE) or "null")
+    if held:
+        return set(held["jobs"]) if held["report"] == report["id"] else set()
+    # Nothing recorded since this was kept: by when each was first sent.
+    return {row[0] for row in conn.execute(
+        "SELECT job_id FROM events WHERE id IN (SELECT MIN(id) FROM events WHERE kind = 'applied' GROUP BY job_id) AND ts > ?", (report["ts"],))}
+
+
+def first_sent(conn, job_id: int) -> None:
+    """Note a job as first recorded as sent just now."""
+    report = conn.execute("SELECT MAX(id) FROM briefings").fetchone()[0]
+    set_meta(conn, SENT_SINCE, json.dumps({"report": report, "jobs": sorted({*sent_since_report(conn), job_id})}))
 
 
 def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", follow_up_days: int = 7) -> None:

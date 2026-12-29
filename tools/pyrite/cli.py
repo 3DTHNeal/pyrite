@@ -1763,6 +1763,7 @@ def cmd_seed(args, conn):
                 (applied_at, applied_at, applied_on, remind, job_id),
             )
             log_event(conn, job_id, "applied", note)
+            store.first_sent(conn, job_id)
         added += 1
     conn.commit()
     print(f"Added {util.plural(added, 'existing application')}.")

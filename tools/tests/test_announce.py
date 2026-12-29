@@ -291,6 +291,16 @@ class PrepFromInterviewing(InTheBrowser):
     """r4 QA 1: Write the brief on the Interviewing page says it started and keeps focus on the note where the button
     was, and when the brief is written, says so and puts focus on Read the brief, there on the page."""
 
+    def test_with_no_resume_in_its_folder_the_button_is_off_and_says_why(self):
+        self.job("interviewing", applied_at=store.now(), next_action="Phone screen",
+                 next_action_date=(date.today() + timedelta(days=2)).isoformat())
+
+        def look(page):
+            button = page.wait_for_selector("button:text-is('Write the brief')")
+            return button.is_disabled(), page.inner_text(".interviewing-why"), page.locator(".pill.warn:text-is('No brief yet')").count()
+        self.assertEqual(self.browse(look, "#pipeline/interviewing"),
+                         (True, "This job has no application folder with a resume, so there's nothing to prepare from.", 0))
+
     def test_the_start_and_the_end_are_said_with_focus_kept_on_the_page(self):
         (self.folder / "resume.md").write_text(RESUME, encoding="utf-8")
         job = self.job("interviewing", applied_at=store.now(), next_action="Phone screen",

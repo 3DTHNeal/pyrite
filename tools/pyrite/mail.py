@@ -820,21 +820,29 @@ def _padded_name(site: str, core: str) -> str:
     return f"which adds \"{before or after}\" to the name" if not (before and after) else "which wraps the name in other words"
 
 
+def _taken_for(core: str) -> set[str]:
+    """The names a lookalike may borrow: the company's in one word, and with its accented letters left out, as montr is of Montré."""
+    return inbox.compacts(core) | {inbox._compact(core)}
+
+
 def _looks_like(site: str, core: str) -> bool:
     """Whether a domain's name borrows the company's: all of it, as in contoso-careers for Contoso, or the first word of
     a longer name beside another word, as in acme-careers for Acme Robotics. The first word alone, as a parent
     company's own domain would be, isn't counted."""
     label = site.partition(".")[0]
-    if inbox._compact(core) in inbox._compact(label):
+    if any(name in inbox._compact(label) for name in _taken_for(core)):
         return True
     if label in inbox.own_hyphens(core) and not _cheap(site):
         return False  # Its first words alone, spelt as the name has them.
-    words = re.findall(r"[a-z0-9]+", core.lower())
-    if len(words) < 2 or len(words[0]) < 4 or words[0] in GENERIC_WORDS:
-        return False
-    first, parts = words[0], [part for part in re.split(r"[^a-z0-9]+", label) if part]
+    parts = [part for part in re.split(r"[^a-z0-9]+", label) if part]
     joined = "".join(parts)
-    return (first in parts and len(parts) > 1) or any(joined in (first + word, word + first) for word in JOB_WORDS)
+    for way in {core.lower(), *inbox.unaccented(core)}:
+        words = re.findall(r"[a-z0-9]+", way)
+        if len(words) < 2 or len(words[0]) < 4 or words[0] in GENERIC_WORDS:
+            continue
+        if (words[0] in parts and len(parts) > 1) or any(joined in (words[0] + word, word + words[0]) for word in JOB_WORDS):
+            return True
+    return False
 
 
 def _skeleton(label: str) -> str:
@@ -862,7 +870,7 @@ def _misspells(label: str, core: str, domains: set[str], any_slip: bool) -> bool
     with `any_slip` one letter off. One letter off is only asked of mail that names the company, since plenty of real
     companies' names are a letter apart."""
     label = label.replace("-", "")
-    for name in {inbox._compact(core)} | {domain.partition(".")[0].replace("-", "") for domain in domains}:
+    for name in _taken_for(core) | {domain.partition(".")[0].replace("-", "") for domain in domains}:
         if len(name) >= 5 and label != name and (_skeleton(label) == _skeleton(name) or (any_slip and _one_slip(label, name))):
             return True
     return False
@@ -943,12 +951,12 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     text = f"{item.subject} {item.whole}"
     named = [core for core in companies if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core)]
     hiring = HIRING_SUBJECT.search(text) is not None or OUTREACH.search(text) is not None
-    if not hiring and (not named or inbox.SHOP_SUBJECT.search(item.subject) or inbox.RECEIPT_SUBJECT.search(item.subject)):
+    if not hiring and (not named or inbox.from_the_shop(item.subject) or inbox.RECEIPT_SUBJECT.search(item.subject)):
         return [], []
     for_employer = _through_a_service(item, named, companies)  # Before anyone the sender only signs for is named.
     signed: list[str] = []
     for core in _signed_for(item.whole) if hiring else []:
-        known = next((name for name in companies if inbox._compact(name) == inbox._compact(core)), None)
+        known = next((name for name in companies if not inbox.compacts(name).isdisjoint(inbox.compacts(core))), None)
         if known is None:
             signed.append(core)
         elif known not in named:

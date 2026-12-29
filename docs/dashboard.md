@@ -152,7 +152,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Act now** | An interview round is today and hasn't started yet, with its time and where its prep brief is. Or you're interviewing or have an offer, and the date on a **Next step** of your own has come. Or a file under `profile/` can't be read, which leads the list and opens Profile, where it says what to do ([Profile](profile.md)) |
 | **Send** | A draft passed the assay as it is now and its posting is still up. Every one, in [the order to send them](#the-order-to-send-them). One that passed with warnings is tagged **Worth a look** with how many. It opens the job at Documents, on the draft, with the posting and the files to upload at its end |
 | **Check again** | A ready draft's files, or the sources and rules it was checked against, changed after the assay passed it ([The assay](assay.md)) |
-| **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear. Or a **Next step** of your own in the next 7 days on a job that heard back, unless a round that week covers the job. Or the day an offer needs your answer by, whatever else is booked: it's first on the list the day before, then under **Act now** until you answer |
+| **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear. With no resume in the job's folder, as on one you recorded by hand, there's nothing to write one from and the item says nothing of it. Or a **Next step** of your own in the next 7 days on a job that heard back, unless a round that week covers the job. Or the day an offer needs your answer by, whatever else is booked: it's first on the list the day before, then under **Act now** until you answer |
 | **Set a day** | A job that heard back has nothing dated to come: a reply with no next step, an interview with no day, an offer with no day to answer by, or a round that's over with no next one. An interview opens **Add a round** with the day in focus, an offer opens at its terms, and a reply at **Next step**. **Read their email** has the text of the mail you logged it from, which may say the day. Once you've taken an offer, **Wrap up** covers these |
 | **How it went** | An interview round is over, today or in the last two days, and has no notes yet. It opens the job at the round, whose **How it went** keeps what was asked and how it went for the next prep brief |
 | **Blocked** | The draft failed the assay. It says what to do first, then why, and opens the job at Documents. [A blocked draft](#a-blocked-draft-on-to-do) has the rest |
@@ -228,7 +228,7 @@ A group of more than three starts folded, except **Send**, which lists every dra
 
 The tag colours follow the table above.
 
-The field report from the last Claude run sits at the top. It names jobs as they stood when the run ended, so it folds away under a line saying it's out of date once you've applied or passed on anything since, once a job it names has moved on, such as a blocked draft that **Refresh resume** fixed, or once **Send first** on To do is a different draft from the one it names, which that line then names, with what to read before you send it.
+The field report from the last Claude run sits at the top. It names jobs as they stood when the run ended, so it folds away under a line saying it's out of date once you've applied or passed on anything since, once a job it names has moved on, such as a blocked draft that **Refresh resume** fixed, or once **Send first** on To do is a different draft from the one it names, which that line then names, with what to read before you send it. That line counts the applications first recorded as sent since, whatever day you sent them, and the jobs you passed on. A job Pyrite passed on by itself, since its closing date has gone by or a run judged it a skip, is said apart.
 
 When a run ends while the page is open, a screen reader is told what it made, as "Claude run finished: judged 6 postings, 3 drafts ready, 1 blocked by the assay", or that it failed and why, and focus that was on the run's item or button goes to the field report.
 
@@ -399,7 +399,11 @@ A job you haven't sent also has **I applied without a draft** there, for one you
 
 Every status button, in the panel or on a stage's page, offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back. **I applied** can be taken back for ten minutes, by **Undo I applied** under **More** on the job's panel.
 
-Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place. What a run says as it ends waits until the message with **Undo** has had its time.
+Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place.
+
+A button pressed on a page that's behind, since another window has moved the job on meanwhile, takes nothing back. One that would move the job back a stage, open it again after it closed, or undo an offer you took is refused, and the page then shows the job where it is. One that moves it on, such as **Rejected**, goes through.
+
+What a run says as it ends waits until the message with **Undo** has had its time.
 
 A double-click, or Enter held down, acts on the job it was pressed on and never on the one that takes its place.
 
