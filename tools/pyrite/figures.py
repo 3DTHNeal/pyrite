@@ -8,6 +8,7 @@ assay does read is left to it, so a form it learns to read stops being found her
 "$3.000.000", "7_000 units" and "USD900K", are found by `respelled`, for the checks that have to know what's in them.
 """
 import functools
+import itertools
 import re
 from collections.abc import Iterable, Iterator
 from typing import NamedTuple
@@ -224,6 +225,35 @@ def without(text: str) -> str:
     return blanked(text, read_by_the_assay(text))
 
 
+class Decades(NamedTuple):
+    """How long a line says something went on, in decades: where, as it's written, the years it comes to, the least that makes it true,
+    and what it was."""
+    start: int
+    said: str
+    years: int
+    least: float
+    of: str
+
+
+# "A decade", "two decades" and "more than a decade and a half", and "decades of", which is two at least. "The past decade" is a time and
+# no length, and nor is "a decade ago" or "a decade-old system".
+_DECADES = re.compile(rf"\b(?:(?:(?P<above>{_ABOVE})|(?P<below>{_BELOW}|the\s+better\s+part\s+of)|{_ABOUT})\s+)?"
+                      rf"(?:(?P<count>an?(?:\s+full)?|{'|'.join(_ONES)}|[1-9])\s+decades?(?P<half>\s+and\s+a\s+half)?|(?P<many>(?:several\s+)?decades)(?=\s+(?:of|in)\b))\b"
+                      r"(?![\s-]+(?:old|ago|later|earlier|before|from\s+now)\b)", re.I)
+_LASTING = re.compile(r"\s+(?:(?:of|in|as|with|leading|managing|building|working\s+(?:in|on|with))\s+)(?P<of>[^.,;:()]{1,80}?)"
+                      r"(?=[.,;:()]|\s+(?:and|at|with|who|that|to|across|for)\b|$)", re.I)
+
+
+def decades(text: str) -> Iterator[Decades]:
+    """Each length of time one line gives in decades."""
+    for m in _DECADES.finditer(text):
+        word = (m["count"] or "").lower().split(" ")[0]
+        years = 20 if m["many"] else 10 * (int(word) if word.isdigit() else _ONES.get(word, 1)) + (5 if m["half"] else 0)
+        of = _LASTING.match(text, m.end())
+        least = years * 0.85 if m["below"] else years if m["above"] else years - 0.5
+        yield Decades(m.start(), m[0], years, least, text[m.end():of.end()].strip() if of else "")
+
+
 class Given(NamedTuple):
     """What the sources give, in every form a figure may be checked against."""
     said: frozenset[str]
@@ -240,15 +270,44 @@ _SUM_SAID = re.compile(r"(?<![\w.,])(\d{1,2})[- ]figures?\b", re.I)
 _JOINED = re.compile(r"(?:\bout\s+of\b|\bof\b|\bto\b|\binto\b|\binstead\s+of\b|\brather\s+than\b|\bagainst\b|\bversus\b|\bvs\b|/|→|->|=>)", re.I)
 
 
+# Two numbers with only "to" between them are a range, "2 to 3 patients", unless the line says something went from the one to the other.
+_RANGE = re.compile(r"\W*(?:[a-z%°$€£]+\W+)?(?:to|[-–])\W*", re.I)
+_WENT = re.compile(r"\b(?:from|went|gr[eo]w\w*|r[io]s\w+|rais\w+|increas\w+|expand\w*|doubl\w+|scal\w+|climb\w*|up|cut|down)\b", re.I)
+
+
 def _plain(text: str) -> str:
     return re.sub(r"[-\s]+", " ", text.replace("⁄", "/")).strip().lower()
 
 
+def _undated(counted: list[Quantity], row: str, dates: re.Pattern[str] | None) -> list[Quantity]:
+    """The numbers of a line that are no part of a date, in the order they stand."""
+    spans = [m.span() for m in dates.finditer(row)] if dates and len(counted) > 1 else []
+    left, at = [], 0
+    for q in counted:
+        while at < len(spans) and spans[at][1] <= q.start:
+            at += 1
+        if at == len(spans) or q.start < spans[at][0]:
+            left.append(q)
+    return left
+
+
+def _part_of_whole(row: str, counted: list[Quantity], i: int, sizes: tuple[float, float]) -> bool:
+    """Whether counted[i] and the number after it, `sizes`, are a part and a whole or a before and an after: joined by "of" or "to", say,
+    and neither a range, "2 to 3 patients", nor two of a row of sizes, "8/16/32 GB"."""
+    one, other = counted[i], counted[i + 1]
+    if other.start - one.end > NEAR or not _JOINED.search(row, one.end, other.start):
+        return False
+    if row[one.end:other.start].strip() == "/":
+        return not any(k >= 0 and k + 1 < len(counted) and row[counted[k].end:counted[k + 1].start].strip() == "/" for k in (i - 1, i + 1))
+    ranged = sizes[0] < sizes[1] and _RANGE.fullmatch(row, one.end, other.start)
+    return not ranged or bool(_WENT.search(row, max(0, one.start - NEAR), one.start))
+
+
 @functools.lru_cache(maxsize=16)
-def given(sources: str) -> Given:
+def given(sources: str, dates: re.Pattern[str] | None = None) -> Given:
     """What these sources give. A line is read with its small numbers in words as digits too, so they're to be in it both ways
     (checks.figure_warnings). Two numbers a line joins give the share and the multiple between them as well: that's a sum to
-    check, and no figure of its own."""
+    check, and no figure of its own. Those of the line's `dates` give none."""
     said: set[str] = set()
     multiples: set[float] = set()
     shares: set[float] = set()
@@ -267,12 +326,14 @@ def given(sources: str) -> Given:
                 multiples.add(2 if m["two"] else 3 if m["three"] else 4)
         multiples.update(float(m[1]) for m in _N_TIMES.finditer(row))
         sums.update(int(m[1]) for m in _SUM_SAID.finditer(row))
-        counted = []
+        counted: list[Quantity] = []
+        percents: list[Quantity] = []
         for q in found:
             if q.amount is None:
                 continue
             amount = float(q.amount)
             if q.kind == "percent":
+                percents.append(q)
                 shares.add(amount / 100)
                 multiples.add(amount / 100)
                 numbers.add(amount)
@@ -286,14 +347,15 @@ def given(sources: str) -> Given:
                 if q.money and amount >= 1:
                     sums.add(len(str(int(amount))))
         measured = units.read(row, counted) if len(counted) > 1 else {}
-        for one, other in zip(counted, counted[1:], strict=False):
-            if other.start - one.end > NEAR or not _JOINED.search(row, one.end, other.start):
-                continue
-            sizes = [_size(float(q.amount or 0), measured.get(q.start)) for q in (one, other)]
-            low, high = sorted(sizes if measured.get(one.start) and measured.get(other.start) else [float(one.amount or 0), float(other.amount or 0)])
-            if low > 0:
-                shares.update((low / high, 1 - low / high))
-                multiples.add(high / low)
+        for beside in (_undated(counted, row, dates), percents):
+            for i, (one, other) in enumerate(itertools.pairwise(beside)):
+                sizes = (float(one.amount or 0), float(other.amount or 0))
+                if measured.get(one.start) and measured.get(other.start):
+                    sizes = _size(sizes[0], measured[one.start]), _size(sizes[1], measured[other.start])
+                low, high = sorted(sizes)
+                if low > 0 and _part_of_whole(row, beside, i, sizes):
+                    shares.update((low / high, 1 - low / high))
+                    multiples.add(high / low)
     return Given(frozenset(said), tuple(sorted(multiples)), tuple(sorted(shares)), frozenset(numbers), frozenset(sums))
 
 

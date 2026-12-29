@@ -275,6 +275,114 @@ def held_words(sources: str) -> frozenset[str]:
     return frozenset(held)
 
 
+# An answer that is a degree with nobody named, "A master's degree in electrical engineering.", up to where it says more of it.
+_ANSWERS_WITH = re.compile(r"^\W*(?:yes\b\W*)?(?:(?:an?|one|both)\s+)?(?=\w)", re.I)
+_SAYS_MORE = re.compile(r",?\s+(?:which|that|where|who|with|and|plus|so|but)\b|;", re.I)
+_SAID_OF_IT = re.compile(r"\b(?:is|are|was|were|be|would|will|can|could|should|has|have|had|isn['’]t|wasn['’]t|no|not|without)\b", re.I)
+
+
+def answered(sentence: str) -> str:
+    """The degree an answer's sentence gives with no "I have" before it, as a line of a resume's education would, or ""."""
+    opens = _ANSWERS_WITH.match(sentence)
+    said = _SAYS_MORE.split(sentence[opens.end() if opens else 0:], maxsplit=1)[0]
+    return said if any(start == 0 for start, *_rest in _found(said)) and not _SAID_OF_IT.search(said) else ""
+
+
+class Standing(NamedTuple):
+    """One thing only you can say of yourself in law: how a warning says it, and that it isn't so, how a line does, and which others it
+    goes with, so a source that has you a citizen has you free to work too."""
+    said: str
+    denied: str
+    pattern: re.Pattern[str]
+    also: tuple[str, ...] = ()
+
+
+# Somebody else's, or a thing with that name: "green card applications", "a visa sponsorship program", "clearance between the parts".
+_A_THING = (r"(?!\s+(?:applica\w+|programs?|process\w*|services?|cases?|petitions?|paperwork|holders|forms?|track\w*|portals?|systems?|software|"
+            r"tools?|polic\w+|requirements?|questions?|matters?|teams?|of|between|for|from|sales?|items?)\b)")
+_COUNTRY = r"(?:(?:U\.?\s?S\.?(?:\s?A\.?)?|United\s+States|American|(?-i:[A-Z][a-z]+(?:an|ese|ish|ch|sh|i)?)|EU|UK|dual|naturali[sz]ed|natural-born)\s+)"
+STANDING = {
+    "citizen": Standing("you're a citizen", "you're not a citizen", re.compile(
+        rf"\b(?P<what>{_COUNTRY}(?:citizen|national)\b(?!\s+(?:data|develop\w+|scien\w+|service\w*))|citizen\s+of\s+(?:the\s+)?(?-i:[A-Z])[\w.]*(?:\s+(?-i:[A-Z])\w+)*|"
+        rf"{_COUNTRY}citizenship)\b{_A_THING}", re.I), ("authorized", "sponsorship")),
+    "resident": Standing("you're a permanent resident", "you're not a permanent resident", re.compile(rf"\bpermanent\s+residen(?:t|cy|ce)\b{_A_THING}", re.I),
+                         ("green card", "authorized", "sponsorship")),
+    "green card": Standing("you have a green card", "you have no green card",
+                           re.compile(rf"\bgreen\s+card\b{_A_THING}", re.I), ("resident", "authorized", "sponsorship")),
+    "visa": Standing("you're on a visa or need one", "you need no visa", re.compile(
+        rf"\b(?:(?:H-?1B|H-?4|L-?1|O-?1|TN|E-?3|F-?1|J-?1|work)\s+(?:visa|status|permit)|(?-i:visa)|(?-i:OPT|CPT|EAD))\b(?!\s+sponsorship){_A_THING}", re.I)),
+    "sponsorship": Standing("you need sponsorship", "you don't need sponsorship", re.compile(
+        rf"\b(?:(?:need|require|seek)\w*\b[^.;:]{{0,40}}?\b(?:sponsorship|to\s+be\s+sponsored)\b|(?:no|without)\s+(?:[\w-]+\s+){{0,2}}sponsorship\b|"
+        rf"sponsorship\s+(?:is\s+|is\s+not\s+|not\s+)?(?:need|requir)\w+){_A_THING}", re.I)),
+    "authorized": Standing("you're authorized to work", "you're not authorized to work", re.compile(
+        r"\b(?:(?:authori[sz]ed|eligible|permitted|entitled)\s+to\s+(?:\w+ly\s+)?work\b(?!\s+(?:with|on|from|alone|near|under|at)\b)|"
+        rf"(?:right|authori[sz]ation)\s+to\s+work\b|work\s+authori[sz]ation\b{_A_THING})", re.I)),
+    "clearance": Standing("you have a clearance", "you have no clearance", re.compile(
+        r"\b(?:(?:active|current|inactive|valid|full|top[- ]secret|secret|security|public\s+trust|DoD|government|federal|TS/SCI|TS|SCI)\s+)+clearance\b"
+        rf"{_A_THING}|\b(?:hold|have|with|maintain|carry)\s+an?\s+clearance\b{_A_THING}|"
+        r"\bcleared\s+(?:at|to|for|up\s+to)\s+(?:the\s+)?(?:top[- ]secret|secret|TS|SCI|public\s+trust)\b|\bTS/SCI\b", re.I)),
+}
+_ANY_STANDING = re.compile(r"citizen|permanent\s+residen|green\s+card|\bvisa\b|H-?1B|\bTN\b|\bEAD\b|\b[OC]PT\b|sponsor|to\s+(?:\w+ly\s+)?work\b|"
+                           r"work\s+(?:authori|permit|status)|clearance|cleared|SCI\b", re.I)
+_DENIED = re.compile(r"\b(?:not|no|never|without|neither|nor)\b|n['’]t\b", re.I)
+# Someone else's before it, or work done on it: "helped 40 nurses with visa forms", "you offer", "candidates who need sponsorship".
+_THEIRS = re.compile(r"\b(?:you|your|yours|they|their|them|he|she|his|her|who|whose|we|our|candidates?|applicants?|employees?|students?|customers?|"
+                     r"clients?|people|staff|hires|whether|if|role|position|job|posting)\b", re.I)
+_WORKED_ON = re.compile(r"\b(?!(?:need|sponsored|authori[sz]ed|cleared|naturali[sz]ed|granted|obtained|received|earned|renewed|required|held|became|issued|"
+                        r"based|skilled|experienced|certified|licensed|registered|named|proceed|indeed|united)\b)(?:\w+ed|\w+(?<!work)ing|built|wrote|ran|led|"
+                        r"made|taught|kept|won)\b", re.I)
+
+
+_CLAUSE = re.compile(r"[,;:]\s|\b(?:and|but)\s")
+
+
+def _denies(sentence: str, m: re.Match[str]) -> bool:
+    """Whether a sentence says the thing isn't so, by its own clause up to the end of it."""
+    near = max(0, m.start() - NEAR)
+    opens = max((cut.end() for cut in _CLAUSE.finditer(sentence, near, m.start())), default=near)
+    return bool(_DENIED.search(sentence, opens, m.end()) or re.match(r"\s*(?::|is|-|–)?\s*(?:not|no)\b", sentence[m.end():m.end() + 12], re.I))
+
+
+@functools.lru_cache(maxsize=16)
+def standing_held(sources: str) -> frozenset[tuple[str, bool]]:
+    """What the sources say of your standing: each of STANDING, and whether they deny it. A citizen is free to work and needs no sponsor."""
+    held: set[tuple[str, bool]] = set()
+    for row in sources.splitlines():
+        for name, one in STANDING.items() if _ANY_STANDING.search(row) else ():
+            for m in one.pattern.finditer(row):
+                denied = _denies(row, m)
+                held.add((name, denied))
+                held.update((other, other == "sponsorship") for other in one.also if not denied)
+    return frozenset(held)
+
+
+def standing(sentence: str, sources: str) -> list[str]:
+    """What a sentence says of your citizenship, your right to work or a clearance that no source says, each as a warning has it: "you're a
+    US citizen". It's yours with "I" or with nobody named, unless the words before it are of someone else or of work done."""
+    if not _ANY_STANDING.search(sentence):
+        return []
+    held = standing_held(sources)
+    found: list[str] = []
+    for name, one in STANDING.items():
+        for m in one.pattern.finditer(sentence):
+            before = sentence[max(0, m.start() - NEAR):m.start()]
+            mine = re.split(r"\bI\b", before)[-1]
+            denied = _denies(sentence, m)
+            if _THEIRS.search(mine) or _WORKED_ON.search(_CLAUSE.split(mine)[-1]) or (name, denied) in held or name == "clearance" and denied:
+                continue
+            if name == "clearance" and re.search(r"\b(?:eligible|able|willing|happy|obtain|welcome|seek|pursue|hope|want)\b", _CLAUSE.split(mine)[-1], re.I):
+                continue  # Not one you hold.
+            if name == "visa" and not denied and not re.search(r"\b(?:have|hold|on|with|need|require|under|current|valid)\b", before, re.I):
+                continue
+            what = " ".join((m.groupdict().get("what") or "").split())
+            if what and what.lower().endswith(("citizen", "national")):
+                found.append(f"you're {'not ' if denied else ''}{'an' if what[0] in 'AEIO' else 'a'} {what}")
+            else:
+                found.append(one.denied if denied else one.said)
+            break
+    return found
+
+
 def lines_of(rows: Iterable[str]) -> list[tuple[str, bool]]:
     """Each line of a document that isn't a heading, and whether it's under its education."""
     found: list[tuple[str, bool]] = []

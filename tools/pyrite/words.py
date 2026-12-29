@@ -486,6 +486,7 @@ def generic(found: dict[str, Any]) -> str:
         for item in found["made"]:
             lean = plain(item["label"]) if item["label"] else "no lean"
             lines.append(f"  {plain(item['folder'])}  {lean}, {GENERIC_VERDICTS.get(item['verdict'], item['verdict'])}")
+            lines += [f"    Worth a look: {plain(warning)}" for warning in item["warnings"] if item["verdict"] == "passed"]
     return "\n".join(lines)
 
 

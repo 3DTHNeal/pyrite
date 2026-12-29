@@ -578,12 +578,12 @@ def changed_since_check(job: dict[str, Any], cfg: dict[str, Any], root: Path) ->
 
 def changed_said(changed: list[str]) -> str:
     """What changed_since_check() found, in a sentence, for To do, the panel and the Ready to send page: the checker's own
-    update is no change to a file of yours, so it's said as what it is (#705)."""
-    files = [name for name in changed if name != checks.CHECKER_KEY]
+    update is no change to a file of yours, so it's said as what it is (#705), and so is a month gone by."""
+    files = [name for name in changed if name not in checks.OF_THE_CHECK]
     named = " and ".join(part for part in (", ".join(files[:-1]), *files[-1:]) if part)
     if len(files) == len(changed):
         return f"{named} changed after the assay passed it." if files else ""
-    updated = "The assay was updated since it passed this."
+    updated = "The assay was updated since it passed this." if checks.CHECKER_KEY in changed else "The assay passed this in an earlier month."
     return f"{updated} {named} changed after that pass." if files else updated
 
 
@@ -1170,7 +1170,7 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source:
     they are now, and keeps the new verdict: a draft stays ready only by passing it, and one that doesn't goes back to
     blocked, as Check again would leave it. Nothing is rebuilt, since none of its own files changed.
 
-    Only a draft whose pass was current until this change, or until an update to the check just before it (#900), is
+    Only a draft whose pass was current until this change, or until an update to the check or a new month just before it (#900), is
     checked: one passed against `before`, the fact bank as it was, with nothing else changed since, neither its files, the
     other sources nor the [guard] rules. Any other is left marked, as is every ready draft after an edit or a removal in
     facts.md: those are for you to look at."""
@@ -1194,7 +1194,7 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source:
             continue
         folder = store.ROOT / row["app_folder"]
         if not folder.is_dir() or checks.changed_since(folder, checked) or checks.posting_changed(folder, result) \
-                or set(checks.sources_changed(cfg, recorded)) - {checks.CHECKER_KEY} != {source}:
+                or set(checks.sources_changed(cfg, recorded)) - checks.OF_THE_CHECK != {source}:
             continue
         if seconds is not None and found["checked"] and time.monotonic() - begun >= seconds:
             found["left"] = found.get("left", 0) + 1

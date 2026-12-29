@@ -143,15 +143,18 @@ CHAT_APPS = re.compile(
     r"|interviews? (?:will be |is |are )?(?:held |conducted )?(?:via|over|through|by|on) (?:\w+ ){0,2}(?:chat|text|sms|messaging|messenger)"
     r"|(?:chat|text)[- ]based interview"
     r"|chat interview)\b", re.I)
-MONEY_OR_ID = re.compile(
-    r"\b(gift ?cards?|cashier'?s? check|e-?check|checks? (?:will be |is |are )?(?:mailed|sent|deposited)|deposit (?:the|a|this) check"
+_MONEY = (
+    r"gift ?cards?|cashier'?s? check|e-?check|checks? (?:will be |is |are )?(?:mailed|sent|deposited)|deposit (?:the|a|this) check"
     r"|send you a check|money order"
     r"|wire transfer|processing fee|training fee|application fee|registration fee|bitcoin|crypto(?:currency)?|zelle|cash ?app|venmo"
     r"|(?:background check|certification|placement|onboarding|equipment|activation|membership|starter kit|software license) fee"
     r"|pay (?:for|to (?:get|receive)) (?:your |the )?(?:starter kit|training|certification|background check|equipment)"
-    r"|social security|ssn|bank (?:account|details|information)|routing number"
     r"|(?:buy|purchase|order) (?:\S+ ){0,3}?(?:equipment|software|materials|supplies|laptop|computer)|upfront (?:fee|payment|cost)"
-    r"|usdt)\b", re.I)
+    r"|usdt")
+_ID_ASKED = r"social security|ssn|bank (?:account|details|information)|routing number"
+MONEY = re.compile(rf"\b({_MONEY})\b", re.I)
+ID_ASKED = re.compile(rf"\b({_ID_ASKED})\b", re.I)
+MONEY_OR_ID = re.compile(rf"\b({_MONEY}|{_ID_ASKED})\b", re.I)
 # Real employers and agencies ask for these too: ID for the I-9 on the first day, and travel to an interview paid back.
 # So they count for much only beside a request for money or a chat app.
 ID_OR_REFUND = re.compile(r"\b(passport|date of birth|driver'?s licen[sc]e|reimburse\w*)\b", re.I)

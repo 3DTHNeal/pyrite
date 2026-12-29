@@ -1,6 +1,7 @@
 """Ready drafts checked again on the server (#571): Check all, which finishes with the page closed, and lines added to
 facts.md outside the dashboard, which check them by themselves."""
 import contextlib
+import json
 import os
 import shutil
 import time
@@ -191,6 +192,88 @@ class AddedInAnEditor(Ready):
 def a_newer_checker(version: str = "99"):
     """The checker as an update leaves it: another version, which every pass so far is older than."""
     return mock.patch.object(checks, "CHECKER_VERSION", f"9.9.9 + pyrite {version}")
+
+
+class ANewMonth(Ready):
+    """A pass given in an earlier month says nothing until it has been given again: a job may be over by now."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(checks, "this_month", return_value="2099-01")
+        self.month = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def said(self) -> str:
+        return tasks.latest(self.conn)[tasks.RECHECK]["detail"]
+
+    def ready(self, state):
+        return [(job["changed_said"], job["changed_since_check"]) for job in state["jobs"] if job["id"] in self.jobs]
+
+    def test_its_pass_is_taken_back_and_given_again_by_itself_once(self):
+        before = server._state_now()
+        self.assertEqual(self.ready(before), [("The assay passed this in an earlier month.", [checks.MONTH_KEY])] * 2)
+        self.assertEqual([(order["kind"], order["detail"].partition(" month. ")[2]) for order in before["orders"] if order.get("job_id") in self.jobs],
+                         [("Check again", "Check it again before you send it.")] * 2)
+        with mock.patch.object(pipeline, "_build", side_effect=AssertionError("built")):
+            after = self.look()
+        self.assertEqual(self.ready(after), [("", [])] * 2)
+        self.assertEqual([order["kind"] for order in after["orders"] if order.get("job_id") in self.jobs], ["Send", "Send"])
+        self.assertEqual(self.said(), "A new month began, so your 2 ready drafts were checked again: both still pass.")
+        server._state_now()
+        self.spawned.assert_not_called()
+        self.month.return_value = "2099-02"
+        self.look()
+        self.assertEqual(self.changed(), [[], []])
+
+    def test_what_is_true_no_more_is_said(self):
+        self.assertEqual([warning for warning in self.warnings() if "you still work at" in warning], [])
+        real = checks.check_text
+
+        def later(*args, **kwargs):
+            errors, warnings = real(*args, **kwargs)
+            return errors, [*warnings, "Resume says you still work at Contoso."]
+        with mock.patch.object(checks, "check_text", side_effect=later):
+            self.look()
+        self.assertTrue(any("you still work at" in warning for warning in self.warnings()))
+
+    def warnings(self) -> list[str]:
+        return json.loads(store.get_job(self.conn, self.jobs[0])["check_result"])["warnings"]
+
+    def test_one_you_changed_yourself_stays_marked_and_a_failed_check_leaves_it_to_you(self):
+        with open(self.folder(self.jobs[0]) / "resume.md", "a", encoding="utf-8") as resume:
+            resume.write("\n")
+        self.look()
+        self.assertEqual(self.changed(), [[checks.MONTH_KEY], []])
+        self.assertIn("in an earlier month", checks.not_covered(self.folder(self.jobs[0]), CFG, store.get_job(self.conn, self.jobs[0])["check_result"], None))
+
+    def test_a_run_with_the_dashboard_closed_checks_them_first(self):
+        said: list[str] = []
+        self.assertEqual(pipeline.ready_to_send(self.conn, CFG), [])
+        recheck.before_a_run(self.conn, CFG, said.append)
+        self.assertIn("A new month began, so checking your drafts again first", said)
+        self.assertEqual({job["id"] for job in pipeline.ready_to_send(self.conn, CFG)}, set(self.jobs))
+        said.clear()
+        recheck.before_a_run(self.conn, CFG, said.append)
+        self.assertEqual(said, [])
+
+    def test_a_line_added_the_same_month_is_checked_with_it(self):
+        before = self.facts.read_bytes()
+        self.add_line()
+        self.assertEqual(pipeline.recheck_after_facts(self.conn, CFG, before), {"checked": 2, "dropped": []})
+        self.assertEqual(self.changed(), [[], []])
+
+    def test_a_blocked_draft_isnt_looked_at_again_for_it(self):
+        self.conn.execute("UPDATE jobs SET status = 'needs_fix', check_result = replace(check_result, '\"ok\": true', '\"ok\": false')")
+        self.conn.commit()
+        self.assertFalse(recheck.by_itself(self.conn, CFG))
+
+    def test_a_pass_from_before_months_were_kept_is_checked_again_and_the_demos_never_is(self):
+        self.month.side_effect = None
+        kept = {name: value for name, value in checks.source_fingerprints(CFG).items() if name != checks.MONTH_KEY}
+        self.assertEqual(checks.sources_changed(CFG, kept), [checks.MONTH_KEY])
+        with mock.patch.object(checks, "IS_EXAMPLE", True):
+            self.assertEqual(checks.sources_changed(CFG, kept), [])
+            self.assertEqual(checks.sources_changed(CFG, {**kept, checks.MONTH_KEY: "2098-12"}), [])
 
 
 class ANewerChecker(Ready):

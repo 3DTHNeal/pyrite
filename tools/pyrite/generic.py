@@ -21,7 +21,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, checks, claude_code, confirm, confirmed, drafts, factsdoc, findings, keepdraft, pipeline, prompts, runnotes, store
+from . import aiusage, allowed, checks, claude_code, confirm, confirmed, drafts, factsdoc, findings, keepdraft, pipeline, prompts, runnotes, store
 from .claude_code import ClaudeFailed, find_claude
 from .daily import ATTEMPTS, LOOSENING, ProfileChanged
 
@@ -349,7 +349,8 @@ def _verdict(folder: Path, record: dict[str, Any] | None, cfg: dict[str, Any] | 
     if changed:
         return "changed", f"{', '.join(changed)} changed after the assay passed it."
     if cfg is not None:
-        sources = checks.sources_changed(cfg, check.get("checked_sources"))
+        # A month gone by is left out, since nothing checks these again by itself.
+        sources = [name for name in checks.sources_changed(cfg, check.get("checked_sources")) if name != checks.MONTH_KEY]
         if checks.CHECKER_KEY in sources:
             return "changed", "The assay was updated after it passed this, and may judge it differently now."
         if sources:
@@ -365,8 +366,9 @@ def _config() -> dict[str, Any] | None:
 
 
 def listing(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Every generic resume made, newest first: its folder, its lean, the assay's verdict and why, and the documents
-    built. `cfg` is search.toml, read here when not given, which says whether the fact bank or rules changed since."""
+    """Every generic resume made, newest first: its folder, its lean, the assay's verdict and why, what in it is worth a look
+    and you haven't allowed everywhere, and the documents built. `cfg` is search.toml, read here when not given, which says whether
+    the fact bank or rules changed since."""
     parent = store.ROOT / FOLDER
     if not parent.is_dir():
         return []
@@ -388,7 +390,8 @@ def listing(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
             "verdict": verdict,
             "why": why,
             "errors": list(check.get("errors") or []) if isinstance(check, dict) else [],
-            "warnings": list(check.get("warnings") or []) if isinstance(check, dict) else [],
+            "warnings": (allowed.sort_out({"warnings": list(check.get("warnings") or [])}, None)["warnings"]
+                         if isinstance(check, dict) else []),
             "pitch": str((record or {}).get("pitch") or ""),
             "documents": [f"{rel}/{path.name}" for path in _built_files(folder) if path.suffix.lower() != ".txt"],
         })

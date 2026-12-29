@@ -1,12 +1,13 @@
 """Drafts checked again on the server (#571), in a worker of its own like any run, so closing the page stops nothing: the
-drafts Check all was pressed for, and by itself the ready ones whose pass only an update to the check, or lines added to
-facts.md or approved-terms.txt, took back, and the blocked ones an update to the check may pass as they stand (#895).
+drafts Check all was pressed for, and by itself the ready ones whose pass only an update to the check, a new month, or lines
+added to facts.md or approved-terms.txt, took back, and the blocked ones an update to the check may pass as they stand (#895).
 
 A pass is of the sources and the checker it was made with, so any change to facts.md and any newer checker takes it back. A
 save on the dashboard that only added lines, a fact or a term you approved, checks the ready drafts again there and then
 (pipeline.recheck_after_facts), for as long as a save can wait, and hands over the rest (hand_over). Lines added in a text
 editor and an update to the check are found here, as the page asks for its state (by_itself): the text each pass was made
-against is kept (pipeline.keep_sources), so whether lines were only added can be told, and the same check is run. An edit
+against is kept (pipeline.keep_sources), so whether lines were only added can be told, and the same check is run. So is a
+pass given in an earlier month, since a job may have ended since, or a date gone by, that the draft speaks of as it was. An edit
 or a removal is yours to look at, as always.
 
 A block stands on a newer checker's word too, and a run pays Claude to write a blocked draft again. So after an update each
@@ -36,6 +37,7 @@ MOST = 1000
 SETTLED_SECONDS = 60
 # How many times a check that Pyrite starts by itself is started when its process keeps ending, as with the computer.
 TRIES = 3
+NEW_MONTH = "A new month began"
 
 
 def start(conn, ids: Any) -> int:
@@ -68,10 +70,10 @@ def _now() -> Sources:
 
 
 def by_itself(conn, cfg: dict[str, Any], now: float | None = None) -> bool:
-    """Start a check of the ready drafts whose pass was current until the check itself was updated, or lines were added to
+    """Start a check of the ready drafts whose pass was current until the check itself was updated, the month turned, or lines were added to
     facts.md or approved-terms.txt outside the dashboard, and of the blocked drafts the update may pass. Whether one started.
     Asked each time the page asks for its state, so it reads little unless one of those has happened. It's tried once for
-    each version and each such change: one that fails leaves the drafts marked, with Check all to press."""
+    each version, month and such change: one that fails leaves the drafts marked, with Check all to press."""
     if IS_EXAMPLE:
         return False
     try:
@@ -97,18 +99,21 @@ def _being_edited(behind: list[Any], sources: Sources, now: float | None = None)
 
 def before_a_run(conn, cfg: dict[str, Any], say) -> None:
     """The same check in a run's own process, before it takes its line, when an update left it blocked drafts it mayn't
-    write yet: with the dashboard closed nothing else would check them. It asks Claude nothing. What it can't check now
-    stays out of the line, and the run's report names it."""
-    if not waiting(conn, cfg) or update.moved():
+    write yet, or a new month ready ones it wouldn't count as ready: with the dashboard closed nothing else would check them. It
+    asks Claude nothing. What it can't check now stays out of the line, and the run's report names it."""
+    if IS_EXAMPLE or update.moved():
         return
+    held = waiting(conn, cfg)
     try:
         sources = _now()
+        if not held and (_tried(conn, sources) or not any(_months_old(row) and _checkable(conn, cfg, row, sources) for row in _drafts(conn))):
+            return
         if _being_edited([row for row in _drafts(conn) if _behind(row, sources)], sources):
             return
         task_id = tasks.begin(conn, tasks.RECHECK, json.dumps(_moment(sources)), here=True)
     except (OSError, tasks.Refused):
         return  # One is going, or something needs it out of the way.
-    say("The fact check was updated, so checking your drafts again first")
+    say(f"{'The fact check was updated' if held else NEW_MONTH}, so checking your drafts again first")
     tasks.run(conn, cfg, task_id)
     # This process goes on with the run, so its number would hold off whatever waits for the check to end.
     conn.execute("UPDATE tasks SET pid = NULL, pid_started = NULL WHERE id = ?", (task_id,))
@@ -160,8 +165,8 @@ def _busy(conn, row) -> bool:
 
 
 def _moment(sources: Sources) -> dict[str, str]:
-    """What a check is of: the sources, by their hashes, and the checker."""
-    return {"facts": sources.prints[checks.FACTS_FILE], "terms": sources.prints[TERMS_FILE], "checker": checks.CHECKER_VERSION}
+    """What a check is of: the sources, by their hashes, the checker and the month."""
+    return {"facts": sources.prints[checks.FACTS_FILE], "terms": sources.prints[TERMS_FILE], "checker": checks.CHECKER_VERSION, "month": checks.this_month()}
 
 
 def _tried(conn, sources: Sources) -> bool:
@@ -208,14 +213,19 @@ def _older_check(row) -> bool:
     return _sources(row).get(checks.CHECKER_KEY) != checks.CHECKER_VERSION
 
 
+def _months_old(row) -> bool:
+    """Whether a ready draft's pass was given in another month."""
+    return row["status"] == "ready" and _sources(row).get(checks.MONTH_KEY) != checks.this_month()
+
+
 def _behind(row, sources: Sources) -> bool:
-    """Whether a draft's verdict is one a check by itself is for. A pass is taken back by a newer checker and by any change
-    to a source. A block stands until there's a newer checker: what you add is no reason to look at every blocked draft."""
-    return _older_check(row) or (row["status"] == "ready" and bool(_changed(row, sources)))
+    """Whether a draft's verdict is one a check by itself is for. A pass is taken back by a newer checker, a new month and any
+    change to a source. A block stands until there's a newer checker: what you add is no reason to look at every blocked draft."""
+    return _older_check(row) or _months_old(row) or (row["status"] == "ready" and bool(_changed(row, sources)))
 
 
 def _checkable(conn, cfg: dict[str, Any], row, sources: Sources) -> bool:
-    """Whether a newer checker and lines added to facts.md or approved-terms.txt are all that has changed since a draft's
+    """Whether a newer checker, a new month and lines added to facts.md or approved-terms.txt are all that has changed since a draft's
     verdict: not its own files, another source, a rule, or a line that was there. The rest are yours to look at. Nor its
     posting, for a blocked one, whose verdict the run that follows would give afresh."""
     folder, verdict = store.ROOT / row["app_folder"], _verdict(row)
@@ -236,7 +246,7 @@ def _checkable(conn, cfg: dict[str, Any], row, sources: Sources) -> bool:
             return False
     if checks.posting_changed(folder, verdict if row["status"] == "ready" else verdict[JUDGED_ON]):
         return False
-    return not checks.changed_since(folder, files) and set(checks.sources_changed(cfg, was)) <= {*ADDED_TO, checks.CHECKER_KEY}
+    return not checks.changed_since(folder, files) and set(checks.sources_changed(cfg, was)) <= {*ADDED_TO, *checks.OF_THE_CHECK}
 
 
 def _untouched(conn, cfg: dict[str, Any], row, checked_at: str | None) -> bool:
@@ -423,7 +433,7 @@ def _said_by_itself(found: Outcome) -> str:
     """What came of an update to the check, or of lines added to a source, for the ready drafts, which all passed until
     then, and for the blocked ones, which an update alone may let through."""
     checked, back, dropped = found.checked, _named(found.back), _named(found.dropped)
-    said = "The fact check was updated" if found.updated else f"You added to your {_added_to(found.added) or 'fact bank'}"
+    said = "The fact check was updated" if found.updated else f"You added to your {_added_to(found.added)}" if found.added else NEW_MONTH
     if checked:
         said += ", so your " + ("ready draft was checked again" if checked == 1 else f"{checked} ready drafts were checked again")
         if dropped:

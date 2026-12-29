@@ -325,6 +325,10 @@ def cmd_refresh(args, conn):
     print(latest["detail"])
     if not ok:
         sys.exit(1)
+    job = get_job(conn, args.id)
+    if not args.worker and job["check_result"] and (report := json.loads(job["check_result"])).get("ok"):
+        report = allowed.of_job(report, job)
+        print(words.check(report, *_flagged_where(ROOT / job["app_folder"], report)))
 
 
 @_with_db
