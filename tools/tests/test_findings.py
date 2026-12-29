@@ -9,7 +9,7 @@ from pathlib import Path
 
 from support import CFG, CONFIDENTIAL, LETTER, RESUME
 
-from pyrite import checks, claude_code, daily, findings, generic, refresh, store
+from pyrite import checks, claude_code, daily, findings, generic, refresh, store, titles
 from test_build_set import Built
 
 # What only you can act on: your record, your settings, and the dashboard's buttons.
@@ -22,8 +22,12 @@ CLAIM = "\n- Certified the drive firmware to ISO 26262.\n"
 
 
 def sentences():
-    """Every message checks.py can write that asks for something of yours, with X for what each fills in."""
-    tree = ast.parse(Path(checks.__file__).read_text(encoding="utf-8"))
+    """Every message the fact check can write that asks for something of yours, with X for what each fills in."""
+    for module in (checks, titles):
+        yield from sentences_in(ast.parse(Path(module.__file__).read_text(encoding="utf-8")))
+
+
+def sentences_in(tree):
     docs = {id(node.body[0].value) for node in ast.walk(tree)
             if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body and isinstance(node.body[0], ast.Expr)}
     inside = {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for part in ast.walk(node) if part is not node}

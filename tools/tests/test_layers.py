@@ -88,6 +88,11 @@ class Layers(unittest.TestCase):
                  if name not in ("server.py", "cli.py", "launch.py", *ENTRY_POINTS) and "server" in imports_of(path, name)]
         self.assertEqual(users, [])
 
+    def test_the_reading_of_titles_imports_nothing_of_pyrites(self):
+        # checks.judged_in() points checks.ROOT at another workspace, so a reader that held one of its own would judge a
+        # draft of the example's by the wrong facts.
+        self.assertEqual(imports_of(PACKAGE / "titles.py", "titles.py"), set())
+
     def test_a_module_gives_a_name_one_meaning(self):
         # A second constant of the same name takes over from the first in every function above it, without a word: one for
         # #595 turned honest denials into claims, a thousand lines away.
@@ -95,6 +100,8 @@ class Layers(unittest.TestCase):
         for name, path in modules():
             seen = set()
             for node in ast.parse(path.read_text(encoding="utf-8")).body:
+                if isinstance(node, (ast.Import, ast.ImportFrom)):  # One it takes from another module has a meaning already.
+                    seen |= {alias.asname or alias.name for alias in node.names}
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
                 named = [target.id for target in targets if isinstance(target, ast.Name)]
                 if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
