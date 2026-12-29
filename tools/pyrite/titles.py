@@ -9,7 +9,7 @@ import bisect
 import functools
 import itertools
 import re
-from collections.abc import Callable, Iterator, Set
+from collections.abc import Callable, Collection, Iterator, Set
 from datetime import date
 from typing import Any
 
@@ -2625,6 +2625,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
     # licences, it may instead belong to a line the record lists under one, as a licence held (#459).
     held = _held_roles(reference)
     roles = _record_roles(reference)
+    dashed = _dashed_titles(reference)
     every = {key for keys in roles.values() for key in keys}
     dates = _record_dates(reference)
     employed = _employer_dates(reference)
@@ -2653,7 +2654,8 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
         # at Lakeshore Instruments, I built ..." is a role the record doesn't hold, though each half is on it (#312).
         if line.startswith(("@", "### ", "#### ")):
             continue
-        quoted = line[:160]
+        quoted, written = line[:160], line
+        line = _dashes_read(line, dashed, roles)
         read, aim = _one_piece(line, target, every)
         # Cut even where the record holds the first part, for the checks that ask where a title was held: "..., which I
         # held at Lakeshore Instruments" is held to where the record has it, either way it's read. And where the line
@@ -2704,7 +2706,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
             continue
         # And the dates it gives that role, however they're written: "since 2017", "2017 onward", "from 2017 to 2026"
         # (#337), or its employer with no title: "I worked at Larkmoor from 2008" (s2-warn).
-        for sentence in _sentences(line):
+        for quoted, sentence in zip(_sentences(written), _sentences(line), strict=False):
             wrong = _dates_wrong(sentence, roles, dates, employed)
             if wrong:
                 # Dates beside a title you held, or one the line claims, are yours; beside only titles it doesn't
@@ -2712,7 +2714,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
                 spans = _title_spans(_title_line(sentence), own)
                 on_record = {key for keys in roles.values() for key in keys}
                 sure = not spans or any(span[4] or _held(span[1], on_record) for span in spans)
-                (errors if sure else notes).append(f"{_DIFFER if sure else _MAY_DIFFER}: {sentence.strip()[:160]!r}{wrong}"
+                (errors if sure else notes).append(f"{_DIFFER if sure else _MAY_DIFFER}: {quoted.strip()[:160]!r}{wrong}"
                                                    + ("" if sure else _CHECK_PAIRING))
     if warnings is not None:
         warnings += [note for note in dict.fromkeys(notes) if note not in warnings]
@@ -2807,6 +2809,42 @@ def _record_roles(reference: str) -> dict[str, list[tuple[str, ...]]]:
         elif line.startswith("#### ") and employer:
             roles[employer].append(_title_key(_title_line(line.removeprefix("#### ")).split("|")[0].split()))
     return roles
+
+
+_DASHED = re.compile(r"\s+[–—-]\s+")
+
+
+def _dashed_titles(reference: str) -> list[tuple[re.Pattern[str], str, str]]:
+    """Each title on record with a dash in it, as "Staff Nurse - Intensive Care", as a pattern for it word for word, its first
+    part, and its employer in lowercase."""
+    found: list[tuple[re.Pattern[str], str, str]] = []
+    employer = ""
+    for row in reference.splitlines():
+        line = row.strip()
+        if line.startswith("## "):
+            employer = ""
+        elif line.startswith("### "):
+            employer = (_role_fields(line) or [""])[0]
+        elif line.startswith("#### ") and employer:
+            parts = _DASHED.split(line.removeprefix("#### ").split("|")[0].strip())
+            if len(parts) > 1 and all(parts):
+                found.append((re.compile(rf"(?<!\w){_DASHED.pattern.join(map(re.escape, parts))}(?!\w)", re.I), parts[0], employer))
+    return sorted(found, key=lambda title: -len(title[0].pattern))
+
+
+def _dashes_read(line: str, dashed: list[tuple[re.Pattern[str], str, str]], employers: Collection[str]) -> str:
+    """The line with each title on record that has a dash in it cut to its first part, so what's after the dash isn't read as an
+    employer: a dash parts a title from one too, as in "Staff Nurse - Harborlight Hospital". Not where the line names an
+    employer on record that isn't that title's."""
+    said = [(pattern, first, employer) for pattern, first, employer in dashed if pattern.search(line)]
+    if not said:
+        return line
+    low = line.lower()
+    named = {employer for employer in employers if employer in low}
+    for pattern, first, _ in said:
+        if not named or named & {employer for other, _, employer in said if other.pattern == pattern.pattern}:
+            line = pattern.sub(first.replace("\\", r"\\"), line)
+    return line
 
 
 def _starts_the_same(name: str, reference: str) -> str:

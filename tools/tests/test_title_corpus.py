@@ -14,6 +14,7 @@ example's firmware engineer, and a nurse who moved into health data, whose title
 that deny an unsupported claim with a lack of their own are read for that claim instead (#463). Each persona also
 writes with an employer on record under its full legal name, named without its suffix (#508), and the engineer with an
 academic's research record, whose numbers and credit a draft can overstate with true figures (#568)."""
+import re
 import unittest
 from pathlib import Path
 from typing import NamedTuple
@@ -2773,6 +2774,34 @@ class LegalNames(unittest.TestCase):
                      "As Principal Firmware Engineer at Oak Logistics, where the fleet ran on Linux, I built the bench."):
             with self.subTest(line):
                 self.assertEqual(verdict("letter", line, persona=OAK), PASS)
+
+    def test_a_title_with_a_dash_in_it_passes_word_for_word(self):
+        """A dash parts a title from its employer too, so what follows it was read as an employer that isn't on record."""
+        for title in ("Staff Nurse - Intensive Care", "Registered Nurse – Pediatrics", "Charge Nurse – Telemetry (32 beds)", "Teacher – 5th Grade Math"):
+            nurse = legal_name(RIVERA, "Principal Firmware Engineer", title)
+            first = re.split(" [-–] ", title)[0]
+            for kind in ("resume", "letter"):
+                self.assertEqual(draft_errors(kind, "", persona=nurse), [])
+                for line in ("I was {} at Northbridge Robotics.", "At Northbridge Robotics I was {}, and I built the bench.", "In my role as {}, I built the bench.",
+                             "I spent three years as {} at Northbridge Robotics in Madison.", "My last title was {}.", "I am {} at Northbridge Robotics, where I built the bench."):
+                    with self.subTest(kind=kind, line=line.format(title)):
+                        self.assertEqual(draft_errors(kind, line.format(title), persona=nurse), [])
+                for line in (f"I was {title} at Lakeshore Instruments.", f"I was {title} at Contoso.", f"I was {title} - Contoso.", f"I was Senior {title} at Northbridge Robotics.",
+                             f"I was {first} - Harborlight Hospital.", f"I was {first} – Cardiology at Northbridge Robotics.", f"I was {first} at Harborlight Hospital."):
+                    with self.subTest(kind=kind, line=line):
+                        self.assertEqual(verdict(kind, line, persona=nurse), BLOCK)
+
+    def test_a_title_with_a_dash_in_it_is_held_to_its_own_employer(self):
+        two = legal_name(legal_name(RIVERA, "Principal Firmware Engineer", "Staff Nurse - Intensive Care"), "Embedded Software Engineer", "Staff Nurse - Oncology")
+        for line, want in (("I was Staff Nurse - Oncology at Lakeshore Instruments.", PASS), ("I was Staff Nurse - Oncology at Northbridge Robotics.", BLOCK),
+                           ("I was Staff Nurse - Intensive Care at Lakeshore Instruments.", BLOCK), ("I was Staff Nurse - Intensive Care at Northbridge Robotics.", PASS)):
+            with self.subTest(line):
+                self.assertEqual(verdict("letter", line, persona=two), want)
+
+    def test_a_long_record_of_dashed_titles_is_read_in_linear_time(self):
+        line = "I was Staff Nurse - Intensive Care at Northbridge Robotics, and I kept the logs. "
+        record = RIVERA.record.replace("Principal Firmware Engineer", "Staff Nurse - Intensive Care")
+        assert_linear(self, lambda n: checks.role_errors(line * n, record), 100)
 
     def test_a_role_held_at_an_employer_has_dates_of_its_own(self):
         """Oak Logistics is on record from Jun 2017 to Oct 2026, and the line names no title of the record's."""
