@@ -709,5 +709,92 @@ class Overdue(unittest.TestCase):
                 assert_linear(self, lambda n, piece=piece: checks.overdue_warnings(piece * n, "Resume", self.TODAY), 2000)
 
 
+class StillThere(unittest.TestCase):
+    """A sentence that says you work where your record has you leaving. The record is the example's: Northbridge Robotics to Oct 2026 and
+    Lakeshore Instruments to Jun 2017."""
+
+    TODAY = datetime.date(2026, 12, 1)
+    SAYS = "says you still work at"
+    THERE = (
+        "I currently lead firmware at Northbridge Robotics.", "My current employer, Northbridge Robotics, runs 1,400 robots.",
+        "I have been Principal Firmware Engineer at Northbridge Robotics since 2023.", "I have worked at Lakeshore Instruments since 2012.",
+        "I am currently employed at Northbridge Robotics.", "I've been at Northbridge Robotics since June 2017.",
+        "Since 2017, I have worked at Northbridge Robotics.", "I still work at Northbridge Robotics.", "I am still at Northbridge Robotics.",
+        "I'm now the Principal Firmware Engineer at Northbridge Robotics.",
+        "In my current role as Principal Firmware Engineer at Northbridge Robotics, I built a bench.",
+        "In my current role at Northbridge Robotics I lead firmware.", "At Northbridge Robotics, I currently lead firmware.",
+        "Northbridge Robotics, my current employer, runs 1,400 robots.", "I work at Northbridge Robotics.",
+        "I work full time for Northbridge Robotics.", "I am a Principal Firmware Engineer at Northbridge Robotics.",
+        "I am employed by Northbridge Robotics.", "I have led firmware at Northbridge since 2017.",
+        "I currently lead firmware, hardware and test at Northbridge Robotics.", "My current job is at Northbridge Robotics.",
+        "I am Head of Firmware at Northbridge Robotics.")
+    # In the past, of someone or something else, or only said beside the name.
+    NOT_THERE = (
+        "The bench I built at Northbridge Robotics is still in use.", "Northbridge currently runs 1,400 robots.",
+        "I was Principal Firmware Engineer at Northbridge Robotics.", "I still use what I learned at Northbridge Robotics.",
+        "I still keep in touch with colleagues at Northbridge Robotics.", "I no longer work at Northbridge Robotics.",
+        "I am no longer at Northbridge Robotics.", "I am not currently employed at Northbridge Robotics.",
+        "I am now looking for a new role after nine years at Northbridge Robotics.",
+        "I am currently between jobs after leaving Northbridge Robotics.", "I am proud of the bench I built at Northbridge Robotics.",
+        "I am the engineer who built the bench at Northbridge Robotics.", "I am a former Principal Firmware Engineer at Northbridge Robotics.",
+        "I have used Python at Northbridge Robotics since 2019.",
+        "I have written C++ since 2012, first at Lakeshore Instruments and then at Northbridge Robotics.",
+        "I have worked at Lakeshore Instruments and Northbridge Robotics since 2012.",
+        "I have worked in firmware since 2012, most recently at Northbridge Robotics.",
+        "I worked at Lakeshore Instruments, and I now want to lead a team.", "My current search follows nine years at Northbridge Robotics.",
+        "I now see how much I learned at Northbridge Robotics.", "At Northbridge Robotics I led firmware, and I still write it.",
+        "When I still worked at Northbridge Robotics, I led firmware.", "The team I led at Northbridge Robotics still uses it.",
+        "I work best with teams like the one at Northbridge Robotics.", "I have built benches at Northbridge Robotics and Lakeshore Instruments.",
+        "My current portfolio includes the bench at Northbridge Robotics.",
+        "I have been writing C++ at Northbridge Robotics and elsewhere since 2012.",
+        "Currently I am free to start, having left Northbridge Robotics in October.",
+        "I now live in Madison, near my old team at Northbridge Robotics.", "I am a firmware engineer with 9 years at Northbridge Robotics.",
+        "I am a principal firmware engineer, most recently at Northbridge Robotics.", "I still maintain the tool built at Northbridge Robotics.",
+        "I now bring nine years at Northbridge Robotics.", "I had been at Northbridge Robotics since 2017.",
+        "I had worked at Northbridge Robotics since 2017 when it closed.",
+        "I have been at Northbridge Robotics since 2017 and left in October 2026.")
+
+    def found(self, line, kind="letter", today=TODAY, record=None):
+        record = record or corpus.RIVERA.record
+        return [warning for warning in checks.check_text(line, kind, CFG, SOURCES, record=record, today=today)[1] if self.SAYS in warning]
+
+    def test_a_job_you_left_said_as_one_you_hold_warns(self):
+        for line in self.THERE:
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    self.assertEqual(len(self.found(line, kind)), 1)
+        self.assertEqual(self.found(self.THERE[0]), [
+            "Cover letter says you still work at Northbridge Robotics in 'I currently lead firmware at Northbridge Robotics.', and your record has you "
+            "leaving in Oct 2026. Put it in the past, or correct your record."])
+        self.assertIn("leaving in Jun 2017", self.found("I have worked at Lakeshore Instruments since 2012.")[0])
+
+    def test_it_never_blocks(self):
+        for line in self.THERE[:5]:
+            errors = corpus.draft_errors("letter", line)
+            with self.subTest(line):
+                self.assertEqual([error for error in errors if self.SAYS in error], [])
+
+    def test_a_true_line_is_left_alone(self):
+        for line in self.NOT_THERE:
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    self.assertEqual(self.found(line, kind), [])
+
+    def test_a_job_that_goes_on_or_ends_later_is_left_alone(self):
+        ends = corpus.RIVERA.record
+        for record, today in ((ends.replace("Oct 2026", "present"), self.TODAY), (ends, datetime.date(2026, 9, 30)), (ends, datetime.date(2026, 10, 31)),
+                              # One role over and another at the same employer that isn't, under one heading or two.
+                              (ends.replace("### Northbridge Robotics | Jun 2017 \u2013 Oct 2026", "### Northbridge Robotics | Jun 2017 \u2013 present"), self.TODAY),
+                              (f"{ends}\n## Experience\n### Northbridge Robotics\n#### Adviser | Madison, WI | Nov 2026 \u2013 present\n", self.TODAY)):
+            for line in (self.THERE[0], self.THERE[1], self.THERE[2]):
+                with self.subTest(line, today=today):
+                    self.assertEqual(self.found(line, record=record, today=today), [])
+
+    def test_a_long_line_takes_linear_time(self):
+        for piece in ("I currently lead firmware at Northbridge Robotics, ", "Northbridge Robotics ", "my current and very good "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: checks.still_there_warnings(["I " + piece * n], corpus.RIVERA.record, "Answer", str, self.TODAY), 300)
+
+
 if __name__ == "__main__":
     unittest.main()
