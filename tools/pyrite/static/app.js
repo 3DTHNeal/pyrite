@@ -1149,7 +1149,7 @@ async function openOrder(o, sluiceIds) {
 
 // An item on To do, the same from one drawing of the list to the next, so focus can find it again.
 // A possible reply is one email, whichever jobs it's still on.
-const orderKey = (o) => (o.pair ? `${o.kind}|${o.pair.join("|")}` : o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
+const orderKey = (o) => (o.pair ? `${o.kind}|${o.pair.join("|")}` : o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || (o.jobs ? o.jobs[0].id : ""), o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
 
 // Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
 function focusInOrders() {
@@ -1201,9 +1201,9 @@ function renderOrders() {
   const item = (o, grouped) => {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
-    const why = refused || (o.kind === "Possible reply" ? replyDetailShown(o.detail) : grouped && o.own !== undefined ? o.own : o.detail);
+    const why = refused || (o.reply ? replyDetailShown(o.detail) : grouped && o.own !== undefined ? o.own : o.detail);
     // A Send item with nothing of its place to open has its few words whole at any width, since nothing would open them.
-    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || o.kind === "Possible reply" || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
+    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || o.reply || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
         : o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
@@ -1498,7 +1498,10 @@ const pastNext = (job) => (job.deadline_kept ? "You kept it anyway, so no board 
 // When the posting stops taking applications. Only worth showing until you've sent one.
 function deadlinePill(job) {
   const days = job.days_to_deadline;
-  if (days === null || days === undefined || !NOT_SENT.includes(job.status)) return null;
+  if (!NOT_SENT.includes(job.status)) return null;
+  // No date read, though its words may give one (closehint.py).
+  if (job.deadline_hint) return pill("warn", job.deadline_hint.short, job.deadline_hint.text);
+  if (days === null || days === undefined) return null;
   const on = shortDate(job.deadline);
   if (bothDaysGone(job)) {
     const next = job.deadline_firm === false ? "No board check passes on it for that. Check it's still up." : pastNext(job);
@@ -5340,6 +5343,7 @@ function beforeApplyBlock(job) {
           : `Apply by ${on}${days === 1 ? ", tomorrow" : `, in ${days} days`}.`)
       + laterDay(job));
   }
+  if (job.deadline_hint) lines.push(job.deadline_hint.text);
   const same = job.same_title_applied;
   if (same) lines.push(`You applied for ${same.title} here on ${shortDate(appliedDay(same))}. This may be another listing of the same job.`);
   if (job.over_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
@@ -7131,7 +7135,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, eventDay(e), dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed", "read_as_receipt", "came_before"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
+        h("time", {}, eventWhen(e, eventDay(e), dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed", "read_as_receipt", "came_before", "may_be_about", "may_be_about_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.opens ? namingJob(e) : e.detail) : null,
         e.mail_text ? mailFold(`${job.id} ${e.detail}`, e.mail_text, "") : null)))),
     ],
   };

@@ -17,7 +17,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, blocked, checks, deadline, dealbreakers, discover, drafthold, handedit, nearby, places, score, signals, store, util
+from . import aiusage, blocked, checks, deadline, dealbreakers, discover, drafthold, handedit, nearby, places, quality, score, signals, store, util
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status, shorten
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -329,10 +329,11 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
     `fix_attempts` times, which takes no place until you ask for it again; "edited", a blocked draft in `edited`, one
     that still holds an edit you made by hand, which a run would write over (#569); "build", a draft whose documents
     couldn't be built, which no rewrite fixes (#406), until you ask for it again after that failure (#428); "expired", a
-    firm deadline that has passed; "scam", a posting with a scam's tells, which a run spends no Claude call on; "dealbreaker", one of yours under
-    [dealbreakers]; "text", a posting with no text to tailor to, picked or not; "posting", one whose last draft found no
-    job in it, until its text changes or you ask for it again (no_posting); or "check", a blocked draft in `unchecked`,
-    one an update to the fact check may pass as it stands, which is checked again before a run spends a Claude call on
+    firm deadline that has passed; "scam", a posting with a scam's tells, and more than one that may be ordinary
+    (quality.MAYBE), which a run spends no Claude call on; "dealbreaker", one of yours under [dealbreakers]; "text", a
+    posting with no text to tailor to, picked or not; "posting", one whose last draft found no job in it, until its
+    text changes or you ask for it again (no_posting); or "check", a blocked draft in `unchecked`, one an update to
+    the fact check may pass as it stands, which is checked again before a run spends a Claude call on
     writing it anew (#895). A job you picked is never left out for a deadline, a scam's tells or a dealbreaker, and one you
     added isn't for its deadline (#539). The daily run takes the first `tailor_per_day`, so every place it counts is one it writes.
     Tailor these now takes them all."""
@@ -351,7 +352,7 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
             left[job["id"]] = "build"
         elif not _yours(job) and job["deadline_expired"]:
             left[job["id"]] = "expired"
-        elif job.get("scam_signs") and not job["priority"]:
+        elif quality.sure(job.get("scam_signs") or ()) and not job["priority"]:
             left[job["id"]] = "scam"
         elif dealbreakers.holds(job):
             left[job["id"]] = "dealbreaker"

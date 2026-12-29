@@ -203,6 +203,16 @@ class FieldReport(unittest.TestCase):
         self.assertNotIn("Send", daily.briefing(self.NOTHING, 0, [], ["Pemberton (Engineer)"], [], None))
 
 
+class SendFirst(Base):
+    def test_a_draft_past_its_closing_date_is_never_the_one_to_send_first(self):
+        jobs = [{**dict(store.get_job(self.conn, self.add(source_id=name, company=name, status="ready", fit_reason=""))), "worth_a_look": [],
+                 "days_to_deadline": days, "deadline_firm": True} for name, days in (("Quillmesh", -3), ("Contoso", 0))]
+        for can_go, named in ((jobs, "Send Contoso"), (jobs[:1], "")):
+            with mock.patch.object(daily, "ready_to_send", return_value=can_go), self.subTest(named):
+                said = daily.run(self.conn, CFG, claude="claude")
+                self.assertEqual(("Send " in said, named in said, "Send Quillmesh" in said), (bool(named), True, False), said)
+
+
 class GroupOrder(Base):
     """#534: once drafts are ready, sending is the morning's main action, so Send sits above setup and what's merely
     due, and stays open. Only what can't wait leads it."""

@@ -126,7 +126,7 @@ EDITED = "posting_changed"  # Its board changed what the posting says, other tha
 BEST_PLACE = ("local", "remote", "unknown", scoring.ELSEWHERE)
 UNPROMPTED_EVENTS = ("found", LEFT_OUT, LET_IN, MOVED, CLOSING_MOVED, EDITED, OTHER_SPELLING, "linked", "reposted", "redated", "posting_down",
                      "posting_up", "seen", REPLY_DETECTED, "triage_failed", "tailor_failed", "limit_cut", store.NO_VERDICT, store.NO_TEXT,
-                     store.READ_AS_RECEIPT, store.CAME_BEFORE)
+                     store.READ_AS_RECEIPT, store.CAME_BEFORE, store.MAY_BE_ABOUT)
 
 
 # How many postings stored or left out without their text a day's board checks ask for, and where they keep their place:
@@ -2354,8 +2354,9 @@ def _listed_as(conn, company: str, title: str) -> set[tuple[str, str]]:
 
 def _attach_by_link(conn, found: list[sources.Posting], ts: str, key: str, cfg: dict[str, Any]) -> None:
     """Link each job you added to the board's posting at its own link: that's the same posting, whatever you called it and
-    whatever has come of it since. Its status stays, so one you passed on doesn't come back as new. A link several of the
-    board's postings share, as to a page of all its openings, takes the one title that's the same."""
+    whatever has come of it since. Its status stays, so one you passed on doesn't come back as new. A link says so by itself only
+    where it's that posting's alone (_its_own_link). One to a page of all the board's openings brings each opening
+    that comes up there, so it takes only the title that's the same."""
     from . import postings  # Here, since postings adds a job through this module.
 
     added: dict[str, list[Any]] = {}
@@ -2371,10 +2372,24 @@ def _attach_by_link(conn, found: list[sources.Posting], ts: str, key: str, cfg: 
     for link, ones in at.items():
         rows = added[link]
         for posting in ones:
-            row = next((row for row in rows if norm_title(row["title"]) == norm_title(posting.title)), rows[0] if len(ones) == 1 and rows else None)
+            row = next((row for row in rows if norm_title(row["title"]) == norm_title(posting.title)),
+                       rows[0] if len(ones) == 1 and rows and _its_own_link(posting) else None)
             if row:
                 rows.remove(row)
                 _link(conn, row, posting, ts, key, cfg)
+
+
+def _holds_id(link: str, source_id: str) -> bool:
+    """Whether a link has a posting's id in it, as a board's link to one posting does."""
+    start = "" if source_id.startswith("/") else r"(?<![\w-])"  # A Workday one's id is the end of its link's path.
+    return bool(source_id) and re.search(rf"{start}{re.escape(source_id)}(?![\w-])", link) is not None
+
+
+def _its_own_link(posting: sources.Posting) -> bool:
+    """Whether a posting's link is to it alone, not to a page of all its board's openings: it has the posting's id in it, or its
+    title, as Recruitee's and Teamtailor's do."""
+    page = norm_title(unquote(urlparse(posting.url).path).rpartition("/")[2].replace("_", " "))
+    return _holds_id(posting.url, posting.source_id) or f" {norm_title(posting.title) or '?'} " in f" {page} "
 
 
 def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool = False, how: str = "", fresh: dict[tuple[str, str], Any] | None = None) -> bool:
@@ -2425,7 +2440,7 @@ def meet_again(conn, company: str, title: str, location: str, url: str = "") -> 
     spelled, names = _spellings(conn, "rejected", company)
     same = [(row["source_key"], row["source_id"]) for row in conn.execute(
         f"SELECT source_key, source_id, title, location FROM rejected WHERE {spelled} AND title IS NOT NULL", names).fetchall()
-        if re.search(rf"(?<![\w-]){re.escape(row['source_id'])}(?![\w-])", url)
+        if _holds_id(url, row["source_id"])
         or (norm_title(row["title"]) == norm_title(title) and (alone or nearby.same_town(location, row["location"] or "")))]
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", same)
 
