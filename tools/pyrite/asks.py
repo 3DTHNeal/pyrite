@@ -7,6 +7,7 @@ posting out. It only marks one, with the sentence (`quality.scam_signs`).
 """
 import re
 from collections.abc import Iterator
+from functools import lru_cache
 from typing import NamedTuple
 
 MONEY, PAPERS = "Asks you for money", "Asks for your bank details or ID before a job"
@@ -323,13 +324,22 @@ def _papers(said: str, around: str) -> re.Match[str] | None:
     return None
 
 
-def asked(text: str) -> list[Ask]:
+# A word one of the patterns above can't do without, looked for first, since few sentences of a posting have any.
+_OF_MONEY = re.compile(rf"[$€£]|dollars|usd|euros|sterling|{_FEE}|{_WAYS}|money|funds|cost|balance|cash|pay|buy|purchase|order|get your"
+                       r"|card|wire|\bsum\b|amount", re.I)
+_OF_PAPERS = re.compile(r"bank|routing|card|social|\bssn|maiden|passport|licen[sc]e|\bids?\b|identification|cvv", re.I)
+
+
+@lru_cache(maxsize=20000)
+def asked(text: str) -> tuple[Ask, ...]:
     """The first of each kind of asking in a posting's text, with where it is. An employer's warning of frauds who ask is none."""
     found: dict[str, Ask] = {}
     before = ""
     for start, said in _sentences(text):
-        for what, look in ((MONEY, _money(said)), (PAPERS, _papers(said, before if len(before) < 60 else ""))):
-            if look and what not in found and not a_warning(text, start, start + len(said)):
+        money = _money(said) if MONEY not in found and _OF_MONEY.search(said) else None
+        papers = _papers(said, before if len(before) < 60 else "") if PAPERS not in found and _OF_PAPERS.search(said) else None
+        for what, look in ((MONEY, money), (PAPERS, papers)):
+            if look and not a_warning(text, start, start + len(said)):
                 found[what] = Ask(what, start + look.start(), start + look.end())
         before = said
-    return [found[what] for what in (MONEY, PAPERS) if what in found]
+    return tuple(found[what] for what in (MONEY, PAPERS) if what in found)
