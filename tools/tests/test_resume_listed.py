@@ -153,7 +153,7 @@ class Read(unittest.TestCase):
                     text = (f"{TOP}EXPERIENCE\n\n{order.format(title='Line Cook', employer='Contoso Diner', dates=dates)}\n"
                             f"{order.format(title='Host', employer='Fabrikam Grill', dates=dates.replace('2021', '2019').replace('June 2019', 'May 2017').replace('06/2019', '05/2017'))}")
                     found = read(text).listed
-                    self.assertEqual(found, resumelist.Listed(["Line Cook · Contoso Diner · Jun 2019 – May 2021", "Host · Fabrikam Grill · May 2017 – May 2019"]))
+                    self.assertEqual(found, resumelist.Listed(["Title: Line Cook · Employer: Contoso Diner · Jun 2019 – May 2021", "Title: Host · Employer: Fabrikam Grill · May 2017 – May 2019"]))
 
     def test_a_job_read_isnt_left_over_too(self):
         for job in ("Line Cook (Full-time)\nContoso Diner · Dayton, OH\nJune 2019 – May 2021 · 1 yr 11 mos\n", "Contoso Diner (2 years)\nLine Cook, June 2019 – May 2021\n",
@@ -183,12 +183,12 @@ class Read(unittest.TestCase):
     def test_each_job_and_degree_as_read(self):
         found = read(f"{TOP}{JOBS.format('- Cooked.')}\nHost\nFabrikam Grill, Dayton, OH\n2012 - 2014\n- Seated guests.\n\n"
                      "Education\nState University\nB.S. Biology, May 2014\n\nDayton High School\nDiploma, 2010\n").listed
-        self.assertEqual(found, resumelist.Listed(["Line Cook · Contoso Diner · Jun 2015 – May 2021", "Host · Fabrikam Grill · 2012 – 2014"],
+        self.assertEqual(found, resumelist.Listed(["Title: Line Cook · Employer: Contoso Diner · Jun 2015 – May 2021", "Title: Host · Employer: Fabrikam Grill · 2012 – 2014"],
                                                   ["State University, B.S. Biology, May 2014", "Dayton High School, Diploma, 2010"], []))
 
     def test_what_wasnt_found_is_said(self):
         found = read(f"{TOP}Experience\nContoso Diner, Dayton, OH     2012 – 2014\n- Cooked.\n").listed
-        self.assertEqual(found.jobs, ["no title read · Contoso Diner · 2012 – 2014"])
+        self.assertEqual(found.jobs, ["Title: none read · Employer: Contoso Diner · 2012 – 2014"])
 
     def test_a_job_under_education_is_no_degree(self):
         found = read(f"{TOP}Education\nB.S. Biology, State University, 2014\n\nFry Cook, Contoso Diner, 2015 - 2018\n- Fried.\n").listed
@@ -200,8 +200,8 @@ class Read(unittest.TestCase):
                                                        "Cook\n" * times), 200)
 
     def test_the_command_prints_it(self):
-        told = resumelist.said(resumelist.Listed(["Host · Fabrikam Grill · 2012 – 2014"], [], ["Cook, 2010 (at the top)"], ["CPR, 2010 - 2012 (under Certifications)"]))
-        self.assertEqual(told, ["Read 1 job:", "  Host · Fabrikam Grill · 2012 – 2014", "Read no degrees or schools.",
+        told = resumelist.said(resumelist.Listed(["Title: Host · Employer: Fabrikam Grill · 2012 – 2014"], [], ["Cook, 2010 (at the top)"], ["CPR, 2010 - 2012 (under Certifications)"]))
+        self.assertEqual(told, ["Read 1 job:", "  Title: Host · Employer: Fabrikam Grill · 2012 – 2014", "Read no degrees or schools.",
                                 "In sections of volunteer work, certificates, projects and the like, which aren't read as jobs:", "  CPR, 2010 - 2012 (under Certifications)",
                                 "In none of those, though it has a date, a length of time, a school or a degree. Check whether it's a job or a degree that was missed:",
                                 "  Cook, 2010 (at the top)"])
@@ -216,7 +216,7 @@ class OwnHeadings(unittest.TestCase):
                         "Host     2012 – 2014\nFabrikam Grill, Dayton, OH"):
                 with self.subTest(heading=heading, job=job):
                     found = read(f"{TOP}{heading}\n\n{job}\n- Seated guests.\n")
-                    self.assertEqual((found.listed.jobs, found.listed.left), (["Host · Fabrikam Grill · 2012 – 2014"], []))
+                    self.assertEqual((found.listed.jobs, found.listed.left), (["Title: Host · Employer: Fabrikam Grill · 2012 – 2014"], []))
                     self.assertTrue(any(note.startswith(f"Read {heading!r} as your Experience section") for note in found.notes), found.notes)
 
     def test_what_may_be_an_employer_or_another_section_is_named_instead(self):

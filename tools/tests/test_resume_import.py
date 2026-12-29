@@ -166,6 +166,25 @@ class Layouts(Tmp):
             + [resumeimport.Line("Ran the lab.", bullet=True)])
         self.assertIn("### Umbrella Labs\n#### Lead Engineer | Springfield, IL | Feb 2020 – Present\n- Ran the lab.", found.text)
 
+    def test_a_line_that_says_something_with_its_years_is_kept_as_written(self):
+        """Its years were cut out and put at its end, which left "12 credits in, including Laser Therapy, 2025 – 2026" on the resume."""
+        def entry(line, section="Volunteer"):
+            text = resumeimport.convert([resumeimport.Line(t) for t in ("Sam Doe", "sam@example.com", section, line)]).text
+            return text.rstrip().rpartition("\n- ")[2]
+        for line in ("12 credits in 2025–2026, including Laser Therapy (March 2026)", "Give Kids A Smile Day, Dane County, 2019 – 2025: cleanings for about 30 children each year.",
+                     "Coached a youth soccer team of twelve from 2019 to 2021.", "Food Bank of Erie, driver from 2019 to 2021", "Meals on Wheels (Dane County, 2019 – 2021)",
+                     "Treasurer 2019 – 2021, secretary 2022 – 2023", "2019 – 2021: ran the book sale", "Ran the 2019 – 2021 book sale"):
+            for section in ("Volunteer", "Education", "Certifications"):
+                with self.subTest(line, section=section):
+                    self.assertEqual(entry(line, section), line)
+        # Years of their own go at the end, as they did: those that end the line, and those a bar or a gap sets apart.
+        for line, want in (("Food Bank, Dayton, OH, Jan 2019 - Dec 2021", "Food Bank, Dayton, OH, Jan 2019 – Dec 2021"), ("Food Bank 2019-2021", "Food Bank, 2019 – 2021"),
+                           ("Food Bank (2019 - present)", "Food Bank, 2019 – Present"), ("BS Nursing\tState University\t2015 - 2019", "BS Nursing, State University, 2015 – 2019"),
+                           ("2015 - 2019 | BS Nursing, State University", "BS Nursing, State University, 2015 – 2019"), ("Food Bank | 2019 – 2021 | Driver", "Food Bank, Driver, 2019 – 2021"),
+                           ("Food Bank - 2019 to 2021.", "Food Bank, 2019 – 2021")):
+            with self.subTest(line):
+                self.assertEqual(entry(line), want)
+
     def test_two_names_with_no_title_word_are_a_guess_it_names(self):
         found = resumeimport.convert([resumeimport.Line(t) for t in (
             "Sam Doe", "sam@example.com", "Work History", "Hooli", "Growth Hacker Extraordinaire  2019 - 2021")])
@@ -493,6 +512,45 @@ class PlainText(Tmp):
                     self.assertIn(f"### {name}\n#### {title} |{place}| 2010 – 2016\n- Did it.", found.text)
                     if not name.endswith("Guard") and " at " not in job and not job.startswith(f"{title}  "):
                         self.assertTrue(any(f"Guessed {name!r} is the employer" in note for note in found.notes), found.notes)
+
+    def test_whichever_of_two_names_is_the_employer_the_guess_is_said(self):
+        """Neither is a title Pyrite knows. "Phlebotomist, dates" over its employer was read the wrong way round, and nothing said so."""
+        one, two = "Phlebotomist", "Sonographer"
+        jobs = {
+            "dates by the title": "{title}\t{dates}\n{org}, {town}", "a bar": "{title} | {dates}\n{org} | {town}", "a town of its own": "{title}\t{dates}\n{org}\n{town}",
+            "dates under the title": "{title}\n{dates}\n{org}, {town}", "the title over it": "{title}\n{org}, {town}\n{dates}", "one line": "{title} | {org} | {town} | {dates}",
+            "dates by the employer": "{org}\t{dates}\n{title}", "its town too": "{org}, {town}\t{dates}\n{title}", "the employer over it": "{org}, {town}\n{title}\t{dates}",
+            "each on a line": "{org}\n{title}\n{dates}", "the town by the title": "{org}\t{dates}\n{title}, {town}"}
+        for name, layout in jobs.items():
+            for first, second in (("Maple Ridge Family Dental", "Harbor County Hospital"), ("Quill Partners", "City of Quillmesh"), ("Contoso, Inc.", "The Fabrikam")):
+                with self.subTest(name, first=first):
+                    text = "\n\n".join(layout.format(title=title, org=org, town="Dayton, OH", dates=dates) + "\n- Did it." for title, org, dates in (
+                        (one, first, "March 2021 – October 2026"), (two, second, "June 2018 – February 2021")))
+                    found = self.draft(text + "\n")
+                    rows = [row.split(" | ")[0].removesuffix(" |") for row in found.text.splitlines() if row.startswith(("### ", "#### "))]
+                    self.assertEqual(rows, [f"### {first}", f"#### {one}", f"### {second}", f"#### {two}"], found.text)
+                    for org, title in ((first, one), (second, two)):
+                        self.assertEqual(len([note for note in found.notes if note.startswith("Guessed ") and org in note and repr(title) in note]), 1, found.notes)
+
+    def test_with_nothing_to_tell_two_names_by_the_guess_goes_by_the_place_and_the_jobs_before(self):
+        for text, employer in (("Phlebotomist     2018 – 2021\nQuillmesh, Dayton, OH", "Quillmesh"), ("Phlebotomist, Dayton, OH\nQuillmesh     2018 – 2021", "Phlebotomist"),
+                               ("Quillmesh     2018 – 2021\nPhlebotomist", "Quillmesh"),
+                               ("Cashier     2021 – 2024\nContoso\n- Did it.\nPhlebotomist     2018 – 2021\nQuillmesh", "Quillmesh"),
+                               ("Contoso     2021 – 2024\nCashier\n- Did it.\nQuillmesh     2018 – 2021\nPhlebotomist", "Quillmesh"),
+                               ("Cashier     2021 – 2024\nContoso\n- Did it.\nPhlebotomist     2018 – 2021\nThomas Cook", "Thomas Cook"),
+                               ("Phlebotomist     2018 – 2021\nThomas Cook", "Phlebotomist")):
+            with self.subTest(text):
+                found = self.draft(text + "\n- Did it.\n")
+                self.assertIn(f"### {employer}", found.text)
+                self.assertTrue(any(note.startswith(f"Guessed {employer!r} is the employer") for note in found.notes), found.notes)
+
+    def test_a_job_whose_title_is_known_says_nothing(self):
+        for text in ("Registered Nurse     2018 – 2021\nQuillmesh, Dayton, OH", "Quillmesh     2018 – 2021\nRegistered Nurse, Dayton, OH", "Quillmesh, Dayton, OH\nAccounting Clerk     2018 – 2021",
+                     "Quillmesh     2018 – 2021\nBilingual Receptionist", "Quillmesh Dental     2018 – 2021\nPersonal Driver", "Registered Nurse at Quillmesh, Inc.     2018 – 2021"):
+            with self.subTest(text):
+                found = self.draft(f"Contoso, Reno, NV\nCashier     2021 – 2024\n- Did it.\n{text}\n- Did it.\n")
+                self.assertRegex(found.text, r"### Quillmesh.*\n#### (?:Registered Nurse|Accounting Clerk|Bilingual Receptionist|Personal Driver) \|")
+                self.assertEqual([note for note in found.notes if "Guessed" in note], [])
 
     def test_an_everyday_title_is_still_a_title_beside_another(self):
         found = self.jobs("Harbor Diner, Toledo, OH\nCrew Lead, Forklift Driver     2016 – 2019\n- Did it.\nLine Cook     2014 – 2016\n- Cooked.\n")
@@ -1510,7 +1568,7 @@ class Columns(Tmp):
     def test_a_line_left_in_a_job_that_could_be_its_employer_is_named(self):
         said = "Read {!r} as part of {!r} at {!r}. If it's another employer, this job is under the wrong one."
         # Two jobs at once, the first with a title the import doesn't know: the second's dates fall within the first's.
-        rows = [*self.TOP.splitlines(), "EXPERIENCE", "Phlebotomist          2010 – Present", "Quillmesh Labs", "• Drew blood", "Office Manager          2014 – 2018",
+        rows = [*self.TOP.splitlines(), "EXPERIENCE", "Phlebotomist          2010 – Present", "Quillmesh", "• Drew blood", "Office Manager          2014 – 2018",
                 "Contoso Prints", "• Ran the desk"]
         found = self.read("", "\n".join(rows).encode())
         self.assertIn("Contoso Prints\n- Ran the desk\n", found.text)
