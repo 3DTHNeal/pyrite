@@ -7,3 +7,4 @@
 - An interview you logged by hand under **Work search**, on any day since you applied, settles the notice that it has no day on record.
 - A company's last contact is the day you reached out, not the day you logged it.
 - **Use this rule**, pressed after a lookup in the evening, records the day here and not the day in UTC, which may be tomorrow's.
+- With fewer than five skill terms in a posting, the share your resume uses is shown without advice, on **Ready to send** and under **Documents**. One term more or less moved it past either end.

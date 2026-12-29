@@ -6029,6 +6029,19 @@ function approveTerms(job, beside = []) {
   return holder;
 }
 
+// The fewest skill terms a posting must have before the share of them is worth acting on, the same as the assay's
+// (checks.OVERLAP_MIN_TERMS): of three, one more or less is a third.
+const OVERLAP_MIN_TERMS = 5;
+
+// Whether the share has advice with it, and what that says when it's too high or too low.
+function overlapAdvice(overlap) {
+  // A check from before `wanted` was kept has none.
+  const judged = (overlap.wanted ?? (overlap.covered || []).length + (overlap.missing || []).length) >= OVERLAP_MIN_TERMS;
+  return { judged, band: !judged ? ""
+    : overlap.pct > 85 ? " That's high enough to read as copied from the posting, which screeners now mark down: aim for 60 to 80%."
+    : overlap.pct < 40 ? " Below about 40%, a filter on skills may not pick it up." : "" };
+}
+
 // How much of the posting's skill terms the resume uses, under the resume itself.
 function overlapNote(job) {
   const overlap = (job.check_result || {}).overlap;
@@ -6036,9 +6049,7 @@ function overlapNote(job) {
   const missing = overlap.missing.length ? ` Not on the resume: ${overlap.missing.join(", ")}.` : "";
   const pct = overlap.pct;
   // Once sent, the figure is a fact about what the company has, and advice to change it can't be acted on.
-  const band = job.frozen ? ""
-    : pct > 85 ? " That's high enough to read as copied from the posting, which screeners now mark down: aim for 60 to 80%."
-    : pct < 40 ? " Below about 40%, a filter on skills may not pick it up." : "";
+  const band = job.frozen ? "" : overlapAdvice(overlap).band;
   const uses = job.frozen ? "The resume sent uses" : "The resume uses";
   return h("p", { class: "muted" }, `${uses} ${pct}% of the skill terms in this posting.${job.frozen ? "" : missing}${band}`);
 }
