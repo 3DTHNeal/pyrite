@@ -88,7 +88,9 @@ SCAM_TEXT = (
     # Only a check sent to you counts. Depositing checks is ordinary work in accounts payable, and a check you get for a
     # referral or a home office is a benefit, unless you're to deposit it or spend it.
     ("Sends you a check to deposit", re.compile(
-        r"\b(?:we(?:['’]ll| will)? (?:send|mail|issue|overnight) you a (?:check|cheque)(?! (?:each|every|once a)\b)"
+        r"\b(?:we(?:['’]ll| will)? (?:send|mail|issue|overnight) you a (?:check|cheque)"
+        # One on every payday is your pay, unless what comes after says what to do with it.
+        r"(?! (?:each|every|once a)\b(?![^\n]{0,160}\b(?:(?<!direct )deposit|cash|buy|purchase|wire|forward|keep)\b))"
         r"|you(?:['’]ll| will) (?:receive|get) a (?:check|cheque) (?=(?:to|for|that you)\b)"
         r"(?=[^.!?\n]{0,120}\b(?:(?<!direct )deposit|cash|purchase|buy|wire|forward|transfer)"
         # Or the sentence after it says what to do with it: "Deposit it and send the rest".

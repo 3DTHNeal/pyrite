@@ -301,6 +301,10 @@ ORDINARY = (
     "Fees for the license ($75) come back to you after 30 days.",
 )
 ASKING = (
+    "We will send you a check every week to deposit. Keep $300 as your pay and send the rest to the decal installer.",
+    "Car wrap drivers wanted: we will mail you a check each week, deposit it with your phone and pay the installer in cash.",
+    "Mystery shopper: we will send you a check every Monday. Cash it and buy gift cards at the store on your list.",
+    "We will send you a check each week to buy equipment for your home office from our vendor.",
     "Before we book your interview, we ask each person for a $30 screening payment.",
     "Put $75 down for your kit and we'll post it the same day.",
     "The company laptop ships after your $99 insurance payment clears.",
@@ -460,7 +464,7 @@ DUTIES = (
     "We'll text you to set up your interview.",
     "You'll text customers and chat with them on WhatsApp.",
     "Ability to pay close attention to fees, charges and deposits.",
-    "We send you a check each Friday; deposit it at any branch.",
+    "We mail you a check every two weeks, or you can choose direct deposit.",
     "We send a check for your laptop costs each spring.",
     "Applicants need a reliable phone and internet at home.",
     "The home office stipend of $500 comes in your first check.",
