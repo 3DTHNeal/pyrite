@@ -179,11 +179,20 @@ class FirstRun(unittest.TestCase):
             said = page.evaluate("""() => {
                 const draw = (jobs, find) => { state.jobs = jobs; $("radar-search").value = find; renderRadar(); return $("radar").innerText; };
                 const job = { id: 1, status: "passed", company: "Acme", title: "Engineer", promoted: [], rank: 1, score: 1 };
-                return [draw([job], ""), draw([{ ...job, status: "new" }], "zebra")];
+                const watched = state.sources;
+                state.sources = [{ source_key: "greenhouse:acme" }];
+                const found = [draw([job], ""), draw([{ ...job, status: "new" }], "zebra")];
+                state.sources = [{ source_key: "inbox:gmail" }];  // Mail is no board.
+                found.push(draw([job], ""));
+                state.sources = watched;
+                return found;
             }""")
             return shown, adding, said
 
-        shown, adding, (none_left, filtered) = self.browse(look)
+        shown, adding, (none_left, filtered, no_board) = self.browse(look)
+        self.assertIn("The next board check adds any new ones.", none_left)
+        self.assertIn("No postings left to look at.", no_board)
+        self.assertNotIn("next board check", no_board)
         self.assertIn("No postings yet.", shown["radar"])
         self.assertNotIn("No prospects match", shown["radar"])
         self.assertNotIn("Priority", shown["radar"])  # Nothing to sort or explain yet.
@@ -191,6 +200,22 @@ class FirstRun(unittest.TestCase):
         self.assertIn("Nothing here yet.", shown["pipeline"])
         self.assertIn("No postings left to look at.", none_left)
         self.assertIn("No prospects match.", filtered)
+
+    def test_where_you_work_waits_for_the_boards_only_until_theyve_been_read(self):
+        def look(page, base):
+            page.route("**/api/profile/draft", lambda route: route.fulfill(status=400, json={"error": "Not now."}))
+            page.goto(f"{base}/#profile/where")
+            section, said = "section[aria-label='Your prospects']", []
+            page.wait_for_function("() => state && state.jobs")
+            page.wait_for_selector(section)
+            for run in (None, {"stats": {}}):
+                page.evaluate("(run) => { state.last_run = run; renderProfile(); }", run)
+                said.append(page.inner_text(section))
+            return said
+        before, after = self.browse(look)
+        self.assertIn("No prospects to count yet. Once Pyrite has read the boards", before)
+        self.assertIn("No prospects to count yet.", after)
+        self.assertNotIn("Once Pyrite has read", after)
 
     def test_a_link_followed_as_profile_draws_itself_isnt_undone(self):
         # Profile drawing itself between the address changing and the page following it wrote its own address back.

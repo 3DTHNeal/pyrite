@@ -1,7 +1,10 @@
 ### Fixed
 
 - **Work search**, left open, reads the record again when a job changes and when the day turns, so an interview you've just dated, or a new week, shows without leaving the tab. While you're in one of its forms, that waits.
-- With a first day of your claim that's still to come, **Work search** calls no week short or met and keeps what you've done in sight, and the rail has no count against the rule.
+- With a first day of your claim in a week still to come, **Work search** calls no week short or met and keeps what you've done in sight, and the rail has no count against the rule.
+- **Work search** says your claim begins, not began, until its first day. What you did earlier that week is listed under the week as not counted. It was left out of sight.
+- **I applied**, undone and pressed again the same day, is back on the work search record. If you had taken the application off the record before the undo, it stayed off without a word.
+- An interview you took off the work search record stays off when you put its round later that day and add another. It counted until the later time came.
 - An application you took off the work search record stays off when you change the day you applied. It came back on the new day without a word.
 - Recording an application, changing its day or logging **Reached out** says when you also logged the same under **Work search** that day, since both count. It was said only when you logged the one by hand second, and never for a contact.
 - An interview you logged by hand under **Work search**, on any day since you applied, settles the notice that it has no day on record.
@@ -17,3 +20,10 @@
 - The achievement builder says drafts are asked to keep where a result was measured, since nothing blocks one that leaves it out.
 - Your first week says that a reply shows on To do for you to log, rather than moving its job by itself.
 - A job you pass or send while a Claude run or a batch is going is left out of its counts. It was counted as a posting that couldn't be judged and is still on the radar, or as a draft tailored.
+- A batch stopped, or at your limit, between two tries at a draft counts that draft once, as waiting for the next run. It counted as tailored as well.
+- **Remove** on an application says when its activities come off your work search record with it.
+- **Save as a spreadsheet** for your applications refuses a day typed in part. It saved every application, as if the day were empty.
+- With no database there, **Put back** no longer says that a copy of it is made first.
+- A draft sent from another window is no longer read out as checked again and passing.
+- With no job board watched, an empty **Prospects** no longer says what the next board check adds. **Where you'll work** stops saying that the boards are still to be read once they have been.
+- **Settings** › **Claude** names the service Claude Code sends to, when that isn't Anthropic.

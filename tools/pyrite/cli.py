@@ -1254,12 +1254,17 @@ def _week_text(week: dict[str, Any], rule: dict[str, Any]) -> list[str]:
     start, end = date.fromisoformat(week["start"]), date.fromisoformat(week["end"])
     mark = "this week" if week["current"] else ("met" if week["met"] else ("short" if week["judged"] else ""))
     lines = [f"{start:%a %b} {start.day} to {end:%a %b} {end.day}: {worksearch.week_line(week)}" + (f" ({mark})" if mark else "")]
-    for item in week["activities"]:
+
+    def listed(item: dict[str, Any]) -> str:
         day = date.fromisoformat(item["day"])
         who = ", ".join(part for part in (item["employer"], item["position"]) if part)
         by = f"job {item['job_id']}, {item['id']}" if item["job_id"] else item["id"].replace("logged-", "logged #")
-        lines.append(f"  {day:%a %b} {day.day}  {item['label']}" + (f": {words.plain(who)}" if who else "")
-                     + (f" ({words.plain(item['result'])})" if item["result"] else "") + f"  [{by}]")
+        return (f"  {day:%a %b} {day.day}  {item['label']}" + (f": {words.plain(who)}" if who else "")
+                + (f" ({words.plain(item['result'])})" if item["result"] else "") + f"  [{by}]")
+
+    lines += [listed(item) for item in week["activities"]]
+    if week["before_claim"]:
+        lines += ["  Not counted, from before the first day of your claim:", *(listed(item) for item in week["before_claim"])]
     return lines
 
 
@@ -1343,7 +1348,9 @@ def cmd_worksearch(args, conn):
         print(f"The rule{state}: {rule['per_week']} activities a week{mix}, weeks starting "
               f"{rule['week_starts'].capitalize()}." + (
                   " Set claim_start under [work_search] to count from your claim." if not rule["claim_start"]
-                  else "" if found["claim_began"] else f" No week is held to it before your claim begins, on {rule['claim_start']}."))
+                  else "" if found["claim_began"]
+                  else f" Your claim begins on {rule['claim_start']}, and this week counts from that day." if found["weeks"][0]["judged"]
+                  else f" No week is held to it before your claim begins, on {rule['claim_start']}."))
         if found["found_else"]:
             print(words.plain(found["found_else"]))
     for week in found["weeks"][:args.weeks]:

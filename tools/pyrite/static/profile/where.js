@@ -130,7 +130,7 @@ profileStep("where", {
     function showProspects() {
       const found = last && last.prospects;
       if (!found) {
-        fill(counted, h("p", { class: "muted" }, "No prospects to count yet. Once Pyrite has read the boards, this shows how each change moves them."));
+        fill(counted, h("p", { class: "muted" }, `No prospects to count yet.${state?.last_run ? "" : " Once Pyrite has read the boards, this shows how each change moves them."}`));
         return;
       }
       if (!found.total) {

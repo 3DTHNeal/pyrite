@@ -992,8 +992,27 @@ class Page(Second, support.OnThePage):
             self.panel(page).locator("button", has_text="Put back").click()
             page.locator(".toast", has_text="Put back").wait_for()
             return dialogs
-        self.assertIn("Put back the copy from", self.on_page(look, "#profile/workspace")[0])
+        asked, = self.on_page(look, "#profile/workspace")
+        self.assertRegex(asked, r"^Put back the copy from .*\? Everything since then leaves the database, after a copy of it as it is now is made")
         self.assertTrue((self.root / backup.FOLDER / made["name"]).is_file())
+
+    def test_with_no_database_put_back_promises_no_copy_of_it(self):
+        backup.make(self.root)
+
+        def look(page, dialogs):
+            def gone(route):
+                about = route.fetch().json()
+                route.fulfill(json={**about, "database": {**about["database"], "exists": False}})
+            page.route("**/api/profile/workspace", gone)
+            page.reload()
+            copies = page.locator("section[aria-label='Copies']")
+            copies.locator("text=no data/pyrite.db").wait_for()
+            copies.locator("button", has_text="Put back").first.click()
+            return dialogs, copies.inner_text()
+        (asked,), shown = self.on_page(look, "#profile/workspace", accept=False)
+        self.assertTrue(asked.endswith("? There's no data/pyrite.db now, so no copy of it is made first."), asked)
+        self.assertNotIn("copies the database as it is first", shown)
+        self.assertIn("Put back is refused while a run is going", shown)
 
 
 if __name__ == "__main__":

@@ -97,6 +97,8 @@ async function workSearchChanged() {
 }
 
 const activities = (n) => `${n} ${n === 1 ? "activity" : "activities"}`;
+// Every activity a week shows: those counted, and those from before a claim that began in it.
+const weekItems = (w) => [...w.before_claim, ...w.activities];
 const weekRange = (w) => `${dayName(w.start)} to ${dayName(w.end)}`;
 
 // How a week stands, as a few words: "3 of 5 activities, 1 of 2 with employers, 0 of 1 not with employers". Past what
@@ -131,6 +133,7 @@ function workTiles(data) {
   const judged = w.judged;
   const tile = (value, label, sub) => h("div", { class: "kpi" },
     h("span", { class: "value" }, value), h("span", { class: "label" }, label), h("span", { class: "sub" }, sub));
+  const early = data.weeks.reduce((sum, week) => sum + week.before_claim.length, 0);
   const unjudged = !w.needed ? "No weekly number set" : data.rule.claim_start ? "Held to the rule once your claim begins" : "Held to the rule once your claim's first day is set";
   return h("div", { class: "info-tiles" },
     tile(judged ? `${w.count} / ${w.needed}` : String(w.count), "Activities this week",
@@ -138,8 +141,8 @@ function workTiles(data) {
     tile(judged && w.contacts_needed ? `${w.contacts} / ${w.contacts_needed}` : String(w.contacts), "With employers", "Applications, contacts and interviews"),
     judged && w.others_needed ? tile(`${w.others} / ${w.others_needed}`, "Not with employers", "Workshops, tests, posts and the like") : null,
     judged ? tile(dayName(w.end), "Week ends", w.days_left ? `${plural(w.days_left, "day")} left after today` : "Today is the last day") : null,
-    tile(String(data.totals.activities), "On record", data.rule.per_week && data.claim_began
-      ? `${plural(data.totals.met, "past week")} met, ${data.totals.short} short` : "In the weeks below"));
+    tile(String(data.totals.activities), "On record", (data.rule.per_week && data.claim_began
+      ? `${plural(data.totals.met, "past week")} met, ${data.totals.short} short` : "In the weeks below") + (early ? `, and ${early} from before your claim` : "")));
 }
 
 // Jobs moved to Interviewing with no round on record. An interview counts on its round's day, so these count nothing
@@ -360,7 +363,7 @@ function workResearch(data) {
 function workLogPanel(data) {
   const off = !data.editable;
   // One the weeks no longer list, as one from before a claim's new first day, stays open with what you typed.
-  const editing = workEditing && (data.weeks.flatMap((w) => w.activities).find((a) => a.id === workEditing) || workChanging);
+  const editing = workEditing && (data.weeks.flatMap(weekItems).find((a) => a.id === workEditing) || workChanging);
   const item = editing || { day: localToday(), kind: "application", employer: "", position: "", method: "", contact: "", result: "", note: "" };
   const error = h("p", { class: "error", role: "alert" });
   const said = h("p", { class: "muted", "aria-live": "polite" });
@@ -457,13 +460,16 @@ function workRow(item, data) {
 
 function workWeek(week, data) {
   const key = week.start;
-  const open = workOpen.has(key) || (!workOpen.size && week.current) || Boolean(workEditing && week.activities.some((a) => a.id === workEditing));
+  const open = workOpen.has(key) || (!workOpen.size && week.current) || Boolean(workEditing && weekItems(week).some((a) => a.id === workEditing));
+  const early = week.before_claim.length > 0;
+  const table = (items) => h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+    h("thead", {}, h("tr", {}, ["When", "Activity", "Employer or event", "Position", "How", "Contact", "Result", "From"].map((c) => h("th", {}, c)))),
+    h("tbody", {}, items.map((item) => workRow(item, data)))));
   const root = h("details", { class: "panel work-week", open },
     h("summary", {}, h("span", { class: "industry-name" }, weekRange(week)), h("span", { class: "muted" }, weekLine(week)), weekPill(week)),
-    week.activities.length ? h("div", { class: "table-wrap" }, h("table", { class: "grid" },
-      h("thead", {}, h("tr", {}, ["When", "Activity", "Employer or event", "Position", "How", "Contact", "Result", "From"].map((c) => h("th", {}, c)))),
-      h("tbody", {}, week.activities.map((item) => workRow(item, data)))))
-      : h("p", { class: "muted" }, week.current ? "Nothing yet this week." : "Nothing on record this week."));
+    week.activities.length ? table(week.activities)
+      : h("p", { class: "muted" }, early ? "Nothing counted this week." : week.current ? "Nothing yet this week." : "Nothing on record this week."),
+    early ? [h("p", { class: "muted" }, `Not counted, from before the first day of your claim, ${shortDate(data.rule.claim_start)}:`), table(week.before_claim)] : null);
   root.addEventListener("toggle", () => { if (root.open) workOpen.add(key); else workOpen.delete(key); });
   return root;
 }
@@ -503,7 +509,8 @@ function renderWorkSearch() {
     workCalledOff(data),
     workRulePanel(data),
     workLogPanel(data),
-    h("h3", { class: "info-heading" }, data.claim_began ? "Each week of your claim" : "The last few weeks"),
+    // One week alone is the one your claim begins in, a day still to come or not.
+    h("h3", { class: "info-heading" }, data.claim_began || data.weeks.length === 1 ? "Each week of your claim" : "The last few weeks"),
     data.weeks.map((week) => workWeek(week, data)));
   // Drawn again while you're typing, you go on where you were.
   const same = had && $("worksearch-view").querySelector(`${had.tagName.toLowerCase()}[aria-label="${CSS.escape(had.getAttribute("aria-label"))}"]`);

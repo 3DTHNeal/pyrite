@@ -157,7 +157,7 @@ class ProfileWithAFileUnread(test_announce.InTheBrowser):
                 page.wait_for_selector(".profile-needs :text(\"profile/facts.md can't be read, since it isn't saved as UTF-8 text.\")")
                 self.assertIn("Save it as UTF-8", page.inner_text(".profile-needs"))
                 page.evaluate("() => { location.hash = '#profile/workspace'; }")
-                page.wait_for_selector("#profile-view :text('Put back copies the database as it is first')")
+                page.wait_for_selector("#profile-view :text('refused while a run is going')")
                 self.assertEqual(page.inner_text("#profile-error"), "")
         broke = []
         self.browse(look, "#todo")

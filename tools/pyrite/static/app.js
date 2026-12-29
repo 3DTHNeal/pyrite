@@ -1263,6 +1263,9 @@ function runClaudeHere() {
     ? h("button", { class: "btn dismiss", type: "button", title: button.title, onclick: () => button.click() }, RUNS.claude.idle) : null;
 }
 
+// Whether you watch any company's board, for what's said of the next check of them.
+const watchesBoards = () => state.sources.some((s) => !isMail(s));
+
 // To do with nothing on it, or nothing but setup's leftovers (`after`), in a search that hasn't got a job past
 // Prospects yet: what happens next, rather than "Nothing needs you", which reads as if nothing will.
 function firstSteps(after = false) {
@@ -1278,7 +1281,7 @@ function firstSteps(after = false) {
   // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
   const unread = state.last_run && !state.last_run.stats.postings
     ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
-  const boards = state.sources.some((s) => !isMail(s));
+  const boards = watchesBoards();
   // Said only of a run that's known to be set up, on and not paused. Where the schedule can't be read, nothing is promised.
   const runsDaily = (id) => !state.paused && (state.health?.checks || []).some((c) => c.id === id && c.timer);
   const said = !boards && !kept
@@ -1977,7 +1980,7 @@ function showProspects(show) {
 // all, or that what you've set hides them (#634).
 function noProspects(prospects, out) {
   if (prospects.length) return out.length ? "Your filters hide every posting here." : "No prospects match.";
-  if (state.jobs.length) return "No postings left to look at. The next board check adds any new ones.";
+  if (state.jobs.length) return `No postings left to look at.${watchesBoards() ? " The next board check adds any new ones." : ""}`;
   return ["No postings yet. ", inWords("Add one", () => $("add-open").click()), ", or ",
     inWords("choose companies", () => showTab("profile/companies")), " to watch and check their boards."];
 }
@@ -4584,7 +4587,8 @@ async function redrawKeeping(id) {
     now.scrollTop = kept.inside;
   }
   const job = state.jobs.find((j) => j.id === id);
-  if (job && job.check_result && panelDrawn.verdict !== before) announce(`This draft was checked again. ${await checkFound(id, was)}`);
+  // Once a job is sent its verdict goes, and nothing was checked.
+  if (job && job.verdict && panelDrawn.verdict !== before) announce(`This draft was checked again. ${await checkFound(id, was)}`);
 }
 
 const recheckButton = (job) => (job.can_recheck
@@ -4875,7 +4879,7 @@ async function undoApplied(job) {
 }
 
 async function removeJob(job) {
-  if (!window.confirm(`Remove ${job.company}: ${job.title}?\n\nIt and its timeline are deleted, as if you'd never added it. This can't be undone.`)) return;
+  if (!window.confirm(`Remove ${job.company}: ${job.title}?\n\nIt and its timeline are deleted, as if you'd never added it.${job.on_work_record ? " Its activities come off your work search record." : ""} This can't be undone.`)) return;
   try {
     await jobAction(job.id, { action: "remove" });
   } catch (err) {

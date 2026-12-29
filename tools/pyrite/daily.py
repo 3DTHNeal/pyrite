@@ -902,6 +902,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     if not drafts:
         return "Nothing is waiting to be tailored." + skipped
     ready, blocked, not_written, rewriting, left = [], [], [], [], 0
+    retrying: list[str] = []  # Drafts stopped after a blocked try, which wait for the next run, so aren't tailored yet.
     held_back = 0  # Drafts your limit left for the next run.
     waits = 0  # Drafts after what halted the batch.
     moved = 0  # Jobs you've passed, sent or finished yourself since.
@@ -924,6 +925,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         name = f"{job['company']} ({job['title']})"
         doing = f"Tailoring {index} of {len(drafts)}: {job['company']}"
         report(doing)
+        cut = budget.cut
         try:
             done = tailor(conn, cfg, job["id"], claude, deadline, lambda step, doing=doing: report(f"{doing}, {step}"), budget)
         except (ProfileChanged, UnreadableFile) as err:
@@ -965,11 +967,16 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         elif done:
             ready.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
-            blocked.append(name)
+            if budget.cut > cut:
+                retrying.append(name)
+            else:
+                blocked.append(name)
     # Only drafts Claude wrote count as tailored. "0 ready" is said only when there's nothing else to say.
-    parts = [f"{len(ready)} ready"] if ready or not (blocked or not_written or left or held_back or rewriting) else []
+    parts = [f"{len(ready)} ready"] if ready or not (blocked or retrying or not_written or left or held_back or rewriting) else []
     if blocked:
         parts.append(f"{len(blocked)} blocked by the assay ({', '.join(blocked)})")
+    if retrying:
+        parts.append(f"{len(retrying)} blocked on a try, with the next try left for the next run ({', '.join(retrying)})")
     if not_written:
         parts.append(f"{len(not_written)} not written since Claude failed ({', '.join(not_written)})")
     if left:
@@ -978,10 +985,10 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         parts.append(f"{waits} {'waits' if waits == 1 else 'wait'} for the next run")
     from . import spend  # Here, since spend reads this module's limits.
 
-    cut_short = f"{budget.said(cfg, 0, held_back + budget.cut)} " if budget.why else ""
+    cut_short = f"{budget.said(cfg, 0, held_back + len(retrying))} " if budget.why else ""
     waiting = len(drafts) - moved
     asked = waiting - left - held_back - waits - len(rewriting)
-    tailored = asked - len(not_written)
+    tailored = asked - len(not_written) - len(retrying)
     if rewriting:
         skipped = f" {left_to_rewrites(rewriting)}{skipped}"
     failing_all = bool(halted or (not_written and len(not_written) == asked and not budget.by_you))

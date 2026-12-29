@@ -209,6 +209,28 @@ class ARunOfClaudes(Runs):
         self.assertEqual((last["state"], last["by_you"], self.sent), ("done", True, 0))
         self.assertTrue(last["detail"].startswith("You stopped this run. 2 drafts wait for the next one. Tailored 1 of 3 waiting drafts: 1 ready."), last["detail"])
 
+    def test_a_batch_stopped_between_tries_counts_that_draft_once(self):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted', fit = 'strong' WHERE status = 'new'")
+        bad = [f"{self.draft}\n- Ran 77 rigs.\n"] * 9
+        self.stops_at("tailor", 1, tasks.TAILOR, bad)
+        name = store.get_job(self.conn, self.postings[0])
+        said = f"1 blocked on a try, with the next try left for the next run ({name['company']} ({name['title']}))."
+        self.assertTrue(self.go(tasks.TAILOR)["detail"].startswith(f"You stopped this run. 3 drafts wait for the next one. Tailored 0 of 3 waiting drafts: {said}"),
+                        tasks.latest(self.conn)[tasks.TAILOR]["detail"])
+
+    def test_one_you_passed_on_as_the_batch_stopped_waits_for_nothing(self):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted', fit = 'strong' WHERE status = 'new'")
+        real = daily.tailor
+
+        def passed_after(conn, cfg, job_id, *rest):
+            done = real(conn, cfg, job_id, *rest)
+            store.set_status(conn, job_id, "passed")
+            return done
+        self.stops_at("tailor", 1, tasks.TAILOR, [f"{self.draft}\n- Ran 77 rigs.\n"] * 9)
+        with mock.patch.object(daily, "tailor", side_effect=passed_after):
+            last = self.go(tasks.TAILOR)
+        self.assertTrue(last["detail"].startswith("You stopped this run. 2 drafts wait for the next one. Tailored 0 of 2 waiting drafts."), last["detail"])
+
     def test_one_pressed_as_a_draft_is_set_up_counts_as_made_during_it(self):
         """Between the batch's look and the draft's own first one, it was counted as tailored and never begun."""
         self.conn.execute("UPDATE jobs SET status = 'shortlisted', fit = 'strong' WHERE status = 'new'")

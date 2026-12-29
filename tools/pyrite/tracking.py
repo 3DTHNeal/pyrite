@@ -581,9 +581,10 @@ def undo(conn, job_id: int) -> str:
         _drop_rounds(conn, job_id, kept)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in UNDO_FIELDS)}, undo = NULL WHERE id = ?",
                  (*fields.values(), job_id))
-    if job["applied_at"] and fields["applied_at"]:
+    if job["applied_at"]:
         from . import worksearch  # Here, since it's built on modules that read this one.
-        worksearch.redated(conn, job_id, store.day_applied(job), store.day_applied(get_job(conn, job_id)))
+        # Unsent, it's no application you took off the record, so one you record later, on that day too, is on it.
+        worksearch.redated(conn, job_id, store.day_applied(job), store.day_applied(get_job(conn, job_id)) if fields["applied_at"] else None)
     if "down" in kept:
         conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (kept["down"]["job"], job_id))
         conn.executemany("UPDATE listings SET closed_at = ?, gone_by = ? WHERE source_key = ? AND source_id = ? AND job_id = ?",
