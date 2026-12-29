@@ -40,7 +40,7 @@ Your approved sources, minus the "Do not use" and "Unsupported" sections of `fac
 
 **Where one blocks:**
 
-- Under a block for a number or term, the job's panel quotes the fact a number most likely contradicts and names the honest ways past it: **Refresh resume** when Claude wrote the line and it isn't true, add it to your fact bank if it is (**Add it to your fact bank** opens Profile › Achievements with each blocked line written in as a fact, for you to make true and save, and isn't offered for a line your record goes against, though one that only shares words with a line under Unsupported keeps it), or write the line as your fact bank does, giving a sum's parts, such as "3 PhD students and 2 MSc theses", rather than the sum.
+- Under a block for a number or term, the job's panel quotes the fact a number most likely contradicts and names the honest ways past it: **Refresh resume** when Claude wrote the line and it isn't true, add it to your fact bank if it is (**Add it to your fact bank** opens Profile › Achievements with each blocked line written in as a fact, for you to make true and save, and isn't offered for a line your record goes against), or write the line as your fact bank does, giving a sum's parts, such as "3 PhD students and 2 MSc theses", rather than the sum.
 - Confirming a line can't clear a number or a term.
 
 ### Unsupported claims

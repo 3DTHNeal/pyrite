@@ -16,7 +16,7 @@ from pathlib import Path
 import support
 from support import CFG, RESUME, WORKSPACE, Base
 
-from pyrite import allowed, confirmed, drafts, market, nearfact, pipeline, server, store
+from pyrite import allowed, answers, confirmed, drafts, market, nearfact, pipeline, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -396,6 +396,25 @@ class BlockedPanel(Panel):
           marked: [...document.querySelectorAll("#profile-view .profile-fact.clash textarea")].map((i) => i.value),
           described: (document.getElementById(document.activeElement.getAttribute("aria-describedby")) || {}).innerText || "",
           note: document.querySelector("#profile-view .callout.info[role=status]").innerText })""")
+
+
+class SetAsideAnswers(Panel):
+    """What the panel says once an answers.md you edited was set aside."""
+
+    def test_its_new_name_is_said_once(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        kept = "Your edited answers.md is kept as answers.previous.md."
+        answers.save_questions(self.conn, self.job, "Why us?")
+        path = self.folder / answers.RECORD
+        path.write_text(path.read_text(encoding="utf-8").replace("## Why us?", "## Why them?"), encoding="utf-8")
+        answers.save_questions(self.conn, self.job, "Why us?\nWhat else?")
+        for failed in (False, True):
+            with self.subTest(failed=failed):
+                if failed:
+                    store.log_event(self.conn, self.job, answers.FAILED, f"0 of 2 answers passed the assay. {kept}")
+                self.conn.commit()
+                said = self.panel(lambda page, dialogs: page.locator("#drawer").inner_text())
+                self.assertEqual(said.count(kept), 1)
 
 
 class BlockedLines(BlockedPanel):
