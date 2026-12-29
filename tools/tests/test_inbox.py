@@ -841,6 +841,37 @@ class AfterTakingAnOffer(InboxBase):
         self.assertEqual([message["kind"] for message in store.open_replies(self.conn)[job]], [""])
         self.assertEqual(self.conn.execute("SELECT status FROM jobs WHERE id = ?", (job,)).fetchone()[0], "accepted")
 
+    def test_reopening_it_as_an_offer_leaves_its_mail_waiting(self):
+        """The mail that says the offer fell through is why Reopen is pressed, and a press reads none of it."""
+        ago = lambda days: datetime.now(UTC) - timedelta(days=days)
+        job = self.applied(status="applied", applied_at=ago(14).isoformat(timespec="seconds"), status_changed_at=ago(14).isoformat(timespec="seconds"))
+        for status, days in (("offer", 5), ("accepted", 4)):
+            store.set_status(self.conn, job, status)
+            stamp = ago(days).isoformat(timespec="seconds")
+            self.conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events)", (stamp,))
+            self.conn.execute("UPDATE jobs SET status_changed_at = ? WHERE id = ?", (stamp, job))
+        letters = [mail("Dana Okafor <dana@contoso.com>", subject, format_datetime(ago(days)), body=body) for subject, days, body in (
+            ("Your offer", 3, "The board froze hiring today and we have to withdraw your offer."),
+            ("Two weeks of pay", 2, "We can pay you two weeks for the trouble if you reply by Friday."))]
+        self.scan(*letters)
+        self.assertEqual(len(store.open_replies(self.conn)[job]), 2)
+        server.apply_action(self.conn, job, {"action": "reopen"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "offer")
+        self.assertEqual(len(store.open_replies(self.conn).get(job, [])), 2)
+        orders = [order for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Possible reply"]
+        self.assertEqual([order["job_id"] for order in orders], [job, job])
+        self.assertEqual(self.scan(*letters)["found"], [])
+        # Sent between the two presses and first read now, it still counts.
+        self.assertEqual(len(self.scan(mail("Dana Okafor <dana@contoso.com>", "One more thing", format_datetime(ago(1))))["found"]), 1)
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": "rejected"}, CFG)
+        self.assertNotIn(job, store.open_replies(self.conn))
+
+    def test_an_offer_you_log_settles_the_mail_before_it(self):
+        job = self.applied()
+        self.scan(mail("Dana Okafor <dana@contoso.com>", "Your offer", body="We're pleased to offer you the job."))
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": "offer"}, CFG)
+        self.assertNotIn(job, store.open_replies(self.conn))
+
     def test_what_came_before_you_took_it_doesnt_count(self):
         job, day = self.took(), date(2026, 11, 28)
         self.scan_on(date(2026, 12, 10), self.sent(day))

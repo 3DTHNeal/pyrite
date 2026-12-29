@@ -3,3 +3,4 @@
 - An employer's mail that says it received your application and also asks something of you, such as an assessment to complete, a file to send again or a question to answer, now shows as a possible reply with no mark. It was left out as a receipt. So does one that says your application is incomplete or that you're shortlisted.
 - "Your offer package", "Your benefits package" and "Refund of your travel costs" from an employer now show as possible replies. They were left out as orders from its shop.
 - Mail from an employer with an accent in its name, such as Montré writing from montre.com, now shows as a possible reply. It was missed, or called a possible scam. An address with the accented letter left out, such as montr.com, was taken for the employer's and is now a lookalike.
+- **Reopen as an offer** leaves the employer's unread mail waiting on To do and the Offer page. It took away the email that said the offer fell through.

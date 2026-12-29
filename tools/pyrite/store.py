@@ -181,10 +181,10 @@ AUTO_WAITING = "The posting is back up, so this is waiting to hear again"
 BY_BOARD_CHECK = (f"((kind = 'ghosted' AND detail LIKE '{AUTO_GHOSTED} on %nothing came back in %') "
                   f"OR (kind = 'applied' AND detail = '{AUTO_WAITING}'))")
 # How Reopen notes its status. It logs nothing the mail said, so it settles none either: on a job marked ghosted with an
-# invitation waiting, it's the first button there.
+# invitation waiting, it's the first button there, and on an offer you took, the one to press when mail takes it back.
 REOPENED = "Reopened"
 # A status line neither you nor the mail had a say in, which settles no mail. One with no detail is a plain status.
-SETTLES_NOTHING = f"COALESCE({BY_BOARD_CHECK} OR kind = 'applied' AND detail = '{REOPENED}', 0)"
+SETTLES_NOTHING = f"COALESCE({BY_BOARD_CHECK} OR kind IN ('applied', 'offer') AND detail = '{REOPENED}', 0)"
 # Logged when you reach out about an application, such as a note to the hiring manager. It doesn't change the status.
 REACHED_OUT = "reached_out"
 # Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
