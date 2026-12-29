@@ -1363,6 +1363,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/jobs":
                 made = add_posting(conn, cfg, body)
+                if body.get("applied_on") and "id" in made and made.get("application") != "kept":
+                    made.update(worksearch.after_action(conn, cfg, made["id"], {"action": "applied_without_draft"}))
                 conn.commit()
                 return self._json(made, 201 if "id" in made and not made.get("existing") else 200)
             if path == "/api/jobs/read":
@@ -1426,8 +1428,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("This is the demo, so nothing is logged. Point PYRITE_HOME at your own workspace to keep yours.")
                 item = body.get("id")
                 if item:
-                    worksearch.update(conn, item, body)
-                    found: dict[str, Any] = {"ok": True}
+                    noted = worksearch.update(conn, item, body)
+                    found: dict[str, Any] = {"ok": True, **({"note": noted} if noted else {})}
                 else:
                     found = worksearch.add(conn, body)
                 conn.commit()
@@ -1481,7 +1483,7 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 answer = apply_action(conn, int(match.group(1)), body, cfg)
                 conn.commit()
-                return self._json({"ok": True, **answer})
+                return self._json({"ok": True, **answer, **worksearch.after_action(conn, cfg, int(match.group(1)), body)})
             match = re.fullmatch(rf"/api/alert/{JOB_ID}/dismiss", path)
             if match:
                 mail.dismiss_alert(conn, int(match.group(1)))

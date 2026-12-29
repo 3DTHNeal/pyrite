@@ -1255,6 +1255,25 @@ class Dashboard(unittest.TestCase):
         status, body, _ = self.call("/api/work-search/log", {"day": day, "kind": "contact"})
         self.assertEqual((status, json.loads(body)["error"]), (400, "Name the employer. The state asks who you contacted."))
 
+    def test_the_answer_says_what_you_also_logged_by_hand_that_day(self):
+        day = (date.today() - timedelta(days=1)).isoformat()
+
+        def post(path, body):
+            return json.loads(self.call(path, body)[1])
+
+        with mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(worksearch, "on", return_value=True):
+            logged = [post("/api/work-search/log", {"day": day, "kind": "application", "employer": name})["id"] for name in ("Contoso", "Quillmesh")]
+            made = post("/api/jobs", {"company": "Contoso", "title": "Data Engineer", "applied_on": day})
+            self.assertIn("You also logged an application to Contoso", made["logged_too"])
+            other = post("/api/jobs", {"company": "Fabrikam", "title": "Data Engineer"})
+            self.assertNotIn("logged_too", other)
+            self.assertNotIn("logged_too", post(f"/api/job/{other['id']}/action", {"action": "applied_without_draft", "date": day}))
+            third = post("/api/jobs", {"company": "Ternbase", "title": "Data Engineer", "applied_on": day})
+            moved = post(f"/api/job/{third['id']}/action", {"action": "edit", "fields": {"company": "Quillmesh"}})
+            self.assertIn("You also logged an application to Quillmesh", moved["logged_too"])
+            changed = post("/api/work-search/log", {"id": f"logged-{logged[1]}", "day": day, "kind": "application", "employer": "Fabrikam"})
+            self.assertIn("Fabrikam", changed["note"])
+
     def test_the_rule_lookup_needs_a_state(self):
         status, body, _ = self.call("/api/work-search/research", {"state": "Atlantis"})
         self.assertEqual(status, 400)

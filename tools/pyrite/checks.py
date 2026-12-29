@@ -242,9 +242,12 @@ DRAFTER_VERSION = "3"
 # 26: a number is held to your sources by what it says, "$3.000.000" or "USD900K", and "35-percent" is 35% (assay
 # 1.11, #285); an unsupported claim or a confidential figure is found however its percentage is written, "35 percent"
 # or "35%" (#285); a job or an address over several lines of your sources backs a tie to its town (#951).
+# 27: a letter may put more after a recorded employer's name, "At Oak Logistics in Madison"; only a longer company name
+# blocks. Worth a look: a share or a multiple in words no source gives ("by more than half"), a job you've left spoken of as
+# yours now, and a degree, a year, a school or honors your master resume doesn't have.
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "26"  # 26: a number is judged by what it says, however it's written
+CHECKS_VERSION = "27"  # 27: more after an employer's name passes, and a job you've left or another degree is worth a look
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".

@@ -18,15 +18,16 @@ from .util import FileStamp
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
 # The line says why it was last raised, so two branches that both raise it conflict when they merge, rather than sharing
 # one number (#831).
-VERSION = 15  # 15: a whole state under places counts every town in it
+VERSION = 16  # 16: a place that lists several towns or countries is read for each, and a plain title takes its plural
 # The first that keeps a posting naming your town with no state (names_your_town). One left out before it is read again.
 TOWN_ALONE_VERSION = 10
 # The first that counts a city as its area, keeps a preferred city's postings outside yours, and takes a title with no
 # senior word near home. One left out for its title or place before it is read again.
 AREA_VERSION = 11
 # The first that takes a town around a place of yours, named with no state, as one that may be yours, and a town's state in
-# words, or, since 15, every town in a state you list. The same is read again.
-SUBURB_VERSION = 15
+# words, or, since 15, every town in a state you list, or, since 16, each town and country a place names, and a plain title's
+# plural. The same is read again.
+SUBURB_VERSION = 16
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
