@@ -441,6 +441,8 @@ async function api(path, body) {
   if (body) changesMade += 1;
   // A save that changed facts.md can change what's ready to send, so the state is read again now, not at the next poll.
   if (body && data && data.facts_changed) factsSaved(path, data.rechecked);
+  // What was just recorded on a job may be what you logged by hand under Work search, which would count it twice.
+  if (body && data && data.logged_too) toastWithNext(data.logged_too);
   return data;
 }
 
@@ -1276,13 +1278,19 @@ function firstSteps(after = false) {
   // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
   const unread = state.last_run && !state.last_run.stats.postings
     ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
-  const said = !state.last_run
+  const boards = state.sources.some((s) => !isMail(s));
+  // Said only of a run that's known to be set up, on and not paused. Where the schedule can't be read, nothing is promised.
+  const runsDaily = (id) => !state.paused && (state.health?.checks || []).some((c) => c.id === id && c.timer);
+  const said = !boards && !kept
+    ? [`${after ? "" : "Nothing needs you yet. "}You watch no company's board, so add the postings you find.`,
+      h("button", { class: "btn small", type: "button", onclick: () => $("add-open").click() }, "Add a posting")]
+    : !state.last_run && boards
     ? [`${after ? "" : "Nothing needs you yet. "}The boards haven't been checked, so there are no postings to look at. Check the boards `
-      + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
+      + `now reads every company you watch and keeps the postings that fit${runsDaily("pan") ? ", as the morning run will each day" : ""}.`,
     press("run-sweep", "Check the boards now")]
     : kept
       ? [`Prospects has ${plural(kept, "posting")}. Run Claude now judges ${kept === 1 ? "it" : "them"} and writes `
-        + "drafts for the best, or the morning run will. Tailor on one writes it first. Each draft shows under Ready to "
+        + `drafts for the best${runsDaily("run") ? ", or the morning run will" : ""}. Tailor on one writes it first. Each draft shows under Ready to `
         + "send, and here when it needs you.",
       h("button", { class: "btn small", type: "button", onclick: () => showTab("radar") }, "Open Prospects"), press("run-claude", "Run Claude now")]
       : unread
@@ -4061,6 +4069,7 @@ async function refresh(byItself = false) {
   try {
     render(byItself);
     keepState();
+    workFollow();
   } catch (err) {
     // The server answered, so it isn't what's wrong (#850).
     console.error(err);
@@ -5089,9 +5098,11 @@ function toastClear() {
 function toast(text, undo, heard = true) {
   if ($("key-needed")) return;  // It would name a job, and Undo could do nothing.
   const box = $("toast");
+  const and = !box.hidden && toastKept && toastKept.after === changesMade ? ` ${toastKept.text}` : "";
+  toastKept = null;
   box.setAttribute("aria-live", heard ? "polite" : "off");
   const before = document.activeElement;
-  fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
+  fill(box, h("span", {}, text + and), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
     box.hidden = true;
     let back;
     try {
@@ -5117,6 +5128,14 @@ function toast(text, undo, heard = true) {
   requestAnimationFrame(toastClear);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(toastDone, 10000);
+}
+
+// A message that comes with what a press saved, said at once, and again with what the press itself says a moment later,
+// which would take its place.
+let toastKept = null;
+function toastWithNext(text) {
+  toast(text);
+  toastKept = { text, after: changesMade };
 }
 
 // What a run said when it ended while a message with Undo was on show, in order.
@@ -6037,6 +6056,19 @@ function approveTerms(job, beside = []) {
   return holder;
 }
 
+// The fewest skill terms a posting must have before the share of them is worth acting on, the same as the assay's
+// (checks.OVERLAP_MIN_TERMS): of three, one more or less is a third.
+const OVERLAP_MIN_TERMS = 5;
+
+// Whether the share has advice with it, and what that says when it's too high or too low.
+function overlapAdvice(overlap) {
+  // A check from before `wanted` was kept has none.
+  const judged = (overlap.wanted ?? (overlap.covered || []).length + (overlap.missing || []).length) >= OVERLAP_MIN_TERMS;
+  return { judged, band: !judged ? ""
+    : overlap.pct > 85 ? " That's high enough to read as copied from the posting, which screeners now mark down: aim for 60 to 80%."
+    : overlap.pct < 40 ? " Below about 40%, a filter on skills may not pick it up." : "" };
+}
+
 // How much of the posting's skill terms the resume uses, under the resume itself.
 function overlapNote(job) {
   const overlap = (job.check_result || {}).overlap;
@@ -6044,9 +6076,7 @@ function overlapNote(job) {
   const missing = overlap.missing.length ? ` Not on the resume: ${overlap.missing.join(", ")}.` : "";
   const pct = overlap.pct;
   // Once sent, the figure is a fact about what the company has, and advice to change it can't be acted on.
-  const band = job.frozen ? ""
-    : pct > 85 ? " That's high enough to read as copied from the posting, which screeners now mark down: aim for 60 to 80%."
-    : pct < 40 ? " Below about 40%, a filter on skills may not pick it up." : "";
+  const band = job.frozen ? "" : overlapAdvice(overlap).band;
   const uses = job.frozen ? "The resume sent uses" : "The resume uses";
   return h("p", { class: "muted" }, `${uses} ${pct}% of the skill terms in this posting.${job.frozen ? "" : missing}${band}`);
 }
@@ -6795,8 +6825,11 @@ async function watchRefresh(id) {
 function localToday(plus = 0) {
   const now = new Date();
   now.setDate(now.getDate() + plus);
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return localDay(now);
 }
+
+// The day a moment falls on here, the same way.
+const localDay = (at) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
 
 // A box for the day something was done, which takes none to come. With `starts`, it starts on today. A page is often left
 // open past midnight, so both are looked at again each minute and as you press anything: what you did goes under the day

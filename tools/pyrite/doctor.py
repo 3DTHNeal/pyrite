@@ -132,6 +132,13 @@ def _example_config() -> dict[str, Any]:
         return tomllib.load(handle)
 
 
+def checked_by_hand(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """The places to check by hand that you added, without the ones a workspace starts with, which are nobody's choice."""
+    given = {(entry["name"], entry.get("url")) for entry in _example_config().get("manual_check", [])}
+    found = cfg.get("manual_check")
+    return [entry for entry in found if isinstance(entry, dict) and (entry.get("name"), entry.get("url")) not in given] if isinstance(found, list) else []
+
+
 def _example_lines(text: str) -> list[str]:
     """The lines of an example file that only the fictional candidate would write: whole sentences, not headings or
     one-word terms, which a real person could share with the example by chance."""
@@ -449,7 +456,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                       "step": "where",
                       "title": "You haven't said where you'll work, so onsite jobs in your own town are dropped.",
                       "detail": "Say in Where you'll work whether you want onsite jobs near you, or remote only."})
-    if not any(isinstance(board, dict) and board for board in cfg.get("watch", {}).values()):
+    if not any(isinstance(board, dict) and board for board in cfg.get("watch", {}).values()) and not checked_by_hand(cfg):
         todos.append({"what": "profile/search.toml watches no companies, so a board check reads no job boards.",
                       "fix": NO_COMPANIES_FIX, "step": "companies",
                       "title": "You aren't watching any companies yet, so a board check reads no job boards.",

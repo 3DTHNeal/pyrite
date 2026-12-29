@@ -2,6 +2,7 @@
 week against the rule, the to-do items for a short week, the record as a spreadsheet, and looking the rule up."""
 import contextlib
 import csv
+import functools
 import io
 import json
 import shutil
@@ -231,13 +232,77 @@ class Activities(Base):
         self.assertIn("already counts an application to Acme", worksearch.add(self.conn, body, today=THURSDAY)["note"])
         self.assertIsNone(worksearch.add(self.conn, {**body, "day": "2026-11-04"}, today=THURSDAY)["note"])
 
+    def test_it_is_said_whichever_came_first(self):
+        """Logged by hand and then recorded on a job, one application counts twice, and nothing said so."""
+        logged = worksearch.add(self.conn, {"day": "2026-11-03", "kind": "application", "employer": "acme, inc."}, today=THURSDAY)["id"]
+        job = self.applied("2026-11-03")
+        said = ("You also logged an application to acme, inc. that day under Work search. If it's the same one, take it off there "
+                "so it isn't counted twice.")
+        self.assertEqual(worksearch.logged_too(self.conn, config(), job), said)
+        for name, other in (("another day", self.applied("2026-11-04", source_id="2")), ("another employer", self.applied("2026-11-03", source_id="3", company="Acme Robotics")),
+                            ("not sent", self.add(source_id="4", company="Acme"))):
+            with self.subTest(name):
+                self.assertEqual(worksearch.logged_too(self.conn, config(), other), "")
+        # With only one of the two on the record, there's nothing to take off.
+        worksearch.remove(self.conn, f"applied-{job}")
+        self.assertEqual(worksearch.logged_too(self.conn, config(), job), "")
+        worksearch.remove(self.conn, f"applied-{job}", undo=True)
+        worksearch.remove(self.conn, logged)
+        self.assertEqual(worksearch.logged_too(self.conn, config(), job), "")
+        worksearch.remove(self.conn, logged, undo=True)
+        self.assertEqual(worksearch.logged_too(self.conn, config(claiming=False), job), "", "Work search is off, so nothing is counted")
+        # Another kind of thing done there that day is another activity.
+        worksearch.update(self.conn, logged, {"day": "2026-11-03", "kind": "interview", "employer": "Acme"}, today=THURSDAY)
+        self.assertEqual(worksearch.logged_too(self.conn, config(), job), "")
+
+    def test_a_contact_logged_by_hand_and_a_reached_out_note_are_one(self):
+        day = date.today() - timedelta(days=10)
+        job = self.applied((day - timedelta(days=5)).isoformat())
+        body = {"day": day.isoformat(), "kind": "contact", "employer": "ACME"}
+        logged = worksearch.add(self.conn, body)
+        self.assertIsNone(logged["note"])
+        store.log_outreach(self.conn, job, on=day.isoformat(), to="the hiring manager", note="Asked about the team.")
+        self.assertEqual(worksearch.logged_too(self.conn, config(), job, "contact"),
+                         "You also logged a contact with ACME that day under Work search. If it's the same one, take it off there so it isn't counted twice.")
+        self.assertEqual(worksearch.logged_too(self.conn, config(), job), "", "the application is another thing")
+        self.assertEqual(worksearch.add(self.conn, body)["note"], "Pyrite already counts a contact with Acme that day, from Reached out. "
+                         "If this is the same one, take it off so it isn't counted twice.")
+        # The note just logged is the one asked about, not one from before it.
+        store.log_outreach(self.conn, job, on=(day + timedelta(days=1)).isoformat())
+        self.assertEqual(worksearch.logged_too(self.conn, config(), job, "contact"), "")
+
+    def test_one_logged_by_hand_and_then_changed_to_match_is_pointed_out_once(self):
+        self.applied("2026-11-03")
+        body = {"day": "2026-11-04", "kind": "application", "employer": "Acme"}
+        logged = worksearch.add(self.conn, body, today=THURSDAY)["id"]
+        self.assertIsNone(worksearch.update(self.conn, logged, {**body, "note": "In person"}, today=THURSDAY))
+        self.assertIn("already counts an application to Acme", worksearch.update(self.conn, logged, {**body, "day": "2026-11-03"}, today=THURSDAY))
+        # Said already, so a word changed in its note doesn't say it again.
+        self.assertIsNone(worksearch.update(self.conn, logged, {**body, "day": "2026-11-03", "note": "By mail"}, today=THURSDAY))
+
+    def test_what_an_action_on_a_job_answers(self):
+        """What the page is told after the press that makes two of one, and after no other."""
+        worksearch.add(self.conn, {"day": "2026-11-03", "kind": "application", "employer": "Acme"}, today=THURSDAY)
+        job = self.applied("2026-11-03")
+        said = {"logged_too": worksearch.logged_too(self.conn, config(), job)}
+        for body in ({"action": "status", "status": "applied"}, {"action": "applied_without_draft"}, {"action": "edit", "fields": {"applied_on": "2026-11-03"}},
+                     {"action": "edit", "fields": {"company": "Acme"}}):
+            with self.subTest(body):
+                self.assertEqual(worksearch.after_action(self.conn, config(), job, body), said)
+        for body in ({"action": "status", "status": "rejected"}, {"action": "edit", "fields": {"comp": "$90k"}}, {"action": "edit"}, {"action": "note"}, {},
+                     {"action": "reached_out"}, {"action": "remove"}):
+            with self.subTest(body):
+                self.assertEqual(worksearch.after_action(self.conn, config(), job, body), {})
+        self.assertEqual(worksearch.after_action(self.conn, config(), 999, {"action": "applied_without_draft"}), {})
+
 
 class InterviewRounds(Base):
     """An interview counts on the day of its round, once that day has come: the record is one the user certifies."""
 
     def interviewing(self, company="Initech", **kw):
         kw.setdefault("interview_at", local_noon("2026-11-03"))
-        return self.add(company=company, source_id=company, status="interviewing", applied_at=local_noon("2026-11-02"), **kw)
+        kw.setdefault("applied_at", local_noon("2026-11-02"))
+        return self.add(company=company, source_id=company, status="interviewing", **kw)
 
     def interviews(self, today=THURSDAY):
         return [(item["id"], item["kind"], item["day"]) for item in worksearch.activities(self.conn, today)
@@ -373,6 +438,20 @@ class InterviewRounds(Base):
             cli._print_undated(found["undated"])
         self.assertIn("Initech", out.getvalue())
         self.assertIn("add the round", out.getvalue())
+
+    def test_one_logged_by_hand_since_you_applied_settles_it(self):
+        """Interview is often pressed days after it was held, and the notice asked for one that was logged as it says to."""
+        job = self.interviewing(company="Quill Foundry", applied_at=local_noon("2026-11-03"), interview_at=local_noon("2026-11-18"))
+        for day, asked in (("2026-11-02", [job]), ("2026-11-03", []), ("2026-11-12", []), ("2026-11-18", [])):
+            with self.subTest(day):
+                logged = worksearch.add(self.conn, {"day": day, "kind": "interview", "employer": "quill foundry"}, today=THURSDAY)
+                self.assertEqual([item["job_id"] for item in worksearch.undated(self.conn, date(2026, 11, 1))], asked)
+                worksearch.remove(self.conn, logged["id"])
+        for entry in ({"kind": "interview", "employer": "Quill Robotics"}, {"kind": "assessment", "employer": "Quill Foundry"}):
+            with self.subTest(entry):
+                logged = worksearch.add(self.conn, {"day": "2026-11-12", **entry}, today=THURSDAY)
+                self.assertEqual([item["job_id"] for item in worksearch.undated(self.conn)], [job])
+                worksearch.remove(self.conn, logged["id"])
 
     def test_removing_a_job_clears_its_rounds_taken_off(self):
         job = self.interviewing()
@@ -626,6 +705,28 @@ class Weeks(Base):
         self.log("2026-11-05")
         first = worksearch.weeks(self.conn, config(claim_start="2026-11-04"), THURSDAY)[-1]
         self.assertEqual((first["start"], first["count"]), ("2026-11-01", 1))
+
+    def test_a_claim_still_to_come_holds_no_week_to_the_rule(self):
+        self.log("2026-11-16")
+        self.log("2026-11-03", "job_fair")
+        self.interviewing()
+        none, cfg = config(claim_start=None), config(claim_start="2026-11-25")
+        found, plain = worksearch.view(self.conn, cfg, THURSDAY), worksearch.view(self.conn, none, THURSDAY)
+        self.assertEqual(found["weeks"], plain["weeks"], "the weeks are as they are with no claim: a count each, none met or short")
+        self.assertEqual((len(found["weeks"]), found["totals"]), (worksearch.RECENT_WEEKS, {"activities": 3, "met": 0, "short": 0}))
+        self.assertEqual((found["claim_began"], plain["claim_began"]), (False, False))
+        self.assertEqual((len(found["undated"]), found["undated"]), (1, plain["undated"]))
+        self.assertIsNone(worksearch.this_week(self.conn, cfg, THURSDAY))
+        self.assertEqual(worksearch.reminders(self.conn, cfg, THURSDAY), [])
+        # Once its week comes, it's counted from its day, whether or not the day itself has come.
+        for day, judged, count in (("2026-11-21", [True], 0), ("2026-11-15", [True], 1), ("2026-11-22", [False] * 8, 1)):
+            with self.subTest(day):
+                weeks = worksearch.weeks(self.conn, config(claim_start=day), THURSDAY)
+                self.assertEqual(([week["judged"] for week in weeks], weeks[0]["count"]), (judged, count))
+        self.assertTrue(worksearch.view(self.conn, config(claim_start="2026-11-21"), THURSDAY)["claim_began"])
+
+    def interviewing(self):
+        return self.add(source_id="i", company="Initech", status="interviewing", applied_at=local_noon("2026-11-05"), interview_at=local_noon("2026-11-12"))
 
     def test_the_week_starts_on_the_day_the_state_says(self):
         self.assertEqual(worksearch.week_start(THURSDAY, "monday"), date(2026, 11, 16))
@@ -1047,6 +1148,27 @@ class Command(unittest.TestCase):
         self.assertIn("County tech job fair", record.read_text(encoding="utf-8-sig"))
         self.assertEqual(json.loads(self.run_cli("worksearch", "--json"))["totals"]["activities"], 1)
 
+    def test_the_command_says_when_a_job_makes_two_of_one_you_logged(self):
+        posting = self.folder / "posting.txt"
+        posting.write_text("Firmware in C++ for motor controllers.", encoding="utf-8")
+        self.run_cli("add", "--company", "Fenwick Castings", "--title", "Press Operator", "--description-file", str(posting))
+        for kind in ("application", "contact"):
+            self.run_cli("worksearch", "log", "--kind", kind, "--employer", "Fenwick Castings")
+        said = "You also logged {} Fenwick Castings that day under Work search. If it's the same one, take it off there so it isn't counted twice."
+        self.assertIn(said.format("an application to"), self.run_cli("status", "1", "applied"))
+        self.assertNotIn("You also logged", self.run_cli("status", "1", "applied"))
+        self.assertIn(said.format("a contact with"), self.run_cli("outreach", "1"))
+        self.assertNotIn("You also logged", self.run_cli("outreach", "1", "--on", (date.today() - timedelta(days=1)).isoformat()))
+
+    def test_a_claim_still_to_come_is_said(self):
+        self.run_cli("worksearch", "log", "--kind", "job_fair", "--employer", "County tech job fair")
+        begins = (date.today() + timedelta(days=9)).isoformat()
+        with mock.patch.object(cli, "load_config", return_value={**support.CFG, "work_search": {**RULE, "claim_start": begins}}):
+            listed = self.run_cli("worksearch", "--weeks", "8")
+        self.assertIn(f"No week is held to it before your claim begins, on {begins}.", listed)
+        self.assertIn("County tech job fair", listed)
+        self.assertNotIn("(short)", listed)
+
     def test_switched_off_the_command_says_so_and_still_lists_the_record(self):
         self.run_cli("worksearch", "log", "--kind", "job_fair", "--employer", "County tech job fair")
         self.assertNotIn("Work search is off", self.run_cli("worksearch"))
@@ -1372,6 +1494,134 @@ class CalledOffOnThePage(Panel):
         self.assertIn(f"Job {job} ", said)
         self.assertNotEqual(closed[0], "Not known")
         self.assertEqual(closed[1], "Not known")
+
+
+class LeftOpen(Panel):
+    """The tab left open reads the record again when a job changes, when the day turns and when the page looks at the server by
+    itself, and leaves the forms, and what you were told, as they are."""
+    LOOK = "async () => { await look(); await workReading; }"
+    TILE = "#worksearch-view .info-tiles .kpi:first-child .value"
+
+    def tab(self, look, today=None, **rule):
+        cfg = {**support.CFG, "work_search": {**RULE, "claiming": True, "claim_start": (date.today() - timedelta(days=30)).isoformat(), **rule}}
+        self.days, real = [today or date.today()], worksearch.view
+
+        def there(page, _dialogs):
+            page.evaluate("() => { closeDrawer(); showTab('worksearch'); }")
+            page.wait_for_selector("#worksearch-view #work-log-panel")
+            return look(page)
+        with (mock.patch.object(server, "load_config", return_value=cfg),
+              mock.patch.object(worksearch, "view", side_effect=lambda conn, held: real(conn, held, self.days[-1]))):
+            return self.panel(there, "Overview")
+
+    def interviewing(self):
+        job = self.add(source_id="i", company="Quill Foundry", title="Press Operator", status="interviewing",
+                       applied_at=local_noon(date.today() - timedelta(days=9)), interview_at=local_noon(date.today() - timedelta(days=1)))
+        self.conn.commit()
+        return job
+
+    def log(self, employer="Dane job fair", kind="job_fair"):
+        worksearch.add(self.conn, {"day": date.today().isoformat(), "kind": kind, "employer": employer})
+        self.conn.commit()
+
+    def test_a_round_added_in_the_panel_is_counted_behind_it(self):
+        job = self.interviewing()
+
+        def look(page):
+            page.click(f"#work-undated button:text-is('Job {job}')")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.evaluate("([job, at]) => act(job, { action: 'add_round', fields: { at, kind: 'phone_screen' } })", [job, date.today().isoformat()])
+            page.wait_for_selector("#work-undated", state="detached")
+            count = page.inner_text(self.TILE)
+            page.evaluate("() => closeDrawer()")
+            page.wait_for_function("() => document.activeElement !== document.body")
+            return count, page.evaluate("() => Boolean(document.activeElement.closest('#view-worksearch'))")
+        self.assertEqual(self.tab(look), ("1 / 3", True))
+
+    def test_the_week_turns_with_the_day(self):
+        self.log()
+
+        def look(page):
+            before = page.inner_text(self.TILE)
+            self.days.append(date.today() + timedelta(days=7))
+            page.evaluate(self.LOOK)
+            return before, page.inner_text(self.TILE)
+        self.assertEqual(self.tab(look), ("1 / 3", "0 / 3"))
+
+    def test_a_form_youre_in_waits_and_nothing_new_draws_nothing(self):
+        def look(page):
+            page.evaluate("() => { window.tile = document.querySelector('#worksearch-view .info-tiles'); $('worksearch-error').textContent = 'Said a moment ago.'; }")
+            page.evaluate(self.LOOK)
+            kept = page.evaluate("() => window.tile.isConnected"), page.inner_text("#worksearch-error")
+            box = "#work-log-panel [aria-label='Employer or event']"
+            page.fill(box, "Contoso")
+            page.focus(box)
+            self.log()
+            page.evaluate(self.LOOK)
+            waits = page.evaluate("() => window.tile.isConnected"), page.inner_text(self.TILE)
+            page.evaluate("() => document.activeElement.blur()")
+            page.evaluate(self.LOOK)
+            return kept, waits, (page.inner_text(self.TILE), page.input_value(box), page.inner_text("#worksearch-error"))
+        self.assertEqual(self.tab(look), ((True, "Said a moment ago."), (True, "0 / 3"), ("1 / 3", "Contoso", "Said a moment ago.")))
+
+    def test_focus_stays_on_the_activity_it_was_on(self):
+        self.log("Osprey fair")
+
+        def look(page):
+            page.focus("#worksearch-view tr:has-text('Osprey fair') button:text-is('Take off')")
+            self.log("Contoso", kind="application")  # Listed above it.
+            page.evaluate(self.LOOK)
+            page.wait_for_function("() => document.activeElement !== document.body")
+            return page.evaluate("() => [document.activeElement.textContent, document.activeElement.closest('tr').textContent.includes('Osprey fair')]")
+        self.assertEqual(self.tab(look), ["Take off", True])
+
+    def test_a_claim_still_to_come_is_said_and_judges_nothing(self):
+        self.log()
+        begins = date.today() + timedelta(days=9)
+
+        def look(page):
+            return page.inner_text("#work-rule-line"), page.inner_text("#worksearch-view .info-tiles"), page.text_content("#worksearch-view"), page.locator("#count-worksearch:visible").count()
+        line, tiles, view, rail = self.tab(look, claim_start=begins.isoformat())
+        self.assertRegex(line, rf"Claim begins \w+ {begins.day}\b")
+        self.assertIn("Held to the rule once your claim begins", tiles)
+        self.assertIn("In the weeks below", tiles)
+        self.assertIn("The last few weeks", view)
+        self.assertIn("1 activity", view)
+        self.assertNotIn("Short", view)
+        self.assertEqual(rail, 0)
+
+    def test_a_rule_used_in_the_evening_was_looked_up_that_day(self):
+        """The stamp is in UTC, where an evening west of Greenwich is tomorrow, and a morning east of it is yesterday."""
+        saved = []
+
+        def look(page, zone):
+            page.context.new_cdp_session(page).send("Emulation.setTimezoneOverride", {"timezoneId": zone})
+            page.route("**/api/work-search/rule", lambda route: (saved.append(route.request.post_data_json["checked"]),
+                                                                 route.fulfill(status=200, content_type="application/json", body='{"ok": true}'))[1])
+            page.click("#work-rule-change")
+            with page.expect_response("**/api/work-search/rule"):
+                page.click("button:text-is('Use this rule')")
+        for zone, stamp in (("America/Los_Angeles", "2027-01-05T03:02:00+00:00"), ("Asia/Tokyo", "2027-01-04T20:00:00+00:00")):
+            record = {"state": "done", "for": "Wisconsin", "detail": "", "started_at": None, "report": {
+                "state": "Wisconsin", "generated_at": stamp, "sections": [],
+                "sources": [{"n": 1, "title": "Handbook", "publisher": "", "date": "", "url": "https://example.gov/x"}],
+                "rule": {"per_week": 4, "employer_contacts": 2, "other_activities": 0, "week_starts": "sunday", "sources": [1]}}}
+            with mock.patch.object(worksearch, "status", return_value=record):
+                self.tab(functools.partial(look, zone=zone))
+        self.assertEqual(saved, ["2027-01-04", "2027-01-05"])
+
+    def test_what_may_count_twice_is_said_with_what_the_press_did(self):
+        """The sentence comes with the answer to the press, and the press's own message, with its Undo, comes just after it."""
+        def look(page):
+            page.route("**/api/job/*/action", lambda route: route.fulfill(status=200, content_type="application/json",
+                                                                          body='{"ok": true, "logged_too": "You also logged it."}'))
+            page.evaluate("(job) => api(`/api/job/${job}/action`, { action: 'edit' })", self.job)
+            alone = page.inner_text("#toast")
+            page.evaluate("() => toast('Acme: applied.', () => {})")
+            both = page.inner_text("#toast span"), page.locator("#toast button:text-is('Undo')").count()
+            page.evaluate("() => toast('Something else.')")
+            return alone, both, page.inner_text("#toast")
+        self.assertEqual(self.tab(look), ("You also logged it.", ("Acme: applied. You also logged it.", 1), "Something else."))
 
 
 class AfterAChange(unittest.TestCase):

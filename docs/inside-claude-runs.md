@@ -120,7 +120,7 @@ The notes under **Reaching out** are Pyrite's own: `outreach.frame()` fills in e
 
 ## The field report
 
-The morning's summary, the briefing in code and the field report on To do, is written by `briefing()` from counts the run kept. No model writes it, so no posting can word it. It says how the postings were judged, which drafts are ready, which to send first (picked from every draft that can go, an earlier run's included, by the order To do's **Send** items follow, so the two name the same one, with how many things worth a look it has to read first), which ready drafts have a title warning to read before sending, which were blocked or failed, which sources are failing, and the first error.
+The morning's summary, the briefing in code and the field report on To do, is written by `briefing()` from counts the run kept. No model writes it, so no posting can word it. A job you pass, send or finish yourself while the run is going is in none of the counts (`daily._moved()`). It says how the postings were judged, which drafts are ready, which to send first (picked from every draft that can go, an earlier run's included, by the order To do's **Send** items follow, so the two name the same one, with how many things worth a look it has to read first), which ready drafts have a title warning to read before sending, which were blocked or failed, which sources are failing, and the first error.
 
 ## When a run is stopped
 

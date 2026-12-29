@@ -221,7 +221,7 @@ It warns, without blocking, about wording that readers now take as machine-writt
 
 - It warns too when a draft states a fact line of your [AI usage review](ai-usage.md#when-its-lines-are-used) for a job that doesn't ask for AI skills, where those lines aren't a source, and about a title or employer it can't place, a line that doesn't say whose a title is, so you can read the line and decide ([Titles](#titles)).
 - It warns too when a resume says you haven't done something listed under "Unsupported", since a resume is for what you have done, and when a draft still calls something "expected", "anticipated" or "in progress" by a month that has passed.
-- Beside the result, the dashboard shows what share of the posting's skill terms the resume uses, and says so when that share is high enough to read as copied (above about 85%) or too low for a skills filter (below about 40%).
+- Beside the result, the dashboard shows what share of the posting's skill terms the resume uses, and says so when that share is high enough to read as copied (above about 85%) or too low for a skills filter (below about 40%). With fewer than five terms in the posting it gives the share alone, since one term moves it too far to act on.
 
 ### A number said of something else
 

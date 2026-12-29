@@ -1187,6 +1187,10 @@ class Init(unittest.TestCase):
         self.assertEqual(self.git("remote").stdout.strip(), "")  # Never a remote.
         self.assertIn("can't be regenerated", out)
         self.assertNotIn("--git` makes it one", out)
+        # Nothing is committed until you do it, so the setup box and the guide promise no copies.
+        self.assertNotEqual(self.git("rev-parse", "--verify", "HEAD").returncode, 0)
+        page = (store.CODE_ROOT / "tools" / "pyrite" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Also make it a private git repository, to commit your own copies to. Pyrite never commits or pushes anything.", page)
         ignored = ["data/pyrite.db-wal", "data/pyrite.db-shm", "data/confirm-code.json", "data/browser/Default/Cookies",
                    "profile/search.previous.toml", "applications/acme/resume.previous.md", "applications/acme/~$m_Doe_Resume_Acme.docx",
                    "data/market/area_titles.csv", "data/market/qcew/index.json"]

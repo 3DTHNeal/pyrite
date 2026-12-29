@@ -449,7 +449,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     where_said = workspace.where_said(cfg)
     if not where_said and where == ["remote"]:
         where = ["remote only so far"]
-    watched, by_hand = _watched(cfg), len(cfg.get("manual_check", []))
+    watching = demo.watching(cfg)
     promote = cfg.get("promote", {})
     cities, industries = len(promote.get("cities", [])), len(promote.get("industry", []))
     return {
@@ -472,7 +472,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "ai_usage": _ai_usage_summary(cfg),
         "roles": (bool(tracks), roles_summary(tracks)),
         "where": (where_said, _first_up(", ".join(where))),
-        "companies": (bool(watched or by_hand), _companies_said(demo.watching(cfg))),
+        "companies": (bool(_watched(watching) or doctor.checked_by_hand(watching)), _companies_said(watching)),
         "priorities": (bool(cities or industries), f"{util.plural(cities, 'city', 'cities')}, {util.plural(industries, 'industry', 'industries')}"),
         "avoid": dealbreakers.summary(cfg),
         "tools": _tools_summary(),

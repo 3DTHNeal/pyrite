@@ -151,19 +151,19 @@ function readyStep(number, title, done, ...body) {
 }
 
 // How much of the posting's skill terms the resume uses, as the assay measured it, with what it leaves out. A bar
-// shows it against the 60 to 80% to aim for. The words say the same, so the colour is never the only sign.
+// shows it against the 60 to 80% to aim for, unless the posting has too few to judge by. The words say
+// the same, so the colour is never the only sign.
 function readyOverlap(job) {
   const overlap = (job.check_result || {}).overlap;
   if (!overlap || overlap.pct === null || overlap.pct === undefined) return null;
   const pct = overlap.pct;
-  const band = pct > 85 ? " That's high enough to read as copied from the posting, which screeners now mark down: aim for 60 to 80%."
-    : pct < 40 ? " Below about 40%, a filter on skills may not pick it up." : "";
+  const { judged, band } = overlapAdvice(overlap);
   const missing = overlap.missing || [];
   const shown = missing.slice(0, 10);
   const more = missing.length - shown.length;
   return h("div", { class: "ready-overlap" },
-    h("div", { class: `ready-meter${band ? " off" : ""}`, "aria-hidden": "true", title: `${pct}%. The marks show 60 to 80%, the share to aim for.` },
-      h("span", { class: "ready-meter-aim" }), h("span", { class: "ready-meter-bar", style: `width: ${Math.min(Math.max(pct, 0), 100)}%` })),
+    h("div", { class: `ready-meter${band ? " off" : ""}`, "aria-hidden": "true", title: `${pct}%.${judged ? " The marks show 60 to 80%, the share to aim for." : ""}` },
+      judged ? h("span", { class: "ready-meter-aim" }) : null, h("span", { class: "ready-meter-bar", style: `width: ${Math.min(Math.max(pct, 0), 100)}%` })),
     h("p", {}, `The assay passed it. The resume uses ${pct}% of the posting's skill terms.${band}`),
     shown.length ? h("p", { class: "ready-missing" }, h("span", { class: "muted" }, "Not on the resume: "),
       shown.map((term) => h("span", { class: "ready-term" }, term)), more ? h("span", { class: "muted" }, ` and ${more} more`) : null) : null);

@@ -5,6 +5,9 @@
 // Loads before app.js, and uses its helpers once the page is up.
 
 let workData = null;
+let workDrawn = ""; // The tab as the server last sent it and it was drawn, to tell a record that has changed since.
+let workFailed = false; // Whether what's said at the top of the tab is that it couldn't be read.
+let workOwn = 0; // Changes made on the tab whose own read of it is on its way.
 let workReading = null; // The read of the tab on its way, so a later one waits for it and is drawn last.
 let workChanging = null; // The activity you're changing, as it was, for when the weeks no longer list it.
 let workWatch = null;
@@ -16,25 +19,37 @@ const workOpen = new Set();
 let workRuleOpen = false;
 
 // `watching` is a look at how a lookup is going. It draws nothing while you're in a date box, whose half-typed date no
-// redraw can put back, and looks again later.
+// redraw can put back, and looks again later. "record" is a look at whether the record has changed (workFollow), which
+// draws nothing when it hasn't, nor while you're in one of the forms or have the tab in hand.
 async function readWorkSearch(watching) {
   if (!workData) fill($("worksearch-view"), h("p", { class: "muted" }, "Counting your weeks."));
+  const following = watching === "record";
   let waits = false;
   try {
     const fresh = await api("/api/work-search");
-    waits = watching && document.activeElement !== null && document.activeElement.matches("#worksearch-view input[type=date]");
-    if (!waits) {
+    const drawn = JSON.stringify(fresh);
+    const at = document.activeElement;
+    if (following) waits = drawn !== workDrawn && Boolean(viewInHand() || (at && at.matches("#worksearch-view .work-field :is(input, select, textarea)")));
+    else waits = watching && at !== null && at.matches("#worksearch-view input[type=date]");
+    if (!waits && !(following && drawn === workDrawn)) {
       workData = fresh;
+      workDrawn = drawn;
       renderWorkSearch();
-      $("worksearch-error").textContent = "";
     }
+    // What a change you made was answered stays until your next.
+    if (!waits && (!following || workFailed)) $("worksearch-error").textContent = "";
+    workFailed = workFailed && waits;
   } catch (err) {
-    $("worksearch-error").textContent = err.message;
+    if (!following) {
+      $("worksearch-error").textContent = err.message;
+      workFailed = true;
+    }
   }
   // While the rule is being looked up, look again now and then, until it's done or you've moved to another tab.
   clearTimeout(workWatch);
-  if (waits || (workData && workData.research.state === "running")) {
-    workWatch = setTimeout(() => { if (!$("view-worksearch").hidden) workRead(true); }, 8000);
+  const running = workData && workData.research.state === "running";
+  if (waits || running) {
+    workWatch = setTimeout(() => { if (!$("view-worksearch").hidden) workRead(following && !running ? watching : true); }, 8000);
   }
 }
 
@@ -53,6 +68,12 @@ async function loadWorkSearch() {
   await workRead(false);
 }
 
+// The tab left open reads the record again whenever the page reads its state: after a change to a job in its panel, each
+// minute, so past midnight too, and when you come back to the window.
+function workFollow() {
+  if (!$("view-worksearch").hidden && workData && !workOwn) workRead("record");
+}
+
 // What's typed in its two forms stays as they're drawn again, as when you come back to the tab or while a rule is looked
 // up (#783). An activity you're changing has its own, so it isn't mixed up with one you're logging.
 const workLogKey = () => (workEditing ? `work-log-${workEditing}` : "work-log");
@@ -67,7 +88,12 @@ let workRuleFrom = null;
 // After a change on the tab, the tab and the rest of the page, since the rail's count and To do's items read the rule
 // and the log too.
 async function workSearchChanged() {
-  await Promise.all([loadWorkSearch(), refresh()]);
+  workOwn += 1;
+  try {
+    await Promise.all([loadWorkSearch(), refresh()]);
+  } finally {
+    workOwn -= 1;
+  }
 }
 
 const activities = (n) => `${n} ${n === 1 ? "activity" : "activities"}`;
@@ -98,21 +124,21 @@ function weekPill(w) {
   return w.met ? pill("good", "Met") : pill("warn", "Short", "Short of what the rule asks. If you did more, log it.");
 }
 
-// Until the first day of a claim is set, a week is counted but not held to the rule (#553): nothing says how many more
+// Until the first day of a claim is set and its week has come, a week is counted but not held to the rule (#553): nothing says how many more
 // it needs or that today is its last day, since it may be a week no one claimed, or the search may have no claim at all.
 function workTiles(data) {
   const w = data.weeks[0];
   const judged = w.judged;
   const tile = (value, label, sub) => h("div", { class: "kpi" },
     h("span", { class: "value" }, value), h("span", { class: "label" }, label), h("span", { class: "sub" }, sub));
-  const unjudged = w.needed ? "Held to the rule once your claim's first day is set" : "No weekly number set";
+  const unjudged = !w.needed ? "No weekly number set" : data.rule.claim_start ? "Held to the rule once your claim begins" : "Held to the rule once your claim's first day is set";
   return h("div", { class: "info-tiles" },
     tile(judged ? `${w.count} / ${w.needed}` : String(w.count), "Activities this week",
       judged ? (w.short ? `${w.short} more to meet the rule` : w.met ? "Meets the rule" : "Enough, but not of the kinds it asks") : unjudged),
     tile(judged && w.contacts_needed ? `${w.contacts} / ${w.contacts_needed}` : String(w.contacts), "With employers", "Applications, contacts and interviews"),
     judged && w.others_needed ? tile(`${w.others} / ${w.others_needed}`, "Not with employers", "Workshops, tests, posts and the like") : null,
     judged ? tile(dayName(w.end), "Week ends", w.days_left ? `${plural(w.days_left, "day")} left after today` : "Today is the last day") : null,
-    tile(String(data.totals.activities), "On record", data.rule.per_week && data.rule.claim_start
+    tile(String(data.totals.activities), "On record", data.rule.per_week && data.claim_began
       ? `${plural(data.totals.met, "past week")} met, ${data.totals.short} short` : "In the weeks below"));
 }
 
@@ -234,7 +260,8 @@ function workRulePanel(data) {
         source ? [" From ", h("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "the state's page"),
           r.checked ? `, looked up ${shortDate(r.checked)}` : "", "."] : ""),
     workFoundElse(data),
-    h("p", { class: "muted" }, r.claim_start ? `Counting from the first day of your claim, ${shortDate(r.claim_start)}.`
+    h("p", { class: "muted" }, data.claim_began ? `Counting from the first day of your claim, ${shortDate(r.claim_start)}.`
+      : r.claim_start ? `Your claim begins ${shortDate(r.claim_start)}. No week before it is held to the rule.`
       : "Set the first day of your claim, and the weeks are counted from it, with a to-do item when one is running short."),
     h("div", { class: "work-form" },
       field("State", state, from ? `Now ${r.state}, ${from}` : null),
@@ -253,7 +280,7 @@ function workRuleLine(data, change) {
   const ends = data.weekdays[(data.weekdays.indexOf(r.week_starts) + 6) % 7];
   return h("section", { class: "panel", "aria-label": "Your state's rule" }, h("p", { id: "work-rule-line" },
     h("strong", {}, `${activities(r.per_week)} a week`), ruleMix(r.employer_contacts, r.other_activities),
-    `, ${capitalized(r.week_starts)} to ${capitalized(ends)}${r.state ? `, ${r.state}` : ""}. Claim began ${shortDate(r.claim_start)}. `,
+    `, ${capitalized(r.week_starts)} to ${capitalized(ends)}${r.state ? `, ${r.state}` : ""}. Claim ${data.claim_began ? "began" : "begins"} ${shortDate(r.claim_start)}. `,
     h("button", { id: "work-rule-change", class: "linkish", type: "button", "aria-label": "Change your state's rule", onclick: change }, "Change")), workFoundElse(data));
 }
 
@@ -298,7 +325,7 @@ function workResearch(data) {
       await api("/api/work-search/rule", { version: data.version, state: report.state, per_week: found.per_week ?? "",
         employer_contacts: found.employer_contacts || "", other_activities: found.other_activities || "",
         week_starts: found.week_starts || "", source: first ? first.url : "",
-        checked: String(report.generated_at).slice(0, 10) });
+        checked: localDay(toDate(report.generated_at)) });  // The day here, as worksearch.use_found has it.
       // The first day of your claim is yours to set, so one you've typed stays to be saved.
       forgetDraft("work-rule", ["state", "perWeek", "contacts", "others", "starts"]);
       workRuleFrom = null;
@@ -417,7 +444,7 @@ function workRow(item, data) {
       }),
       takeOff("Take it off the record. You can put it back"));
   const link = safeHref(item.contact);
-  return h("tr", {},
+  return h("tr", { "data-key": item.id },
     h("td", { class: "nowrap" }, dayName(item.day)),
     h("td", {}, item.label, item.with_employer ? null : h("span", { class: "muted", title: "Not a contact with an employer" }, " ·")),
     h("td", {}, clamped(item.employer)),
@@ -476,7 +503,7 @@ function renderWorkSearch() {
     workCalledOff(data),
     workRulePanel(data),
     workLogPanel(data),
-    h("h3", { class: "info-heading" }, data.rule.claim_start ? "Each week of your claim" : "The last few weeks"),
+    h("h3", { class: "info-heading" }, data.claim_began ? "Each week of your claim" : "The last few weeks"),
     data.weeks.map((week) => workWeek(week, data)));
   // Drawn again while you're typing, you go on where you were.
   const same = had && $("worksearch-view").querySelector(`${had.tagName.toLowerCase()}[aria-label="${CSS.escape(had.getAttribute("aria-label"))}"]`);

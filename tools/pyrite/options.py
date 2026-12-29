@@ -97,8 +97,8 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                "A scheduled run that finds Claude signed out opens the sign-in page by itself, once. When Pyrite itself needs "
                "a look, under Settings › Dashboard › Notifications, turns that off.")},
     {"id": "mail", "label": "Mail", "status": "mail",
-     "intro": "Pyrite reads the sender, subject and date of recent mail to spot replies to your applications. "
-              "It never sends, moves or deletes anything.",
+     "intro": "Pyrite reads the sender, subject and date of recent mail to spot replies to your applications, "
+              "and keeps the start of a match's text for 30 days. It never sends, moves or deletes anything.",
      "panels": (
          {"title": "Reading replies", "hint": "",
           "fields": (

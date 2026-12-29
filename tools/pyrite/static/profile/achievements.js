@@ -1,7 +1,7 @@
 "use strict";
 // Achievements: the themed sections of facts.md, a fact at a time, and a builder that turns what you did into one fact
-// line. Drafts may only claim what's here. Where a result was measured is saved as a wording rule in run-notes.md, so
-// drafts keep it.
+// line. Drafts may only claim what's here. Where a result was measured is saved as a wording rule in run-notes.md, which
+// drafts are asked to keep.
 
 // As many blocked lines as are added at once: a draft with more needs rewriting more than a fact for each.
 const BLOCKED_LINES_ADDED = 10;
@@ -221,14 +221,14 @@ profileStep("achievements", {
       profileFillLive(built, h("div", { class: `callout ${composed.flags.length ? "" : "good"}` },
         h("b", {}, composed.text),
         composed.flags.length ? h("ul", {}, composed.flags.map((flag) => h("li", {}, flag))) : null,
-        composed.where ? h("p", { class: "muted" }, `Saved with it as a wording rule: drafts keep “${composed.where}”.`) : null),
+        composed.where ? h("p", { class: "muted" }, `Saved with it as a wording rule: drafts are asked to keep “${composed.where}”.`) : null),
       h("div", { class: "row" }, add, h("span", { class: "muted" }, "It's added below, and saved when you save.")));
     }
     const builderFields = [
       ["did", "What you did", "Start with a verb, such as Cut, Built or Shipped. Leave the result for the next fields.", "Cut nightly regression time"],
       ["before", "Before", null, "6 hours"],
       ["after", "After", null, "50 minutes"],
-      ["where", "Where or how it was measured", "Such as “on the test rig” or “in a pilot of 8 engineers”. Drafts must keep it.", "on the shared CI farm"],
+      ["where", "Where or how it was measured", "Such as “on the test rig” or “in a pilot of 8 engineers”. Drafts are asked to keep it.", "on the shared CI farm"],
     ].map(([key, label, help, placeholder]) => {
       const node = field(key, label, help, placeholder);
       inputs[key] = node.querySelector("input");
@@ -284,7 +284,7 @@ profileStep("achievements", {
         review,
         profileTextEditor("facts")),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "Wording rules"),
-        h("p", { class: "muted" }, "From run-notes.md. Drafts keep this wording when they use these facts."), rules),
+        h("p", { class: "muted" }, "From run-notes.md. Drafts are asked to keep this wording when they use these facts."), rules),
     };
   },
 });
