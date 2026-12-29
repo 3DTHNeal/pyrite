@@ -300,6 +300,20 @@ class PlainText(Tmp):
         text = self.draft(experience).text
         return text.split("## Experience\n")[1].split("\n## ")[0].strip()
 
+    def test_a_town_with_no_state_is_never_the_employer_unsaid(self):
+        for org in ("Bellhaven Clinics", "Contoso Foods", "Fabrikam Dental Group", "Kestrel Hospital"):
+            for title in ("HR Assistant", "Warehouse Lead", "Phlebotomist"):
+                for row in (f"{title}, {org}, Springfield (June 2017 - October 2020)", f"{title}, {org}, Springfield     June 2017 - October 2020"):
+                    with self.subTest(row):
+                        found = self.draft(f"{row}\n- Kept the files\n")
+                        jobs = found.text.split("## Experience\n")[1].strip()
+                        self.assertTrue(jobs.startswith(f"### {org}\n#### {title}") or any(org in note for note in found.notes),
+                                        (jobs, found.notes))
+                        self.assertFalse(jobs.startswith("### Springfield"), jobs)
+        found = self.draft("Fabrikam Mills, Toledo, OH\nCook     2012 - 2014\n- Cooked\n\nHANLEY HARDWARE, Pell Grove\nStock Clerk\nJune 2017 - October 2020\n- Kept the files\n")
+        self.assertIn("### HANLEY HARDWARE\n#### Stock Clerk", found.text)
+        self.assertTrue(any("Guessed 'HANLEY HARDWARE' is the employer" in note for note in found.notes), found.notes)
+
     def test_an_employer_after_a_bullet_with_no_full_stop_is_its_own(self):
         # It was folded into the bullet, and its job was read as one more at the employer before.
         for employer, place in (("Kestrel Diner, Toledo, OH", "Toledo, OH"), ("Kestrel Diner — Akron, OH", "Akron, OH"), ("Kestrel Diner", "Toledo, OH")):

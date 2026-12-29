@@ -159,8 +159,8 @@ _KINDS = tuple(_Kind(*each) for each in (
         _re(r"\b(?:labels?|waybills?|(?:new|fresh|another|different) box|postage|stickers?|plain (?:box|packaging|wrapp\w+)|re-?pack\w*|re-?ship\w*"
             r"|re-?label\w*|forward (?:them|it|packages|parcels)|post office|drop-?off (?:point|location|site))\b"))),
     ("asks for a code or a way into your accounts", 3, _re(r"\b(?:send|share|give|tell|read|forward|text|enter|confirm)\b[^.\n]{0,50}?\b(?:code|codes"
-                                                           r"|one-time (?:pass\w+|pin)|otp)\b[^.\n]{0,40}?\b(?:back|to (?:me|us)|you (?:get|receive)"
-                                                           r"|arrives?|your phone)\b"
+                                                           r"|one-time (?:pass\w+|pin)|otp)\b[^.\n]{0,40}?\b(?:to (?:me|us)|you (?:get|receive)"
+                                                           r"|(?:when|once|after|as soon as) it arrives|your phone)\b"
         r"|\b(?:any ?desk|team ?viewer|remote access to your|screen ?share your)\b|\b(?:verification|security|confirmation|(?:four|five|six|4|5"
         r"|6)[- ]digit) (?:code|number|pin)\b(?=[^\n]{0,120}\b(?:reply|send|text|read|give|share|tell|forward)\b)|\b(?:log"
         r"|sign) in\b[^.\n]{0,40}?\b(?:through|with|using|at|on) (?:my|this) (?:\w+ )?link\b|\busing your own (?:\w+ )?account\b|\b(?:log-?in|password"

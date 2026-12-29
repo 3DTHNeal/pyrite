@@ -60,33 +60,6 @@ _FREEZE = re.compile(r"\b(?:due to|because of|owing to|under|given) (?:(?:a|an|t
 _NO_FREEZE = re.compile(r"\b(?:exempt|lifted|not (?:affected|subject)|despite|unaffected|is over|ended)\b", re.I)
 _WE = (r"\b(?:we|management|the (?:company|city|county|district|department|board|committee|agency|owner|team|employer|school|college|university|office"
       r"|program))(?:['’](?:ve|re)| have| has| are| is| had)?")
-# Regret and goodbyes are for those who came too late: "Thank you for your interest, but ...", "Please hold your applications for
-# next time", "Come by for a croissant anyway". Said near the top of a posting, and of nothing else it can't offer.
-_GOODBYE = re.compile(r"\bthank(?:s| you)\b[^.!?]{0,40}\b(?:interest|applying|looking|applications?)\b[^.!?]{0,20}?\b(?:but|however|although)\b|\b(?:hold"
-                      r"|save|keep) (?:on to )?(?:your|any|all) (?:\w+ )?(?:applications?|r[eé]sum[eé]s?|cvs?|questions)\b"
-                      r"|\b(?:next time|better luck|(?:check|try|look) (?:back|again)|stay (?:tuned|in touch)|keep an eye (?:out|on (?:this|our|the) (?:page"
-                      r"|site|website|careers))|watch this (?:space|page)|future (?:openings|opportunities|vacancies|postings))\b"
-                      r"|\bwe(?:['’]re| are) (?:very |so |truly )?sorry\b|\bsorry (?:to|for|if|you|about|that)\b|\b(?:missed (?:it|this one|out)|too late"
-                      r"|went (?:so |very )?fast|got snapped up|snapped up)\b"
-                      r"|\b(?:we['’]re|we are|i['’]m) (?:now )?(?:all set|good|full|covered|sorted|staffed|fully staffed|at full strength)\b(?=\W*$|[.,;!]"
-                      r"| (?:for|on|with|now|until|this|thanks))"
-                      r"|\b(?:(?:have|got|with) (?:now )?(?:a |our )?full (?:crew|team|house|roster|staff)(?= now\b|\W*$|[.,;!]| for)|(?:our"
-                      r"|the) (?:[\w-]+ ){0,3}(?:crew|team|roster|staff|cast|class|cohort|squad) is (?:now |all )?(?:complete|full|set|in place|hired))\b",
-                      re.I)
-_NO_GOODBYE = re.compile(r"\b(?:sponsor\w*|visas?|relocat\w*|remote|agenc(?:y|ies)|recruiters|calls|customers?|clients?|guests?|patients?|if|when"
-                         r"|not? (?:yet )?(?:all set|full\w*)|almost|nearly|can['’]t|cannot|don['’]t|part[- ]time|dogs|pets|smok\w+|talent (?:pool|network"
-                         r"|community)|need|want|looking for|seeking|help us|resume on file|this (?:one |ad |job )?is (?:for|just))\b", re.I)
-# "We hired two folks", "Dr. Ortiz begins in the post on February 1", "The College invited applications in the fall": in the past.
-_IN_THE_PAST = re.compile(rf"{_WE} {_SOFTLY}{{0,2}}(?:hired|chosen|chose|picked|appointed|selected|promoted) (?:(?!\d|our\b)\w+ ){{0,2}}(?:folks|people"
-                          rf"|cooks|persons?|candidates?|applicants?|finalists?|(?:from|out of) (?:the|our|this))\b"
-                          r"|\b(?:invited|sought|solicited|accepted|received|took) (?:applications|applicants|candidates|r[eé]sum[eé]s) (?:for|from|until"
-                          r"|through|in|between)\b"
-                          r"|\b(?:begins?|starts?|started|began|takes up|takes over|took over|steps into|stepped into|has taken|accepted) (?:in |as "
-                          r"|up )?(?:the|this) (?:new )?(?:post|role|position|job)\b"
-                          r"|\b(?:joins?|joining|joined) (?:us|our \w+|the \w+) (?:in|as|to fill) (?:this|the) (?:role|post|position|job)\b"
-                          r"|\b(?:posting|vacancy|position|job|opening|recruitment|competition) (?:was|ran) (?:open|live|advertised|posted"
-                          r"|available) (?:from|until|through|between|for)\b", re.I)
-_YOU = re.compile(r"\b(?:you|your|you['’]ll|last year|need|more|another|again|re-?advertis\w*|who|this year)\b", re.I)
 _NOT_YET = re.compile(r"\b(?:before|until|till|once|when|if|unless|as soon as)\b", re.I)
 # Somebody has it: "Another candidate has been chosen", "An offer has been accepted", "Someone's been hired", "The role has gone to ...".
 _TAKEN = re.compile(rf"\b(?:candidates?|applicants?|person|someone|somebody|finalists?|hires?|selections?|offers?|appointments?"
@@ -256,10 +229,6 @@ def _over(said: str, title: str, notice: bool, read: str = "") -> bool:
     if _THANKED.search(said):
         return True
     if notice and _FREEZE.search(said) and not _NO_FREEZE.search(said):
-        return True
-    if notice and any(
-            (hit := pattern.search(read)) and not unless.search(said) and not _NOT_YET.search(read[:hit.start()]) for pattern, unless in ((_GOODBYE,
-            _NO_GOODBYE), (_IN_THE_PAST, _YOU))):
         return True
     for pattern in (_IT_IS_OVER, _IT_CLOSED, _TAKEN, _WE_ARE_DONE, _WONT_BE, _STOP_THERE, _SHORTLISTED):
         for found in pattern.finditer(said):

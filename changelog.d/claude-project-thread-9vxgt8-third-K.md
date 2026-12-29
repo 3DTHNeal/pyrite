@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Importing a resume says each time it guesses which of two names is the employer and which the title, whatever the layout. "Registered Dental Hygienist" and its dates over "Maple Ridge Family Dental, Sun Prairie, WI" went in the wrong way round with nothing said, and so did any other title Pyrite doesn't know. The guess now goes by an employer's words, a town after the name and how your other jobs are written, so far more of them are right.
+- Importing a resume says each time it guesses which of two names is the employer and which the title, in many more layouts. "Registered Dental Hygienist" and its dates over "Maple Ridge Family Dental, Sun Prairie, WI" went in the wrong way round with nothing said, and so did any other title Pyrite doesn't know. The guess now goes by an employer's words, a town after the name and how your other jobs are written, so far more of them are right.
 - An employer's name that ends in "Inc." or "LLC" is read after "at", as in "Nurse at Contoso, Inc.". The job went under the employer above it.
 - A line under volunteer work, education, certificates or the like that says something with its years, such as "12 credits in 2025–2026, including Laser Therapy", is kept as you wrote it. Its years were cut out and put at its end, on your resume too.
 - A length of time in words, such as "ten years as a registered nurse", is held to the employer's dates where the role has none of its own. True ones were warned about.

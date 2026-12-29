@@ -856,6 +856,8 @@ class WhatHoldsARunBack(Boards):
         self.assertEqual([job["title"] for job in pipeline.queue(self.conn, SETTINGS)["to_tailor"]], ["Test Technician 1"])
         told = [(order["job_id"], order["rank"]) for order in server.build_state(self.conn, SETTINGS)["orders"] if order["kind"] == "Possible scam"]
         self.assertEqual(told, [(2, store.TODO_URGENT), (1, store.TODO_LATER)])
+        # The page says "Real employers don't" only of what they don't.
+        self.assertEqual([server.job_detail(self.conn, job, SETTINGS)["scam_sure"] for job in (1, 2)], [False, True])
 
     def test_an_employers_postings_with_one_notice_are_one_item(self):
         notice = "Scammers posing as our recruiters may ask you to pay an application fee."

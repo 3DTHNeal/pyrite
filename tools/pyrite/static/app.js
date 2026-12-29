@@ -5794,7 +5794,8 @@ function replyStrip(job) {
 }
 
 // A scam's signs in the posting's own words, with the sentence, since an employer's warning about fraud can read like one.
-const postingScam = (job) => `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}.${job.scam_said ? ` “${job.scam_said}”` : ""} Real employers don't, though some warn of it.`;
+const postingScam = (job) => `The posting itself: ${job.scam_signs.map((sign) => sign[0].toLowerCase() + sign.slice(1)).join("; ")}.${job.scam_said ? ` “${job.scam_said}”` : ""} ${job.scam_sure
+  ? "Real employers don't, though some warn of it." : "Some real ones do. Check it on the company's own site."}`;
 
 // Mail naming the company that looked like a scam, at the top of the panel on every tab, whether or not there's a possible
 // reply to read: what it warns of matters most when you're about to act on the job.

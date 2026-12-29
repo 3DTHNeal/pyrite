@@ -1456,7 +1456,8 @@ TOWN_AND_STATE = re.compile(r"^(?P<town>[A-Z][A-Za-z.' -]*[A-Za-z.])\s+(?P<state
 def _an_employers(name: str) -> bool:
     """Whether a name that's no title this knows has an employer's words in it."""
     last = name.split()[-1:] or [""]
-    return bool(COMPANY_ENDINGS.match(last[0]) or _ORG_LAST.fullmatch(last[0]) or VENUE.fullmatch(last[0]) or _ORG_OF.search(name)
+    return bool(COMPANY_ENDINGS.match(last[0]) or _ORG_LAST.fullmatch(last[0]) or VENUE.fullmatch(last[0])
+                or VENUE.fullmatch(last[0].removesuffix("s")) or _ORG_OF.search(name)
                 or name.lower().startswith("the ") or name.lower().endswith(" credit union"))
 
 
@@ -1541,6 +1542,10 @@ def _split_title(parts: list[str]) -> list[str]:
             continue
         first, second = split["title"].strip(), split["org"].strip()
         at = part[split.end("title"):split.start("org")].strip() in ("at", "@")
+        head, _, middle = first.rpartition(", ")
+        if not at and head and _titled(head) and not _titled(middle) and _an_employers(middle) and not _an_employers(second) and not _titled(second):
+            out += [head, Employed(middle), second]  # "HR Assistant, Bellhaven Clinics, Springfield"
+            continue
         if _titled(first) and (not _titled(second) or (at and not TITLE_WORD.search(second))):
             out += [first, Employed(second)]
         elif _titled(first) and not _sure_title(first) and _sure_title(second) and not TITLE_WORD.search(second):
@@ -2066,6 +2071,11 @@ class _Experience:
         if not any(_kind(p) == "org" for p in parts + before):
             both = _with_employer(before + parts, first=bool(before))
             before, parts = both[:len(before)], both[len(before):]
+        at = next((at for at, p in enumerate(before) if _kind(p) == "place" and not _real_place(p) and "," in p), None)
+        if at is not None and not any(_kind(p) == "org" for p in parts + before) and any(_kind(p) == "title" for p in parts + before[at + 1:]):
+            name, _, town = before[at].rpartition(", ")  # "HANLEY HARDWARE, Pell Grove" over "Stock Clerk", with no state to say it's a town.
+            before[at:at + 1] = [Employed(name), town]
+            self.notes.append(f"Guessed {name!r} is the employer, and {town!r} where it is. If not, change it.")
         own = self._own_work(parts, before)
         if not own and not pending and [_kind(p) for p in parts if _kind(p) != "place"] == ["title"] and self._roles_next():
             at = next(at for at, p in enumerate(parts) if _kind(p) == "title")
@@ -2103,7 +2113,9 @@ class _Experience:
             employer.own = bool(own) and orgs[0] == own
             self.found.add(("over and line" if any(p in here for p in orgs[1:]) else "over") if orgs[0] in earlier else "under" if orgs[0] in under else "line")
             said = re.search(rf"\s(?:at|@)\s+{re.escape(orgs[0])}", source)  # "Barista at Northside Coffee"
-            if _titled(orgs[0]) and not said or not (said or own) and _unsure_of(orgs[0], titles[0]):
+            tail = titles[0].rpartition(", ")[2] if ", " in titles[0] and not isinstance(titles[0], Titled) else ""
+            if _titled(orgs[0]) and not said or not (said or own) and (_unsure_of(orgs[0], titles[0])
+                                                                       or tail and _kind(tail) == "org" and not _a_team(tail) and orgs[0] in source):
                 self._guessed(orgs[0], titles[0], source)
             elif above and above is not employer and not own and above.headed and orgs[0] in here and place in ("", above.place) and not said:
                 self.notes.append(f"Read {orgs[0]!r} as the employer of {titles[0]!r}. If it's a team at {above.name!r}, this job is "
