@@ -1901,7 +1901,8 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     # A job you added is linked to the listing its link names before any other, then to one in its own city, wherever
     # those come in the list, and with no place, to the only one that fits.
     fresh = {(key, posting.source_id): (posting.company, norm_title(posting.title)) for posting in result["postings"]}
-    for how in ("link", "town", "alone"):
+    _attach_by_link(conn, result["postings"], ts, key, cfg)
+    for how in ("town", "alone"):
         for posting in result["postings"]:
             with _by_itself(conn, posting, stats, lost):
                 if _job_id_for_listing(conn, key, posting.source_id) is None:
@@ -2350,32 +2351,55 @@ def _listed_as(conn, company: str, title: str) -> set[tuple[str, str]]:
     return {(row["source_key"], row["source_id"]) for row in rows if norm_title(row["title"]) == norm_title(title)}
 
 
+def _attach_by_link(conn, found: list[sources.Posting], ts: str, key: str, cfg: dict[str, Any]) -> None:
+    """Link each job you added to the board's posting at its own link: that's the same posting, whatever you called it and
+    whatever has come of it since. Its status stays, so one you passed on doesn't come back as new. A link several of the
+    board's postings share, as to a page of all its openings, takes the one title that's the same."""
+    from . import postings  # Here, since postings adds a job through this module.
+
+    added: dict[str, list[Any]] = {}
+    for row in conn.execute(f"SELECT *, {_IN_PLAY} AS in_play FROM jobs WHERE {_ADDED} AND url != '' ORDER BY in_play DESC, id").fetchall():
+        added.setdefault(postings.same_posting(row["url"]), []).append(row)
+    added.pop("", None)
+    if not added:
+        return
+    at: dict[str, list[sources.Posting]] = {}
+    for posting in found:
+        if (link := postings.same_posting(posting.url or "")) in added and _job_id_for_listing(conn, key, posting.source_id) is None:
+            at.setdefault(link, []).append(posting)
+    for link, ones in at.items():
+        rows = added[link]
+        for posting in ones:
+            row = next((row for row in rows if norm_title(row["title"]) == norm_title(posting.title)), rows[0] if len(ones) == 1 and rows else None)
+            if row:
+                rows.remove(row)
+                _link(conn, row, posting, ts, key, cfg)
+
+
 def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool = False, how: str = "", fresh: dict[tuple[str, str], Any] | None = None) -> bool:
     """If you already added this job by hand and it's still in play, link it up rather than listing it twice.
 
     The same title in another city is another opening, so where both name a town, the posting is linked only to a job
     in the same one, whatever the filters make of it, since you chose that job. Where either names none, as for a job
     added without its place or a remote listing, it's linked once it has passed the filters (`passes`). `how` links by
-    one thing alone, whatever the filters make of it: "link", the job's own; "town"; or "alone", for a job with no place,
+    one thing alone, whatever the filters make of it: "town"; or "alone", for a job with no place,
     nor a link to another posting on that site, whose company lists that title once, among the board's `fresh` postings and all that Pyrite has met.
+    One whose link is the posting's has been linked already (_attach_by_link).
 
-    Where you spelled the company's name another way than the board, the two texts have to agree too, unless the link is
-    the job's own (#769)."""
+    Where you spelled the company's name another way than the board, the two texts have to agree too (#769)."""
     from . import postings  # Here, since postings adds a job through this module.
 
     company, names = _spellings(conn, f"jobs WHERE {_ADDED}", posting.company)
     for row in conn.execute(f"SELECT * FROM jobs WHERE {company} AND {_ADDED} AND {_IN_PLAY}", names).fetchall():
         if norm_title(row["title"]) != norm_title(posting.title):
             continue
-        if row["company"] != posting.company and how != "link" and not _same_text(posting.description, _text(row)):
+        if row["company"] != posting.company and not _same_text(posting.description, _text(row)):
             continue
         # One closed for a dead page may be another opening's title by now, so its text has to agree, or it has to be recent.
         if row["status"] == "closed" and not (_same_text(posting.description, _text(row)) if posting.description.strip() and _text(row).strip()
                                               else (row["closed_out_at"] or "") >= _days_ago(LINK_ASKED_AGAIN_DAYS)):
             continue
-        if how == "link":
-            fits = bool(posting.url) and postings.same_posting(row["url"] or "") == postings.same_posting(posting.url) != ""
-        elif how == "alone":
+        if how == "alone":
             role = (posting.company, norm_title(posting.title))
             others = _listed_as(conn, *role) | {listing for listing, named in (fresh or {}).items() if named == role}
             fits = (not (row["location"] or "").strip() and not others - {(key, posting.source_id)}
@@ -2392,7 +2416,7 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool = False, how: 
 
 def meet_again(conn, company: str, title: str, location: str, url: str = "") -> None:
     """Forget the postings your filters left out that are this one, which you've just added: the same company, however
-    its name is spelled, and title, and its town or its link. With no place, the only one the company lists. The next
+    its name is spelled, at its link, or with its title and its town. With no place, the only one the company lists. The next
     board check then meets its listing as a new one, and _attach_to_existing links the two, so Pyrite sees it come down
     (#771). The same title in another town is another opening, and stays left out."""
     alone = not location.strip() and len(_listed_as(conn, company, title)) == 1
@@ -2400,9 +2424,8 @@ def meet_again(conn, company: str, title: str, location: str, url: str = "") -> 
     spelled, names = _spellings(conn, "rejected", company)
     same = [(row["source_key"], row["source_id"]) for row in conn.execute(
         f"SELECT source_key, source_id, title, location FROM rejected WHERE {spelled} AND title IS NOT NULL", names).fetchall()
-        if norm_title(row["title"]) == norm_title(title) and (
-            alone or nearby.same_town(location, row["location"] or "")
-            or re.search(rf"(?<![\w-]){re.escape(row['source_id'])}(?![\w-])", url))]
+        if re.search(rf"(?<![\w-]){re.escape(row['source_id'])}(?![\w-])", url)
+        or (norm_title(row["title"]) == norm_title(title) and (alone or nearby.same_town(location, row["location"] or "")))]
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", same)
 
 

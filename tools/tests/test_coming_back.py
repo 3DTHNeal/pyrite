@@ -64,6 +64,50 @@ class Boards(Base):
         return {row["source_id"]: row["reason"] for row in self.conn.execute("SELECT source_id, reason FROM rejected WHERE source_id != 'other'")}
 
 
+class AtItsOwnLink(Boards):
+    """A job you added at the link a board lists is that posting, whatever you called it and whatever has come of it."""
+
+    def added(self, title=TITLE, status="new", company="Acme", sid="1", applied=None):
+        job = postings.add_manual_job(self.conn, SETTINGS, company, title, url=f"https://lever.test/{sid}/?utm_source=mail", location=HOME, anyway=True)
+        if status != "new":
+            store.set_status(self.conn, job, status, "")
+        self.conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (applied, job))
+        self.conn.commit()
+        return job
+
+    def test_it_is_the_same_posting_in_any_state_and_under_any_title(self):
+        for status, applied in (("passed", None), ("rejected", "2026-12-01"), ("withdrawn", "2026-12-01"), ("closed", None), ("applied", "2026-12-01"),
+                                ("ready", None), ("new", None)):
+            for title, company in ((TITLE, "Acme"), ("Firmware Engineer (Meters team)", "Acme"), (TITLE, "Acme Robotics of Madison")):
+                with self.subTest(status=status, title=title, company=company):
+                    self.conn.executescript("DELETE FROM rejected; DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                    job = self.added(title, status, company, applied=applied)
+                    for _ in range(2):
+                        self.assertEqual(self.check(self.posting())["new"], 0)
+                        row = self.job(job)
+                        self.assertEqual((row["source_key"], row["source_id"], row["status"], row["title"], row["company"], row["left_out"]),
+                                         ("lever:acme", "1", status, title, company, None))
+                    self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+
+    def test_another_link_with_that_title_is_another_opening(self):
+        self.added(status="passed")
+        self.assertEqual(self.check(self.posting("2"))["new"], 1)
+
+    def test_one_page_for_several_of_its_postings_is_only_the_one_with_your_title(self):
+        page = [dataclasses.replace(self.posting(sid, title=title, text=f"{TEXT} {title}"), url="https://lever.test/1")
+                for sid, title in (("1", "Staff Embedded Engineer"), ("2", TITLE), ("3", "Senior Controls Engineer"))]
+        job = self.added(status="passed")
+        self.assertEqual(self.check(*page)["new"], 2)
+        self.assertEqual((self.job(job)["source_id"], self.job(job)["status"]), ("2", "passed"))
+
+    def test_so_is_one_the_filters_left_out_before_you_added_it_under_another_title(self):
+        self.check(self.posting("abc-1", FAR))
+        self.assertEqual(self.left_out(), {"abc-1": "location"})
+        job = self.added("Firmware Engineer (Meters team)", "passed", sid="abc-1")
+        self.assertEqual(self.check(self.posting("abc-1", FAR))["new"], 0)
+        self.assertEqual((self.job(job)["source_id"], self.left_out()), ("abc-1", {}))
+
+
 class AddedAfterItWasLeftOut(Boards):
     """#771: the board is read, the filters leave a posting out, and then you add it."""
 
