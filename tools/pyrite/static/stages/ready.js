@@ -69,7 +69,7 @@ function readyHolds(job) {
     add("bad", "Deadline passed", `${passed}${job.deadline_kept ? "" : job.kept_past ? `. ${job.kept_past.replace(/\.$/, "")}` : ", so the next board check passes on it"}. Check it's still up before you send.`, "deadline");
   }
   if ((job.scam_signs || []).length) {
-    add("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't. Check it on the company's own site before you apply, or pass on it.`);
+    add("bad", "Possible scam", `${postingScam(job)} Check it on the company's own site before you apply, or pass on it.`);
   }
   if (job.scam_alert) add("bad", "Possible scam", scamSaid(job, job.company));
   for (const blocker of job.blockers || []) {

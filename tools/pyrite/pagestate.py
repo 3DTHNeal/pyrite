@@ -536,7 +536,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         if job["scam_signs"] and job["status"] in NOT_SENT:
             orders.append({"rank": TODO_URGENT, "kind": "Possible scam", "job_id": job["id"], "text": name,
                            "detail": "The posting itself: " + "; ".join(job["scam_signs"]).lower()
-                           + ". Real employers don't. Check it on the company's own site before you apply, or pass on it."})
+                           + f". “{job['scam_said']}” Unless that's a warning, check it on the company's own site before you apply, or pass on it."})
         # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
         # is still ahead or over (#535), so it isn't said again here. Nor is an offer's answer-by day (offers.answer_orders).
         stepped = job["follow_up_due"] and not job["round_step"] and not offers.only_answer(job)

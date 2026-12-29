@@ -1440,7 +1440,7 @@ const COLUMNS = [
 function freshnessPills(job, hints = true) {
   const pills = [];
   if (job.they_want && !job.applied_at) pills.push(pill("info", "Interested in you", `You logged that ${job.company} is interested in you. It raises priority, not the score.`));
-  if ((job.scam_signs || []).length && !job.applied_at) pills.push(pill("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't.`));
+  if ((job.scam_signs || []).length && !job.applied_at) pills.push(pill("bad", "Possible scam", postingScam(job)));
   if (job.is_new && !job.applied_at) pills.push(pill("good", "New", `Posted ${daysAgo(job.age_days)}`));
   if (!job.applied_at) for (const name of job.promoted) pills.push(pill("info", name, "A city or industry you asked to rank higher. It raises priority, not the score."));
   if (job.reposts) pills.push(pill(job.reposts > 1 ? "bad" : "warn", `Reposted ${job.reposts}×`, "The same job came back under a new listing, or after being taken down"));
@@ -5761,6 +5761,9 @@ function replyStrip(job) {
     h("div", { class: "row reply-actions" }, replyDismiss(job), reply.count > 1 ? h("span", { class: "muted" }, REPLY_MORE(reply)) : null),
     reply.excerpt ? keptFold(job.id, "reply", {}, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null);
 }
+
+// A scam's signs in the posting's own words, with the sentence, since an employer's warning about fraud can read like one.
+const postingScam = (job) => `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}.${job.scam_said ? ` “${job.scam_said}”` : ""} Real employers don't, though some warn of it.`;
 
 // Mail naming the company that looked like a scam, at the top of the panel on every tab, whether or not there's a possible
 // reply to read: what it warns of matters most when you're about to act on the job.

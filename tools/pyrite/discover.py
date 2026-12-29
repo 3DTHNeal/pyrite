@@ -1951,6 +1951,9 @@ def _worded_again(conn, key: str, result: dict[str, Any], cfg: dict[str, Any], t
     listed, asked = {*result["seen"], *result.get("live", [])}, {posting.source_id for posting in result["postings"]}
     again = []
     for row in conn.execute(f"SELECT * FROM rejected WHERE source_key = ? AND reason {_WORDING} AND description IS NOT NULL", (key,)).fetchall():
+        if row["source_id"] not in listed and row["reason"] == "scam":
+            # Nothing is left out as a scam any more, so one its board has taken down since is of no use on Sources.
+            conn.execute("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", (key, row["source_id"]))
         if row["source_id"] not in listed or row["source_id"] in asked:
             continue
         sent = result.get("sent", {}).get(row["source_id"])
@@ -2589,16 +2592,24 @@ def _boards_text(conn, job) -> bool:
     return _print(text) in says | ({_print(job["board_text"])} if job["board_text"] else set())
 
 
+def _scam(conn, job) -> tuple[tuple[str, ...], str]:
+    """The scam tells in a job's posting, read as its board's only where its text is, and the sentence with the first."""
+    text = job["description"] or ""
+    watched = bool(quality.scam_signs(text)) and _boards_text(conn, job)
+    signs = quality.scam_signs(text, watched=watched)
+    return signs, quality.scam_sentence(text, watched) if signs else ""
+
+
 def scam_signs(conn, job) -> list[str]:
-    """The scam tells in a job's posting, read as its board's only where its text is."""
-    signs = quality.scam_signs(job["description"] or "")
-    return list(quality.scam_signs(job["description"] or "", watched=True) if signs and _boards_text(conn, job) else signs)
+    """The scam tells in a job's posting. Empty means none."""
+    return list(_scam(conn, job)[0])
 
 
 def marks(conn, row, job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     """What the page and a run say of a job from its record and not its words alone: a scam's tells, and why one past its
     closing date is still here. `job` is the row with its signals, `row` as the database has it."""
-    return {"scam_signs": scam_signs(conn, row),
+    signs, sentence = _scam(conn, row)
+    return {"scam_signs": list(signs), "scam_said": sentence,
             "kept_past": kept_past(conn, row, cfg) if job["deadline_expired"] and job["status"] in NOT_SENT else ""}
 
 
@@ -2614,7 +2625,7 @@ def judge(conn, row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
     # Only one already left out for its date is held to it here: the sweep passes on any other instead (settle_expired).
     late = row["left_out"] == "expired" and gate(row["description"] or "", place=row["location"] or "", places=deadline.your_places(cfg),
                                                  link=row["url"] or "", title=row["title"])
-    return verdict, quality.rejection(row["title"], row["description"] or "") or ("scam" if scam_signs(conn, row) else "") or late or ""
+    return verdict, quality.rejection(row["title"], row["description"] or "") or late or ""
 
 
 def _unmeasured_place(reason: str, row, cfg: dict[str, Any]) -> bool:
@@ -2845,8 +2856,7 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
 
     verdict = scoring.evaluate(posting.title, posting.location, posting.workplace, posting.description, cfg, posting.company,
                                link=posting.url)
-    # A posting can pass every filter and still be no opening: a talent pool, or a scam on a board you added. Or it can
-    # be one too late to apply for.
+    # A posting can pass every filter and still be no opening, as a talent pool is, or one too late to apply for.
     reason, sentence = (verdict.reason, "") if not verdict.keep else _wording(posting.title, posting.description, posting.location, posting.url, cfg)
     overruled = reason in WORDING and _kept_twin(conn, posting, key)
     if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason or overruled):

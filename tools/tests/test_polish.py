@@ -1068,13 +1068,13 @@ class Floor426(Dashboard):
           return [pill.textContent, pill.title, beforeApplyBlock(job).textContent, tailoringLeftWhy(job), readyHolds(job).find((hold) => hold.kind === "deadline").text]; }""", kept)
         pill, *said = places(listed)
         self.assertRegex(pill, r"^Deadline \w+ \d+ passed$")
-        for words in said:
-            self.assertIn(listed.rstrip("."), words)
-            self.assertNotIn("next board check passes", words)
+        for told in said:
+            self.assertIn(listed.rstrip("."), told)
+            self.assertNotIn("next board check passes", told)
         # On no board you watch, the next check does pass on it.
         pill, tip, _, left, hold = places("")
-        for words in (tip, left, hold):
-            self.assertIn("next board check passes on it", words)
+        for told in (tip, left, hold):
+            self.assertIn("next board check passes on it", told)
 
     def test_a_remote_job_s_row_gives_the_country_its_board_files_it_under(self):
         rows = self.js("""(places) => places.map((location) => { const job = { status: 'new', location, location_kind: 'remote', days_since_applied: null };

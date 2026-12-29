@@ -18,7 +18,7 @@ A board's posting
   1. Title       exclude_titles, then each [[track]] in turn       no match: dropped ("title")
   2. Place       local, remote, unknown or out                     out: dropped ("location")
   3. Score       title + seniority + place + skills - flags        under min_score: dropped ("score")
-  4. Opening?    a talent pool, or a scam's tells                  dropped ("not_open", "scam")
+  4. Opening?    a talent pool, or a posting with no opening       dropped ("not_open")
   5. Deadline    its own firm deadline has gone by                 dropped ("expired")
      Stored, with its score and reasons.
   6. Priority    on every load: age, reposts, promotion, in your area, pay, rarity, distance, rejections
@@ -68,7 +68,7 @@ The code doesn't explain the particular numbers, but it guards against a limit n
 | Check | Effect |
 |---|---|
 | Title, place, `min_score` | Dropped |
-| Not an opening, scam's tells, firm deadline gone | Dropped with its text, and listed on **Sources** with the sentence and **Keep it** (#775) |
+| Not an opening, firm deadline gone | Dropped with its text, and listed on **Sources** with the sentence and **Keep it** (#775) |
 | `[scoring]` flags | Lower the score, or raise it with points below 0, or only mark at 0; can be made a dealbreaker |
 | Age, reposts, preferred city or industry, in your area, pay, rarity, outside your area, turned down before | Move the priority |
 | Possible ghost, listing not rechecked, may be a repost, asks the impossible | Marked only |
@@ -90,7 +90,7 @@ What drops a posting is either your own filter or the posting saying in its own 
 
 `freshness()` marks a **possible ghost** when any of these holds, with the example's numbers: it's `ghost_age_days` (90) old, or a dateless listing was first found that long ago; it's been reposted or re-dated `ghost_repost_count` (2) times; it's been reposted or re-dated once and is `ghost_age_if_reposted` (45) days old; or its own words call it an evergreen or pipeline role (`quality.evergreen()`).
 
-The mark itself costs nothing, though age and reposts already have. In the README's words, it's "a reason for doubt while leaving the decision to you". Some employers keep real openings up all year, so hiding these would turn a guess from dates into a decision you never saw. Compare what is dropped: a "General Application" or "Talent Community", a posting that says there's no open position (`not_an_opening()`), and one with a scam's tells (`scam_signs()`). Those say so themselves. An employer's notice about recruitment fraud is let off only in text a board sent, which `discover.scam_signs()` tells by whether you added the job or pasted its text in, and if so whether a listing of it says the same word for word. Each pattern was checked against thousands of real postings, so "evergreen content" or "building a talent pipeline" don't count.
+The mark itself costs nothing, though age and reposts already have. In the README's words, it's "a reason for doubt while leaving the decision to you". Some employers keep real openings up all year, so hiding these would turn a guess from dates into a decision you never saw. Compare what is dropped: a "General Application" or "Talent Community", and a posting that says there's no open position (`not_an_opening()`). Those say so themselves. A scam's tells (`scam_signs()`) only mark a posting, with the sentence (`scam_sentence()`), since most on a company's own board are its warning about recruitment fraud, which no list of wordings tells apart from the asking. The plainest of those warnings are let off, only in text a board sent, which `discover.scam_signs()` tells by whether you added the job or pasted its text in, and if so whether a listing of it says the same word for word. Any other text is also read for the mail check's `CHAT_APPS` and `MONEY`. Each pattern was checked against thousands of real postings, so "evergreen content" or "building a talent pipeline" don't count.
 
 **Listing not rechecked** (the latest full board check didn't see the listing) and **May be a repost** (a Workday link ending in `-1`) are marks of the same kind. To keep possible ghosts from being judged at all, `ghost_jobs = true` under `[dealbreakers]` holds them back: your choice, not the code's.
 
@@ -172,7 +172,7 @@ asks for what you listed +40: embedded, firmware, simulation, pid, c++, python, 
 = 85
 ```
 
-The ten keywords found add up to 41 (sensor and cross-functional too, since the reason names only the first eight), and the cap holds them to 40. No flag matches. 85 clears `min_score` (40) and `tailor_min_score` (55), and with no scam's tells or deadline it's stored.
+The ten keywords found add up to 41 (sensor and cross-functional too, since the reason names only the first eight), and the cap holds them to 40. No flag matches. 85 clears `min_score` (40) and `tailor_min_score` (55), and with no deadline it's stored.
 
 **Priority.** Suppose Pyrite has watched boards for 60 days, has seen five other senior postings in the role type with middles of $150k, $160k, $170k, $175k and $190k, and no other local one in 90 days.
 

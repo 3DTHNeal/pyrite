@@ -211,7 +211,7 @@ function tailoringPills(job, risk) {
   if (job.rework) pills.push(pill("warn", "Rework", job.rework));
   if (tailoringRefreshing(job)) pills.push(tailoringRewriting(job));
   if (job.posting_closed_at) pills.push(pill("bad", "Posting down", `The posting came down around ${shortDate(job.posting_closed_at)}. A run still writes it unless you pass.`));
-  if ((job.scam_signs || []).length) pills.push(pill("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't.`));
+  if ((job.scam_signs || []).length) pills.push(pill("bad", "Possible scam", postingScam(job)));
   if (job.ghost_risk) pills.push(pill("bad", "Possible ghost", `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof.`));
   return [...pills, ...historyPills(job)].filter(Boolean);
 }

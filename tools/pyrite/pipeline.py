@@ -386,9 +386,10 @@ def _doubt(job: dict[str, Any], name: str) -> tuple[int, str]:
 def send_order(jobs) -> list[dict[str, Any]]:
     """Drafts ready to send, in the order to send them, from jobs ranked as queue() ranks them (#526). Those closing
     within `decide_days`, or whose floor date has just gone by, come first, the one closing soonest first among them, so
-    a deadline is never lost behind a better fit. One whose place is closed to you (place_now) goes after every other, however
-    soon it closes, since you can't take the job, and before those one whose closing date has gone by (deadline.past). Then postings that look live before those that may not be open
-    (_doubt, #865), so the first to send isn't a likely ghost. Then strong fits before good or unjudged ones before stretch, and the best
+    a deadline is never lost behind a better fit. One whose place is closed to you (place_now) goes after every other,
+    however soon it closes, since you can't take the job, and before those one whose closing date has gone by
+    (deadline.past). Then postings that look live before those that may not be open (_doubt, #865), so the first to send
+    isn't a likely ghost. Then strong fits before good or unjudged ones before stretch, and the best
     priority first within each. The field report's "send first" is the first of these, and To do, the Ready to send column and
     its page list them in this order, so all of them name the same draft. The callers pass the drafts in different
     orders, so a tie goes to the higher score, then to the draft waiting longer, then to the older row: never to the
