@@ -1532,6 +1532,7 @@ class _Experience:
         self.employers: list[Employer] = []
         self.pending: list[str] = []  # lines that aren't bullets and have no dates, since the last role or bullet
         self.notes = notes
+        self.dates_first = False  # Whether the jobs open with dates on a line of their own.
 
     @property
     def role(self) -> Role | None:
@@ -1662,38 +1663,13 @@ class _Experience:
                 return
             self.pending.append(line.text)  # The next line settles what it is: an employer, a title or a paragraph.
             return
-        over = self._over_its_job(rest)
-        if over:
-            self._dated(dates, over, line.text)
-        elif not self._whole_title(dates, rest):
+        above, alone = self.role, not _fields(rest)
+        self.dates_first = self.dates_first or alone and not self.pending and not self.employers
+        if not self._whole_title(dates, rest):
             self._dated(dates, _role_fields(rest, alone=not self.pending), line.text)
-
-    def _over_its_job(self, rest: str) -> list[str]:
-        """The fields of the job that dates on a line of their own are over, as "April 2019 - Present" is over "Warehouse Lead" and
-        "Redbird Logistics, Joliet, IL", with the lines that hold them taken. None is where the dates are for what's above."""
-        if _fields(rest) or (self.pending and not (self.role and _sentence(self.pending[-1]))):
-            return []
-        under = list(itertools.takewhile(lambda line: not line.bullet and not DATES.search(line.text) and len(line.text) <= 80
-                                         and not _says_what(line.text), self.lines[self.at + 1:self.at + 3]))
-        texts = [line.text for line in under]
-        rows = [_split_title(_fields(text)) for text in texts]
-        for at, row in enumerate(rows):
-            if any(_kind(part) == "title" for part in row) and all(_kind(part) == "title" or _a_team(part) for part in row):
-                rows[at] = [Titled(_whole_line(texts[at], ()))]  # "Charge Nurse - Telemetry"
-        named = [{_kind(part) for part in row} for row in rows]
-        both = {"title", "org"}
-        employer = self.employers[-1] if self.employers else None
-        if named and both <= named[0] or (named and "title" in named[0] and employer and employer.headed and "org" not in {*named[0], *named[-1]}):
-            rows = rows[:1]
-        elif len(rows) > 1 and named[0] == {"org"} and len(rows[0]) == 1 and named[1] == {"org", "place"}:
-            self.notes.append(f"Guessed {rows[0][0]!r} is the title and {rows[1][0]!r} the employer. Swap them if not.")
-            rows[0] = [Titled(rows[0][0])]
-        elif len(rows) < 2 or not both <= named[0] | named[1]:
-            return []
-        if self.pending:
-            self._flush_pending()
-        self.at += len(rows)
-        return [part for row in rows for part in row]
+        if alone and self.dates_first and self.role is not above and self.role and self.role.title:
+            self.notes.append(f"Read {line.text!r} as the dates of {self.role.title!r}, the job over it. If your dates are over each job, they're "
+                              "the next one's.")
 
     def _whole_title(self, dates: str, rest: str) -> bool:
         """Take a dated line such as "Staff Nurse, Med-Surg" as one title, where its employer is named on a line of its own:

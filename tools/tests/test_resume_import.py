@@ -341,16 +341,25 @@ class PlainText(Tmp):
         found = self.draft("Program Manager, Women at Work, March 2020 to Present\n- Lead a crew of 8")
         self.assertTrue(any("If the employer's name starts with 'Women', change both." in note for note in found.notes), found.notes)
 
-    def test_dates_over_a_title_and_its_employer_are_that_jobs(self):
-        lead = "### Redbird Logistics\n#### Warehouse Lead | Joliet, IL | Apr 2019 – Present\n- Lead a crew of 18"
-        picker = "### Kessler Foods\n#### Order Picker | Romeoville, IL | 2013 – 2016\n- Picked 150 cases an hour"
+    def test_dates_over_a_job_are_kept_as_written_and_named(self):
+        """Dates alone on a line can be over the job below or under the one above, so none is a job's by a guess."""
         for named in ("Warehouse Lead\nRedbird Logistics, Joliet, IL", "Redbird Logistics, Joliet, IL\nWarehouse Lead", "Warehouse Lead, Redbird Logistics, Joliet, IL",
-                      "Warehouse Lead | Redbird Logistics | Joliet, IL", "Warehouse Lead\nRedbird Logistics\nJoliet, IL"):
+                      "Warehouse Lead | Redbird Logistics | Joliet, IL", "Department Lead, Produce\nGreenway Market, Macon, GA",
+                      "Teacher – 5th Grade Math, Pinecrest Elementary School"):
             with self.subTest(named):
-                found = self.draft(f"April 2019 - Present\n{named}\n- Lead a crew of 18\n2013 - 2016\nOrder Picker\nKessler Foods, Romeoville, IL\n"
-                                   "- Picked 150 cases an hour")
-                self.assertIn(f"## Experience\n{lead}\n{picker}\n", found.text)
-                self.assertEqual(found.notes, [])
+                rows = f"April 2019 - Present\n{named}\n- Lead a crew of 18\n2013 - 2016\nOrder Picker\nKessler Foods, Romeoville, IL\n- Picked 150 cases an hour"
+                found = self.draft(rows)
+                self.assertIn(f"## Experience\n{rows}\n", found.text)
+                for dates in ("April 2019 - Present", "2013 - 2016"):
+                    self.assertIn(f"Found dates but no title or employer, so the line was kept as written: {dates!r}", found.notes)
+
+    def test_dates_that_may_be_the_next_jobs_are_named(self):
+        rows = "Jan 2022 - Present\nWarehouse Lead, Redbird Logistics\nFeb 2019 - Jan 2022\nOrder Picker, Kessler Foods\nJun 2016 - Feb 2019\nBarista, Tern Cafe"
+        said = ("Read 'Feb 2019 - Jan 2022' as the dates of 'Warehouse Lead', the job over it. If your dates are over each job, they're the next one's.",
+                "Read 'Jun 2016 - Feb 2019' as the dates of 'Order Picker', the job over it. If your dates are over each job, they're the next one's.")
+        self.assertEqual([note for note in self.draft(rows).notes if "the next one's" in note], list(said))
+        # Under each job, they're plainly its own.
+        self.assertEqual(self.draft("\n".join(rows.splitlines()[1:5])).notes, [])
 
     def test_dates_under_a_job_or_over_none_are_read_as_before(self):
         under = ("Warehouse Lead\nRedbird Logistics, Joliet, IL\nApril 2019 - Present\n- Lead a crew of 18\n"
@@ -360,9 +369,6 @@ class PlainText(Tmp):
         for lines in ("April 2019 - Present\n- Lead a crew of 18", "April 2019 - Present\nKept the dock running\n- Lead a crew of 18"):
             with self.subTest(lines):
                 self.assertEqual(self.jobs(lines), lines)
-        found = self.draft("April 2019 - Present\nBarback\nContoso, Joliet, IL\n- Poured")  # Not a title it knows, so it says so.
-        self.assertIn("### Contoso\n#### Barback | Joliet, IL | Apr 2019 – Present\n- Poured", found.text)
-        self.assertTrue(any("'Barback' is the title and 'Contoso' the employer. Swap them if not." in note for note in found.notes), found.notes)
 
     def test_a_contact_line_loses_the_word_that_names_each_detail(self):
         for said in ("Phone: 775-555-0142 | Email: sam@example.com | Reno, NV", "Cell: 775-555-0142 · E: sam@example.com · Location: Reno, NV",
@@ -740,6 +746,19 @@ class Files(Tmp):
                 order = [body.index(text.removeprefix("* ").title() if text.isupper() else text.removeprefix("* ")) for row in rows for cell in row for text in cell
                          if not text.startswith("August") and ", " not in text]
                 self.assertEqual(order, sorted(order))
+
+    @unittest.skipUnless(HAVE_DOCX, "python-docx isn't installed: pip install -r tools/requirements.txt")
+    def test_dates_in_a_cell_beside_each_job_are_never_the_next_jobs(self):
+        """A common layout: a row a job, with only its dates on the right, which are read after what was done there."""
+        jobs = (("Sous Chef", "Marrow & Rye", "* Ran a line of 6.", "2023 \u2013 2026"), ("Line Cook", "The Copper Pot", "* Worked grill.", "2021 \u2013 2023"),
+                ("Barista", "Tern Cafe", "* Opened the shop.", "2018 \u2013 2021"))
+        found = self.tabled(*[(job[:3], job[3:]) for job in jobs], above=(*self.NAME, "Reno, NV | sam@example.com", "EXPERIENCE"))
+        for heading in (row for row in found.text.splitlines() if row.startswith("#### ")):
+            title, *_, dates = heading.removeprefix("#### ").split(" | ")
+            self.assertIn((title, dates), [(job[0], job[3]) for job in jobs])
+        for job in jobs:
+            with self.subTest(job[0]):
+                self.assertTrue(job[3] in "".join(row for row in found.text.splitlines() if job[0] in row) or any(job[3] in note for note in found.notes), found.notes)
 
     @unittest.skipUnless(HAVE_DOCX, "python-docx isn't installed: pip install -r tools/requirements.txt")
     def test_a_docx_with_list_bullets_a_table_and_a_header(self):

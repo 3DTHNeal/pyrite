@@ -14,5 +14,4 @@
 - An imported job line such as "Charge Nurse, Telemetry at Maumee Valley Medical Center" gives that employer, with Telemetry in the title.
 - An imported contact line loses its labels, such as "Phone:", "Email:" and "Tel."
 - A `.docx` resume laid out in two columns is read as its PDF is: your name, then your jobs, then the other column. A heading such as "Contact" is never taken for your name.
-- A resume with each job's dates over its title and employer imports as jobs.
 - **Work history** puts an employer you add in by its dates, and puts its headings in the master resume over the bullets they're for, not under them.
