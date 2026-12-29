@@ -2190,7 +2190,9 @@ def _up_again(conn, job, ts: str) -> None:
 
 
 def _note_redates(conn, result: dict[str, Any], cfg: dict[str, Any], ts: str, stats: dict[str, Any]) -> None:
-    """A listing whose posted date jumps forward is being made to look new."""
+    """A listing whose posted date jumps forward is being made to look new. One change can reach a job through several
+    listings, some on another board, as with a Workday company's two sites, each read on its own. So it counts only where
+    the date is past the job's own too."""
     key = result["source_key"]
     tolerance = cfg["freshness"]["redate_tolerance_days"]
     counted = set()
@@ -2209,10 +2211,10 @@ def _note_redates(conn, result: dict[str, Any], cfg: dict[str, Any], ts: str, st
                          (posted, posted, listing["job_id"]))
             continue
         job_id = listing["job_id"]
-        conn.execute("UPDATE jobs SET posted_at = ? WHERE id = ?", (posted, job_id))
-        if job_id not in counted:
+        had = scoring.parse_date(store.get_job(conn, job_id)["posted_at"])
+        if job_id not in counted and not (had and (shown - had).days <= tolerance):
             counted.add(job_id)
-            conn.execute("UPDATE jobs SET redates = redates + 1 WHERE id = ?", (job_id,))
+            conn.execute("UPDATE jobs SET posted_at = ?, redates = redates + 1 WHERE id = ?", (posted, job_id))
             log_event(conn, job_id, "redated", f"The board moved its posted date from {stored} to {shown}")
             stats["redated"] += 1
 

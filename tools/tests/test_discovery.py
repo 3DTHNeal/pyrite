@@ -1417,6 +1417,28 @@ class Reposts(Discovery):
         self.assertEqual((stats["redated"], self.job()["redates"]), (1, 1))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'redated'").fetchone()[0], 1)
 
+    def test_one_change_of_date_on_two_sites_of_a_company_is_one_redate(self):
+        # Each site of a Workday tenant is a board of its own, and lists the same job.
+        self.add(source_key="workday:a", posted_at="2026-01-01")
+        for site in ("workday:a", "workday:a/Campus"):
+            discover.record_listing(self.conn, self.job()["id"], site, "1", "Madison, WI", "2026-01-01", store.now())
+
+        def read(*sites):
+            stats = {"redated": 0}
+            for site, posted in sites:
+                discover._note_redates(self.conn, {"source_key": site, "dates": {"1": posted}}, CFG, store.now(), stats)
+            events = self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'redated'").fetchone()[0]
+            return stats["redated"], self.job()["redates"], events, self.job()["posted_at"]
+
+        self.assertEqual(read(("workday:a", "2026-01-11"), ("workday:a/Campus", "2026-01-11")), (1, 1, 1, "2026-01-11"))
+        # Read a check later, as when that site didn't answer, or a day apart, it's the same change.
+        self.assertEqual(read(("workday:a", "2026-01-21")), (1, 2, 2, "2026-01-21"))
+        self.assertEqual(read(("workday:a/Campus", "2026-01-22")), (0, 2, 2, "2026-01-21"))
+        # A site that's behind doesn't take the job's date back, and each later move counts, from either site.
+        self.assertEqual(read(("workday:a/Campus", "2026-01-31")), (1, 3, 3, "2026-01-31"))
+        self.assertEqual(read(("workday:a", "2026-01-25")), (0, 3, 3, "2026-01-31"))
+        self.assertEqual(read(("workday:a", "2026-02-10")), (1, 4, 4, "2026-02-10"))
+
     def test_a_posting_with_no_text_is_never_the_same_job_as_its_twin_with_none(self):
         # With nothing to compare, nothing says the same company and title is one job, and a wrong join can't be undone (#750).
         with mock.patch.object(sources, "greenhouse_detail", side_effect=lambda board, company, job_id: self.posting(job_id, desc="")):
