@@ -159,6 +159,10 @@ _FOLLOWS = re.compile(r"\W*if\s+(?:yes|no|so|not|applicable|you\s+(?:answered|se
 # An answer that opens by saying yes. A closed list: the ones that also open an ordinary sentence count only alone.
 _YES = re.compile(r"[\W_]*(?:(?:yes|yep|yeah|yup)\b|(?:absolutely|certainly|definitely|of\s+course|sure|correct|both|all\s+of\s+them"
                   r"|I\s+(?:have|do|did|am|can))(?=\s*(?:[.,;:!–—]|-\s|$)))", re.I)
+# A yes said with "it" or "one" for what was asked, "I have used it daily for years." and "I am one.". It names nothing, so the question does.
+_HAVE_IT = re.compile(r"\W*(?:Well,?\s+)?I(?:['’](?:ve|m))?\s+(?!.*(?:\b(?:not|never|no|none|cannot|would|could|should|might|may|will|shall|hope|want|plan|"
+                      r"wish|like|prefer|learning|heard|read|if|but|without)\b|n['’]t\b|['’](?:d|ll)\b))"
+                      r"(?:[\w'’-]+[\s,]+){0,5}?(?:it|one|them|that|those|these|this|so|both)\b(?!\s+(?:is|was|are|were)\b)(?P<more>.*)", re.I)
 # The plainest ways a form asks whether you've used a tool, up to its name (#925). A closed list that doesn't grow: a yes to
 # a question in any other words has a warning, since "Are you comfortable with Saturday shifts?" may well be true.
 _USED = re.compile(r"\b(?i:have\s+you\s+(?:\w+\s+)?(?:used|worked\s+with)|do\s+you\s+(?:\w+\s+)?(?:use|know)"
@@ -178,7 +182,7 @@ _ASKS_FOR = (
 _ASKING = checks.COUNT_STOP | checks._FORM_WORDS | frozenset((
     "you", "your", "yourself", "you've", "any", "some", "what", "how", "where", "whether", "if", "there", "used", "use", "using", "work", "worked", "working",
     "experience", "experienced", "familiar", "know", "knowledge", "proficient", "skilled", "comfortable", "hands-on", "similar", "etc", "one", "following"))
-NOTHING_SHOWS = "nothing on your record shows it. Make sure the yes is true."
+NOTHING_SHOWS = "Pyrite can't find it on your record. Make sure the yes is true."
 ANSWER = re.compile(r"""<answer\s+n\s*=\s*["']?(\d+)["']?\s*>(.*?)</answer\s*>""", re.I | re.S)
 
 
@@ -534,12 +538,22 @@ def _record_roots(sources: str) -> frozenset[str]:
     return frozenset().union(*(checks._limits(checks._sources_text(text))[2] for text in said))
 
 
+def _says_yes(answer: str) -> bool:
+    """Whether an answer opens by saying yes to its question, as "Yes" or with "it" for what was asked and nothing else named."""
+    said = checks.matchable(checks.printed(answer)).strip()
+    if _YES.match(said):
+        return True
+    first = next(iter(checks._sentences(" ".join(said.split()))), "").strip(" .!")
+    found = _HAVE_IT.fullmatch(first)
+    return bool(found) and len(first.split()) <= 16 and not re.search(r"\b(?!I\b)[A-Z]", first[re.match(r"\W*\w+", first).end():])  # type: ignore[union-attr]
+
+
 def _yes_unshown(answer: str, question: str, sources: str, posting: str) -> str:
     """What to say of an answer that says yes where your record doesn't show it's so, or "". A yes is only as true as what it was asked, so
     each has a warning unless all the question names is on your record, and it asks for nothing a record of work can't settle."""
     asked = checks.matchable(question)
     asked = " ".join(said for said in checks._sentences(asked) if "?" in said) or asked  # Not what's said before it: "Our team runs Python."
-    if not checks.WORD.search(asked) or not _YES.match(checks.matchable(checks.printed(answer)).strip()):
+    if not checks.WORD.search(asked) or not _says_yes(answer):
         return ""
     held = _record_roots(sources)
     words = [word for part in checks._LIMIT_WORD.findall(asked.replace("/", " "))
@@ -568,8 +582,8 @@ def _question_findings(answer: str, question: str, cfg: dict[str, Any], sources:
     claimed = [*asked.ruled_out, *asked.tools]
     errors: list[tuple[str, str]] = []
     warnings: list[str] = []
-    if _YES.match(said):
-        if used and claimed and not asked.known and not _AMOUNT.search(said) and not checks.names_yours(said, cfg, sources):
+    if _says_yes(answer):
+        if _YES.match(said) and used and claimed and not asked.known and not _AMOUNT.search(said) and not checks.names_yours(said, cfg, sources):
             errors.append((f"Answer says yes to a question about {', '.join(claimed)}, which your sources don't show, so it claims "
                            f"{'them' if len(claimed) > 1 else 'it'}. Say what your sources do show, without the yes.", sentences[0]))
         else:

@@ -6,8 +6,10 @@ terms check nor the numbers check sees a degree that isn't yours.
 """
 import functools
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import NamedTuple
+
+from .score import US_STATES
 
 SECTION = re.compile(r"##\s+.*\b(?:education|academic|degrees?|qualifications|schooling|studies)\b", re.I)
 
@@ -329,7 +331,7 @@ _DENIED = re.compile(r"\b(?:not|no|never|without|neither|nor)\b|n['’]t\b", re.
 _THEIRS = re.compile(r"\b(?:you|your|yours|they|their|them|he|she|his|her|who|whose|we|our|candidates?|applicants?|employees?|students?|customers?|"
                      r"clients?|people|staff|hires|whether|if|role|position|job|posting)\b", re.I)
 _WORKED_ON = re.compile(r"\b(?!(?:need|sponsored|authori[sz]ed|cleared|naturali[sz]ed|granted|obtained|received|earned|renewed|required|held|became|issued|"
-                        r"based|skilled|experienced|certified|licensed|registered|named|proceed|indeed|united)\b)(?:\w+ed|\w+(?<!work)ing|built|wrote|ran|led|"
+                        r"based|maintained|skilled|experienced|certified|licensed|registered|named|proceed|indeed|united)\b)(?:\w+ed|\w+(?<!work)ing|built|wrote|ran|led|"
                         r"made|taught|kept|won)\b", re.I)
 
 
@@ -343,44 +345,112 @@ def _denies(sentence: str, m: re.Match[str]) -> bool:
     return bool(_DENIED.search(sentence, opens, m.end()) or re.match(r"\s*(?::|is|-|–)?\s*(?:not|no)\b", sentence[m.end():m.end() + 12], re.I))
 
 
-@functools.lru_cache(maxsize=16)
-def standing_held(sources: str) -> frozenset[tuple[str, bool]]:
-    """What the sources say of your standing: each of STANDING, and whether they deny it. A citizen is free to work and needs no sponsor."""
-    held: set[tuple[str, bool]] = set()
-    for row in sources.splitlines():
-        for name, one in STANDING.items() if _ANY_STANDING.search(row) else ():
-            for m in one.pattern.finditer(row):
-                denied = _denies(row, m)
-                held.add((name, denied))
-                held.update((other, other == "sponsorship") for other in one.also if not denied)
-    return frozenset(held)
+class Said(NamedTuple):
+    """One thing a line says of your standing. `of` is the countries it's in, or the levels of a clearance, none where it names none."""
+    name: str
+    denied: bool
+    of: frozenset[str]
+    over: bool
+    what: str
 
 
-def standing(sentence: str, sources: str) -> list[str]:
-    """What a sentence says of your citizenship, your right to work or a clearance that no source says, each as a warning has it: "you're a
-    US citizen". It's yours with "I" or with nobody named, unless the words before it are of someone else or of work done."""
+_US = re.compile(r"\bU\.?\s?S\.?(?:\s?A\.?)?(?![\w])|\bUnited\s+States\b|\bAmerican?\b")
+_UK = re.compile(r"\bU\.?K\.?(?!\w)|\bUnited\s+Kingdom\b|\bBrit(?:ish|ain)\b")
+# Any other country goes by its first letters, which "Canada" and "Canadian" share. One whose letters differ costs a warning at most.
+_ELSEWHERE = re.compile(r"\b(?:in|of|for)\s+(?:the\s+)?(?P<country>EU\b|[A-Z][a-z]{3,})|\b(?P<people>EU\b|[A-Z][a-z]+(?:an|ese|ish|ch|sh|i))\s+"
+                        r"(?=citizen|national|permanent|work|green)|\b(?:US|UK|[A-Z][a-z]{3,})\s+(?:and|or)\s+(?:the\s+)?(?P<too>[A-Z][a-z]{3,})")
+_LEVELS = (("ts/sci", re.compile(r"\bSCI\b")), ("top secret", re.compile(r"\btop[- ]secret\b|\bTS\b|\bQ\b", re.I)), ("secret", re.compile(r"\bsecret\b", re.I)),
+           ("public trust", re.compile(r"\bpublic\s+trust\b", re.I)))
+_OVER = re.compile(r"\b(?:lapsed|expired|inactive|former(?:ly)?|previous(?:ly)?|ended|until|had|once|no\s+longer|revoked)\b", re.I)
+_BILLING = re.compile(r"\bICD\b|\bHCPCS\b|\bbilling\b|\bcod(?:es?|ing|er)\b", re.I)
+
+
+def _places(text: str) -> frozenset[str]:
+    found = {"us"} if _US.search(text) or any(f" {state}" in text for state in US_STATES.values()) else set()
+    if _UK.search(text):
+        found.add("uk")
+    for m in _ELSEWHERE.finditer(_UK.sub("UK", _US.sub("US", text))):
+        name = m["country"] or m["people"] or m["too"]
+        if not any(state.startswith(name) for state in US_STATES.values()) and name != "United":
+            found.add(name[:4].lower())
+    return frozenset(found)
+
+
+# "in the US and in Canada" after it, and "US and" or "a US" before it.
+_FIRST_NAMED = re.compile(r"[^A-Z]*(?:[A-Z][\w.]*\s*)+(?:(?:and|or|&)\s+(?:in\s+)?(?:the\s+)?(?:[A-Z][\w.]*\s*)+)?")
+_JUST_BEFORE = re.compile(r"(?:(?<![\w.])[\w.]+\s*(?:\band\b|\bor\b|/|&)\s*)?(?<![\w.])[\w.]*\s*$")
+
+
+def _said_of_you(sentence: str) -> Iterator[Said]:
+    """What a line says of your citizenship, your right to work or a clearance. It's yours with "I" or with nobody named, unless the words
+    before it are of someone else or of work done."""
     if not _ANY_STANDING.search(sentence):
-        return []
-    held = standing_held(sources)
-    found: list[str] = []
+        return
+    over, billing = bool(_OVER.search(sentence)), bool(_BILLING.search(sentence))
     for name, one in STANDING.items():
         for m in one.pattern.finditer(sentence):
             before = sentence[max(0, m.start() - NEAR):m.start()]
             mine = re.split(r"\bI\b", before)[-1]
+            near = _CLAUSE.split(mine)[-1]
             denied = _denies(sentence, m)
-            if _THEIRS.search(mine) or _WORKED_ON.search(_CLAUSE.split(mine)[-1]) or (name, denied) in held or name == "clearance" and denied:
+            if _THEIRS.search(mine) or _WORKED_ON.search(near) or name == "clearance" and denied:
                 continue
-            if name == "clearance" and re.search(r"\b(?:eligible|able|willing|happy|obtain|welcome|seek|pursue|hope|want)\b", _CLAUSE.split(mine)[-1], re.I):
+            if name == "clearance" and re.search(r"\b(?:eligible|able|willing|happy|obtain|welcome|seek|pursue|hope|want)\b", near, re.I):
                 continue  # Not one you hold.
-            if name == "visa" and not denied and not re.search(r"\b(?:have|hold|on|with|need|require|under|current|valid)\b", before, re.I):
+            if name == "visa" and (billing or not denied and not re.search(
+                    r"\b(?:have|hold|on|with|need|require|under|current|valid)\b", before, re.I)):
                 continue
-            what = " ".join((m.groupdict().get("what") or "").split())
-            if what and what.lower().endswith(("citizen", "national")):
-                found.append(f"you're {'not ' if denied else ''}{'an' if what[0] in 'AEIO' else 'a'} {what}")
-            else:
-                found.append(one.denied if denied else one.said)
-            break
-    return found
+            # The countries are the ones beside it, never where you live: "a US citizen and moved to Astoria", "to work in the US, from Salem".
+            after = "" if name in ("citizen", "resident", "green card") and not re.match(r"\s+of\b", sentence[m.end():]) else re.split(
+                r"[;,.](?:\s|$)", re.sub(r"\bU\.\s?S\.(?:\s?A\.)?", "US", sentence[m.end():m.end() + 60]))[0]
+            beside = _FIRST_NAMED.match(after)
+            by = _JUST_BEFORE.search(before)
+            of = (frozenset([level for level, pattern in _LEVELS if pattern.search(m[0])][:1]) if name == "clearance"
+                  else _places(f"{by[0] if by else ''}{m[0]} {beside[0] if beside else ''}"))
+            yield Said(name, denied, of, over, " ".join((m.groupdict().get("what") or "").split()))
+
+
+@functools.lru_cache(maxsize=16)
+def standing_held(sources: str) -> frozenset[Said]:
+    """What the sources say of your own standing. A citizen is free to work there and needs no sponsor there."""
+    held: set[Said] = set()
+    for row in sources.splitlines():
+        for said in _said_of_you(row):
+            held.add(said._replace(what=""))
+            # Where it's another country's, it says nothing of a place that isn't named.
+            held.update(Said(other, other == "sponsorship", said.of, said.over, "derived") for other in STANDING[said.name].also if not said.denied)
+    return frozenset(held)
+
+
+def _holds(held: Said, said: Said) -> bool:
+    """Whether one thing a source says of you gives what a draft does: the same status, in no other country, at that level or over it, and
+    not one that's over unless the draft says so too."""
+    if (held.name, held.denied) != (said.name, said.denied) or held.over and not said.over:
+        return False
+    if said.name == "clearance":
+        order = [level for level, _pattern in _LEVELS]
+        return not said.of or any(order.index(other) <= order.index(level) for level in said.of for other in held.of)
+    if not said.of:
+        return not held.what or not held.of or "us" in held.of
+    return not held.of or bool(said.of & held.of)
+
+
+def standing(sentence: str, sources: str) -> list[str]:
+    """What a sentence says of your citizenship, your right to work or a clearance that no source says, each as a warning has it: "you're a
+    US citizen"."""
+    found: dict[str, str] = {}
+    for said in dict.fromkeys(_said_of_you(sentence)):
+        held = [one for one in standing_held(sources) if _holds(one, said)]
+        # Two countries at once need a source for each: "authorized to work in the US and Canada".
+        if said.name in found or held and (
+                said.name == "clearance" or any(not one.of for one in held) or said.of <= frozenset().union(*(one.of for one in held))):
+            continue
+        one, what = STANDING[said.name], said.what
+        if what and what.lower().endswith(("citizen", "national")):
+            found[said.name] = f"you're {'not ' if said.denied else ''}{'an' if what[0] in 'AEIO' else 'a'} {what}"
+        else:
+            found[said.name] = one.denied if said.denied else one.said
+    return list(found.values())
 
 
 def lines_of(rows: Iterable[str]) -> list[tuple[str, bool]]:

@@ -738,7 +738,7 @@ class DraftAnswers(ClaudeRun):
         self.assertFalse((self.folder / answers.PREVIOUS).exists())
 
     def test_a_yes_of_your_own_that_your_record_doesnt_show_is_said_and_never_changed(self):
-        for wrote, says in (("Yes, every week.", " It says yes, and nothing on your record shows it. Make sure the yes is true."), ("No, never.", "")):
+        for wrote, says in (("Yes, every week.", " It says yes, and Pyrite can't find it on your record. Make sure the yes is true."), ("No, never.", "")):
             with self.subTest(wrote):
                 (self.folder / answers.RECORD).unlink(missing_ok=True)
                 self.fake(answers.LEAVE)

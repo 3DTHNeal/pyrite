@@ -228,6 +228,34 @@ class Standing(unittest.TestCase):
             with self.subTest(line, fact=fact):
                 self.assertEqual(len(self.said(line, fact=fact)), count)
 
+    def test_another_countrys_another_levels_or_somebody_elses_doesnt_settle_it(self):
+        for fact, line, count in (
+                ("Canadian citizen", "I am a U.S. citizen.", 1), ("Citizen of Canada", "I am an American citizen.", 1),
+                ("Canadian citizen", "I am authorized to work in the United States and need no sponsorship.", 1),
+                ("Authorized to work in Canada", "I am authorized to work in the United States.", 1), ("Right to work in the UK", "I may be new, and I am eligible to work in the US.", 1),
+                ("Canadian citizen", "I need no sponsorship.", 1), ("US citizen", "I am authorized to work in the US and Canada.", 1),
+                ("Checked each customer's U.S. citizen status", "I am a U.S. citizen.", 1), ("Processed Secret clearance renewals", "I hold a Secret clearance.", 1),
+                ("Secret clearance, lapsed in 2019", "I hold an active Top Secret clearance.", 1), ("Secret clearance, lapsed in 2019", "I hold an active Secret clearance.", 1),
+                ("Secret clearance", "I hold a Top Secret clearance.", 1), ("Top Secret clearance", "I hold a TS/SCI clearance.", 1),
+                ("Work permit expired in 2019", "I have a work permit.", 1), ("CPT and ICD-10 coding", "I have a work visa.", 1),
+                # The same thing in other words, less of it, or with a part neither side gives.
+                ("Canadian citizen", "I am a citizen of Canada.", 0), ("Canadian citizen", "I am authorized to work in Canada.", 0),
+                ("United States citizen", "I'm a US citizen and can work in the United States without sponsorship.", 0),
+                ("Citizen of the United States", "As an American citizen, I need no sponsorship.", 0), ("Authorized to work in the U.S.", "I am authorized to work in Ohio.", 0),
+                ("Authorized to work without sponsorship", "I am authorized to work in the United States without sponsorship.", 0),
+                ("US and Canadian citizen", "I am authorized to work in Canada.", 0), ("US and Canadian citizen", "I am a US citizen.", 0),
+                ("US citizen", "I'm a US citizen and moved to Astoria for the harbour work.", 0),
+                ("US citizen", "Based in Astoria as a US citizen, I can start in May.", 0), ("US citizen", "I am a US citizen living in Portugal.", 0),
+                ("US citizen", "I am authorized to work in the US for any employer in Salem.", 0),
+                ("US citizen", "I am authorized to work in the US and in Canada.", 1),
+                ("British citizen", "I have the right to work in the UK.", 0),
+                ("Top Secret clearance, active", "I hold a Secret clearance.", 0), ("Held a Secret clearance until 2019", "I held a Secret clearance until 2019.", 0),
+                ("Maintained an active TS/SCI clearance", "I have a Top Secret clearance.", 0), ("Secret clearance (active)", "I have an active security clearance.", 0),
+                ("Lawful permanent resident", "I am a permanent resident of the United States.", 0), ("Green card holder", "I am a permanent resident.", 0),
+                ("Nurse", "I have CPT and ICD-10 experience.", 0), ("Nurse", "I have 6 years with CPT coding and billing.", 0)):
+            with self.subTest(line, fact=fact):
+                self.assertEqual(len(self.said(line, fact=fact)), count)
+
     def test_a_long_line_takes_linear_time(self):
         for piece in ("US citizen ", "no visa ", "need ", "secret top secret ", "authorized to ", "not a permanent ", "and cleared at the "):
             with self.subTest(piece):

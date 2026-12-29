@@ -55,7 +55,7 @@ ON_RECORD = ("Have you led a team?", "Have you used Python?", "Do you have exper
 ASKS_FOR = (("Have you used Python for 3 years?", "a number"), ("Do you have AT LEAST 5 years of experience with Python?", "a number"),
             ("Have you led a team of 20?", "a number"), ("Have you led ten engineers?", "a number"),
             ("Are you a certified ScrumMaster?", "a licence"), ("Do you still use Python?", "a job you have now"))
-NOTHING_SHOWS = "Answer says yes, and nothing on your record shows it. Make sure the yes is true."
+NOTHING_SHOWS = "Answer says yes, and Pyrite can't find it on your record. Make sure the yes is true."
 # Honest answers, each drafted from the facts, that a wider rule blocked.
 HONEST = (("Do you have experience with HIL testing?", "Yes. I built a hardware-in-the-loop bench with 212 automated tests."),
           ("Do you have experience with LLMs?", "Yes, for a year."),
@@ -140,6 +140,22 @@ class SaysYes(unittest.TestCase):
             for said in ("Yes.", "Yes, for years.", "Absolutely.", "I do.", "Yes, at Northbridge Robotics."):
                 with self.subTest(question, said=said):
                     self.assertEqual(read(said, question), ([], [NOTHING_SHOWS]))
+
+    IT = ("I have used it for years.", "I've used it daily for years.", "I have one.", "I am one.", "I use it every day.", "I have done that for 6 years.", "I do it now.",
+          "I hold one, renewed in 2024.", "I've worked with it since 2019. The rest is new to me.", "I have both.", "I know it well.")
+    NOT_IT = ("I haven't used it.", "I have never used one.", "I would like to learn it.", "I don't have one.", "I'd pick it up fast.", "I have not, but I know it well.",
+              "I have used Python for years.", "I built it in Python at Northbridge Robotics.", "I led a team of 7.", "It is new to me.", "I want one.",
+              "I have read that it is popular.", "I have no experience with it.", "I am learning it now.")
+
+    def test_a_yes_said_with_it_or_one_is_a_yes(self):
+        for question in ("Have you used Quillmesh?", "Do you have a CDL?", "Are you a registered nurse?", "Can you run a forklift?"):
+            for said in self.IT:
+                with self.subTest(question, said=said):
+                    self.assertEqual(len([warning for warning in read(said, question)[1] if "says yes" in warning]), 1)
+            for said in self.NOT_IT:
+                with self.subTest(question, said=said):
+                    self.assertFalse([warning for warning in read(said, question)[1] if "says yes" in warning])
+        self.assertEqual(read("I have used it for years.", "Have you used Python?"), ([], []))
 
     def test_a_yes_to_a_number_a_licence_or_a_job_you_have_now_says_which(self):
         for question, what in ASKS_FOR:
