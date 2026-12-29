@@ -121,7 +121,7 @@ It wasn't always so. An adversarial review found that the server, the daily run,
 
 ## Plain code, and the calls left to Claude
 
-Everything that can be a rule is a rule. Rules are free to run, so the morning board check uses no Claude at all; they can be tested; and they give the same answer every time, which matters most for the fact check, since a model can't vouch for a model. Claude gets the steps that need reading and judgment.
+Everything that can be a rule is a rule. Rules are free to run, so reading and ranking the job boards each morning uses no Claude at all; they can be tested; and they give the same answer every time, which matters most for the fact check, since a model can't vouch for a model. Claude gets the steps that need reading and judgment.
 
 | Plain code | Claude |
 |---|---|

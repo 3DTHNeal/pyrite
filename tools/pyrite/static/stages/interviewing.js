@@ -48,6 +48,14 @@ function interviewingFirst(jobs, groups) {
   return next || (jobs.length === 1 ? jobs[0] : null);
 }
 
+// With no job at this stage, those at an earlier one with a round to come, or "": To do and their panels have the round.
+function interviewingBooked(ctx) {
+  const booked = ctx.state.jobs.filter((job) => job.round_ahead && ["applied", "responded"].includes(job.status));
+  if (!booked.length) return "";
+  if (booked.length > 1) return `${booked.length} jobs at earlier stages have a round booked: ${booked.map((job) => job.company).join(", ")}. Log Interview on each and it comes here.`;
+  return `${booked[0].company} has a round booked and is at ${statusName(booked[0].status)}. Log Interview on it and it comes here.`;
+}
+
 stagePage("interviewing", {
   lede(ctx) {
     const groups = interviewingGroups(ctx.jobs);
@@ -63,7 +71,7 @@ stagePage("interviewing", {
     }
     return ctx.jobs.length ? `${said} None has a date yet, so give each its next step.` : said;
   },
-  empty: "No interviews in progress. When an employer asks to talk, log Interview on the job and it comes here.",
+  empty: (ctx) => interviewingBooked(ctx) || "No interviews in progress. When an employer asks to talk, log Interview on the job and it comes here.",
   render(ctx) {
     const memo = ctx.memo;
     memo.open = memo.open || {};

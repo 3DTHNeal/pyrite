@@ -583,19 +583,20 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], p
 
 def _not_from_behind(job, to: str, body: dict[str, Any]) -> None:
     """Refuse a move `to` a status by a press on a page that showed the job at another stage than it's at, when it would
-    lose where the job is now: back a stage, open again after it closed, or out of an offer you took. `stage` is the one the
-    page showed. A move on loses nothing, and a request with no `stage`, from a script or Undo, is done as asked."""
+    lose where the job is now: back a stage, or anywhere else once it has closed, such as from rejected to ghosted or out
+    of an offer you took. `stage` is the one the page showed. A move on loses nothing, and a request with no `stage`,
+    from a script or Undo, is done as asked."""
     stage = body.get("stage", job["status"])
     if stage not in store.STATUSES:
         raise ValueError("The stage as the page showed it should be one a job can be at.")
     was = job["status"]
     if was in (stage, to):
         return
-    back = to in ACTIVE and (was not in ACTIVE or ACTIVE.index(to) < ACTIVE.index(was))
-    if back or was == offers.ACCEPTED:
+    back = was in ACTIVE and to in ACTIVE and ACTIVE.index(to) < ACTIVE.index(was)
+    if back or was not in ACTIVE:
         name = words.status_name(was)
         raise settings.Conflict(f"{job['company']} is {f'at {name}' if was in ACTIVE else name.lower()} now, and this page was older. "
-                                "Nothing was changed. Press it again if you meant it.")
+                                "Nothing was changed.")
 
 
 def _numbers(value: Any) -> bool:
@@ -722,6 +723,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         if action not in ("add_round", "add_person") and (not isinstance(raw, int) or isinstance(raw, bool)):
             raise ValueError("Say which one.")
         which = int(raw or 0)
+        if action == "add_round" or action == "update_round" and "at" in fields:
+            interviews.check_year(conn, job_id, fields.get("at"), which)
         if action == "add_round":
             tracking.add_round(conn, job_id, fields)
         elif action == "update_round":
@@ -1133,7 +1136,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 return self._json(_settings_page())
             if path == "/api/settings/schedule":
-                return self._json(schedule.view())
+                return self._json(_schedule_page(schedule.view()))
             if path == "/api/settings/local-taxes":
                 return self._json(options.local_taxes_view())
             if path == "/api/settings/status":
@@ -1794,10 +1797,15 @@ def _pause(body: dict[str, Any]) -> dict[str, Any]:
         return {"paused": interviews.paused(conn)}
 
 
+def _schedule_page(found: dict[str, Any]) -> dict[str, Any]:
+    """The daily runs, with whether mail is read by Claude now, which decides what the board check uses."""
+    return {**found, "mail_by_claude": load_config().get("inbox", {}).get("source") == "gmail"}
+
+
 def _change_schedule(body: dict[str, Any]) -> dict[str, Any]:
     """Set up, move or remove one of the daily runs in Task Scheduler. It changes no file, and no run can say more
     than it could, so it needs no code: the page asks you to confirm before it sends."""
-    return schedule.change(body)
+    return _schedule_page(schedule.change(body))
 
 
 def _save_facts(body: dict[str, Any]) -> dict[str, Any]:

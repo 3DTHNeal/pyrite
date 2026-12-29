@@ -1099,6 +1099,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["round_step"] = job["id"] in stepped
         # Whether the round that set its step is over, by the hour, as To do asks how it went.
         job["step_over"] = job["round_step"] and rounds.get(job["id"], ("ahead",))[0] != "ahead"
+        # Interviewing, with no job at it, names those with a round to come at an earlier stage.
+        job["round_ahead"] = job["id"] in rounds and rounds[job["id"]][0] == "ahead"
         job["answer_day"] = answer.isoformat() if (answer := offers.answer_day(job)) else None
         if job["id"] in ghosted_on:
             job["ghosting"] = {**ghosted_on[job["id"]], "unread": unread}
@@ -1139,8 +1141,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     replied = [j for j in heard if j["id"] in answered or j["id"] in talked]
     rejected = [j for j in applied if j["status"] == "rejected" and j not in replied]
     days_to_reply = [
-        # Never below 0, as when the day you applied is corrected to today after a reply this morning.
-        max((datetime.fromisoformat(j["response_at"]) - datetime.fromisoformat(j["applied_at"])).days, 0)
+        # Calendar days, as Replied counts them for each. Never below 0, as when the day you applied is corrected to today after a reply this morning.
+        max((store.local_day(j["response_at"]) - store.day_applied(j)).days, 0)
         for j in replied if interviews.reply_known(j)
     ]
     this_week = [j for j in applied if (j["days_since_applied"] or 0) < 7]

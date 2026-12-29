@@ -85,6 +85,31 @@ class Rounds(Interviewing):
         with self.assertRaisesRegex(ValueError, "sent"):
             interviews.add_round(self.conn, other, {"at": SOON, "kind": "other"})
 
+    def test_a_mistyped_year_is_refused_and_a_round_it_was_sent_before_isnt(self):
+        rid, this = self.round(), TODAY.year
+
+        def add(at):
+            server.apply_action(self.conn, self.job, {"action": "add_round", "fields": {"at": at, "kind": "onsite"}}, CFG)
+
+        def move(at, **more):
+            server.apply_action(self.conn, self.job, {"action": "update_round", "id": rid, "fields": {"at": at, **more}}, CFG)
+        for year in (207, 1926, this - 3, this + 3, 2072):
+            for press in (add, move):
+                with self.subTest(year=year, press=press.__name__), self.assertRaisesRegex(ValueError, f"The round's year, {year:04}, isn't within 2 years"):
+                    press(f"{year:04}-06-15")
+        self.assertEqual([row["at"] for row in interviews.rounds(self.conn, self.job)], [f"{SOON}T14:30"])
+        for year in (this - 2, this + 2):
+            with self.subTest(year=year):
+                add(f"{year}-06-15")
+        # An earlier application, put on record with its interview, and a round kept from before the years were held to.
+        self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = ? WHERE id = ?", (f"{this - 4}-05-01T12:00:00+00:00", f"{this - 4}-05-01", self.job))
+        add(f"{this - 4}-06-15")
+        self.conn.execute("UPDATE rounds SET at = '2072-06-15' WHERE id = ?", (rid,))
+        move("2072-06-15T09:00", notes="Went well.")
+        self.assertEqual(interviews.rounds(self.conn, self.job)[-1]["notes"], "Went well.")
+        move(SOON)
+        self.assertNotIn("2072", str([row["at"] for row in interviews.rounds(self.conn, self.job)]))
+
     def test_a_round_of_another_job_cant_be_changed_through_this_one(self):
         rid = self.round()
         other = self.add(source_id="2", applied_at=store.now(), status="applied")

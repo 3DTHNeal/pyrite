@@ -3,11 +3,12 @@ the message says which application it was (#877). On Ready to send, the next dra
 last one's I applied (#876), and a draft stays on the desk until you or its own status takes it off."""
 import shutil
 import unittest.mock as mock
+from datetime import date, timedelta
 
 import support
 
 import test_announce
-from pyrite import doctor, server, store
+from pyrite import doctor, interviews, schedule, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -111,6 +112,38 @@ class EveryStatusButton(test_announce.InTheBrowser):
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
 
+class NoInterviewingYet(test_announce.InTheBrowser):
+    """Interviewing with no job at it: a round booked on one at an earlier stage is said, and not that there's none."""
+
+    def said(self, *booked):
+        for table in ("rounds", "events", "jobs"):
+            self.conn.execute(f"DELETE FROM {table}")
+        for at, (company, status, days) in enumerate(booked):
+            job = self.add(source_id=f"r{at}", company=company, status=status, applied_at=store.now())
+            if days is not None:
+                interviews.add_round(self.conn, job, {"at": (date.today() + timedelta(days=days)).isoformat(), "kind": "phone_screen"})
+        self.conn.commit()
+
+        def look(page):
+            page.wait_for_selector("#stage-page .stage-head")
+            return page.locator("#stage-page").inner_text()
+        return self.browse(look, "#pipeline/interviewing")
+
+    def test_a_round_booked_at_an_earlier_stage_is_named(self):
+        one = self.said(("Fabrikam", "applied", 1), ("Contoso", "applied", None))
+        self.assertIn("Fabrikam has a round booked and is at Waiting to hear. Log Interview on it and it comes here.", one)
+        self.assertNotIn("No interviews in progress", one)
+        two = self.said(("Fabrikam", "applied", 1), ("Contoso", "responded", 2))
+        self.assertIn("2 jobs at earlier stages have a round booked: ", two)
+        self.assertIn("Fabrikam", two)
+        self.assertIn("Contoso", two)
+
+    def test_with_none_to_come_there_are_none(self):
+        for booked in ((), (("Fabrikam", "applied", -1),), (("Fabrikam", "rejected", 1),)):
+            with self.subTest(booked=booked):
+                self.assertIn("No interviews in progress.", self.said(*booked))
+
+
 class CheckMailAndBoards(test_announce.InTheBrowser):
     """Check mail and boards on Waiting to hear starts the run Check boards now does, so it says the same of what that uses."""
 
@@ -130,6 +163,24 @@ class CheckMailAndBoards(test_announce.InTheBrowser):
         top, waiting = self.titles("gmail")
         self.assertIn("uses your Claude plan", waiting)
         self.assertEqual(waiting, top)
+
+    def test_the_schedule_in_settings_says_it_by_the_way_mail_is_read_now(self):
+        runs = [{**{key: run[key] for key in ("id", "label", "default", "does")}, "set": False, "time": None, "elsewhere": []} for run in schedule.RUNS]
+        found = {"available": True, "why_not": "", "runs": runs, "scheduler": "systemd", "note": "Each runs as you."}
+
+        def look(page):
+            page.wait_for_selector(".schedule-run")
+            return page.locator(".schedule-run .hint").all_inner_texts()
+        for source, uses, never in (("gmail", "uses your Claude plan", "It uses no AI."), ("imap", "It uses no AI.", "Claude")):
+            with self.subTest(source=source), mock.patch.object(schedule, "view", return_value=found):
+                self.cfg = {**support.CFG, "inbox": {"source": source}}
+                board, daily = self.browse(look, "#settings/run")
+                self.assertTrue(board.startswith("Reads the job boards, then checks mail for replies. "), board)
+                self.assertIn(uses, board)
+                self.assertNotIn(never, board)
+                self.assertEqual(daily, schedule.BY_ID["run"]["does"])
+        # And the scheduler, which keeps what it was given when mail is read another way, isn't told either.
+        self.assertNotIn("AI", schedule.BY_ID["pan"]["does"])
 
     def test_with_imap_it_says_no_ai(self):
         top, waiting = self.titles("imap")

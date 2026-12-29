@@ -287,8 +287,8 @@ class BackAStage(Dated):
 
 
 class FromAnOlderPage(Dated):
-    """A page sends the stage it showed with a press. One that would take a job back a stage, or bring back one that closed,
-    since another window moved it on, is refused. Nothing else is, nor is a request that names no stage."""
+    """A page sends the stage it showed with a press. One that would take a job back a stage, bring back one that closed, or
+    close it another way, since another window moved it on, is refused. Nothing else is, nor is a request that names no stage."""
 
     def at(self, *statuses):
         job = self.add(company="Halcyon Instruments", source_id=f"older-{len(self.conn.execute('SELECT id FROM jobs').fetchall())}")
@@ -316,6 +316,11 @@ class FromAnOlderPage(Dated):
         ("ready", ("ready", "passed"), {"action": "status", "status": "applied"}, "passed"),
         ("new", ("passed",), {"action": "tailor_next"}, "passed"),
         ("new", ("passed",), {"action": "applied_without_draft"}, "passed"),
+        # Closed one way, and pressed closed another way.
+        ("applied", ("applied", "rejected"), {"action": "status", "status": "withdrawn"}, "rejected"),
+        ("applied", ("applied", "rejected"), {"action": "status", "status": "ghosted"}, "rejected"),
+        ("applied", ("applied", "withdrawn"), {"action": "status", "status": "ghosted"}, "withdrawn"),
+        ("applied", ("applied", "ghosted"), {"action": "heard_back", "kind": "rejected"}, "ghosted"),
     )
 
     def test_a_press_that_would_lose_where_it_is_now_changes_nothing(self):
@@ -326,8 +331,7 @@ class FromAnOlderPage(Dated):
                 with self.assertRaises(server.settings.Conflict) as refused:
                     self.press(job, stage, **body)
                 self.conn.rollback()
-                self.assertEqual(str(refused.exception), f"Halcyon Instruments is {where} now, and this page was older. Nothing was changed. "
-                                                         "Press it again if you meant it.")
+                self.assertEqual(str(refused.exception), f"Halcyon Instruments is {where} now, and this page was older. Nothing was changed.")
                 self.assertEqual(self.as_kept(job), kept)
 
     def test_pressed_on_a_page_that_shows_it_as_it_is_it_goes_through(self):
@@ -350,7 +354,8 @@ class FromAnOlderPage(Dated):
                 ("applied", ("applied", "interviewing"), {"action": "heard_back", "kind": "reply"}, "interviewing"),
                 ("applied", ("applied", "offer"), {"action": "heard_back", "kind": "offer"}, "offer"),
                 ("applied", ("applied", "interviewing"), {"action": "heard_back", "kind": "rejected"}, "rejected"),
-                ("applied", ("applied", "rejected"), {"action": "status", "status": "withdrawn"}, "withdrawn"),
+                ("applied", ("applied", "offer"), {"action": "status", "status": "withdrawn"}, "withdrawn"),
+                ("applied", ("applied", "rejected"), {"action": "heard_back", "kind": "rejected"}, "rejected"),
                 ("new", ("shortlisted",), {"action": "status", "status": "passed"}, "passed"),
                 ("new", ("shortlisted",), {"action": "tailor_next"}, "shortlisted")):
             with self.subTest(stage=stage, now=now[-1], **body):

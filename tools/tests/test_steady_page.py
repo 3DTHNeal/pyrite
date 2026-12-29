@@ -189,7 +189,7 @@ class OnePressOneJob(Steady):
 class MovedInAnotherWindow(Steady):
     """A button pressed on a page from before another window moved the job on takes nothing back: it's refused, with where the
     job is now, and the page shows it there."""
-    BEHIND = "is at Offer now, and this page was older. Nothing was changed. Press it again if you meant it."
+    BEHIND = "is at Offer now, and this page was older. Nothing was changed."
     MOVES = {"applied": ("applied", "interviewing", "offer"), "new": ("passed",)}
 
     def moved(self, look, address, status="applied", **kw):
@@ -226,8 +226,7 @@ class MovedInAnotherWindow(Steady):
             page.wait_for_selector(f"#stage-page .stage-open[data-job='{job}']", state="detached")
             return said
         job, said = self.moved(look, "#pipeline/waiting")
-        self.assertIn(f"Halcyon {self.BEHIND}", said)
-        self.assertNotIn("Halcyon: Halcyon", said)
+        self.assertEqual(said.strip(), f"Halcyon {self.BEHIND}")
         self.assertEqual(self.status(job), "offer")
 
     def test_in_its_panel_too(self):
@@ -261,6 +260,22 @@ class MovedInAnotherWindow(Steady):
             job, said = self.moved(look, "#pipeline/waiting")
         self.assertIn("You took this offer", said)
         self.assertEqual(self.status(job), "accepted")
+
+    def test_ghosted_leaves_a_rejection_alone(self):
+        def look(page, job, move):
+            page.evaluate("(id) => openJob(id)", job)
+            page.wait_for_selector("#drawer .job-actions summary")
+            move()
+            self.press(page, "#drawer .job-actions", "Ghosted")
+            page.wait_for_selector("#refresh-error .callout")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Reopen')")
+            # The menu it was in is shut, or it would hang over the reason.
+            self.assertEqual(page.locator("#drawer .job-actions details[open]").count(), 0)
+            return page.locator("#refresh-error").inner_text()
+        with mock.patch.dict(self.MOVES, {"applied": ("applied", "rejected")}):
+            job, said = self.moved(look, "#pipeline/waiting")
+        self.assertIn("Halcyon is rejected now, and this page was older. Nothing was changed.", said)
+        self.assertEqual(self.status(job), "rejected")
 
     def test_tailor_in_prospects_leaves_a_pass_alone(self):
         def look(page, job, move):
