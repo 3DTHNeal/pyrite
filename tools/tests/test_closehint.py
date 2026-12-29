@@ -134,12 +134,48 @@ AHEAD = (
     "Tell us you're interested by February 15.",
     "We'll keep this posting up through February 15.",
     "Hope to hear from you by February 15.",
+    "Have your application in by midnight on Sunday, February 7.",
+    "We want your packet in by 11:59 PM on February 7.",
+    "Resumes in by close of business February 7, please.",
+    "Applications in by 17:00 on February 7.",
+    "Send us your resume by 2/7.",
 )
 NO_DAY = (
     "Applications close this Friday.",
     "Apply by the end of the month.",
     "Closing date: mid-February.",
     "Applications are due in two weeks.",
+)
+CLOSED = (
+    "No longer accepting applications.",
+    "We are no longer accepting new applications for this job.",
+    "WITHDRAWN",
+    "Status: Filled",
+    "Position filled",
+    "All positions have been filled.",
+    "This position has been filled. Thank you.",
+    "This posting is closed.",
+    "The role is no longer available.",
+    "Recruitment is closed.",
+    "Applications are no longer accepted.",
+    "Both openings have now been filled.",
+)
+# The same words about something else, about some of the ways in, or about what may come.
+STILL_OPEN = (
+    "Open until filled.",
+    "The posting comes down once the position has been filled.",
+    "The position will be closed when filled.",
+    "We are no longer accepting applications by mail.",
+    "No longer accepting applications from agencies.",
+    "This position is filled by a vote of the board.",
+    "All open positions are filled through our website.",
+    "This job is filled with challenge.",
+    "The summer positions have been filled, but we're still hiring for fall.",
+    "Closed on Sundays.",
+    "Cancelled orders are logged.",
+    "This position may be filled at any time.",
+    "You'll keep our job listings up to date and close filled ones.",
+    "If this posting is closed, see our careers page.",
 )
 # A day beside applying, closing or the job that's something else's.
 QUIET = (
@@ -321,6 +357,13 @@ QUIET = (
     "You have until February 15 to use your vacation days.",
     "Offer letters go out by February 15.",
     "We'll let applicants know by February 15.",
+    "Staff may apply until January 25.",
+    "Our employees must apply by February 5, 2027.",
+    "Employees may apply through January 25; the public from February 1.",
+    "Applicants must have completed licensure exams by January 5, 2027.",
+    "Open until filled; first review of applications January 5, 2027.",
+    "Applicants who applied before January 5, 2027 need not reapply.",
+    "Work a 9/80 week, with shifts covered through 24/7.",
 )
 
 
@@ -350,6 +393,22 @@ class ReadsNoClosingDate(unittest.TestCase):
             with self.subTest(text):
                 self.assertIsNone(hint(text))
 
+    def test_an_opening_said_to_be_gone_is_shown_beside_a_date_too(self):
+        for text in CLOSED:
+            with self.subTest(text):
+                for job in ({}, {"closes_on": "2027-02-01"}):
+                    found = hint(text, **job)
+                    self.assertEqual((found or {}).get("how"), closehint.CLOSED)
+                    self.assertTrue(found["text"].startswith("May be closed: check it's still open. “"), found["text"])
+                self.assertEqual(discover.gate(f"We test pumps.\n{text}\nWe pay well.", TODAY, "Madison, WI"), "")
+        for text in STILL_OPEN:
+            with self.subTest(text):
+                self.assertIsNone(hint(text))
+
+    def test_before_a_day_is_the_day_before(self):
+        self.assertEqual(hint("Send a CV to Dana before February 5.")["short"], "May close Feb 4")
+        self.assertEqual(hint("Send a CV to Dana on or before 02/05.")["short"], "May close Feb 5")
+
     def test_a_day_still_to_come_wins_and_an_old_one_has_its_year(self):
         self.assertEqual(hint(f"{PASSED[0]} {AHEAD[0]}")["short"], "May close Feb 5")
         self.assertEqual(hint("Email your resume by March 3, 2025.")["short"], "Has a date that's passed (Mar 3, 2025)")
@@ -363,7 +422,7 @@ class ReadsNoClosingDate(unittest.TestCase):
         self.assertIsNone(hint("Apply by January 5, 2027."))
 
     def test_a_long_text_is_read_quickly(self):
-        for line in ("Email your resume by January 5. ", "apply by January 5 and ", "January 5, ", "the last day to apply is ", "Applications close "):
+        for line in ("Email your resume by January 5. ", "apply by January 5 and ", "January 5, ", "the last day to apply is ", "Applications close ", "no longer accepting ", "1/2 ", "by 1/5 "):
             with self.subTest(line):
                 assert_linear(self, lambda count, line=line: closehint._read.__wrapped__(line * count, TODAY, "", closehint.nearby._stamp("place"), (), "", ""), 400)
 

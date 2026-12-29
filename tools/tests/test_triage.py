@@ -49,7 +49,7 @@ class PostingDeadline(unittest.TestCase):
             "Applications close: 2 April 2027": "2027-04-02",
             "Applications close 02/04/2027": "2027-04-02",
             "Applications close 15/01/2027.": "2027-01-15",
-            "Apply before April 2, 2027": "2027-04-02",
+            "Apply before April 2, 2027": "2027-04-01",
             "Last date to apply: April 2, 2027": "2027-04-02",
             "Last day to apply: April 2, 2027": "2027-04-02",
             "Closing: April 2, 2027": "2027-04-02",
@@ -106,7 +106,7 @@ class PostingDeadline(unittest.TestCase):
             with self.subTest(text):
                 self.assertIsNone(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX")[0])
         # Tied to applying, they still are.
-        for text in ("Submit your résumé before 1 March 2027.", "Please submit your CV and cover letter by 1 March 2027.",
+        for text in ("Submit your résumé on or before 1 March 2027.", "Please submit your CV and cover letter by 1 March 2027.",
                      "CVs must be received by 1 March 2027.", "Completed applications must be submitted by 1 March 2027.",
                      "To apply, send your CV to the address below. The deadline is 1 March 2027 for all candidates.",
                      "Resumes received no later than 1 March 2027 will be considered."):
@@ -138,7 +138,7 @@ class PostingDeadline(unittest.TestCase):
                      "Priority will be given to applications received by January 15, 2027.",
                      "CVs received by 15 January 2027 will be considered in the first round.",
                      "Applications received by January 15, 2027 will be reviewed first.",
-                     "Applications received before January 15, 2027 are guaranteed consideration.",
+                     "Applications received before January 16, 2027 are guaranteed consideration.",
                      "Applications submitted by January 15, 2027 will be reviewed."):
             with self.subTest(text):
                 self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", False))

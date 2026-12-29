@@ -339,9 +339,9 @@ def markings(job: dict[str, Any], cfg: dict[str, Any] | None = None) -> list[str
             lines.append(f"- Deadline: applications accepted at least until {when}, a floor rather than a closing date{also}")
         elif days is not None and days >= 0:
             lines.append(f"- Deadline: {when}, " + ("today" if days == 0 else f"in {days} day{'' if days == 1 else 's'}") + also)
-    elif hint := job.get("deadline_hint"):  # Its sentence is the posting's, which is there to read.
+    if hint := job.get("deadline_hint"):  # Its sentence is the posting's, which is there to read.
         short = hint["short"]
-        lines.append(f"- Deadline: none read. {short}{', in a sentence about applying or closing' if '(' in short else ''}")
+        lines.append(f"- Deadline: {'' if job.get('deadline') else 'none read. '}{short}{', in a sentence about applying or closing' if '(' in short else ''}")
     for sign in job.get("pay_signs") or []:
         lines.append(f"- Pay: {sign['label']}. {sign['detail']}")
     if job.get("rare"):

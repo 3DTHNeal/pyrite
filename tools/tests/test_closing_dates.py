@@ -799,7 +799,7 @@ class GoesOnPastIt(unittest.TestCase):
         "Application deadline: January 5, 2027. Later applications are welcome but may wait.",
         "Apply by January 5, 2027 to get the $1,500 sign-on bonus.",
         "There's a $1,000 hiring bonus for anyone who applies: apply by January 5, 2027.",
-        "Apply before January 5, 2027. The job stays open after that date.",
+        "Apply before January 6, 2027. The job stays open after that date.",
         "Apply by January 5, 2027. Past that we continue to hire through spring.",
         "Closing: January 5, 2027",
     )
@@ -822,6 +822,22 @@ class GoesOnPastIt(unittest.TestCase):
                     said = f"About us. {text} Benefits."
                     self.assertEqual(deadline.for_job(said, None, date(2027, 1, 2))["deadline"], "2027-01-05")
                     self.assertEqual(deadline.expired(deadline.for_job(said, None, date(2027, 1, 20))), over)
+
+    def test_before_a_day_ends_on_the_day_before(self):
+        today = date(2027, 1, 2)
+        for text, want in (("Apply before January 20, 2027.", "2027-01-19"), ("Apply before 01/20/2027 (removed at 12:00 AM on this date).", "2027-01-19"),
+                           ("Please apply before Wednesday, January 20.", "2027-01-19"), ("Applications must be received before 1 February 2027.", "2027-01-31"),
+                           ("Apply by January 20, 2027.", "2027-01-20"), ("Apply before January 20, 2027 at 5 pm.", "2027-01-20"),
+                           ("Apply before noon on January 20, 2027.", "2027-01-20"), ("Submit your resume on or before January 20, 2027.", "2027-01-20")):
+            with self.subTest(text):
+                self.assertEqual(deadline.for_job(f"About us. {text} Benefits.", None, today)["deadline"], want)
+
+    def test_a_day_with_dashes_and_its_month_by_name_is_read(self):
+        today = date(2027, 1, 2)
+        for text, want in (("Closing date: 12-Jan-2027", "2027-01-12"), ("Applications close 12-January-27", "2027-01-12"), ("Apply by 5-FEB-2027.", "2027-02-05"),
+                           ("Closing date: 31-Feb-2027", None), ("Closing date: 12-Jan-2027-44", None), ("Our 5-May-2027 class is full.", None)):
+            with self.subTest(text):
+                self.assertEqual(deadline.for_job(f"About us.\n{text}\nBenefits.", None, today, place="Madison, WI")["deadline"], want)
 
     def test_a_plays_last_night_is_no_closing_date(self):
         for text in ("Opening: February 20, 2027\nClosing: March 15, 2027\nRehearsals start January 10.",

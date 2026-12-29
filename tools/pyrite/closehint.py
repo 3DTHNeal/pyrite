@@ -2,18 +2,19 @@
 
 There's no end to the ways to give one: "were due by", "final filing date", "email your resume by". So where no date is
 read, a day in a sentence about applying, or about the opening being closed or filled, is shown with that sentence, and
-said to be one to check. It's only shown. Nothing here leaves a job out, passes on it, or orders one before another.
+said to be one to check. So is a sentence that says the opening is filled, withdrawn or taking no more. It's only shown.
+Nothing here leaves a job out, passes on it, or orders one before another.
 """
 import re
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 from typing import Any
 
 from . import deadline, nearby
 from .util import PER_POSTING, FileStamp
 
-PASSED, AHEAD, NO_DAY = "passed", "ahead", "no_day"
+PASSED, AHEAD, NO_DAY, CLOSED = "passed", "ahead", "no_day", "closed"
 _SAID = 240  # How much of its sentence is shown.
 
 _APPLYING = (r"(?:appl(?:y|ies|ying|ied)|applicants?|applications?|candidates?|candidac(?:y|ies)|CVs?|r[eé]sum[eé]s?|cover letters?|submissions?"
@@ -77,15 +78,20 @@ _ELSE = re.compile(
     r"|regulations?|policy|contract (?:ends?|expires?|runs)|fiscal|quarter|invoices?|reports?|elections?|projects?|customers?|clients?|products?|members"
     r"|deals?|transactions?|transition|deadlines? for (?:our|the) (?!appl|post|pos|job|role|vac|open)|deadline[- ]driven|copyright|closing costs?"
     r"|shift bids?|(?:each|every) year|annual(?:ly)?|(?:may|can) (?:re-?apply|apply again)"
+    r"|licensure|need not|(?:have|has) re-?opened|thanksgiving|(?:we|offices?) (?:will be|are) closed|(?:first|initial) review|^\W*our 20\d\d"
     r"|union (?:vote|election)|(?:be|are|turn(?:ed)?) (?:at least |over )?(?:1[4-8]|21)\b"
     r"|migrat\w+|releas\w+|shipped|version|tickets?|performances?|(?<!hiring )season|exhibit\w*|festival)\b", re.I)
 # A job that ends on a day, rather than the time to apply for it.
 _A_TERM = re.compile(r"\b(?:seasonal|temporary|temp|assignment|contract|internship|co-?op|term|funded)\b[^.;\n]{0,40}?\b(?:end(?:s|ing)?|through|thru|until"
                      r"|till|runs|lasts)\b", re.I)
+# A time of day between "by" and its day: "by midnight on Sunday, January 24".
+_HOUR = (r"(?:\d{1,2}(?:[:.]\d\d)?\s?[ap]\.?m\.?|\d{1,2}:\d\d(?: h(?:ou)?rs)?|(?:\d{1,2} |1[0-2]:00 )?(?:midnight|noon)|\d{1,2} o['’]clock"
+         r"|(?:the )?(?:close|end) of "
+         r"(?:the )?(?:business|day)|cob|eod)")
 # What stands right before a day still to come that's the last to apply.
 _BY = re.compile(
     rf"\b(?:by|before|until|till?|through|thru|to|than|deadlines?|due|clos(?:es?|ing|ed)|cut-?off|last (?:day|date)|final (?:\w+ )?(?:day|date)|end(?:s|ing)?"
-    rf"|expir(?:es|y|ation)){_SMALL}{{0,4}}(?:\s+\d{{1,2}}(?::\d\d)?\s?[ap]\.?m\.?)?(?:\s*[A-Z]{{2,4}})?{_SMALL}{{0,2}}[\s:,(–—-]*$", re.I)
+    rf"|expir(?:es|y|ation)){_SMALL}{{0,4}}(?:\s+{_HOUR})?(?:\s*[A-Z]{{2,4}})?{_SMALL}{{0,2}}[\s:,(–—-]*$", re.I)
 _IS_LAST = re.compile(r"^[\s,)]*(?:(?:is|will be|was)\s+)?(?:the\s+|our\s+)?(?:deadline|cut-?off|last (?:day|date)|final (?:day|date)|closing)\b", re.I)
 _NAMED_LAST = re.compile(r"\b(?:deadline|cut-?off|(?:last|final|closing) (?:day|date))\b[^.;\n]{0,50}?(?:\bis|\bwill be|:)\s*(?:\w+day,?\s+)?$", re.I)
 # When it closes in words that name no day: "Applications close this Friday", "Apply by the end of the month".
@@ -98,6 +104,21 @@ _WHEN = (r"(?:(?:this|next|on|the (?:first|second|third|fourth|last))?\s*(?:mon|
 _IN_WORDS = re.compile(
     rf"(?:\bapply (?:by|before)|\bapplications? (?:(?:will |must be |are |is )?(?:clos(?:es?|ing)|due|accepted until|received by|in by))(?: on| by)?"
     rf"|\b(?:closing date|application deadline|deadline (?:to apply|for applications?))(?:\s+is|\s*:)?)\s+(?:the )?{_WHEN}", re.I)
+# The opening said to be gone, with no day: "All positions have been filled", "No longer accepting applications", "WITHDRAWN".
+_THE_OPENING = r"(?:positions?|roles?|jobs?|openings?|vacanc(?:y|ies)|postings?|requisitions?|reqs?|listings?|recruitment|competition|search|seats?|spots?)"
+_NOW_CLOSED = re.compile(
+    rf"\b(?:this|the|these|all|our|both) (?:[\w-]+ ){{0,3}}?{_THE_OPENING} (?:(?:is|are|was|were|has|have) )?(?:now |since |already |all )?(?:been )?"
+    r"(?:filled|withdrawn|closed|cancell?ed|no longer (?:open|available|active|vacant))\b(?!\s+(?:by|with|through|via|to|on|from|in|for)\b)"
+    rf"|^\W*(?:(?:status|update|note)\W+)?(?:(?:this )?{_THE_OPENING} (?:is |has been )?(?:now )?)?(?:filled|withdrawn|cancell?ed|closed)\W*$"
+    rf"|\bno longer (?:accept|tak|review|consider)ing (?:any |new |more |further |online )*(?:applications?|applicants|candidates|r[eé]sum[eé]s"
+    rf"|submissions)\b"
+    rf"|\b(?:applications?|r[eé]sum[eé]s) (?:is|are) no longer (?:being )?(?:accepted|taken)\b|\bno longer (?:hiring|recruiting) for (?:this|the)\b", re.I)
+# What makes that something else: a thing that may come, only some of the ways to apply, or a job that's open all the same.
+_NOT_CLOSED = re.compile(
+    r"\b(?:until|once|when(?:ever)?|if|unless|after|before|as soon as|may|might|could|can|will|would|should|or|not(?! accept)|never|agenc(?:y"
+    r"|ies)|third[- ]part\w+"
+    r"|recruiters|vendors|paper|e-?mail(?:ed)?|fax\w*|mail(?:ed)?|walk-?ins?|by phone|in person|incomplete|late|but|except|remaining|other|still|now hiring"
+    r"|previous\w*|last year|re-?open\w*|internal\w*|how (?:many|fast)|time|days|quickly|customers?|clients?)\b|n['’]t\b|\?|\d", re.I)
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -113,6 +134,25 @@ def _sentences(text: str) -> Iterator[tuple[int, str]]:
             yield (above, text[above:end]) if bare or asks else (since, said)
             above = since
         since = end
+
+
+# "Apply before 01/20": a month and a day alone in numbers, only right after a word for a last day, since 9/80 is a week's shifts.
+_BY_NUMBERS = re.compile(r"\b(?:by|before|until|till?|through|thru|no later than|due"
+                         r"|closes?)\s+(?:on\s+)?(?:\w+day,?\s+)?(\d{1,2})/(\d{1,2})\b(?![/\d%]|\.\d)", re.I)
+
+
+def _in_numbers(said: str, by_day: bool, today: date) -> Iterator[tuple[int, int, date]]:
+    """Each such day, in the year that puts it nearest today, with where it starts and ends."""
+    for found in _BY_NUMBERS.finditer(said):
+        month, day = (int(found[2]), int(found[1])) if by_day else (int(found[1]), int(found[2]))
+        near = []
+        for year in (today.year - 1, today.year, today.year + 1):
+            try:
+                near.append(date(year, month, day))
+            except ValueError:
+                continue
+        if near:
+            yield found.start(1), found.end(2), min(near, key=lambda when: abs((when - today).days))
 
 
 def _about(said: str, dated: str) -> bool:
@@ -138,28 +178,30 @@ def _somebody_elses(before: str, after: str, said: str) -> bool:
 
 @lru_cache(maxsize=PER_POSTING)
 def _read(text: str, today: date, place: str, _places: FileStamp, yours: tuple[str, ...], link: str, title: str) -> tuple[str, date | None, str]:
-    """How the posting's last such day stands (PASSED, AHEAD or NO_DAY, or "" for none), that day, and its sentence."""
+    """How the posting's last such day stands (PASSED, AHEAD, NO_DAY or CLOSED, or "" for none), that day, and its sentence."""
     by_day = deadline.day_first(text, place, yours, link)
 
     def theirs(said: str, start: int, end: int) -> bool:
         """Whether its sentence gives a day only to people who work there already, or to a referral bonus."""
         after = said[end:]
-        if later := deadline._dates(after, by_day):
-            after = deadline._NEW_CLAUSE.split(after[:later[0][0]])[0]
+        if later := sorted([*deadline._dates(after, by_day), *deadline._guessed(after, today)]):
+            after = deadline._NEW_CLAUSE.split(after[:later[0][0]])[0].partition(";")[0]
         return bool(deadline._given_to_others(said[:start], said[start:end], after, lambda: deadline._an_internship(title, text)))
 
     gone: tuple[date, str] | None = None
     ahead: tuple[date, str] | None = None
-    words = ""
+    words = closed = ""
     for _start, said in _sentences(text):
         if len(said) > 600:
             continue
+        if not closed and _NOW_CLOSED.search(said) and not _NOT_CLOSED.search(said):
+            closed = said
         if not words and _IN_WORDS.search(said) and not _ELSE.search(said):
             words = said
         if not any(letter.isdigit() for letter in said):
             continue
         last, elses = 0, False
-        for start, end, day in sorted([*deadline._dates(said, by_day), *deadline._guessed(said, today)]):
+        for start, end, day in sorted([*deadline._dates(said, by_day), *deadline._guessed(said, today), *_in_numbers(said, by_day, today)]):
             before, after = said[max(0, start - 80):start], said[end:end + 60]
             clause = _A_CLAUSE.split(said[:start])[-1] + _A_CLAUSE.split(said[end:])[0]
             elses = (elses and last > 0 and _JOINS.fullmatch(said, last, start) is not None) or _somebody_elses(before, after, said)
@@ -169,11 +211,15 @@ def _read(text: str, today: date, place: str, _places: FileStamp, yours: tuple[s
                 continue
             if elses or not _about(said, said[start:end]) or theirs(said, start, end):
                 continue
+            if day >= today and deadline.comes_before(said[:end], said[end:]):
+                day -= timedelta(days=1)
             last_day = _BY.search(before) or _AFTER.search(before) or _NAMED_LAST.search(before) or _IS_LAST.match(after)
             if day < today and (last_day or _ENDING.search(said) or _HANDED_IN.search(clause)):
                 gone = max(gone or (day, said), (day, said), key=lambda each: each[0])
             elif day >= today and (last_day or _STOPS.search(before)):
                 ahead = min(ahead or (day, said), (day, said), key=lambda each: each[0])
+    if closed and not gone:
+        return CLOSED, None, closed
     if ahead:
         return AHEAD, *ahead
     if gone:
@@ -183,19 +229,19 @@ def _read(text: str, today: date, place: str, _places: FileStamp, yours: tuple[s
 
 def for_job(job: dict[str, Any], found: dict[str, Any], today: date, places: tuple[str, ...] = ()) -> dict[str, str] | None:
     """What to show of a job whose closing date nothing gives (`found`, from deadline.for_stored): `how` it stands, the sentence it's
-    `said` in, that in `short` for a mark, and as a whole line, `text`. None where there's a date, or nothing to say."""
-    if found.get("deadline"):
-        return None
+    `said` in, that in `short` for a mark, and as a whole line, `text`. None where there's nothing to say, or there's a date
+    and no word that the opening is gone."""
     text = job.get("description") or ""
     if job.get("board_closes_on") == "":  # Its board has taken the date in the kept text back since.
         text = job.get("board_text") or ""
     how, day, said = _read(text, today, job.get("location") or "", nearby._stamp("place"), places, job.get("url") or "", job.get("title") or "")
-    if not how:
+    if not how or (found.get("deadline") and (how != CLOSED or (found.get("days_to_deadline") or 0) < 0)):
         return None
     label = "" if day is None else f"{deadline.label(day.isoformat())}, {day.year}" if abs((day - today).days) > 300 else deadline.label(day.isoformat())
     said = " ".join(said.split())
     if len(said) > _SAID:
         said = said[:_SAID].rsplit(" ", 1)[0] + "…"
     short, what = {PASSED: (f"Has a date that's passed ({label})", "check it's still open."), AHEAD: (f"May close {label}", "check the posting."),
-                   NO_DAY: ("Closing day not read", "the posting says when, in words that name no day.")}[how]
+                   CLOSED: ("May be closed", "check it's still open."), NO_DAY: ("Closing day not read", "the posting says when, in words that"
+                       " name no day.")}[how]
     return {"how": how, "said": said, "short": short, "text": f"{short}: {what} “{said}”"}
