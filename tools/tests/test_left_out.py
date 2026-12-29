@@ -78,6 +78,12 @@ class LeftOut(Base):
         self.assertEqual(stats["new"], 1)
 
     def test_one_left_out_as_a_plural_or_in_a_list_of_towns_is_read_again_once_the_scoring_is_newer(self):
+        self.plurals_and_lists_left_out_by(score.VERSION, VERSION=score.VERSION + 1, SUBURB_VERSION=score.VERSION + 1)
+
+    def test_and_so_is_one_left_out_before_this_scoring(self):
+        self.plurals_and_lists_left_out_by(15)  # The last that took neither, with the numbers as they are.
+
+    def plurals_and_lists_left_out_by(self, version, **raised):
         cfg = {**GREENHOUSE, "scoring": {**GREENHOUSE["scoring"], "exclude_titles": []}, "track": [{"name": "Jobs", "titles": ["registered nurse"], "needs_level": False}],
                "location": {**GREENHOUSE["location"], "local": [], "places": ["Madison, WI"]}}
         found = [self.posting("7", "Registered Nurses - ICU"), self.posting("8", "Registered Nurse", "Dallas/Madison"),
@@ -85,10 +91,11 @@ class LeftOut(Base):
         for posting, reason in zip(found, ("title", "location", "title", "location"), strict=True):
             self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location) VALUES ('greenhouse:acme', ?, ?, ?, 'Acme', ?, ?)",
                               (posting.source_id, reason, store.now(), posting.title, posting.location))
-        store.set_meta(self.conn, store.SCORING_VERSION, str(score.VERSION))
-        newer = score.VERSION + 1
+        store.set_meta(self.conn, store.SCORING_VERSION, str(version))
+        store.set_meta(self.conn, discover.LEFT_OUT_VERSION, str(version))
+        store.set_meta(self.conn, discover.LEFT_OUT_SETTINGS, score.settings_used(cfg))  # No change to these brings it back.
         with mock.patch.object(sources, "greenhouse_detail", side_effect=lambda board, company, sid: next(p for p in found if p.source_id == sid)), \
-                mock.patch.multiple(score, VERSION=newer, SUBURB_VERSION=newer):
+                mock.patch.multiple(score, **{"VERSION": score.VERSION, **raised}):
             stub_feed(None, found)
             discover.run(self.conn, cfg=cfg)
         self.assertEqual({row[0] for row in self.conn.execute("SELECT source_id FROM jobs")}, {"7", "8"})

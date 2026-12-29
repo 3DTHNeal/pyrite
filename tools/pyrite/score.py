@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from functools import lru_cache
+from itertools import pairwise
 from typing import Any
 
 from . import nearby, phrases, quality
@@ -970,7 +971,8 @@ def _apart(place: str, _places: FileStamp) -> tuple[str, ...]:
     "Madison and Huntsville, AL"."""
     from . import deadline  # Imported here, as it imports this module.
     pieces = [place] if _ONE_NAME.search(place) else [piece for piece in _ALSO_LISTED.split(place) if piece.strip()]
-    if len(pieces) > 1 and any(_is_area(said[0]) for piece in pieces if len(said := nearby._said(piece)) == 1):
+    alone = [said[0] if len(said := nearby._said(piece)) == 1 else "" for piece in pieces]
+    if len(pieces) > 1 and (any(_is_area(said) for said in alone if said) or any(one and two and _of_a_country(one, two) for one, two in pairwise(alone))):
         return (place,)
     found = [each for piece in pieces for each in _by_commas(piece)]
     later: list[str] = []
@@ -988,6 +990,22 @@ def _is_area(part: str) -> bool:
             or part in PROVINCES or part.lower() in _BY_NAME or part in _BY_CODE or FOREIGN.fullmatch(part) is not None)
 
 
+# Counties and states abroad that share their names with US towns, after a town they have: "Boston, Lincolnshire". One that
+# is as well known as a US city, as Norfolk and Durham are, isn't here.
+_REGIONS_ABROAD = frozenset(("berkshire", "cheshire", "cumbria", "hampshire", "lancashire", "lincolnshire", "northumberland", "surrey", "sussex",
+                             "wiltshire", "yorkshire", "queensland", "tasmania", "victoria"))
+
+
+def _of_a_country(town: str, after: str) -> bool:
+    """Whether the name after a town is the country or the region abroad that it's in, though a US town has that name too, as in
+    "Lima, Peru" and "Melbourne, Victoria". Not where one state has both, as Illinois has Chicago and Lincolnshire."""
+    from . import deadline  # Imported here, as it imports this module.
+    if deadline._COUNTRY_NAME.fullmatch(after):
+        return True
+    return after.lower() in _REGIONS_ABROAD and (bool(deadline.known_abroad(nearby._town_name(town)))
+                                                 or not any(deadline.in_us(town, state) and deadline.in_us(after, state) for state in US_STATES))
+
+
 def _by_commas(piece: str) -> list[str]:
     """The towns commas join in a place, where each part is a town Pyrite knows, or the place as it is."""
     from . import deadline  # Imported here, as it imports this module.
@@ -999,6 +1017,8 @@ def _by_commas(piece: str) -> list[str]:
         # "Boston, New York" is two cities, as _states_said reads it, and "Madison, New York" is one, in New York, as is anything
         # the country follows.
         if at and state and (not nearby.have() or deadline.in_us(towns[at - 1][0], state) or (at == len(towns) - 1 and US_MARKER.search(piece))):
+            return [piece]
+        if at and _of_a_country(towns[at - 1][0], town):
             return [piece]
         if not (state or nearby.listed_anywhere(town) or deadline.known_abroad(nearby._town_name(town))
                 or any(deadline._known_us(town, code) for code in deadline._TOWNS_US)):
