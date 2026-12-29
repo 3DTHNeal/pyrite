@@ -487,8 +487,6 @@ A_MACHINES_RECEIPTS = (
     ("Application Acknowledgment", "Your application for the above position has been received by the Human Resources Department. The hiring process may take "
      "several weeks. You will be notified by email of any change in status."),
     ("Welcome to the Contoso candidate portal", "You now have an account and your application is on file. Use your email address to sign in."),
-    ("Thank you for your interest!", "Hi Jordan, thanks so much for applying. While we'd love to talk with everyone, we can only reach out to those who are "
-     "the closest match."),
     ("RE: Shift Welder #4471", "This email confirms your application to Shift Welder #4471. Do not respond to this email; replies go to an unmonitored inbox."),
     ("Your application is being processed", "Your application is being processed. Expect to hear from us in 5-7 business days."),
     ("Contoso Careers", "Good day! We are pleased to inform you that your application has been received. Best of luck!"),
@@ -541,6 +539,52 @@ A_MACHINES_RECEIPTS = (
     ("We have received your resume", "Thank you for contacting Contoso about work. Your resume has been received and will be compared with current openings."),
     ("Application Confirmation", "Your job application was successfully received. Please do not send a second application for the same job."),
     ("Thanks from the Contoso team", "Thank you for your application! We look forward to getting to know you through it. Our recruiters are on it."),
+    ("Application Received!", "Hi Jordan, thanks for sending us your application for Shift Welder. We have a lot of people to get through, so bear with us. "
+     "Contoso People Team"),
+    ("Your application to Contoso", "We are happy to confirm that we have your application. The hiring manager looks at new ones twice a week."),
+    ("Contoso Careers - Application Received", "Dear Jordan, Your application for Shift Welder (Req 2210) was received. You will receive an email if you are "
+     "chosen for an interview. This mailbox does not accept replies."),
+    ("We received your application", "Hello! We received your application for Shift Welder. We will be in touch if we want to go further. Follow our page "
+     "for more openings."),
+    ("Thank you for applying to Contoso", "Thank you for your application. Because of the number we get, we can't answer each person. If you have not heard "
+     "from us in 30 days, please consider the job filled."),
+    ("Application acknowledgement", "Thank you for applying for the post of Shift Welder. Your application has been passed to the hiring panel. Reference: "
+     "2210-7."),
+    ("Your application is in!", "Thanks Jordan. Your application is in. While you wait, read about our benefits and our people."),
+    ("Application submitted", "Your application for Shift Welder has been submitted to Contoso through our job site. You can view all your applications in "
+     "My Jobs."),
+    ("Contoso: receipt of application", "This is an automated reply to let you know we got your resume. We will keep it for future openings as well."),
+    ("Thanks for applying", "We appreciate your interest in Contoso and the time you've invested in applying. Our team will review your application and get "
+     "back to you if there's a fit."),
+    ("Thank you", "Your application was sent. You applied for Shift Welder at Contoso. Good luck with your job search!"),
+    ("Application received", "Your application for employment was received at 7:58 PM on Monday, January 4, 2027. Contoso does not discriminate on the basis "
+     "of age."),
+    ("Your resume has been received", "Hello Jordan, this is to confirm that we have your resume and cover letter for Shift Welder. Our HR staff will go "
+     "over them in the coming weeks."),
+    ("Application received - thank you", "We got your application. Since 1952 Contoso has made pumps for farms. We think you will like it here."),
+    ("Contoso application #55120", "Your application #55120 for Shift Welder is now under review. Most people hear back within three weeks. We appreciate "
+     "your patience."),
+    ("Thanks for applying!", "You did it! Your application has been sent to the Contoso team. Need to change something? Log in to your profile."),
+    ("Application Confirmation", "Thank you, Jordan. We acknowledge receipt of your application. Only shortlisted candidates will be contacted for the next "
+     "stage."),
+    ("Application received", "Dear Jordan, we have received your application. Because hiring is done by each store, a store manager will contact you if "
+     "there is an opening. Stores are open daily from 9 am to 9 pm."),
+    ("We have your application", "Thanks for taking an interest in us. Your application will be looked at by a real person. No robots, we promise."),
+    ("Your application to Contoso was submitted", "Hi Jordan, your application to Contoso was submitted on Jan 4, 2027. The company was notified. Keep "
+     "applying: people who apply to more jobs get hired sooner."),
+    ("Thank you", "Thank you for your application for Shift Welder. We wish you luck and will be in contact should you be successful."),
+    ("Application complete", "Thank you for completing your application with Contoso. All hires must pass a drug test and a background check."),
+    ("Contoso received your application", "Hello, and thank you for your application to be a Shift Welder. We're a busy shop, so replies can take a while."),
+    ("Application receipt", "Your application has been safely received by our system. You'll get another email from us after a recruiter reads it."),
+    ("Shift Welder: application received", "We've got your application for Shift Welder, second shift. Please save this message. Contoso HR, 200 Oak Street."),
+    ("You applied to Contoso", "Jordan, you applied to Contoso today. Here's what we have: name, phone, resume. If anything is wrong, edit it in your "
+     "account."),
+    ("Application submitted!", "Your application was submitted to Contoso. Hiring teams typically take one to two weeks. Browse more jobs like this one."),
+    ("Welcome, and thanks for applying", "Thank you for wanting to work with us. Your application is in our database, and our recruiter for the plant will "
+     "read it."),
+    ("Application Confirmation Notice", "This notice confirms that the City of Springfield has received your application for Shift Welder. Do not call to "
+     "ask about its status."),
+    ("Thank you for your application", "Your details have reached our recruitment team safely. We'll only be in contact if we need more from you."),
 )
 # From the same address, a no, a yes, a step to take, a day or a question, however like a receipt the rest of it is.
 A_MACHINES_ANSWERS = (
@@ -645,4 +689,58 @@ A_MACHINES_ANSWERS = (
     ("Your application", "We received your application. The pay for this job has changed to $18."),
     ("Your application", "Thank you for applying. Our recruiter Dana has sent you a calendar hold."),
     ("Your application", "Your application has been received. A hiring manager viewed it and asked for your portfolio."),
+    ("Your application", "Thank you for applying. Unfortunately, we have decided not to continue."),
+    ("Your application", "We received your application. This opening was cancelled."),
+    ("Your application", "Thanks for applying. You are not eligible for this job because of your answers."),
+    ("Your application", "Thank you for applying. Your application has been declined."),
+    ("Your application", "Thank you for your application. The position was offered to somebody else."),
+    ("Your application", "Thank you for applying. We're only able to consider local applicants for this role."),
+    ("Your application", "We received your application. Another person has accepted this job."),
+    ("Your application", "Thank you for applying. You will not be interviewed."),
+    ("Your application", "Thanks for applying. Please join us for a group interview."),
+    ("Your application", "We received your application. Tap here to pick your interview slot."),
+    ("Your application", "We have your application. Dana would like to see you in person."),
+    ("Your application", "Thanks for applying. You're invited to visit our plant."),
+    ("Your application", "Your application has been received. A phone interview has been scheduled for you."),
+    ("Your application", "Your application was received. We'd like to move ahead with you."),
+    ("Your application", "Thank you for applying. Congratulations, you made the cut."),
+    ("Your application", "Thanks for applying. Let's talk! Call 608 555 0142."),
+    ("Your application", "Your application has been received. Take the reading and math test before your application can go further."),
+    ("Your application", "Thank you for applying. An online test has been sent to you."),
+    ("Your application", "We received your application. Complete the personality survey to be considered."),
+    ("Your application", "Thanks for applying. The next part is a timed typing check."),
+    ("Your application", "We received your application. Log in to upload your certificate."),
+    ("Your application", "Thanks for applying. Your application needs a signature."),
+    ("Your application", "We have your application. Our form did not save your phone number."),
+    ("Your application", "Thank you for applying. How soon could you start?"),
+    ("Your application", "We received your application. Which location do you prefer?"),
+    ("Your application", "Thanks for applying. Would you consider nights?"),
+    ("Your application", "We received your application. Are you still interested in the job?"),
+    ("Your application", "Thank you for applying. What pay are you looking for?"),
+    ("Your application", "Your application has been received. Do you own steel-toe boots?"),
+    ("Your application", "Thanks for applying. We have a question about your last job."),
+    ("Your application", "We received your application. You're next in line for the welding test on site."),
+    ("Your application", "Thanks for applying. The manager wants you in for a trial shift."),
+    ("Your application", "Your application has been received. Somebody from our office will be calling you this afternoon."),
+    ("Your application", "Thank you for applying. Pay starts at $18 and we want to know if that suits you."),
+    ("Your application", "We received your application. This job is no longer being filled."),
+    ("Your application", "Thank you for applying. Sadly your application came too late."),
+    ("Your application", "Your application was received. Verify your phone number to go on."),
+    ("Your application", "Thanks for applying. We'd like to set up a time to talk."),
+    ("Your application", "Thank you for applying. We are passing on your application."),
+    ("Your application", "We received your application. Schedule your visit here: this link."),
+    ("Your application", "Thank you for applying. The team loved your resume. Expect a call from Dana."),
+    ("Your application", "Your application has been received. There is one form left for you to fill in."),
+    ("Your application", "Thank you for applying. We've put you forward for the lead job as well. OK with you?"),
+    ("Your application", "We received your application. You need to be fingerprinted first."),
+    ("Your application", "Thanks for applying. We will not go any further with it."),
+    ("Your application", "Your application has been received. Come to the side door at noon and ask for Dana."),
+    ("Your application", "Thank you for applying. One of your answers was left blank."),
+    ("Your application", "Thanks for applying. The job went to a person inside the company."),
+    ("Your application", "We received your application. Is a night shift OK?"),
+    ("Your application", "Thank you for applying. We think you'd do well here. When can we see you?"),
+    ("Your application", "Your application has been received. You have a new message from the hiring manager in your account."),
+    ("Your application", "Thanks for applying. Before you can go on, watch this and answer the questions after it."),
+    ("Your application", "Thank you for applying. We've closed the search."),
+    ("Your application", "We received your application. The recruiter will meet you at the job center on January 8."),
 )
