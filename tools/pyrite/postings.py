@@ -84,16 +84,37 @@ def another_posting(url: str, other: str) -> bool:
     return bool(one and two) and one != two and one.partition("/")[0] == two.partition("/")[0]
 
 
-def tracked_by_url(conn, url: str):
-    """The job already tracked at this link, whoever found it, or None. Two postings can share a title, but not a link."""
+def _at_link(conn, url: str) -> list[Any]:
+    """Every job tracked at this link, whoever found it, the first added first."""
     wanted = same_posting(safe_url(url))
     if not wanted:
-        return None
+        return []
     # Only links with the same path can be the same posting, so only those are read in full.
     path = _path(urlparse(safe_url(url)))
     rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' AND instr(url, ?) > 0 "
                         "ORDER BY id", (path,)).fetchall()
-    return _application(conn, next((row for row in rows if same_posting(row["url"]) == wanted), None))
+    return [row for row in rows if same_posting(row["url"]) == wanted]
+
+
+def tracked_by_url(conn, url: str):
+    """The first job tracked at this link, or None."""
+    return _application(conn, next(iter(_at_link(conn, url)), None))
+
+
+def tracked_posting(conn, url: str, company: str, title: str):
+    """The job tracked at this link with this company and title, or None. A page with all of an employer's openings, or a
+    search page, has several postings at one link."""
+    for row in _at_link(conn, url):
+        job = _application(conn, row)
+        if _same_role(row, company, title) or _same_role(job, company, title):
+            return job
+    return None
+
+
+def _same_role(job, company: str, title: str) -> bool:
+    """Whether a job has this company, which may be spelled another way, and title, compared as the sweep compares a repost's."""
+    return (interviews.employer_key(job["company"]) == interviews.employer_key(company)
+            and discover.norm_title(job["title"]) == discover.norm_title(title))
 
 
 def _application(conn, job):
@@ -106,30 +127,42 @@ def _application(conn, job):
 
 def tracked_by_role(conn, company: str, title: str):
     """The newest job already tracked with this company and title, in any status, or None. One your filters left out
-    isn't one you've dealt with, so it doesn't count. The company's name may be spelled another way, and titles are
-    compared as the sweep compares a repost's. Another link to the same role, such as an aggregator's copy of a board's posting, would
-    otherwise go in as a second job at the front of the line, to be tailored, and maybe sent, a second time."""
-    wanted, employer = discover.norm_title(title), interviews.employer_key(company)
+    isn't one you've dealt with, so it doesn't count. Another link to the same role, such as an aggregator's copy of a
+    board's posting, would otherwise go in as a second job at the front of the line, to be tailored, and maybe sent, a
+    second time."""
     rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE left_out IS NULL ORDER BY id DESC").fetchall()
-    return _application(conn, next((row for row in rows if interviews.employer_key(row["company"]) == employer
-                                    and discover.norm_title(row["title"]) == wanted), None))
+    return _application(conn, next((row for row in rows if _same_role(row, company, title)), None))
 
 
 class SameRole(ValueError):
-    """A posting being added has the company and title of a job already tracked, and wasn't asked for anyway. Another
-    place or another team can be another opening, so it's a question for you, not a refusal."""
+    """A posting being added may be a job already tracked, and wasn't asked for anyway. It's a question for you, not a
+    refusal: another place or another team can be another opening, and so can another title at one link (`at_link`)."""
 
-    def __init__(self, job) -> None:
-        super().__init__(f"You already have {job['company']}: {job['title']}, as job {job['id']} ({words.status_name(job['status'])}).")
-        self.job = job
+    def __init__(self, job, at_link: bool = False) -> None:
+        where = " at this link" if at_link else ""
+        super().__init__(f"You already have {job['company']}: {job['title']}{where}, as job {job['id']} ({words.status_name(job['status'])})."
+                         + (" This may be the same job under another name, or another opening on the same page." if at_link else ""))
+        self.job, self.at_link = job, at_link
+
+
+def may_be_tracked(conn, company: str, title: str, url: str) -> SameRole | None:
+    """What to ask about a posting before it's added: whether it's the job with its company and title, or the one at its
+    link under another. None for one that's new, or that's tracked at this link with this company and title."""
+    if tracked_posting(conn, url, company, title):
+        return None
+    if same := tracked_by_role(conn, company, title):
+        return SameRole(same)
+    there = tracked_by_url(conn, url)
+    return SameRole(there, at_link=True) if there else None
 
 
 def add_manual_job(conn, cfg, company, title, url="", location="", description="", anyway=False) -> int:
     """A posting you found yourself always goes in, whatever the filters think, judged ahead of the boards' postings,
     and marked as added by you, which isn't a pick: a stretch you add is still written after the better fits (#539). One already
-    tracked at the same link isn't added twice: that job's number comes back instead. Without a link, the same company,
-    title, place and text is the same posting. Another link, place or text with a company and title already tracked
-    raises SameRole unless `anyway`, since it may be the same job listed twice, or may be another opening."""
+    tracked at the same link, with the same company and title, isn't added twice: that job's number comes back instead.
+    Without a link, the same company, title, place and text is the same posting. Another link, place or text with a company and
+    title already tracked raises SameRole unless `anyway`, since it may be the same job listed twice, or may be another
+    opening. So does another company or title at a link already tracked."""
     company, title, url, location, description = map(strip_invisible, (company, title, url, location, description))  # As a board's are.
     company, title = company.strip(), title.strip()
     if not company or not title:
@@ -138,7 +171,7 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
         if len(value) > MAX_NAME:
             raise ValueError(f"{label} is over {MAX_NAME} characters. Shorten it, and paste the rest into the description.")
     url = safe_url(url)
-    known = tracked_by_url(conn, url)
+    known = tracked_posting(conn, url, company, title)
     if known:
         if store.get_job(conn, known["id"])["left_out"]:
             # Asked for by you, so it's kept whatever your filters think, as any posting you add is (#815).
@@ -154,9 +187,9 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     ).fetchone()
     if existing:
         return store.application_of(conn, existing["id"])
-    same = tracked_by_role(conn, company, title)
-    if same and not anyway:
-        raise SameRole(same)
+    asks = may_be_tracked(conn, company, title, url)
+    if asks and not anyway:
+        raise asks
     # Scored in full even where a filter would refuse it, so the score says how it compares rather than a flat 0.
     verdict = scoring.evaluate(title, location, "", description, cfg, company, added=True, link=url)
     ts = now()
@@ -164,13 +197,16 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
         f"""INSERT INTO jobs (id, source_key, source_id, company, title, location, location_kind, url, description, comp,
                first_seen, last_seen, score, score_reasons, track, flags, status, status_changed_at, priority)
            VALUES ({store.NEW_JOB_ID}, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 0)""",
-        (source_id, company, title, location, verdict.location_kind, url, description, find_comp(description, title), ts, ts,
+        (source_id, company, title, location, verdict.location_kind, url, description, find_comp(description, title, location), ts, ts,
          verdict.score, json.dumps(verdict.reasons), verdict.track or scoring.ADDED_TRACK,
          json.dumps(verdict.flags), ts),
     )
-    # Added beside a job with the same company and title, its timeline says which, so the two are easy to tell apart.
-    log_event(conn, cursor.lastrowid, "found", f"Added by you, beside job {same['id']}, which has the same company and title"
-              if same else "Added by you")
+    # Added beside a job like it, its timeline says which, so the two are easy to tell apart.
+    log_event(conn, cursor.lastrowid, "found", f"Added by you, beside job {asks.job['id']}, which has the same "
+              f"{'link' if asks.at_link else 'company and title'}" if asks else "Added by you")
+    from . import recorded_twice  # Here, since it compares links through this module.
+
+    recorded_twice.keep_apart(conn, cursor.lastrowid, [row["id"] for row in _at_link(conn, url)])
     discover.meet_again(conn, company, title, location, url)
     return cursor.lastrowid
 
@@ -179,8 +215,9 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
     """The Add a posting form: a posting you found, or with a day applied, one you've already sent, and with an outcome,
     an earlier application and what came of it, as `profile/seed.toml` has them. Nothing is added unless all of it
     goes in. Answers the job's number, with `existing` and its status for one already tracked, at that link or with all
-    the same details, or `same` for a company and title already tracked, which the form asks about before adding. With
-    a day applied, one already tracked says, as `application`, what tracking.readd_applied did, with the status it
+    all the same details, or `same` for one that may be tracked, which the form asks about before adding, with
+    `at_link` when it's the one at that link. With a day applied, one already tracked says, as `application`, what
+    tracking.readd_applied did, with the status it
     `was` and the day it was sent."""
     applied_on, outcome = str(body.get("applied_on") or ""), str(body.get("outcome") or "")
     if outcome and not applied_on:
@@ -209,11 +246,12 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
             before = tracking.before_change(conn, job_id)
             application = tracking.readd_applied(conn, job_id, applied_on, outcome, follow_up)
             tracking.keep_undo(conn, job_id, before)
-    except SameRole as same:
+    except SameRole as asks:
         conn.execute("ROLLBACK TO add_posting")
         conn.execute("RELEASE add_posting")
         # Nothing was added. The form asks whether to open that job or add this one anyway.
-        return {"same": {key: same.job[key] for key in ("id", "company", "title", "status")}}
+        same = {key: asks.job[key] for key in ("id", "company", "title", "status")}
+        return {"same": {**same, "at_link": True} if asks.at_link else same}
     except BaseException:
         conn.execute("ROLLBACK TO add_posting")
         conn.execute("RELEASE add_posting")

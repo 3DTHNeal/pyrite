@@ -572,10 +572,118 @@ class GoneBy(Base):
         self.assertEqual((info["deadline"], info["deadline_firm"], info["deadline_gone"]), ("2027-01-15", True, False))
 
 
+class OpenUntilFilled(ReadsDates):
+    """A posting that says before its date that it's open until filled, or that the date is for the best consideration, stays
+    open once the day has gone by, with the day still shown."""
+    FLOORS = (
+        "This position is open until filled. For best consideration, apply by December 20, 2026.",
+        "Open until filled. Application deadline: December 20, 2026.",
+        "This position will remain open until filled. Please apply by December 20, 2026.",
+        "Open until filled, but please apply by December 20, 2026.",
+        "Applications will be accepted until the position is filled. The application deadline is December 20, 2026.",
+        "Open until filled.\n\nApplication deadline: December 20, 2026",
+        "For best consideration, apply by December 20, 2026.",
+        "Apply by December 20, 2026 for best consideration.",
+        "To receive the best consideration, applications must be received by December 20, 2026.",
+    )
+    CLOSED = (
+        "Applications must be received by December 20, 2026. Late applications will not be considered.",
+        "This vacancy may close early once filled. Applications close December 20, 2026.",
+        "We may close this posting early when it is filled. Applications close December 20, 2026.",
+        "Interviews will be held until the role is filled. Applications close December 20, 2026.",
+        "Open until filled or the closing date, whichever comes first. Closing date: December 20, 2026.",
+        "The posting stays open for 30 days or until filled. Applications close December 20, 2026.",
+        "Open Until Filled: No. Closing date: December 20, 2026.",
+        "This role is not open until filled. Applications close December 20, 2026.",
+        "Take the best jobs into consideration. Applications close December 20, 2026.",
+        "Summer Internship. Application deadline: December 20, 2026.",
+    )
+
+    def test_the_day_is_shown_and_never_closes_the_job(self):
+        self.reads([(text, ("2026-12-20", False)) for text in self.FLOORS], BEFORE)
+        self.reads([(text, ("2026-12-20", False)) for text in self.FLOORS], BETWEEN)
+        self.keeps(self.FLOORS, BETWEEN)
+
+    def test_a_job_that_closes_that_day_still_does(self):
+        for text in self.CLOSED:
+            with self.subTest(text):
+                self.assertEqual(discover.gate(f"About us. {text} Benefits.", BETWEEN, "Madison, WI"), "expired")
+        self.keeps(("Open until December 20, 2026 or until filled, whichever comes first.",), BETWEEN)
+        # A last day of its own after the one for best consideration is still the last day.
+        text = "Open until filled. For best consideration, apply by December 10, 2026. "
+        self.assertEqual(discover.gate(text + "Benefits. All applications close December 20, 2026.", BETWEEN, "Madison, WI"), "expired")
+
+
+class ForSomeoneElse(ReadsDates):
+    """A date a posting's sentence gives to people already there, to an internship it isn't, or to a referral bonus."""
+    NOT_ITS_OWN = (
+        "Internal applicants: please apply by December 20, 2026.",
+        "Internal candidates must apply by December 20, 2026.",
+        "If you are a current employee, please apply by December 20, 2026 through Workday.",
+        "Current Contoso employees should apply by December 20, 2026.",
+        "Bargaining unit members must apply by December 20, 2026.",
+        "Applications from bargaining unit members must be received by December 20, 2026.",
+        "The application deadline for internal applicants is December 20, 2026.",
+        "Applications close December 20, 2026 for internal applicants.",
+        "Application deadline: December 20, 2026 (internal applicants only).",
+        "Internal application deadline: December 20, 2026.",
+        "Internal applicants must apply by December 20, 2026. Interviews begin January 11, 2027.",
+        "Our summer internship application deadline is December 20, 2026. This full-time role stays open.",
+        "The deadline to apply for our summer internships is December 20, 2026.",
+        "To qualify for the referral bonus, your friend must apply by December 20, 2026.",
+        "The deadline for submissions to our referral bonus program is December 20, 2026.",
+    )
+    ITS_OWN = (
+        "Internal and external applicants must apply by December 20, 2026.",
+        "Applicants and current employees must apply by December 20, 2026.",
+        "All applicants, including current employees, must apply by December 20, 2026.",
+        "Current employees and contractors must apply by December 20, 2026.",
+        "You'll work with current employees, and applications close December 20, 2026.",
+        "Internal candidates are welcome, applications close December 20, 2026.",
+        "Applications close December 20, 2026; internal candidates should also tell their manager.",
+        "Applications close December 20, 2026 (priority given to internal candidates).",
+        "Applications close December 20, 2026, internal candidates will be told first.",
+        "Open to internal applicants. Applications close December 20, 2026.",
+        "We offer a referral bonus, and applications close December 20, 2026.",
+        "Ask about our referral bonus and apply by December 20, 2026.",
+        "Apply by December 20, 2026 and ask about our referral bonus.",
+        "Internship and full-time applications close December 20, 2026.",
+        "Applications must be received by December 20, 2026. Late applications will not be considered.",
+        "Internal applicants must apply by December 10, 2026. Applications close December 20, 2026.",
+    )
+
+    def test_it_isnt_the_jobs_closing_date(self):
+        self.reads([(text, (None, True)) for text in self.NOT_ITS_OWN], BEFORE)
+        self.reads([(text, (None, True)) for text in self.NOT_ITS_OWN], BETWEEN)
+        self.keeps(self.NOT_ITS_OWN, BETWEEN)
+
+    def test_a_date_for_everyone_still_closes_it(self):
+        for text in self.ITS_OWN:
+            with self.subTest(text):
+                self.assertEqual(discover.gate(f"About us. {text} Benefits.", BETWEEN, "Madison, WI"), "expired")
+        # The day the others have, after the first ones' day, closes it once it has gone by.
+        text = "Internal applicants must apply by December 20, 2026. Everyone else has until January 31, 2027."
+        self.keeps((text,), BETWEEN)
+        self.assertEqual(discover.gate(text, AFTER, "Madison, WI"), "expired")
+
+    def test_an_internships_own_deadline_is_its_own(self):
+        text = "Our summer internship application deadline is December 20, 2026."
+        for title, about, want in (("Firmware Intern", "", "expired"), ("Summer Internship, Firmware", "", "expired"),
+                                   ("Student Engineer", "You'll join us as an intern. ", "expired"),
+                                   ("Firmware Engineer", "", ""), ("Internal Tools Engineer", "", "")):
+            with self.subTest(title, about=about):
+                self.assertEqual(discover.gate(about + text, BETWEEN, "Madison, WI", title=title), want)
+        for text in ("The application deadline for this internship is December 20, 2026.", "Summer Internship. Application deadline: December 20, 2026."):
+            with self.subTest(text):
+                self.assertEqual(discover.gate(text, BETWEEN, "Madison, WI", title="Firmware Intern"), "expired")
+
+
 class LongText(unittest.TestCase):
     def test_a_long_run_of_closing_words_is_read_in_time(self):
         for words in ("Applications close December 20, 2026. ", "extended from ", "Applications due ", "closes 30 days after ", "our offices ", "Applications due December 1, 2026 ",
-                      "we have extended the deadline ", "submit references ", "December 20, 2026 and "):
+                      "we have extended the deadline ", "submit references ", "December 20, 2026 and ",
+                      "Internal applicants and ", "Open until filled. Apply by December 20, 2026. ", "internal applicants must apply by December 20, 2026 ",
+                      "our current employees apply by December 20, 2026, and "):
             with self.subTest(words):
                 assert_linear(self, lambda times, words=words: deadline.in_posting(words * times, BETWEEN), 400)
 

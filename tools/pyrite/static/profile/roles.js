@@ -201,7 +201,7 @@ profileStep("roles", {
           move(-1, "Move up", "↑"), move(1, "Move down", "↓"), remove),
         need.name,
         listField("Job titles", titles, need.titles,
-          h("small", { class: "muted" }, "Each matches as whole words in any case, anywhere in a posting's title.")),
+          h("small", { class: "muted" }, "Each matches as whole words, one or many, in any case, anywhere in a posting's title.")),
         hasPatterns ? listField("Patterns", chips(track.patterns, track.index === null ? [] : was.patterns,
           { pattern: true, empty: "No patterns." })[0], h("small", { class: "muted" }, "Written by hand in search.toml. They still match as before.")) : null,
         h("details", { class: "profile-advanced" }, h("summary", {}, "Add a pattern"),
@@ -464,7 +464,7 @@ profileStep("roles", {
       main,
       focus: !data.tracks.length && form.tracks.length === 1 && blank(form.tracks[0]) ? list.querySelector("input") : null,
       aside: h("div", { class: "panel stack" }, h("h2", {}, "How a title is read"),
-        h("p", {}, "A plain title such as “data engineer” matches as whole words in any case, so it takes “Senior Data Engineer, Platform” but not “Data Engineering Manager”."),
+        h("p", {}, "A plain title such as “data engineer” matches as whole words, one or many, in any case, so it takes “Senior Data Engineers, Platform” but not “Data Engineering Manager”."),
         h("p", {}, "Order matters: a title goes to the first role type that takes it. What its drafts lead with is on ", h("a", { href: "#profile/my_roles" }, "My roles"), "."),
         h("p", { class: "muted" }, "The next board check also reads again the postings left out before that your new settings let in.")),
     };

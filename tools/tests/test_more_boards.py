@@ -239,6 +239,28 @@ class Readers(unittest.TestCase):
         self.assertEqual(signals.comp_for(job), "$150,000 - $180,000")
         self.assertEqual(signals.comp_for({**job, "comp": "Negotiable"}), "Negotiable")
 
+    def test_an_ashby_country_goes_with_the_first_office_whose_it_is(self):
+        def place(first, *others, country="United Kingdom"):
+            job = {"id": "a", "title": "Engineer", "location": first, "secondaryLocations": [{"location": other} for other in others],
+                   "address": {"postalAddress": {"addressCountry": country}}}
+            with mock.patch.object(sources, "_request", return_value={"jobs": [job]}):
+                return sources.fetch_ashby("acme", "Acme")[0].location
+        self.assertEqual(place("London", "Madison"), "London (United Kingdom) | Madison")
+        self.assertEqual(place("London", "Madison", "Austin"), "London (United Kingdom) | Madison | Austin")
+        self.assertEqual(place("London"), "London (United Kingdom)")
+        self.assertEqual(place("London, United Kingdom", "Madison"), "London, United Kingdom | Madison")
+        self.assertEqual(place("London", "Leeds, United Kingdom"), "London (United Kingdom) | Leeds, United Kingdom")
+        self.assertEqual(place("London", "Madison", country=""), "London | Madison")
+        self.assertEqual(place("", "Madison"), "United Kingdom | Madison")
+        for now_, was in (("London (United Kingdom) | Madison", "London | Madison (United Kingdom)"), ("London (United Kingdom)", ""), ("Madison | London", ""),
+                          ("London (United Kingdom) | Leeds, United Kingdom", "London | Leeds, United Kingdom")):
+            self.assertEqual(sources.ashby_place_was(now_), was)
+        near, town = {**CFG, "location": {**CFG["location"], "home": "", "places": ["Madison, WI"], "local": [], "local_exact": []}}, "onsite"
+        for said, want in ((place("London", "Madison"), "unknown"), (place("Madison", "London", country="United States"), "unknown"),
+                           (place("Austin", "Madison", country="United States"), "unknown"), (place("London", "Leeds"), "out"), (place("London"), "out")):
+            with self.subTest(said):
+                self.assertEqual(score.classify_location(said, town, near), want)
+
     def test_recruitee_keeps_published_offers(self):
         with mock.patch.object(sources, "_request", return_value=RECRUITEE) as fetch:
             jobs = sources.fetch_recruitee("acme", "Acme")

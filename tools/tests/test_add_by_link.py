@@ -77,5 +77,46 @@ class AnotherLink(Browsing):
         self.assertEqual(self.walk(steps)[0], TERN)
 
 
+class OneLinkForSeveral(Browsing):
+    """A careers page that holds all of an employer's openings: the second posted from it asks, by keyboard too."""
+
+    def test_another_title_at_the_link_asks_and_then_adds(self):
+        careers = "https://brightwater.example/careers"
+        job = server.add_manual_job(self.conn, support.CFG, "Brightwater Motion", "Firmware Engineer", careers)
+        self.conn.commit()
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(f"{base}/#pipeline")
+            page.wait_for_function("() => typeof state !== 'undefined' && state && state.jobs")
+            page.evaluate("$('add-open').click()")
+            page.fill("#add-url", careers)
+            page.fill("#add-company", "Brightwater Motion")
+            page.fill("#add-title", "Test Technician")
+            page.press("#add-title", "Enter")
+            page.wait_for_selector("#add-same:not([hidden])")
+            said = page.text_content("#add-same p")
+            seen = page.evaluate("$('add-same').getBoundingClientRect().bottom <= $('add-dialog').getBoundingClientRect().bottom")
+            page.fill("#add-url", f"{careers}?team=test")
+            gone = page.is_hidden("#add-same")
+            page.fill("#add-url", careers)
+            page.press("#add-title", "Enter")
+            page.focus("#add-same button:text-is('Add it anyway')")
+            count = self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            page.keyboard.press("Enter")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            return said, seen, gone, count, page.text_content("#drawer .job-number")
+
+        before = self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+        with mock.patch.object(server.link, "read", side_effect=server.link.Unreadable("Nothing there.")):
+            said, seen, gone, count, number = self.browse(look)
+        self.assertEqual(said, f"You already have Brightwater Motion: Firmware Engineer at this link, as job {job} (Prospect). "
+                         "This may be the same job under another name, or another opening on the same page.")
+        self.assertTrue(seen, "the question is in sight on a phone")
+        self.assertTrue(gone, "another link is another question")
+        self.assertEqual(count, before)
+        self.assertEqual(server.store.get_job(self.conn, int(number.split()[-1]))["title"], "Test Technician")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -716,9 +716,10 @@ def _missed(fits: list[tuple[str, Exception | None]], of: int) -> dict[str, Any]
 
 def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str], rejected: set[str], deadline: float,
                open_links: dict[str, str | None] | None = None, textless: Iterable[str] = (), overdue: Iterable[str] = (),
-               worded: Iterable[str] = (), followed: dict[str, Any] | None = None) -> dict[str, Any]:
+               worded: Iterable[str] = (), followed: dict[str, Any] | None = None, left: dict[str, Any] | None = None) -> dict[str, Any]:
     """Read one board: what it lists, and the texts this check needs. `followed` has the listings of the jobs you haven't
-    sent, by id, each with what the board's list said of it before, so one the board has edited is read again (#764)."""
+    sent, by id, each with what the board's list said of it before, so one the board has edited is read again (#764), and
+    `left` the postings the filters left out, as _left_edited reads them, to judge an edited one again as a new one."""
     kind, ident, spec = item
     source_key = f"{kind}:{ident}"
     # One entry written the wrong way fails only its own source, saying how to write it.
@@ -730,6 +731,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         result["error"] = NOT_REACHED
         return result
     fits, unread = 0, []
+    result["whole"] = []  # The ones read apart from the list, whose words aren't the list's.
 
     def take(title: str, read: Callable[[], sources.Posting]) -> None:
         """Read the text of a posting that fits, or note that it wasn't read. It's never recorded as left out, so the next
@@ -739,7 +741,9 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         why = None
         if net.clock() < deadline:
             try:
-                result["postings"].append(read())
+                found = read()
+                result["postings"].append(found)
+                result["whole"].append(found.source_id)
                 return
             except Exception as err:
                 why = err
@@ -766,6 +770,9 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 hits = {**near, **hits}
             hits = {sources.savable(path): hit for path, hit in hits.items()}
             result["seen"] = list(hits)
+            result["lists"] = {path: _as_listed(sources.plain_text(str(hit.get("title") or "")), sources.plain_text(str(hit.get("locationsText") or "")),
+                                                str(hit.get("remoteType") or "").lower(), None) for path, hit in hits.items()}
+            rejected = rejected - _left_edited(left or {}, result["lists"], cfg, company, True)
             today = date.today()
             result["dates"] = {path: sources.workday_posted_date(hit.get("postedOn"), today) for path, hit in hits.items()}
             for path, hit in hits.items():
@@ -791,8 +798,8 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             result["texts"] = _read_texts(textless, lambda path: sources.workday_detail(spec, company, path), deadline)
             result["closing"] = _read_texts([path for path in overdue if path in hits or path in result["live"]],
                                             lambda path: sources.workday_detail(spec, company, path), deadline)
-            result["lists"] = {path: _as_listed(sources.plain_text(str(hit.get("title") or "")), sources.plain_text(str(hit.get("locationsText") or "")),
-                                                str(hit.get("remoteType") or "").lower(), result["dates"][path]) for path, hit in hits.items()}
+            for path, said in result["lists"].items():
+                said["listed_date"] = result["dates"][path] or ""
             result["edits"] = {**result["closing"], **_read_texts(_to_read_again(result, followed or {}),
                                                                   lambda path: sources.workday_detail(spec, company, path), deadline)}
             return result
@@ -805,6 +812,9 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         result["links"] = {p.source_id: (p.url, p.workplace) for p in postings}
         if kind in REDATED_BOARDS:
             result["dates"] = {p.source_id: p.posted_at for p in postings}
+        result["lists"] = {posting.source_id: _as_listed(posting.title, posting.location, posting.workplace, posting.posted_at,
+                                                          None if kind in sources.DETAILS else posting.comp) for posting in postings}
+        rejected = rejected - _left_edited(left or {}, result["lists"], cfg, company, kind in sources.DETAILS)
         for posting in postings:
             if posting.source_id in known or posting.source_id in rejected:
                 continue
@@ -825,14 +835,15 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             return listed[source_id] if whole else getattr(sources, sources.DETAILS[kind])(ident, company, source_id)
         result["texts"] = _read_texts([source_id for source_id in textless if source_id in listed], read, deadline)
         result["closing"] = _read_texts([source_id for source_id in overdue if source_id in listed], read, deadline)
-        result["lists"] = {posting.source_id: _as_listed(posting.title, posting.location, posting.workplace, posting.posted_at,
-                                                          None if kind in sources.DETAILS else posting.comp) for posting in postings}
         # A board that sends every text is compared by it. One that lists without is asked again only where its list says something else.
         again = _to_read_again(result, followed or {}) if kind in sources.DETAILS else [source_id for source_id in followed or {} if source_id in listed]
         result["edits"] = {**result["closing"], **_read_texts(again, read, deadline)}
     except Exception as err:  # Reported on the dashboard, so a dead source is never silent.
         result["error"] = f"{type(err).__name__}: {err}"[:300]
     return result
+
+
+LISTED_WORDS = ("listed_title", "listed_location", "listed_workplace")
 
 
 def _as_listed(title: str, location: str, workplace: str, posted: str | None, comp: str | None = None) -> dict[str, str | None]:
@@ -845,7 +856,7 @@ def _moved_in_list(was: Any, said: dict[str, str | None]) -> bool:
     """Whether a list gives a listing another title, place, workplace or date than it did. Nothing kept yet, or nothing said
     now, is no change. Nor is a day either way: Workday says how many days ago, by its own clock."""
     if any(was[name] is not None and said[name] and not _same_words(was[name], said[name])
-           for name in ("listed_title", "listed_location", "listed_workplace")):
+           for name in LISTED_WORDS):
         return True
     before, after = scoring.parse_date(was["listed_date"]), scoring.parse_date(said["listed_date"])
     return bool(before and after and abs((after - before).days) > 1)
@@ -855,6 +866,42 @@ def _to_read_again(result: dict[str, Any], followed: dict[str, Any]) -> list[str
     """The followed listings whose board lists them otherwise than before, less any this check has read already."""
     return [source_id for source_id, was in followed.items()
             if source_id in result["lists"] and source_id not in result["closing"] and _moved_in_list(was, result["lists"][source_id])]
+
+
+def _left_edited(left: dict[str, Any], lists: dict[str, dict[str, str | None]], cfg: dict[str, Any], company: str, light: bool) -> set[str]:
+    """The postings the filters left out whose board lists them now with another title, place or workplace. On a board that lists
+    without the text (`light`), a row holds the list's words unless the posting was read whole, and then _note_left_out keeps
+    those beside it. One left out before it did may hold either. So one that would be read for it now is asked for once, only
+    so many at a check, and one left out for its score, which was read whole for sure, waits until the list's words are kept."""
+    edited, asked = set(), 0
+    for source_id, row in left.items():
+        now_ = lists.get(source_id)
+        kept = row["sentence"]
+        if now_ is None or row["title"] is None or (light and kept is None and row["reason"] == "score"):
+            continue
+        was = json.loads(kept) if kept else (row["title"], row["location"], row["workplace"])
+        said = [now_[name] for name in LISTED_WORDS]
+        if not any(new and not _same_words(old, new) for old, new in zip(was, said, strict=True)):
+            continue
+        if light and kept is None and _is_candidate(said[0] or "", said[1] or "", cfg, said[2] or "", company):
+            asked += 1
+            if asked > TEXTS_A_DAY:
+                continue
+        edited.add(source_id)
+    return edited
+
+
+def _note_left_out(conn, key: str, result: dict[str, Any]) -> None:
+    """Keep what the board's list says of each posting that was read whole and left out for its title, place or score, as a JSON
+    list in `sentence`, which only one left out for its wording has any other use for (_left_edited)."""
+    light = key.partition(":")[0] in ("workday", *sources.DETAILS)
+    whole, lists = set(result.get("whole", ())), result.get("lists", {})
+    for row in conn.execute(f"SELECT source_id, reason FROM rejected WHERE source_key = ? AND sentence IS NULL AND title IS NOT NULL AND reason NOT {_WORDING}",
+                            (key,)).fetchall():
+        said = lists.get(row["source_id"])
+        if said and (row["source_id"] in whole or (light and row["reason"] == "score")):
+            conn.execute("UPDATE rejected SET sentence = ? WHERE source_key = ? AND source_id = ?",
+                         (json.dumps([said[name] for name in LISTED_WORDS]), key, row["source_id"]))
 
 
 def _read_texts(source_ids: Iterable[str], read: Callable[[str], sources.Posting], deadline: float) -> dict[str, sources.Posting]:
@@ -978,8 +1025,11 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             followed.setdefault(row["source_key"], {})[row["source_id"]] = dict(row)
         rejected: dict[str, set[str]] = {}
         said: dict[str, list[str]] = {}
-        for row in conn.execute("SELECT source_key, source_id, reason FROM rejected"):
-            if row["reason"] in WORDING:
+        left: dict[str, dict[str, Any]] = {}
+        for row in conn.execute("SELECT source_key, source_id, reason, title, location, workplace, sentence FROM rejected"):
+            if row["reason"] not in WORDING:
+                left.setdefault(row["source_key"], {})[row["source_id"]] = dict(row)
+            else:
                 said.setdefault(row["source_key"], []).append(row["source_id"])
             # One left out for its wording stays on record while it's read again, with the day it was first met.
             if not (row["source_id"] in unread.get(row["source_key"], ()) or (row["source_key"], row["source_id"]) in worded
@@ -1023,7 +1073,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         def read(item: tuple[str, str, Any]) -> dict[str, Any]:
             key = f"{item[0]}:{item[1]}"
             return _fetch_one(item, cfg, known.get(key, set()), rejected.get(key, set()), deadline, open_links.get(key, {}),
-                              textless.get(key, ()), overdue.get(key, ()), said.get(key, ()), followed.get(key))
+                              textless.get(key, ()), overdue.get(key, ()), said.get(key, ()), followed.get(key), left.get(key))
 
         def stopped() -> dict[str, Any]:
             stats.update(partial=True, stopped=True, reached=len(items) - len(pan["pending"]))
@@ -1267,6 +1317,8 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
     job = conn.execute(f"SELECT * FROM jobs WHERE id = ? AND {_UNSENT}", (listing["job_id"],)).fetchone() if listing else None
     if not job:
         return
+    if key.startswith("ashby:") and (was_written := sources.ashby_place_was(posting.location)) and _same_words(listing["location"], was_written):
+        listing, job = _write_place_anew(conn, listing, job, posting.location, cfg, put_off)
     same = _print(posting.description) if posting.description.strip() else None
     # A board that says nothing of the workplace has taken nothing back, unless the place is another.
     there = _same_words(job["location"] if listing["location"] is None else listing["location"], posting.location)
@@ -1325,7 +1377,7 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
             changed["board_text"] = posting.description
     # Pay read from a text nobody changed is a rule of Pyrite's that did, which is no news of the posting.
     was_pay = (job["comp"] or "") if (alone or reworded) and not wrote["Pay"] else listing["listed_comp"]
-    if (was_pay != posting.comp and (reworded or posting.comp != sources.find_comp(posting.description, posting.title))
+    if (was_pay != posting.comp and (reworded or posting.comp != sources.find_comp(posting.description, posting.title, posting.location))
             and take("comp", was_pay, posting.comp, wrote["Pay"])):
         news.append(f"pay is now {posting.comp}" if posting.comp else "it no longer gives its pay")
         what.append("pay")
@@ -1374,20 +1426,33 @@ def _take_edit(conn, key: str, source_id: str, posting: sources.Posting, cfg: di
         _score(conn, job["id"], judged[0])
 
 
+def _write_place_anew(conn, listing, job, place: str, cfg: dict[str, Any], put_off: bool) -> tuple[Any, Any]:
+    """Give a listing whose place an older version wrote otherwise (sources.ashby_place_was), and its job, the place as it's
+    written now. No edit of the board's, so nothing is said or scored for it. Only a job left out for its place is judged again."""
+    at = (listing["source_key"], listing["source_id"])
+    conn.execute("UPDATE listings SET location = ? WHERE source_key = ? AND source_id = ?", (place, *at))
+    if (job["source_key"], job["source_id"]) == at and _same_words(job["location"], listing["location"]):
+        conn.execute("UPDATE jobs SET location = ? WHERE id = ?", (place, job["id"]))
+        if job["left_out"] == "location" and not put_off:
+            now_at = get_job(conn, job["id"])
+            _apply(conn, now_at, *_judgement(now_at, cfg))
+    return conn.execute("SELECT * FROM listings WHERE source_key = ? AND source_id = ?", at).fetchone(), get_job(conn, job["id"])
+
+
 def _date_moved(job, before: str, posting: sources.Posting, today: date, places: tuple[str, ...]) -> tuple[str, str] | None:
     """The firm closing date an edited posting gives now, "" for none, and what to say of it, or None where it's the one it gave."""
     link = job["url"] or ""
 
-    def firm(text: str, place: str) -> str:
-        when, sure = deadline.to_keep(text, today, place, places, link)
+    def firm(text: str, place: str, title: str) -> str:
+        when, sure = deadline.to_keep(text, today, place, places, link, title)
         return when if when and sure else ""
-    was = firm(before, job["location"] or "") if job["board_closes_on"] is None else job["board_closes_on"]
-    now_ = firm(posting.description, posting.location or job["location"] or "")
+    was = firm(before, job["location"] or "", job["title"]) if job["board_closes_on"] is None else job["board_closes_on"]
+    now_ = firm(posting.description, posting.location or job["location"] or "", posting.title)
     if was != now_:
         return now_, _moved_said(was, now_)
     # One held open by a later day it gave gives no firm date, but it did give a day, which its notes may have too.
-    held = deadline.held(before, today, job["location"] or "", places, link) if job["board_closes_on"] is None and not was else ("", "")
-    if held[0] and held != deadline.held(posting.description, today, posting.location or job["location"] or "", places, link):
+    held = deadline.held(before, today, job["location"] or "", places, link, job["title"]) if job["board_closes_on"] is None and not was else ("", "")
+    if held[0] and held != deadline.held(posting.description, today, posting.location or job["location"] or "", places, link, posting.title):
         return "", _moved_said(held[0], "")
     return None
 
@@ -1650,14 +1715,14 @@ def _may_have_moved(conn, job, cfg: dict[str, Any]) -> bool:
 def _known_by(job, today: date, places: tuple[str, ...]) -> tuple[str | None, bool]:
     """The closing date a job's board is known to give it, and whether it's firm."""
     return ((job["board_closes_on"], True) if job["board_closes_on"]
-            else deadline.to_keep(_text(job), today, job["location"] or "", places, job["url"] or ""))
+            else deadline.to_keep(_text(job), today, job["location"] or "", places, job["url"] or "", job["title"]))
 
 
 def _moved_to(job, posting: sources.Posting, today: date, places: tuple[str, ...]) -> str | None:
     """The closing date to act on in place of one that has gone by, from the job's posting as it is today: the one it gives,
     if that hasn't gone by too, though it may never have moved, as where your notes had another. "" where it gives no firm
     one any more, or None where it has nothing to say against the one gone by."""
-    when, firm = deadline.to_keep(posting.description, today, job["location"] or "", places, job["url"] or "")
+    when, firm = deadline.to_keep(posting.description, today, job["location"] or "", places, job["url"] or "", posting.title)
     if when and firm:
         return when if when >= today.isoformat() else None
     return None if (when, firm) == _known_by(job, today, places) else ""
@@ -1693,12 +1758,13 @@ def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None =
     return passed
 
 
-def gate(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = (), link: str = "") -> str:
+def gate(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = (), link: str = "", title: str = "") -> str:
     """Why a posting that passed the filters still isn't worth storing: "expired" when its own firm deadline has gone by,
     or nothing. Only a new posting is held to this. A rescore mustn't drop a job for a date: the sweep passes on those
     instead, so their record stays. `place` is where the job is, which says how it writes a date in numbers, with the
-    places you list (`places`) for a town written alone and the posting's `link`."""
-    found = deadline.for_job(description, None, today or date.today(), place=place, places=places, link=link)
+    places you list (`places`) for a town written alone and the posting's `link`, and `title` whether
+    it's an internship."""
+    found = deadline.for_job(description, None, today or date.today(), place=place, places=places, link=link, title=title)
     return "expired" if deadline.expired(found) else ""
 
 
@@ -1813,6 +1879,7 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
         stats.setdefault("missed", []).append({"company": result["company"], **missed})
 
     _note_lists(conn, key, result)
+    _note_left_out(conn, key, result)
     # Kept with the board for the Sources tab, and added up over the boards this check read for its own summary.
     out, in_all = _left_out_of(conn, key, result["seen"], ts), stats.setdefault("left_out", {})
     for reason, count in out.items():
@@ -1833,8 +1900,8 @@ def _wording(title: str, description: str, place: str, link: str, cfg: dict[str,
     if reason := quality.rejection(title, description):
         return reason, quality.sentence(reason, description)
     places = deadline.your_places(cfg)
-    if gate(description, place=place, places=places, link=link):
-        return "expired", deadline.sentence(description, date.today(), place, places, link)
+    if gate(description, place=place, places=places, link=link, title=title):
+        return "expired", deadline.sentence(description, date.today(), place, places, link, title)
     return "", ""
 
 
@@ -1885,7 +1952,7 @@ def left_out_for_wording(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                             f"WHERE reason {_WORDING} AND description IS NOT NULL AND COALESCE(listed, ts) >= ?", (since,)):
         found.append({**dict(row), "job": None})
     for row in conn.execute(f"SELECT * FROM jobs WHERE left_out {_WORDING} AND posting_closed_at IS NULL AND last_seen >= ?", (since,)):
-        said = (deadline.sentence(row["description"] or "", date.today(), row["location"] or "", deadline.your_places(cfg), row["url"] or "")
+        said = (deadline.sentence(row["description"] or "", date.today(), row["location"] or "", deadline.your_places(cfg), row["url"] or "", row["title"])
                 if row["left_out"] == "expired" else quality.sentence(row["left_out"], row["description"] or ""))
         found.append({**{name: row[name] for name in ("source_key", "source_id", "company", "title", "url")}, "reason": row["left_out"],
                       "sentence": said, "first": row["first_seen"], "job": row["id"]})
@@ -2123,7 +2190,9 @@ def _up_again(conn, job, ts: str) -> None:
 
 
 def _note_redates(conn, result: dict[str, Any], cfg: dict[str, Any], ts: str, stats: dict[str, Any]) -> None:
-    """A listing whose posted date jumps forward is being made to look new."""
+    """A listing whose posted date jumps forward is being made to look new. One change can reach a job through several
+    listings, some on another board, as with a Workday company's two sites, each read on its own. So it counts only where
+    the date is past the job's own too."""
     key = result["source_key"]
     tolerance = cfg["freshness"]["redate_tolerance_days"]
     counted = set()
@@ -2142,10 +2211,10 @@ def _note_redates(conn, result: dict[str, Any], cfg: dict[str, Any], ts: str, st
                          (posted, posted, listing["job_id"]))
             continue
         job_id = listing["job_id"]
-        conn.execute("UPDATE jobs SET posted_at = ? WHERE id = ?", (posted, job_id))
-        if job_id not in counted:
+        had = scoring.parse_date(store.get_job(conn, job_id)["posted_at"])
+        if job_id not in counted and not (had and (shown - had).days <= tolerance):
             counted.add(job_id)
-            conn.execute("UPDATE jobs SET redates = redates + 1 WHERE id = ?", (job_id,))
+            conn.execute("UPDATE jobs SET posted_at = ?, redates = redates + 1 WHERE id = ?", (posted, job_id))
             log_event(conn, job_id, "redated", f"The board moved its posted date from {stored} to {shown}")
             stats["redated"] += 1
 
@@ -2478,7 +2547,7 @@ def judge(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
         return verdict, ""  # Keep it overruled what the posting says (#775).
     # Only one already left out for its date is held to it here: the sweep passes on any other instead (settle_expired).
     late = row["left_out"] == "expired" and gate(row["description"] or "", place=row["location"] or "", places=deadline.your_places(cfg),
-                                                 link=row["url"] or "")
+                                                 link=row["url"] or "", title=row["title"])
     return verdict, quality.rejection(row["title"], row["description"] or "") or late or ""
 
 

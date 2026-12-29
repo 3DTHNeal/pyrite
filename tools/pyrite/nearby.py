@@ -638,9 +638,24 @@ def names_nowhere(location: str) -> bool:
     return len(location) <= MAX_ALONE and not any(map(_said, _LISTED.split(location)))
 
 
+# A job done from home, which says no more of where than "Hybrid" does. Beside a town it's as often the headquarters.
+_FROM_HOME = re.compile(r"\bhome[\s-]+(?:office|based)\b", re.I)
+
+
 def _said(place: str) -> list[str]:
-    """What one place says, in its parts, without the words boards put round one (`_NOT_NAME`) and the US."""
-    return [part for part in map(_clean, _PARTS.split(_undot(place))) if part and not _COUNTRY.match(part)]
+    """What one place says, in its parts, without the words boards put round one (`_NOT_NAME`, `_FROM_HOME`) and the US."""
+    return [part for part in map(_clean, _PARTS.split(_FROM_HOME.sub(" ", _undot(place)))) if part and not _COUNTRY.match(part)]
+
+
+@lru_cache(maxsize=2)
+def _all_names(stamp: FileStamp) -> frozenset[str]:
+    """The name of every town on the Census list, in whichever state."""
+    return frozenset(name for _state, name in _places(stamp))
+
+
+def listed_anywhere(town: str) -> bool:
+    """Whether the Census list has a town of this name in any state."""
+    return _town_name(town) in _all_names(_stamp("place"))
 
 
 @lru_cache(maxsize=5000)

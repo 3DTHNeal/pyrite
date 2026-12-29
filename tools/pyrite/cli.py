@@ -1386,15 +1386,16 @@ def _print_called_off(rounds: list[dict[str, Any]]) -> None:
 def cmd_add(args, conn):
     """Add a posting you found yourself, such as one from LinkedIn."""
     from . import link
-    from .postings import SameRole, add_manual_job, tracked_by_role, tracked_by_url
+    from .postings import SameRole, add_manual_job, may_be_tracked, tracked_posting
 
-    def same_role(job) -> NoReturn:
-        sys.exit(f"{SameRole(job)} Nothing was added. If this is another opening, such as one in another place or on "
-                 "another team, add it again with --anyway.")
+    def ask(same: SameRole) -> NoReturn:
+        sys.exit(f"{same} Nothing was added. If this is another opening{'' if same.at_link else ', such as one in another place or on another team'}, "
+                 "add it again with --anyway.")
 
     description = ""
-    if args.url and not args.anyway and not tracked_by_url(conn, args.url) and (same := tracked_by_role(conn, args.company, args.title)):
-        same_role(same)  # Before the link is read, which would be for nothing.
+    tracked = tracked_posting(conn, args.url, args.company, args.title)
+    if args.url and not args.anyway and (same := may_be_tracked(conn, args.company, args.title, args.url)):
+        ask(same)  # Before the link is read, which would be for nothing.
     if args.description is not None:
         description = args.description
     elif args.description_file:
@@ -1402,7 +1403,7 @@ def cmd_add(args, conn):
             description = Path(args.description_file).read_text(encoding="utf-8")
         except OSError as err:
             sys.exit(f"Can't read the posting from {args.description_file}: {err.strerror or err}. Nothing was added.")
-    elif args.url and not tracked_by_url(conn, args.url):
+    elif args.url and not tracked:
         # No file, so the posting is read from its link. A link that can't be read still goes in, without its text.
         try:
             found = link.read(args.url)
@@ -1412,13 +1413,12 @@ def cmd_add(args, conn):
             description = found["description"]
             args.location = args.location or found["location"]
     newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
-    tracked = tracked_by_url(conn, args.url) if args.url else None
     was_out = bool(tracked and get_job(conn, tracked["id"])["left_out"])
     try:
         job_id = add_manual_job(conn, load_config(), args.company, args.title, args.url, args.location, description,
                                 anyway=args.anyway)
     except SameRole as same:
-        same_role(same.job)
+        ask(same)
     except ValueError as err:
         sys.exit(str(err))
     conn.commit()
@@ -2195,7 +2195,7 @@ def build_parser() -> argparse.ArgumentParser:
     posting.add_argument("--description", metavar="TEXT", help="the posting's text, in quotes, which the assay and tailoring read")
     posting.add_argument("--description-file", help="a text file holding the posting, for a link that can't be read")
     p.add_argument("--anyway", action="store_true",
-                   help="add it even though a job with the same company and title is tracked already, as another opening")
+                   help="add it even though a job with the same company and title, or at the same link, is tracked already, as another opening")
     p.set_defaults(func=cmd_add)
 
     p = command("brief", "save the morning briefing")

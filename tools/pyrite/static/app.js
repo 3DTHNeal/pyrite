@@ -7992,15 +7992,16 @@ function forgetAddLink() {
   $("add-read").textContent = "";
 }
 
-// A posting with the company and title of a job already tracked isn't added until you say so: it may be the same job
-// at another link, which would be tailored and sent twice, or another opening. The yes holds for that company and title.
+// A posting with the company and title of a job already tracked, or its link, isn't added until you say so: it may be the
+// same job, which would be tailored and sent twice, or another opening. The yes holds for that company, title and link.
 let addAnyway = false;
 
 function askSameRole(same) {
   const box = $("add-same");
   fill(box,
-    h("p", {}, `You already have ${same.company}: ${same.title}, as job ${same.id} (${statusName(same.status)}). `
-      + "This may be the same job at another link, or another opening, such as one in another place."),
+    h("p", {}, `You already have ${same.company}: ${same.title}${same.at_link ? " at this link" : ""}, as job ${same.id} (${statusName(same.status)}). `
+      + (same.at_link ? "This may be the same job under another name, or another opening on the same page."
+        : "This may be the same job at another link, or another opening, such as one in another place.")),
     h("div", { class: "row" },
       h("button", { class: "btn", type: "button", onclick: async () => {
         $("add-form").reset();
@@ -8010,6 +8011,7 @@ function askSameRole(same) {
       h("button", { class: "btn primary", type: "button", onclick: () => { addAnyway = true; $("add-form").requestSubmit(); } },
         "Add it anyway")));
   box.hidden = false;
+  box.scrollIntoView({ block: "nearest" }); // On a phone it opens under the foot of the form.
 }
 
 function forgetSameRole() {
@@ -8030,6 +8032,7 @@ $("add-applied").addEventListener("change", showAppliedPart);
 $("add-form").addEventListener("reset", () => setTimeout(showAppliedPart));
 $("add-company").addEventListener("input", forgetSameRole);
 $("add-title").addEventListener("input", forgetSameRole);
+$("add-url").addEventListener("input", forgetSameRole);
 
 $("add-url").addEventListener("change", readAddLink);
 // The pasted text isn't in the box until the paste has finished.

@@ -77,6 +77,22 @@ class LeftOut(Base):
             stats = discover.run(self.conn, cfg=GREENHOUSE)
         self.assertEqual(stats["new"], 1)
 
+    def test_one_left_out_as_a_plural_or_in_a_list_of_towns_is_read_again_once_the_scoring_is_newer(self):
+        cfg = {**GREENHOUSE, "scoring": {**GREENHOUSE["scoring"], "exclude_titles": []}, "track": [{"name": "Jobs", "titles": ["registered nurse"], "needs_level": False}],
+               "location": {**GREENHOUSE["location"], "local": [], "places": ["Madison, WI"]}}
+        found = [self.posting("7", "Registered Nurses - ICU"), self.posting("8", "Registered Nurse", "Dallas/Madison"),
+                 self.posting("9", "Registered Nursery Aide"), self.posting("10", "Registered Nurse", "Dallas, TX")]
+        for posting, reason in zip(found, ("title", "location", "title", "location"), strict=True):
+            self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location) VALUES ('greenhouse:acme', ?, ?, ?, 'Acme', ?, ?)",
+                              (posting.source_id, reason, store.now(), posting.title, posting.location))
+        store.set_meta(self.conn, store.SCORING_VERSION, str(score.VERSION))
+        newer = score.VERSION + 1
+        with mock.patch.object(sources, "greenhouse_detail", side_effect=lambda board, company, sid: next(p for p in found if p.source_id == sid)), \
+                mock.patch.multiple(score, VERSION=newer, SUBURB_VERSION=newer):
+            stub_feed(None, found)
+            discover.run(self.conn, cfg=cfg)
+        self.assertEqual({row[0] for row in self.conn.execute("SELECT source_id FROM jobs")}, {"7", "8"})
+
     def posting(self, sid, title="Principal Firmware Engineer", location="Madison, WI", desc=DESCRIPTION):
         return sources.Posting("greenhouse:acme", sid, "Acme", title, location, "", f"https://boards.greenhouse.io/acme/jobs/{sid}", desc)
 

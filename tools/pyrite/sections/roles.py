@@ -357,7 +357,7 @@ def try_title(title: str, cfg: dict[str, Any]) -> dict[str, Any]:
     for track in _tracks(cfg):
         if not isinstance(track, dict):
             continue
-        plain = next((words for words in _strings(track.get("titles")) if re.search(score.plain_pattern(words), title, re.I)), None)
+        plain = next((words for words in _strings(track.get("titles")) if re.search(score.title_pattern(words), title, re.I)), None)
         pattern = None if plain else next((p for p in _strings(track.get("title")) if re.search(p, title, re.I)), None)
         if plain is None and pattern is None:
             continue

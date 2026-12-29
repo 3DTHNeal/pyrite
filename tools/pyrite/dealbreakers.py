@@ -141,7 +141,7 @@ def on(cfg: dict[str, Any]) -> list[str]:
 
 @lru_cache(maxsize=256)
 def _compiled(names: tuple[str, ...], place: bool) -> tuple[tuple[str, re.Pattern[str]], ...]:
-    """Each plain name with its pattern, as [location] places and [[track]] titles read theirs."""
+    """Each plain name with its pattern, as [location] places read theirs, and as written: only a [[track]] title takes its plural too."""
     return tuple((name, re.compile(score.plain_pattern(name, place=place), re.I)) for name in names)
 
 
