@@ -1341,8 +1341,9 @@ def cmd_worksearch(args, conn):
         mix = worksearch.rule_mix(rule["employer_contacts"], rule["other_activities"])
         state = f" in {rule['state']}" if rule["state"] else ""
         print(f"The rule{state}: {rule['per_week']} activities a week{mix}, weeks starting "
-              f"{rule['week_starts'].capitalize()}." + (" Set claim_start under [work_search] to count from your claim." if not rule["claim_start"]
-                                                        else "" if found["claim_began"] else f" No week is held to it before your claim begins, on {rule['claim_start']}."))
+              f"{rule['week_starts'].capitalize()}." + (
+                  " Set claim_start under [work_search] to count from your claim." if not rule["claim_start"]
+                  else "" if found["claim_began"] else f" No week is held to it before your claim begins, on {rule['claim_start']}."))
         if found["found_else"]:
             print(words.plain(found["found_else"]))
     for week in found["weeks"][:args.weeks]:
