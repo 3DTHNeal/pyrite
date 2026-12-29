@@ -583,19 +583,20 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], p
 
 def _not_from_behind(job, to: str, body: dict[str, Any]) -> None:
     """Refuse a move `to` a status by a press on a page that showed the job at another stage than it's at, when it would
-    lose where the job is now: back a stage, open again after it closed, or out of an offer you took. `stage` is the one the
-    page showed. A move on loses nothing, and a request with no `stage`, from a script or Undo, is done as asked."""
+    lose where the job is now: back a stage, or anywhere else once it has closed, such as from rejected to ghosted or out
+    of an offer you took. `stage` is the one the page showed. A move on loses nothing, and a request with no `stage`,
+    from a script or Undo, is done as asked."""
     stage = body.get("stage", job["status"])
     if stage not in store.STATUSES:
         raise ValueError("The stage as the page showed it should be one a job can be at.")
     was = job["status"]
     if was in (stage, to):
         return
-    back = to in ACTIVE and (was not in ACTIVE or ACTIVE.index(to) < ACTIVE.index(was))
-    if back or was == offers.ACCEPTED:
+    back = was in ACTIVE and to in ACTIVE and ACTIVE.index(to) < ACTIVE.index(was)
+    if back or was not in ACTIVE:
         name = words.status_name(was)
         raise settings.Conflict(f"{job['company']} is {f'at {name}' if was in ACTIVE else name.lower()} now, and this page was older. "
-                                "Nothing was changed. Press it again if you meant it.")
+                                "Nothing was changed.")
 
 
 def _numbers(value: Any) -> bool:

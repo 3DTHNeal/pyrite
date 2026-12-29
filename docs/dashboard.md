@@ -403,7 +403,7 @@ Every status button, in the panel or on a stage's page, offers **Undo** for ten 
 
 Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place.
 
-A button pressed on a page that's behind, since another window has moved the job on meanwhile, takes nothing back. One that would move the job back a stage, open it again after it closed, or undo an offer you took is refused, and the page then shows the job where it is. One that moves it on, such as **Rejected**, goes through.
+A button pressed on a page that's behind, since another window has moved the job on meanwhile, takes nothing back. One that would move the job back a stage, open it again after it closed, or close it another way, such as **Ghosted** on one that's rejected, is refused, and the page then shows the job where it is. One that moves a job on, such as **Rejected** on one that's still going, goes through.
 
 What a run says as it ends waits until the message with **Undo** has had its time.
 

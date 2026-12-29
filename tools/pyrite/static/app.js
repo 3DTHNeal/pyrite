@@ -4410,6 +4410,12 @@ function panelRefused(what, why, id = openJobId) {
   fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, why)));
   $("refresh-error").scrollIntoView({ block: "nearest" });
   announce(`${what}. ${why}`);
+  // The menu the button was in would hang over the reason.
+  const more = $("drawer").querySelector(".job-actions details.more[open]");
+  if (more) {
+    if (more.contains(document.activeElement)) more.querySelector("summary").focus();
+    more.open = false;
+  }
 }
 
 // A button that fails says so in the panel. Otherwise a refused or timed-out action looks like nothing happened.
