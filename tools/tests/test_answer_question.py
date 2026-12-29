@@ -54,7 +54,7 @@ ON_RECORD = ("Have you led a team?", "Have you used Python?", "Do you have exper
 # Names only what's on the record, and asks for something a record of work can't settle.
 ASKS_FOR = (("Have you used Python for 3 years?", "a number"), ("Do you have AT LEAST 5 years of experience with Python?", "a number"),
             ("Have you led a team of 20?", "a number"), ("Have you led ten engineers?", "a number"),
-            ("Are you a certified ScrumMaster?", "a licence"), ("Do you still use Python?", "a job you have now"))
+            ("Are you a certified ScrumMaster with 3 years of experience?", "a number"), ("Do you still use Python?", "a job you have now"))
 NOTHING_SHOWS = "Answer says yes, and Pyrite can't find it on your record. Make sure the yes is true."
 # Honest answers, each drafted from the facts, that a wider rule blocked.
 HONEST = (("Do you have experience with HIL testing?", "Yes. I built a hardware-in-the-loop bench with 212 automated tests."),
@@ -163,6 +163,29 @@ class SaysYes(unittest.TestCase):
                 self.assertEqual(read("Yes.", question), ([], [
                     f"Answer says yes to a question that asks for {what}, which Pyrite can't hold to your record. Make sure the yes is true."]))
                 self.assertEqual(read("No.", question), ([], []))
+
+    def test_a_yes_to_a_licence_on_your_record_is_quiet_unless_its_over_or_another(self):
+        asked = "Do you have a valid driver's license?"
+        for fact, question, count in (("Driver's license (Class D)", asked, 0), ("Valid driver’s licence", asked, 0), ("Driver's license", "Do you have a driver’s license?", 0),
+                                      ("", "Are you a certified ScrumMaster?", 0), ("", asked, 1), ("No driver's license", asked, 1), ("Driver's license lapsed in 2019", asked, 1),
+                                      ("Driver's license", "Do you have a commercial driver's license?", 1), ("Driver's license", "Do you have a driver's license and a car?", 1)):
+            with self.subTest(question, fact=fact):
+                found = read("Yes.", question, sources=f"{SOURCES}\n- {fact}" if fact else SOURCES)
+                self.assertEqual((found[0], len(found[1])), ([], count))
+
+    def test_only_a_question_that_yes_answers_gets_one(self):
+        for question, said in (("How did you hear about us?", "I saw it online."), ("How did you hear about us?", "Sure, I saw it online."),
+                               ("Tell us about a mistake.", "I made one early and fixed it that week."), ("Why are you leaving?", "I finished what I came for, and it was time."),
+                               ("Describe a hard project.", "I finished it on time with one other person."), ("Which shifts can you work?", "All of them."),
+                               ("What do you like about our product?", "I think it is well made."), ("In a few words, why us?", "I like it."),
+                               ("Your proudest moment?", "I finished it in a week.")):
+            with self.subTest(question, said=said):
+                self.assertFalse([one for one in read(said, question)[1] if "says yes" in one])
+        for question in ("Please confirm you have a forklift permit.", "Tell us: do you have a forklift permit?", "If hired, can you work nights?", "Any night shift experience?",
+                         "When can you start, and are you able to work nights?", "At your last job, did you run payroll?", "Forklift permit (yes/no)"):
+            for said in ("Yes.", "I have done it for years."):
+                with self.subTest(question, said=said):
+                    self.assertEqual(len([one for one in read(said, question)[1] if "says yes" in one]), 1)
 
     def test_what_your_facts_deny_or_only_say_as_a_word_is_no_record_of_it(self):
         for fact, question, count in (("Never ran a payroll.", "Have you run a payroll?", 1), ("Ran a payroll.", "Have you run a payroll?", 0),

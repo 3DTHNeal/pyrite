@@ -163,6 +163,14 @@ _YES = re.compile(r"[\W_]*(?:(?:yes|yep|yeah|yup)\b|(?:absolutely|certainly|defi
 _HAVE_IT = re.compile(r"\W*(?:Well,?\s+)?I(?:['’](?:ve|m))?\s+(?!.*(?:\b(?:not|never|no|none|cannot|would|could|should|might|may|will|shall|hope|want|plan|"
                       r"wish|like|prefer|learning|heard|read|if|but|without)\b|n['’]t\b|['’](?:d|ll)\b))"
                       r"(?:[\w'’-]+[\s,]+){0,5}?(?:it|one|them|that|those|these|this|so|both)\b(?!\s+(?:is|was|are|were)\b)(?P<more>.*)", re.I)
+# A question that yes or no answers, and one that asks for an account, which no yes does: "How did you hear about us?", "Tell us about a mistake."
+_YES_OR_NO = re.compile(r"(?:^|[,;:.?!)–—-]\s*|\b(?:and|or|so|please|also)\s+)(?:(?:if\s+so|currently|please)\W+)?(?:do|does|did|have|has|are|is|were|"
+                        r"was|can|could|would|will|may)(?:n['’]t)?\s+"
+                        r"(?:you|your|yours|there|this|that|it|the|we|any)\b|\bwhether\b|\b(?:confirm|certify|acknowledge|agree)\b|\byes\s*(?:/|or)\s*no\b"
+                        r"|^\W*(?:any|ever|valid|current)\b", re.I)
+_OPEN = re.compile(r"\W*(?:(?:please|briefly|in\s+[^,.?]{1,40},)\W*)*(?:how|what|which|why|where|when|who|whom|whose|tell|describe|explain|share|list|"
+                   r"give|walk|name|provide|"
+                   r"summari[sz]e|discuss|outline)\b", re.I)
 # The plainest ways a form asks whether you've used a tool, up to its name (#925). A closed list that doesn't grow: a yes to
 # a question in any other words has a warning, since "Are you comfortable with Saturday shifts?" may well be true.
 _USED = re.compile(r"\b(?i:have\s+you\s+(?:\w+\s+)?(?:used|worked\s+with)|do\s+you\s+(?:\w+\s+)?(?:use|know)"
@@ -538,14 +546,34 @@ def _record_roots(sources: str) -> frozenset[str]:
     return frozenset().union(*(checks._limits(checks._sources_text(text))[2] for text in said))
 
 
-def _says_yes(answer: str) -> bool:
-    """Whether an answer opens by saying yes to its question, as "Yes" or with "it" for what was asked and nothing else named."""
+def _says_yes(answer: str, question: str) -> bool:
+    """Whether an answer opens by saying yes to its question, as "Yes" or with "it" for what was asked and nothing else named. "I saw it
+    online" says no yes to "How did you hear about us?"."""
     said = checks.matchable(checks.printed(answer)).strip()
     if _YES.match(said):
-        return True
+        return bool(not _OPEN.match(question) or _YES_OR_NO.search(question) or _USED.search(question))
+    if not _YES_OR_NO.search(question):
+        return False
     first = next(iter(checks._sentences(" ".join(said.split()))), "").strip(" .!")
     found = _HAVE_IT.fullmatch(first)
     return bool(found) and len(first.split()) <= 16 and not re.search(r"\b(?!I\b)[A-Z]", first[re.match(r"\W*\w+", first).end():])  # type: ignore[union-attr]
+
+
+_LICENCE = re.compile(r"\blicen[cs]e[sd]?\b|\bcertifi(?:ed|cates?|cations?)\b", re.I)
+_LAPSED = re.compile(r"\b(?:not?|never|without|lapsed|expired|suspended|revoked|former(?:ly)?|until|pending|working\s+toward)\b|n['’]t\b", re.I)
+
+
+def _licence_held(asked: str, sources: str) -> bool:
+    """Whether a question asks only for a licence or a certificate that one line of the sources gives, with nothing that says it's over."""
+    if not _LICENCE.search(asked) or _ASKS_FOR[0][1].search(asked):
+        return False
+
+    def roots(text: str) -> set[str]:
+        plain = re.sub(r"\blicence", "license", text.replace("’", "'").replace("/", " "), flags=re.I)
+        return {checks._root(checks._stem(word)) for word in checks._LIMIT_WORD.findall(plain)
+                if word.lower() not in _ASKING | {"valid", "current", "currently", "active", "hold", "possess"}}
+    words = roots(asked)
+    return any(words <= roots(row) and not _LAPSED.search(row) for row in checks._sources_text(sources).splitlines() if _LICENCE.search(row))
 
 
 def _yes_unshown(answer: str, question: str, sources: str, posting: str) -> str:
@@ -553,7 +581,9 @@ def _yes_unshown(answer: str, question: str, sources: str, posting: str) -> str:
     each has a warning unless all the question names is on your record, and it asks for nothing a record of work can't settle."""
     asked = checks.matchable(question)
     asked = " ".join(said for said in checks._sentences(asked) if "?" in said) or asked  # Not what's said before it: "Our team runs Python."
-    if not checks.WORD.search(asked) or not _says_yes(answer):
+    if not checks.WORD.search(asked) or not _says_yes(answer, asked):
+        return ""
+    if _licence_held(asked, sources):
         return ""
     held = _record_roots(sources)
     words = [word for part in checks._LIMIT_WORD.findall(asked.replace("/", " "))
@@ -582,7 +612,7 @@ def _question_findings(answer: str, question: str, cfg: dict[str, Any], sources:
     claimed = [*asked.ruled_out, *asked.tools]
     errors: list[tuple[str, str]] = []
     warnings: list[str] = []
-    if _says_yes(answer):
+    if _says_yes(answer, checks.matchable(question)):
         if _YES.match(said) and used and claimed and not asked.known and not _AMOUNT.search(said) and not checks.names_yours(said, cfg, sources):
             errors.append((f"Answer says yes to a question about {', '.join(claimed)}, which your sources don't show, so it claims "
                            f"{'them' if len(claimed) > 1 else 'it'}. Say what your sources do show, without the yes.", sentences[0]))
