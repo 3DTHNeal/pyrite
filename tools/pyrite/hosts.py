@@ -68,5 +68,11 @@ def _pattern(domain: str) -> re.Pattern[str]:
 
 def within(host: str, domains) -> bool:
     """Whether a host is one of these domains or under one. A "*" in a domain is any one part of a name."""
+    return _within(host, tuple(domains))
+
+
+@lru_cache(maxsize=8192)
+def _within(host: str, domains: tuple[str, ...]) -> bool:
+    """`within`, kept, since a mail check asks the same of each message for every application."""
     return any(host == domain or host.endswith(f".{domain}") or "*" in domain and _pattern(domain).fullmatch(host) is not None
                for domain in domains)

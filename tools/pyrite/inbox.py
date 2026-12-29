@@ -536,6 +536,7 @@ def parse_headers(raw: bytes) -> Message | None:
     return Message(_clean(name, 80), local, domain, _clean(subject, 200), date, bulk)
 
 
+@lru_cache(maxsize=8192)
 def registrable(host: str) -> str:
     labels = host.lower().rstrip(".").split(".")
     keep = 3 if ".".join(labels[-2:]) in TWO_PART_SUFFIXES else 2
@@ -669,9 +670,10 @@ def own_part(company: str, domain: str) -> bool:
     return not _within(domain.lower(), hosts.SAY_NO_NAME) and not own_names(company).isdisjoint(domain.lower().split("."))
 
 
-def own_names(company: str) -> set[str]:
+@lru_cache(maxsize=4096)
+def own_names(company: str) -> frozenset[str]:
     """What an employer's own address may be called: its name as `spelt`, with or without its Inc or Corp."""
-    return spelt(_core_name(company)) | whole_names(company)
+    return whole_names(company) | spelt(_core_name(company))
 
 
 def is_match(job, message: Message, domains: set[str]) -> bool:
@@ -698,18 +700,20 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
     label, _, suffix = site.partition(".")
     if suffix in CHEAP_ENDINGS:
         # The scam check calls the name with its hyphen a lookalike there, and one whose accents are off earns no trust there.
-        names = {_compact(core)} if unaccented(core) == (core.lower(),) else set()
+        names = frozenset({_compact(core)} if unaccented(core) == (core.lower(),) else ())
     return site in domains or not names.isdisjoint((label, label + suffix))
 
 
-def own_hyphens(core: str) -> set[str]:
+@lru_cache(maxsize=4096)
+def own_hyphens(core: str) -> frozenset[str]:
     """The first words of an employer's name where they have a hyphen of their own: marlow-reed for Marlow-Reed Robotics."""
     words = core.split()
     whole = words[1:] if core[:4].lower() == "the " else words
-    return {name for count in range(1, len(whole) + (whole != words)) for name in spelt(" ".join(whole[:count])) if "-" in name}
+    return frozenset(name for count in range(1, len(whole) + (whole != words)) for name in spelt(" ".join(whole[:count])) if "-" in name)
 
 
-def _shorter_names(core: str) -> set[str]:
+@lru_cache(maxsize=4096)
+def _shorter_names(core: str) -> frozenset[str]:
     """What an employer's shorter web address may be called: the first words of its name, as tessellate is for Tessellate
     Robotics, or the name without its "The". Never one word that says little by itself."""
     names = own_hyphens(core)
@@ -717,7 +721,7 @@ def _shorter_names(core: str) -> set[str]:
         words = re.findall(r"[a-z0-9]+", way)
         whole = words[1:] if words[:1] == ["the"] else words
         names |= {"".join(whole[:count]) for count in range(1, len(whole) + (whole != words)) if whole[count - 1] != "and"}
-    return {name for name in names if len(name) >= 3 and name not in GENERIC_WORDS}
+    return frozenset(name for name in names if len(name) >= 3 and name not in GENERIC_WORDS)
 
 
 @lru_cache(maxsize=4096)
