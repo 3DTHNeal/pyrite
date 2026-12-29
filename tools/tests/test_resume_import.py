@@ -688,21 +688,49 @@ class EveryJob(Tmp):
 
     def test_a_job_under_another_section_is_named(self):
         text = f"{self.FIRST}\nLanguages\n- Spanish\n\nGuard     2013 – 2016\nFabrikam, Reno, NV\n- Walked.\n"
-        notes = self.draft(text).notes
-        self.assertTrue(any(note.startswith("Read 'Languages' as a section of its own, with 'Guard     2013 – 2016' under it.") for note in notes), notes)
-        for quiet in ("Volunteer Experience\nGuard, Fabrikam     2013 – 2016\n- Walked.\n\nCoach, Quillmesh     2012 – 2013\n- Coached.\n", "Languages\n- Spanish, 2013 – 2016\n"):
-            self.assertFalse(any("section of its own" in note for note in self.draft(f"{self.FIRST}\n{quiet}").notes), quiet)
+        self.assertEqual(self.draft(text).listed.left, ["Guard 2013 – 2016 / Fabrikam, Reno, NV (under Languages)"])
 
-    def test_a_heading_over_more_jobs_isnt_their_employer(self):
-        for heading in ("FIELD PLACEMENT", "Field Placement", "Other Employment", "Clinical Rotations", "Zebra Quartz"):
+    def test_a_line_over_a_job_that_names_another_employer_stays_the_employer_and_is_named(self):
+        for heading in ("FIELD PLACEMENT", "Field Placement", "Other Employment", "State University", "Zebra Quartz"):
             for job in ("MSW Intern     Aug 2011 – May 2012\nFabrikam Clinic, Reno, NV", "MSW Intern, Fabrikam Clinic, Reno, NV     Aug 2011 – May 2012",
                         "Fabrikam Clinic, Reno, NV\nMSW Intern     Aug 2011 – May 2012", "Fabrikam Clinic, Reno, NV     Aug 2011 – May 2012\nMSW Intern"):
                 with self.subTest(heading=heading, job=job):
                     found, notes = self.read_jobs(f"{self.FIRST}\n{heading}\n{job}\n- Ran intake.\n")
-                    self.assertIn("### Fabrikam Clinic", found)
-                    self.assertIn("#### MSW Intern | Reno, NV", found)
-                    self.assertNotIn(f"### {heading}", found)
-                    self.assertTrue(any(repr(heading) in note and "heading" in note for note in notes), notes)
+                    self.assertIn(f"### {heading}\n#### ", found)
+                    self.assertIn("Fabrikam Clinic", found)
+                    self.assertIn("MSW Intern", found)
+                    self.assertTrue(any(repr(heading) in note and "Fabrikam Clinic" in note for note in notes), notes)
+
+    def test_a_branch_a_lab_or_a_store_never_takes_its_employers_place(self):
+        for employer, title, at, second in (("Fabrikam Health", "Registered Nurse", "Quillmesh Clinic", "Emergency Department"),
+                                            ("State University", "Research Assistant", "Okafor Lab", "Biology Department"),
+                                            ("Contoso Foods", "Store Manager", "Riverside Store", "Northside Store")):
+            for above in ("", f"{self.FIRST}\n"):
+                with self.subTest(employer=employer, above=above):
+                    found, notes = self.read_jobs(f"{above}{employer}\n{title}, {at}, Dayton, OH     Jan 2019 – Present\n- Led.\n"
+                                                  f"{title}, {second}     Jan 2018 – Dec 2018\n- Helped.\n")
+                    self.assertIn(f"### {employer}\n#### {title}, {at} | Dayton, OH | Jan 2019 – Present", found)
+                    for name in (at, second):
+                        self.assertTrue(any(name in note for note in notes), notes)
+
+    def test_a_line_after_a_jobs_bullets_stays_in_that_job(self):
+        for row in ("Technologies: Python, Django, AWS", "Tools: Excel, SAP", "Environment: Linux", "Employee of the Month", "Selected Clients"):
+            for full_stop in ("", "."):
+                for job in ("Fabrikam Mills, Reno, NV\nDeveloper     2015 – 2018", "Developer, Fabrikam Mills, Reno, NV     2015 – 2018",
+                            "Developer     2015 – 2018\nFabrikam Mills, Reno, NV"):
+                    with self.subTest(row=row, full_stop=full_stop, job=job):
+                        found, notes = self.read_jobs(f"{self.FIRST.replace('shift.', 'shift' + full_stop)}{row}\n\n{job}\n- Built tools.\n")
+                        self.assertIn(f"{row}\n### Fabrikam Mills\n#### Developer | Reno, NV | 2015 – 2018", found)
+                        # With no full stop over it, a line with small letters in it can be the end of the bullet, as it was read before.
+                        if f"shift {row}" not in found:
+                            self.assertTrue(any(note.startswith(f"Kept {row!r} under 'Shift Supervisor'") for note in notes), notes)
+
+    def test_an_employers_line_after_a_blank_one_isnt_the_job_aboves(self):
+        for gap in ("\n", ""):
+            found, _ = self.read_jobs(f"{self.FIRST}{gap}Fabrikam Mills\nDeveloper     2015 – 2018\n- Built tools.\n")
+            self.assertIn("### Fabrikam Mills\n#### Developer | | 2015 – 2018", found)
+        found, _ = self.read_jobs("\n\n".join(self.FIRST.splitlines()) + "\n\nFabrikam Mills\n\nDeveloper     2015 – 2018\n\n- Built tools.\n")
+        self.assertIn("### Fabrikam Mills\n#### Developer | | 2015 – 2018", found)
 
     def test_an_employer_with_no_place_keeps_its_jobs(self):
         for rows, employers in (

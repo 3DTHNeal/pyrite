@@ -1117,6 +1117,8 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 .profile-import-name { border: 1px solid var(--line); border-radius: 6px; margin: 0; padding: 6px 12px 10px; display: grid; gap: 4px; min-width: 0; }
 .profile-import-name legend { font-weight: 600; padding: 0 4px; }
 .profile-import-name span { overflow-wrap: anywhere; }
+.profile-import-listed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: start; overflow-wrap: anywhere; }
+.profile-import-listed ul { margin: 4px 0 8px; padding-left: 18px; }
 .profile-import-read.prose { max-height: 420px; background: var(--surface); border: 1px solid var(--line); }
 
 /* Setup done's list of what makes Pyrite run by itself, and To do's first steps while nothing has a draft yet. */

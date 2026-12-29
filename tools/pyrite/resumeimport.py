@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import doctor, store
+from . import doctor, education, resumelist, store
 from .score import US_STATES
 from .steps import EMAIL, LINK, PHONE
 
@@ -46,7 +46,8 @@ def _full_date(sep: str) -> str:
 
 def _end(sep: str) -> str:
     """One end of a date range. A number starts at its own first figure, so 09/01/2012 is never read as 01/2012."""
-    return (rf"(?:{_MONTH}\s+\d{{4}}|{_full_date(sep)}|(?<!\d)(?<!\d/)\d{{1,2}}/\d{{4}}|(?<!\d)(?<!\d/)\d{{4}})(?!\d)")
+    return (rf"(?:{_MONTH}\s+\d{{4}}|{_full_date(sep)}|(?<!\d)(?<!\d/)\d{{1,2}}/\d{{4}}|(?<![\d-])(?:19|20)\d{{2}}-(?:0[1-9]|1[0-2])(?!-?\d)|"
+            r"(?<!\d)(?<!\d/)\d{4})(?!\d)")
 
 
 FULL_DATE = re.compile(_full_date("sep") + r"(?!\d)")
@@ -156,6 +157,8 @@ class Line:
     heading: bool = False  # styled as a heading in a .docx
     side: str = ""  # which of the page's two columns it's in, in a .docx laid out in a table: "left" or "right"
     label: bool = False  # a section's word inside a job, such as "Key Achievements:", with another job after it
+    gap: bool = False  # after a blank line
+    rows: tuple[str, ...] = ()  # the file's own lines it was joined from, where it was more than one
 
 
 @dataclass
@@ -181,6 +184,7 @@ class Draft:
     text: str
     notes: list[str]
     problems: list[str]
+    listed: resumelist.Listed = field(default_factory=resumelist.Listed)  # the jobs and degrees read, and the lines that may be more
 
 
 # Reading ----------------------------------------------------------------------------------------------------------
@@ -447,7 +451,7 @@ def _docx_lines(path: Path) -> tuple[list[Line], list[str]]:
     if missed:
         notes.append(f"Some of {path.name}'s text is somewhere this doesn't read, so it isn't in the draft. Copy it in by hand: "
                      + "; ".join(repr(piece[:50]) for piece in missed[:5]))
-    return [_marked(line) for line in found if line.text.strip()], notes
+    return [_marked(replace(line, gap=line.gap or n > 0 and not found[n - 1].text.strip())) for n, line in enumerate(found) if line.text.strip()], notes
 
 
 def _as_rows(lines: list[Line]) -> list[str]:
@@ -1158,9 +1162,9 @@ def _wrapped(text: str, notes: list[str] | None = None) -> list[Line]:
                     notes.append(f"Read {line.text!r} as the end of the line above it. If it's an employer or a title, "
                                  "the job under it is in the wrong place.")
         if prev and joins:
-            out[-1] = Line(_join(prev.text, line.text), prev.bullet, prev.heading)
+            out[-1] = replace(prev, text=_join(prev.text, line.text), rows=(*(prev.rows or (prev.text,)), line.text))
         else:
-            out.append(line)
+            out.append(replace(line, gap=bool(prev and not prev.text)))
         out += more
     return [line for line in out if line.text]
 
@@ -1230,6 +1234,35 @@ def _own_heading(lines: list[Line], at: int, within: str) -> str | None:
     return "Experience"
 
 
+# What a heading over jobs says in words of its own, "Jobs held" or "Where I've worked", and one over schools, all of whose words are these.
+_OF_WORK = frozenset(("work", "worked", "working", "job", "jobs", "employment", "employers", "career", "careers", "positions", "occupation"))
+_OF_SCHOOL = frozenset(("education", "educational", "school", "schools", "schooling", "academic", "academics", "degrees", "studies"))
+_WITH_SCHOOL = _OF_SCHOOL | {"and", "attended", "background", "certificates", "certifications", "credentials", "formal", "history", "licenses", "my",
+                             "qualifications", "training"}
+
+
+def _own_words(lines: list[Line]) -> dict[int, str]:
+    """Each line that heads your jobs or your schools in words of its own, and which, where the resume has no heading for them in words
+    Pyrite knows. Only what's under it makes that sure: a whole job, its title, its employer and its dates, or a degree or a school."""
+    known = {_section(line.text, line.heading) or _own_heading(lines, at, "") for at, line in enumerate(lines) if not line.bullet}
+    found: dict[int, str] = {}
+    for at, line in enumerate(lines):
+        words = re.findall(r"[a-z]+", re.sub(r"['’][a-z]+", "", line.text.lower()))
+        if line.bullet or not words or len(words) > 5 or re.search(r"[\d,|]", line.text) or line.text.endswith("."):
+            continue
+        under = [below.text for below in itertools.takewhile(lambda below: not below.bullet and not _describes(below.text), lines[at + 1:at + 4])]
+        if "Experience" not in known and _OF_WORK.intersection(words) and not NOT_JOBS.intersection(words):
+            dated = next((n for n, text in enumerate(under) if DATES.search(text)), None)
+            # The dates' own line, those over it, and one under it: "Cashier", its dates, then "Contoso Foods, Dayton, OH".
+            job = [part for text in under[:dated + 2] for part in _split_title(_fields(_dates(text)[1])) if not _a_team(part)] if dated is not None else []
+            kinds = list(map(_kind, job))
+            if "org" in kinds and ("title" in kinds or (kinds.count("org") > 1 and "place" in kinds)):
+                found[at] = "Experience"
+        elif "Education" not in known and _OF_SCHOOL.intersection(words) and _WITH_SCHOOL.issuperset(words) and any(map(education.read, under[:2])):
+            found[at] = "Education"
+    return found
+
+
 # The words of a section that a job can have a part of its own under, as "Key Achievements:" over its last bullets.
 IN_A_JOB = frozenset(["projects", "selected projects", "key projects", "patents", "patent", "awards", "honors", "awards and honors", "honors and awards",
                       "achievements", "key achievements", "leadership", "training", *(name for name, canon in KNOWN.items() if canon == "Skills")])
@@ -1296,6 +1329,9 @@ def _when(text: str) -> str:
     numeric = re.fullmatch(r"(\d{1,2})/(\d{4})", text)
     if numeric and 1 <= int(numeric[1]) <= 12:
         return f"{MONTHS[int(numeric[1]) - 1]} {numeric[2]}"
+    year_first = re.fullmatch(r"(\d{4})-(\d{2})", text)
+    if year_first:
+        return f"{MONTHS[int(year_first[2]) - 1]} {year_first[1]}"
     named = re.fullmatch(rf"({_MONTH})\s+(\d{{4}})", text, re.I)
     if named:
         return f"{named[1][:3].capitalize()} {named[2]}"
@@ -1604,6 +1640,7 @@ class _Experience:
         self.notes = notes
         self.dates_first = False  # Whether the jobs open with dates on a line of their own.
         self.found: set[str] = set()  # Where the jobs so far name their employers: on the "line" with the dates, "under" it or "over" it.
+        self.beside: list[str] = []  # Lines that name another employer over the job being read, kept with it.
         self.doubts: list[tuple[str, str]] = []  # A name read as part of a job, and the note for it unless it turns out an employer's.
 
     @property
@@ -1635,9 +1672,9 @@ class _Experience:
         above.roles[-1].body += pending[1:]
         return True
 
-    def _keep(self, lines: list[str]) -> None:
+    def _keep(self, lines: list[str], named: str = "") -> None:
         """Put lines in the job above that don't read as a job. What comes before its bullets is its own paragraph, but a line after
-        them, or one that has a job's name or date, may be another job, so the first of those is named."""
+        them, or one that has a job's name or date, may be another job, so the first of those is named, or the one `named`."""
         role = self.role
         assert role
         after = any(text.startswith("- ") for text in role.body)
@@ -1646,7 +1683,7 @@ class _Experience:
             named = _a_name(text) and (_titled(text) or _placed(text))
             return named and bool(LOOSE_DATE.search(text) or not first)
 
-        at = 0 if after else next((n for n, text in enumerate(lines) if a_job(text, first=not (n or role.body))), None)
+        at = lines.index(named) if named else 0 if after else next((n for n, text in enumerate(lines) if a_job(text, first=not (n or role.body))), None)
         if at is not None and lines:
             more = len(lines) - at - 1
             self.notes.append(f"Kept {lines[at]!r}{'' if not more else ' and the line under it' if more == 1 else f' and the {more} lines under it'} "
@@ -1734,10 +1771,30 @@ class _Experience:
         return ("under" not in self.found and len(below) > 1 and not below[0].bullet and not below[1].bullet
                 and _over_a_job(below[0].text, [line.text for line in below[1:]]))
 
+    def _ends_the_job_above(self, rest: str) -> None:
+        """Keep a line after a job's bullets in that job, as "Technologies: Python" or "Employee of the Month", where it's set apart from
+        the next job or that one's employer is on a line of its own under it. An employer's line has a blank line before it, if either
+        side has one, and none after it."""
+        told = self._told()
+        waiting = self.pending[told:]
+        at = self.at - len(waiting)
+        if (not self.role or not any(text.startswith("- ") for text in self.role.body) or not waiting
+                or [line.text for line in self.lines[at:self.at]] != waiting):
+            return
+        first, under = ([_kind(part) for part in _fields(text)] for text in (waiting[0], " | ".join([*waiting[1:], rest])))
+        if "title" in first or not {"title", "org"}.intersection(under):
+            return  # It's what the next job has for a name.
+        spaced = self.at + 1 < len(self.lines) and self.lines[self.at + 1].gap  # Every line is set apart, so none is by that.
+        before, after = (self.lines[n].gap and not spaced for n in (at, at + 1))
+        placed = len(waiting) > 1 and first == ["org"] and _placed(waiting[1])
+        if (after and not before) or (placed and not (before and not after)):
+            kept = self.pending[:told + 1]
+            self.pending = self.pending[told + 1:]
+            self._keep(kept, named=waiting[0])
+
     def _under_a_heading(self, rest: str) -> list[str]:
-        """Take the first line over a job for a heading over more of them, "Field Placement" or "Other Employment", where it has no
-        place of its own and another line names the job's employer. Nothing tells such words from an employer's but the lines
-        under them: where the other name has a place, or is where the jobs before had theirs, it's the employer. With no title in
+        """Name the first line over a job where another line of the job names an employer too: "Field Placement" over "Fabrikam Clinic"
+        and "Fabrikam Health" over its "Quillmesh Clinic" are written the same way. The first stays the employer. With no title in
         the job, or in the one above, the line is that title, in words this doesn't know for one. This job's title, if so."""
         told = self._told()
         first, *others = self.pending[told:] or [""]
@@ -1753,38 +1810,34 @@ class _Experience:
         here, over = names(line), [text for text in others if names(_fields(text))]
         below = self._employer_next(take=False) if titled and not here and not over and not self._over_the_next_job() else None
         if over:
-            where, other, placed = "over", over[-1], _placed(over[-1])
+            other, sure = over[-1], _placed(over[-1])
         elif here and (titled or self._roles_next()):
-            where, other = "line", here[0]
-            placed = not titled or any(_kind(part) == "place" for part in line) or bool(re.search(rf"\s(?:at|@)\s+{re.escape(other)}", rest))
+            other = here[0]
+            sure = ("line" in self.found or not titled or any(_kind(part) == "place" for part in line)
+                    or bool(re.search(rf"\s(?:at|@)\s+{re.escape(other)}", rest)))
         elif below and names(below):
-            where, other = "under", self.lines[self.at + 1].text
-            placed = _placed(other)
+            other = self.lines[self.at + 1].text
+            sure = "under" in self.found or _placed(other)
         else:
             return []
-        if where == "line" and "over and line" in self.found:
+        if here and not over and "over and line" in self.found:
             return []  # What follows a title here is its team.
-        earlier = [employer.name for employer in self.employers if employer.name]
-        alone = first.isupper() and bool(earlier) and not any(name.isupper() for name in earlier)
-        if placed or alone or (where in self.found and where != "over"):
-            above = self.employers[-1] if self.employers else None
-            if above and above.name and above.dates and not above.roles and not told:
-                self.notes.append(f"Guessed {first!r} is your title at {above.name!r}. If it isn't, change it.")
-                self._undated([first])
-                self.pending = others
-                return []
-            if not titled and not self._roles_next():
-                self.notes.append(f"Guessed {first!r} is the title at {other!r}. If it isn't, change it.")
-                self.pending = [*self.pending[:told], *others]
-                return [Titled(first)]
-            self.notes.append(f"Read {first!r} as a heading over more jobs, since {other!r} is named under it. If it's an employer, the job "
-                              "under it is under the wrong one.")
+        above = self.employers[-1] if self.employers else None
+        if sure and above and above.name and above.dates and not above.roles and not told:
+            self.notes.append(f"Guessed {first!r} is your title at {above.name!r}. If it isn't, change it.")
+            self._undated([first])
+            self.pending = others
+            return []
+        if sure and not titled and not self._roles_next():
+            self.notes.append(f"Guessed {first!r} is the title at {other!r}. If it isn't, change it.")
             self.pending = [*self.pending[:told], *others]
-            if self.employers:
-                self.employers[-1].headed = False
-        elif where != "over":  # Where it is, what's left out is named.
+            return [Titled(first)]
+        if titled or not over:  # With no title, the second name is taken for it, and that says so.
             self.doubts.append((other, f"Read {first!r} as the employer, and {other!r} as part of the job under it. If {first!r} is a heading, the "
                                        "job is under the wrong one."))
+        if over and titled:  # Kept with the job, since only the first can be its employer.
+            self.beside = [text for text in over if not any(_kind(part) == "title" for part in _fields(text))]
+            self.pending = [text for text in self.pending if text not in self.beside]
         return []
 
     def _roles_next(self) -> bool:
@@ -1825,9 +1878,13 @@ class _Experience:
             return
         above, alone = self.role, not _fields(rest)
         self.dates_first = self.dates_first or alone and not self.pending and not self.employers
+        self._ends_the_job_above(rest)
         title = self._under_a_heading(rest)
         if title or not self._whole_title(dates, rest):
             self._dated(dates, title + _role_fields(rest, alone=len(self.pending) == self._told()), line.text)
+        if self.beside and self.role:
+            self.role.body += self.beside
+        self.beside = []
         if alone and self.dates_first and self.role is not above and self.role and self.role.title:
             self.notes.append(f"Read {line.text!r} as the dates of {self.role.title!r}, the job over it. If your dates are over each job, they're "
                               "the next one's.")
@@ -2045,10 +2102,10 @@ def convert(lines: list[Line], name: str = "") -> Draft:
     notes: list[str] = []
     header: list[Line] = []
     sections: list[tuple[str, list[Line]]] = []
-    parts = _parts_of_jobs(lines)
+    parts, headings = _parts_of_jobs(lines), _own_words(lines)
     for at, line in enumerate(lines):
         within = sections[-1][0] if sections else ""
-        own = _own_heading(lines, at, within) if sections or header else None
+        own = headings.get(at) or _own_heading(lines, at, within) if sections or header else None
         title = own or _section(line.text, line.heading, within == "Experience")
         if title and within == "Experience" and _over_a_volunteers_job(lines, at):
             title = None
@@ -2061,7 +2118,9 @@ def convert(lines: list[Line], name: str = "") -> Draft:
                 notes.append(f"Read {line.text!r} as a part of the job over it, since another job comes after it. If it's a section, the jobs under it "
                              "are its own.")
         if own == "Experience":
-            notes.append(f"Read {line.text!r} as your Experience section, since there are dates under it.")
+            notes.append(f"Read {line.text!r} as your Experience section, since there are {'jobs' if at in headings else 'dates'} under it.")
+        elif own == "Education":
+            notes.append(f"Read {line.text!r} as your Education section, since there's a school or a degree under it.")
         if not (sections or header) and " ".join(line.text.rstrip(":").lower().split()) in CONTACT:
             continue  # "CONTACT" over your details, which go on the contact line. Under your name, it's a section's heading.
         if title and (sections or header or _known(line.text)):
@@ -2137,16 +2196,10 @@ def convert(lines: list[Line], name: str = "") -> Draft:
 
     # Jobs under two headings, such as Clinical Experience and Other Experience, are one Experience section.
     jobs = [body for title, body in sections if title == "Experience"]
-    after_jobs = False
     for title, body in sections:
         if title == "Experience" and body is not jobs[0]:
             continue
         out += ["", f"## {title}"]
-        entries = title in ("Education", "Certifications") or NOT_JOBS.intersection(title.lower().split())  # These have dated entries of their own.
-        if after_jobs and not entries and (job := _job_after(body, 0, len(body))) is not None:
-            notes.append(f"Read {title!r} as a section of its own, with {body[job].text!r} under it. If that's one of your jobs, it's missing from "
-                         "your work history.")
-        after_jobs = after_jobs or title == "Experience"
         if title == "Experience":
             out += _Experience(notes).read(jobs)
         elif title == "Skills":
@@ -2165,7 +2218,10 @@ def convert(lines: list[Line], name: str = "") -> Draft:
         if broken:
             notes.append(f"{broken[0]!r} may be one word that the file's text has a space in. If so, take the space out of {row!r}.")
     text = "\n".join(out).strip() + "\n"
-    return Draft(text, notes, doctor.master_problems(text, "resume", name))
+    # Your name's line and your headline can have a degree's letters after them, and either can be a job's line only with a date.
+    top = [replace(line, text=re.sub(r"^\s*[^|\t]*?(?:\||\t| {3,}|$)", "", line.text) if n == named else line.text, label=n == named or line.text == headline)
+           for n, line in enumerate(header)]
+    return Draft(text, notes, doctor.master_problems(text, "resume", name), resumelist.listed(text, [("", top), *sections]))
 
 
 def _could_be_headline(line: Line) -> bool:
@@ -2198,7 +2254,7 @@ def likely_same(found: str, name: str) -> bool:
 def draft(path: Path, name: str = "") -> Draft:
     lines, notes = read(path)
     found = convert(lines, name)
-    return Draft(found.text, notes + found.notes, found.problems)
+    return replace(found, notes=notes + found.notes)
 
 
 # The offer to draft fact lines from a resume just imported (#550). Saving the import on Profile keeps the file's name

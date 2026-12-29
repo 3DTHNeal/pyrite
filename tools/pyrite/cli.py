@@ -1676,7 +1676,7 @@ def cmd_init(args):
 
 def cmd_import_resume(args):
     """Draft profile/resume.md from the resume someone already has, read mechanically, with notes on what to check."""
-    from . import doctor, profile, resumeimport, steps
+    from . import doctor, profile, resumeimport, resumelist, steps
 
     if args.save and store.IS_EXAMPLE:
         sys.exit(f"No workspace is set, so --save would write into the fictional example. {INIT_YOURS} makes yours. "
@@ -1687,7 +1687,7 @@ def cmd_import_resume(args):
         found = resumeimport.draft(Path(args.file), "" if store.IS_EXAMPLE else name)
     except resumeimport.Refused as err:
         sys.exit(str(err))
-    told = [f"Check: {note}" for note in found.notes]
+    told = [*resumelist.said(found.listed), *(f"Check: {note}" for note in found.notes)]
     other = "" if store.IS_EXAMPLE else doctor.other_name(found.text, name)
     problems = [problem for problem in found.problems if not other or problem != f"no '# {name}' line"]
     if other:

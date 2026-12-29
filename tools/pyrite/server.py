@@ -20,6 +20,7 @@ import traceback
 import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, closing, contextmanager, suppress
+from dataclasses import asdict
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -2095,7 +2096,7 @@ def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
             names.reverse()
         text = names[0]["text"]
     first = {key: value for key, value in names[0].items() if key not in ("name", "whose", "text")} if names else review()
-    return {"read": {"file": file, "text": text, "notes": found.notes, "problems": problems}, "names": names, **first}
+    return {"read": {"file": file, "text": text, "notes": found.notes, "problems": problems, "listed": asdict(found.listed)}, "names": names, **first}
 
 
 def _draft_profile(body: dict[str, Any]) -> dict[str, Any]:
