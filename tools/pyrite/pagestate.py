@@ -1009,12 +1009,13 @@ def _round_orders(conn, preps: dict[int, dict[str, Any]], jobs: list[dict[str, A
 
 
 def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
-    """What an interview's to-do item says of its prep brief: read it, it's being written, or how to have one (#535)."""
+    """What an interview's to-do item says of its prep brief: read it, it's being written, or how to have one (#535).
+    Nothing where one can't be written, since Interview prep is off there."""
     if (preps.get(row["job_id"]) or {}).get("state") == "running":
         return "Its interview prep brief is being written."
     if row["app_folder"] and (ROOT / row["app_folder"] / prep.BRIEF).is_file():
         return "Read its interview prep brief, on Documents."
-    if prep.preppable(row["status"], True):  # A round of its own is on record: it's this item's.
+    if prep.preppable(row["status"], True) and not prep.no_resume(row):  # A round of its own is on record: it's this item's.
         return "No prep brief yet: Interview prep, on Documents, has Claude write one."
     return ""
 

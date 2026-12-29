@@ -1,6 +1,7 @@
 """The To do list as a morning's advice: which draft to send first, where sending sits among everything else, and what
 to do with postings no run has judged yet. Pyrite advises here and never acts: each item says what to do and opens
 where it's done."""
+import shutil
 import unittest
 import unittest.mock as mock
 from datetime import UTC, date, datetime, time, timedelta
@@ -8,7 +9,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
 
-from pyrite import daily, demo, doctor, interviews, pagestate, pipeline, prep, server, store, tasks
+from pyrite import daily, demo, doctor, interviews, pagestate, pipeline, prep, server, store, tasks, tracking
 
 
 def spelled(day: date) -> str:
@@ -503,7 +504,38 @@ class Rounds(Base):
         kinds = sorted(o["kind"] for o in server.build_state(self.conn, CFG)["orders"] if o["job_id"] == self.job)
         self.assertEqual(kinds, ["Act now", "Upcoming"])
 
+    def resume(self, name="cr2-bw"):
+        """A resume in the job's folder, which a brief is written from."""
+        folder = store.ROOT / "applications" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "resume.md").write_text("# Alex Rivera\n", encoding="utf-8")
+
+    def upcoming(self, job):
+        return next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Upcoming" and o["job_id"] == job)["detail"]
+
+    def test_with_no_resume_to_write_a_brief_from_to_do_offers_none(self):
+        by_hand = self.add(source_id="lf", company="Larkspur Foods", title="Controls Engineer")
+        tracking.record_applied(self.conn, by_hand, date.today().isoformat(), "")
+        for job in (by_hand, self.job):  # One with no folder, and one whose folder has no resume.
+            with self.subTest(job=job):
+                self.round(self.at(2), job=job)
+                self.assertNotIn("prep", self.upcoming(job))
+                self.assertIn("nothing to prepare from", server.job_detail(self.conn, job, CFG)["prep_blocked"])
+        self.resume()
+        self.assertIn("No prep brief yet: Interview prep, on Documents, has Claude write one.", self.upcoming(self.job))
+        self.assertEqual(server.job_detail(self.conn, self.job, CFG)["prep_blocked"], "")
+
+    def test_a_brief_already_there_is_named_though_the_resume_is_gone(self):
+        self.round(self.at(2))
+        self.resume()
+        folder = store.ROOT / "applications" / "cr2-bw"
+        (folder / "resume.md").unlink()
+        (folder / prep.BRIEF).write_text("# Prep\n", encoding="utf-8")
+        self.assertIn("Read its interview prep brief", self.upcoming(self.job))
+
     def test_upcoming_reaches_the_dashboards_to_do_and_says_where_the_brief_is(self):
+        self.resume()
         self.round(self.at(2))
         state = server.build_state(self.conn, CFG)
         item = next(o for o in state["orders"] if o["kind"] == "Upcoming")
@@ -524,6 +556,7 @@ class Rounds(Base):
         # coming, so Interview prep is offered as for any other round (QA round 2).
         other = self.add(source_id="ap", company="Fenwick", title="Controls Engineer", status="applied",
                          applied_at=store.now(), app_folder="applications/cr2-fw")
+        self.resume("cr2-fw")
         self.round(self.at(3), job=other)
         item = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Upcoming" and o["job_id"] == other)
         self.assertIn("Interview prep", item["detail"])
