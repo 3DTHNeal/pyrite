@@ -28,14 +28,19 @@ _SEASON = r"(?:spring|summer|autumn|fall|winter)s?"
 _YEAR = r"(?<![\d$€£#.])(?<!\d,)(?:19|20)\d{2}(?![\d%s]|[.,]\d)"
 _SHORT = r"(?<!\w)['’‘]\d{2}(?!\d)"
 _NAMED = rf"\b(?:{_MONTH}|{_SEASON})[\s,.-]*(?:of\s+)?(?:\d{{1,2}},\s*)?"
-_WHEN = (rf"(?:(?:{_NAMED}|(?<!\d)\d{{1,2}}[/.-](?:\d{{1,2}}[/.-])?)?(?:{_YEAR}(?:-(?:0[1-9]|1[0-2])(?!\d))?|{_SHORT})"
+# "03.2018" and "14.03.2018", where a dot before the year is no part of a sum.
+_BY_DOTS = r"(?<![\w.])(?:\d{1,2}\.\s?){1,2}(?:19|20)\d{2}(?![\d%]|[.,]\d)"
+_WHEN = (rf"(?:{_BY_DOTS}|(?:{_NAMED}|(?<!\d)\d{{1,2}}[/.-](?:\d{{1,2}}[/.-])?)?(?:{_YEAR}(?:-(?:0[1-9]|1[0-2])(?!\d))?|{_SHORT})"
          rf"|(?<![\d/])(?:0?[1-9]|1[0-2])/(?:[0-3]?\d/)?\d{{2}}(?![\d/])|\b{_MONTH}\s+\d{{2}}(?!\d))")
-_OPEN = r"(?:present|current(?:ly)?|now|today|ongoing|date|still\b)"
+_OPEN = r"(?:present|heute|présent|presente|actualidad|current(?:ly)?|now|today|ongoing|date|still\b)"
 _TO = r"\s*(?:[-–—−~]+|/|\b(?:to|thru|through|till?|until)\b)\s*"
 SPAN = re.compile(rf"{_WHEN}{_TO}(?:{_WHEN}|{_OPEN}\b|\d{{2}}(?![\d/]))|\b{_MONTH}{_TO}{_WHEN}|{_WHEN}\s*[-–—]\W*$", re.I)
 # One date by itself. A year with a word in small letters right after it is a count or a thing's name: "Replaced 2015 valves".
-ONE = re.compile(rf"\b(?:since|from|starting)\s+{_WHEN}|{_NAMED}(?:{_YEAR}|{_SHORT})|"
+ONE = re.compile(rf"{_BY_DOTS}|\b(?:since|from|starting|in|until|till)\s+{_WHEN}|{_NAMED}(?:{_YEAR}|{_SHORT})|"
                  rf"(?<!\d)\d{{1,2}}/(?:\d{{1,2}}/)?{_YEAR}|{_SHORT}|^\W*{_YEAR}|{_YEAR}(?!\s+(?-i:[a-z]))", re.I)
+# How long with no date, as a job may have it: "Contoso (6 years)", "Fabrikam, 18 months, night porter".
+_HOW_LONG = r"(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|twelve|a|an)\+?(?:\s*1/2|\.5|\s+and\s+a\s+half)?\s*(?:years?|yrs?\.?|months?|mos?\.?)"
+_LASTED = re.compile(rf"\(\s*{_HOW_LONG}[^()]{{0,12}}\)|[,;|–—-]\s*{_HOW_LONG}\s*(?=$|[,;|])", re.I)
 _YEARS = re.compile(rf"{_YEAR}|['’‘/](\d{{2}})(?![\d/])|(?<=\d{{4}}[-–—])(\d{{2}})(?!\d)")
 _WORD = re.compile(r"[^\W_]+")
 _CERTIFIED = re.compile(r"certif|licen[sc]|regist|award|of the (?:year|month|quarter)", re.I)
@@ -116,13 +121,16 @@ class _Reader:
         return False
 
     def missed(self, row: str, title: str, line: "Line") -> bool:
-        """Whether a line has a date, a school or a degree that may be a job's or a degree's that wasn't read as one."""
+        """Whether a line has a date, a length of time, a school or a degree that may be a job's or a degree's that wasn't read as one."""
         from .resumeimport import KNOWN, OTHER_SECTIONS, _a_name, _dates, _describes
 
         span, one = SPAN.search(row), ONE.search(row)
         said = education.read(row)
         degree = bool(said and any(level != "certificate" or "diploma" in row.lower() for level, _kind in said.degrees))
         school = bool(said) and bool(education._SCHOOL.search(row))
+        if (not (span or one or line.bullet or title == "Summary") and _LASTED.search(row) and not _describes(row)
+                and not (title == "Experience" and self.in_a_job(row))):
+            return bool(_a_name(re.sub(r"^\W+|\W+$", "", re.split(r"[,;|(]|\s[-–—]\s", row)[0])))
         if not (span or one or said) or line.label and not (span or one) or not (span or one or degree or len(row.split()) > 1):
             return False
         told = _describes(row)
@@ -152,7 +160,7 @@ class _Reader:
                     or bool(one) and not told and titled(row) and "," in ONE.sub("", row).strip(" ,") and not _CERTIFIED.search(row)
                     and not set(key.split()) & _YEARLY)
         assert key not in KNOWN or KNOWN[key] == "Education"
-        return bool(span) or not told and bool(one or degree or school or _dates(row)[0])
+        return bool(span or one and school) or not told and bool(one or degree or school or _dates(row)[0])
 
     def learnt(self, row: str, line: "Line") -> bool | None:
         """Whether a line under Education is a degree, a school or its dates, or None where it's a job's line."""
@@ -181,7 +189,7 @@ def _of_your_own(row: str) -> str:
 
     # And not "Host, Fabrikam Grill", which is written as a town and its state are.
     for piece in _contact_pieces(row) or [row]:
-        reaches = any(kind.fullmatch(piece) for kind in (EMAIL, PHONE, LINK)) and not SPAN.search(piece)
+        reaches = any(kind.fullmatch(piece) for kind in (EMAIL, PHONE, LINK)) and not (SPAN.search(piece) or re.fullmatch(_BY_DOTS, piece))
         if reaches or _street(piece) or (PLACE.match(piece) and _real_place(piece)):
             row = row.replace(piece, "", 1)
     return row.strip(" |,;·•\t")
@@ -215,7 +223,7 @@ def said(found: Listed) -> list[str]:
     rows += [f"Read {_many(len(found.schools), 'degree or school', 'degrees or schools')}{':' if found.schools else '.'}"]
     rows += [f"  {school}" for school in found.schools]
     if found.left:
-        rows += ["In none of those, though it has a date, a school or a degree. Check whether it's a job or a degree that was missed:",
+        rows += ["In none of those, though it has a date, a length of time, a school or a degree. Check whether it's a job or a degree that was missed:",
                  *(f"  {row}" for row in found.left)]
     return rows
 

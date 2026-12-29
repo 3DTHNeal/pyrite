@@ -1581,7 +1581,7 @@ function profileListed({ jobs, schools, left }) {
       h("b", {}, jobs.length ? `${profileCount(jobs.length, "job")} read` : "No jobs read"), list(jobs),
       h("b", {}, schools.length ? "Education read" : "No education read"), list(schools)),
     left.length ? h("div", { class: "callout warn" }, h("b", {}, "Not read as a job or a degree"),
-      h("p", {}, "Each has a date, a school or a degree. If one is a job or a degree that was missed, add it under Work history after saving."), list(left)) : null);
+      h("p", {}, "Each has a date, a length of time, a school or a degree. If one is a job or a degree that was missed, add it under Work history after saving."), list(left)) : null);
 }
 
 function profileImporter() {

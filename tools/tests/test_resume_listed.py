@@ -26,7 +26,8 @@ class Quiet(unittest.TestCase):
                "Partnered with State University on a food pantry for students in need", "Passed every health inspection since 2016",
                "Led the change to ISO 22000:2018", "Hired 6 people between 2016 and 2019", "Answered 555-010-2019 for orders", "Promoted to lead after one year, 2016",
                "Supervised the night manager and two leads who ran the line from 2017 to 2019", "Cooked for up to 1,900 people at the 2018 county fair",
-               "Prepared diploma ceremonies for 300", "Scored 98% in the May 2017 audit", "Reported to the General Manager", "Handled Q3 2018 stock counts")
+               "Prepared diploma ceremonies for 300", "Scored 98% in the May 2017 audit", "Reported to the General Manager", "Handled Q3 2018 stock counts",
+               "Called 555.010.2019 for orders", "Cut waste in 6 months", "Kept the till, the floor and, for 2 years, the books")
 
     def test_a_bullet_with_a_date_of_its_own(self):
         for bullet in self.BULLETS:
@@ -59,7 +60,8 @@ class Named(unittest.TestCase):
 
     DATES = ("2012 - 2014", "2012-2014", "2012 to 2014", "2012-14", "2012/13", "'12-'14", "’12 – ’14", "2012-02 to 2014-05", "Jan 2012 thru Mar 2014", "06/12 - 02/14",
              "June-August 2012", "Summer 2012", "summers 2011 and 2012", "Jan. '12 - Mar. '14", "1/5/2012 to 3/4/2014", "2012", "since 2012", "Jan 12 – Mar 14",
-             "2012 until 2014", "Fall 2012 - Spring 2014", "2012 –", "June, 2012 to May, 2014")
+             "2012 until 2014", "Fall 2012 - Spring 2014", "2012 –", "June, 2012 to May, 2014", "03.2012 – 07.2014", "01.03.2012 - 31.07.2014",
+             "03.2012 – heute")
 
     def test_in_a_bullet_or_on_a_line_of_a_job(self):
         for dates in self.DATES:
@@ -77,6 +79,19 @@ class Named(unittest.TestCase):
                     if heading == "Volunteer" and dates in ("2012", "Summer 2012", "summers 2011 and 2012", "since 2012"):  # A year is ordinary there.
                         continue
                     self.assertTrue(any("Host, Fabrikam Grill" in one for one in named), named)
+
+    def test_a_job_with_only_how_long_it_lasted(self):
+        for row in ("Fabrikam Grill (6 years)", "Fabrikam Grill, 18 months, night porter", "Fabrikam Grill - 2.5 yrs", "Fabrikam Grill | two years"):
+            for heading in ("Where life took me", "Kitchens"):
+                with self.subTest(row=row, heading=heading):
+                    self.assertTrue(any(row in one for one in left(f"{TOP}{heading}\n\n{row}\nHost\n")))
+        for row in ("Cook with 6 years on the line", "Lived in Dayton for 12 years"):
+            with self.subTest(row):
+                self.assertEqual(left(f"{TOP}{row}\n\n{JOBS.format('- Cooked.')}"), [])
+
+    def test_a_school_in_a_sentence(self):
+        self.assertEqual(left(f"{TOP}I finished high school in 2008 at Dayton High School.\n\n{JOBS.format('- Cooked.')}"),
+                         ["I finished high school in 2008 at Dayton High School. (at the top)"])
 
     def test_a_job_is_named_with_the_lines_beside_its_dates(self):
         self.assertEqual(left(f"{TOP}Kitchens\nHost\nFabrikam Grill\n'12-'14\n- Seated guests.\n\nFabrikam Bar, Dayton, OH\nServer     2010 - 2012\n"),
@@ -123,7 +138,7 @@ class Read(unittest.TestCase):
     def test_the_command_prints_it(self):
         told = resumelist.said(resumelist.Listed(["Host · Fabrikam Grill · 2012 – 2014"], [], ["Cook, 2010 (at the top)"]))
         self.assertEqual(told, ["Read 1 job:", "  Host · Fabrikam Grill · 2012 – 2014", "Read no degrees or schools.",
-                                "In none of those, though it has a date, a school or a degree. Check whether it's a job or a degree that was missed:",
+                                "In none of those, though it has a date, a length of time, a school or a degree. Check whether it's a job or a degree that was missed:",
                                 "  Cook, 2010 (at the top)"])
 
 
