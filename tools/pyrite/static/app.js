@@ -5332,7 +5332,8 @@ function beforeApplyBlock(job) {
   const lines = [];
   const scam = (job.scam_signs || []).length ? h("li", {}, h("b", {}, "Possible scam."), ` ${postingScam(job)}`) : null;
   const days = job.days_to_deadline;
-  if (days !== null && days !== undefined) {
+  const saysOver = days < 0 && job.deadline_hint && job.deadline_hint.how === "closed";  // Then its floor gone by says nothing more.
+  if (days !== null && days !== undefined && !saysOver) {
     const on = dayName(job.deadline);
     lines.push(bothDaysGone(job) ? `${bothDays(job)} ${job.kept_past ? `${job.kept_past} ` : ""}Check it's still up before you spend time on it.` : days < 0 && job.deadline_later ? `${capitalized(firstDayGone(job))}.`
       : (days < 0 && job.deadline_firm === false && !job.deadline_gone ? `It took applications at least until ${on}, so it may close any day.`
@@ -5793,7 +5794,8 @@ function replyStrip(job) {
 }
 
 // A scam's signs in the posting's own words, with the sentence, since an employer's warning about fraud can read like one.
-const postingScam = (job) => `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}.${job.scam_said ? ` “${job.scam_said}”` : ""} Real employers don't, though some warn of it.`;
+const postingScam = (job) => `The posting itself: ${job.scam_signs.map((sign) => sign[0].toLowerCase() + sign.slice(1)).join("; ")}.${job.scam_said ? ` “${job.scam_said}”` : ""} ${job.scam_sure
+  ? "Real employers don't, though some warn of it." : "Some real ones do. Check it on the company's own site."}`;
 
 // Mail naming the company that looked like a scam, at the top of the panel on every tab, whether or not there's a possible
 // reply to read: what it warns of matters most when you're about to act on the job.
@@ -7079,6 +7081,8 @@ async function openJob(id, list, advance = false, still = () => true) {
         h("p", {}, `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof: some companies keep real openings up all year. Consider asking a recruiter whether it's actively being filled.`)) : null,
       dealbreakerBlock(job),
       replyBlock(job),
+      // Nothing has shown Pyrite that such a posting is real, and a made-up one is most often one that was sent to you.
+      job.added && NOT_SENT.includes(job.status) ? h("p", { class: "muted added-note" }, "You added this one, and no board you watch lists it. Check it's on the company's own site.") : null,
       applyRow(job, href, true, noteEl),
       changedBlock(job),
       keptCopyBlock(job),
@@ -7148,6 +7152,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ];
     blocks.documents = [sentDriftBlock(job) || frozenBlock(job), keptCopyBlock(job), draftBlock(job), answersBlock(job)];
   }
+  if (!blocks.documents.some(Boolean)) blocks.documents = [h("p", { class: "muted" }, "Nothing written for this job yet. Its resume and letter show here once they are.")];
 
   fill($("drawer"),
     h("div", { class: "drawer-head" },

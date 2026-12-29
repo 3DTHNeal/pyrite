@@ -299,8 +299,15 @@ ORDINARY = (
     "A login and password come by email on day one.",
     "Share your schedule and your login problems with IT.",
     "Fees for the license ($75) come back to you after 30 days.",
+    "Certification needed (ours costs $299 and is optional).",
+    "Uniform deposit of $40 is given back when you leave.",
+    "There's a $30 application fee, waived for veterans.",
+    "Bring your driver's license and Social Security card to the testing center.",
+    "Please bring your passport and bank card in person on your first day.",
 )
 ASKING = (
+    "A $299 course is required and paid to us before you start.",
+    "Bring your bank login and Social Security card, and text us photos first.",
     "We will send you a check every week to deposit. Keep $300 as your pay and send the rest to the decal installer.",
     "Car wrap drivers wanted: we will mail you a check each week, deposit it with your phone and pay the installer in cash.",
     "Mystery shopper: we will send you a check every Monday. Cash it and buy gift cards at the store on your list.",
@@ -741,6 +748,7 @@ ASKED_OF_YOU = (
 )
 # Nobody is said to pay, so it's marked as something to check by, and no run stops for it.
 MAY_ASK = (
+    "There's a $30 application fee, due today.",
     "All new staff pay for a drug kit of $45 by Cash App.",
     "It isn't expensive: a $30 registration fee.",
     "A $49 registration fee covers training materials and software.",
@@ -848,6 +856,8 @@ class WhatHoldsARunBack(Boards):
         self.assertEqual([job["title"] for job in pipeline.queue(self.conn, SETTINGS)["to_tailor"]], ["Test Technician 1"])
         told = [(order["job_id"], order["rank"]) for order in server.build_state(self.conn, SETTINGS)["orders"] if order["kind"] == "Possible scam"]
         self.assertEqual(told, [(2, store.TODO_URGENT), (1, store.TODO_LATER)])
+        # The page says "Real employers don't" only of what they don't.
+        self.assertEqual([server.job_detail(self.conn, job, SETTINGS)["scam_sure"] for job in (1, 2)], [False, True])
 
     def test_an_employers_postings_with_one_notice_are_one_item(self):
         notice = "Scammers posing as our recruiters may ask you to pay an application fee."

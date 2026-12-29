@@ -248,7 +248,7 @@ DRAFTER_VERSION = "3"
 # resume doesn't have.
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "28"  # 28: a bare yes, C++ with only C on record, a rough share and a legal status are worth a look
+CHECKS_VERSION = "29"  # 29: a job's dates beside its employer count toward the years it was that work
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -6149,44 +6149,55 @@ def still_there_warnings(rows: Iterable[str], record: str, label: str, set_aside
     return list(dict.fromkeys(warnings))
 
 
+def _roles_said(record: str) -> list[tuple[str, str, str, str]]:
+    """Each role on record: its employer's line, its own, the one of the two that gives its dates, and what was done there. A role with no
+    dates of its own has its employer's, as the import writes a job dated beside the employer's name. An employer's line with roles under
+    it is no role, and one with none is."""
+    def dated(row: str) -> bool:
+        return any(map(ROLE_RANGE.fullmatch, _role_parts(row)))
+
+    blocks: list[tuple[str, str, list[str]]] = []
+    employer = ""
+    for row in map(str.strip, record.splitlines()):
+        if row.startswith("### "):
+            employer = row
+            blocks.append((row, row, []))
+        elif row.startswith("#### "):
+            if blocks and blocks[-1][1] == blocks[-1][0] == employer and employer:
+                blocks.pop()
+            blocks.append((employer, row, []))
+        elif row.startswith("#"):
+            employer = ""
+            blocks.append(("", "", []))
+        elif blocks:
+            blocks[-1][2].append(row)
+    return [(over, role, role if dated(role) else over, " ".join(said)) for over, role, said in blocks if role]
+
+
 @functools.lru_cache(maxsize=16)
 def _roles_held(record: str, year: int, month: int) -> tuple[tuple[str, int, int], ...]:
     """Each role with dates on record, as its line, and its first month and the one after its last, counted from year 0."""
-    found: list[tuple[str, int, int]] = []
-    rows = [row.strip() for row in record.splitlines()]
-    for i, line in enumerate(rows):
-        # An employer's own line, with its roles under it, is no role.
-        if not line.startswith(("### ", "#### ")) or line.startswith("### ") and any(
-                below.startswith("#### ") for below in itertools.takewhile(lambda row: not row.startswith(("# ", "## ", "### ")), rows[i + 1:])):
-            continue
-        for span in filter(None, map(ROLE_RANGE.fullmatch, _role_parts(line))):
-            first, start, last, end, ongoing = span.groups()
-            to = 12 * year + month if ongoing else 12 * int(end) + _month_number(last, 12)
-            found.append((line, 12 * int(start) + _month_number(first, 1) - 1, min(to, 12 * year + month)))
-    return tuple(found)
+    return tuple((role, *months) for _over, role, dated, _said in _roles_said(record) for months in _months_of(dated, year, month))
+
+
+def _months_of(line: str, year: int, month: int) -> list[tuple[int, int]]:
+    """The first month and the one after the last of each range of dates on a role's line."""
+    found = []
+    for span in filter(None, map(ROLE_RANGE.fullmatch, _role_parts(line))):
+        first, start, last, end, ongoing = span.groups()
+        to = 12 * year + month if ongoing else 12 * int(end) + _month_number(last, 12)
+        found.append((12 * int(start) + _month_number(first, 1) - 1, min(to, 12 * year + month)))
+    return found
 
 
 @functools.lru_cache(maxsize=16)
 def _roles_work(record: str, year: int, month: int) -> dict[tuple[str, int, int], tuple[frozenset[str], ...]]:
     """What the record says each role held was: the words of its employer, of its title, and of both with what was done there."""
-    held = _roles_held(record, year, month)
     found: dict[tuple[str, int, int], tuple[frozenset[str], ...]] = {}
-    employer, role, said = "", "", list[str]()
-
-    def close() -> None:
-        name, title = (next(iter(_role_parts(row)), "") for row in (employer, role))
-        stems = tuple(_measure_stems(_MEASURE_WORD.findall(text), source=True) for text in (name, title, " ".join((name, title, *said))))
-        found.update({one: stems for one in held if role and one[0] == role})
-    for row in (*map(str.strip, record.splitlines()), "# "):
-        if row.startswith("#"):
-            close()
-            said = []
-            if row.startswith("### "):
-                employer = role = row
-            else:
-                employer, role = ("", "") if not row.startswith("#### ") else (employer, row)
-        else:
-            said.append(row)
+    for over, role, dated, said in _roles_said(record):
+        name, title = (next(iter(_role_parts(row)), "") for row in (over, role))
+        stems = tuple(_measure_stems(_MEASURE_WORD.findall(text), source=True) for text in (name, title, f"{name} {title} {said}"))
+        found.update({(role, *months): stems for months in _months_of(dated, year, month)})
     return found
 
 

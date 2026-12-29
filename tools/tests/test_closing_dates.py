@@ -825,7 +825,8 @@ class GoesOnPastIt(unittest.TestCase):
 
     def test_before_a_day_ends_on_the_day_before(self):
         today = date(2027, 1, 2)
-        for text, want in (("Apply before January 20, 2027.", "2027-01-19"), ("Apply before 01/20/2027 (removed at 12:00 AM on this date).", "2027-01-19"),
+        for text, want in (("Apply before January 20, 2027.", "2027-01-19"), ("Apply before: 01/20/2027 (posting is removed at 12:00 AM on this date)", "2027-01-19"),
+                           ("Submit your resume on or before: 01/20/2027", "2027-01-20"), ("Apply before 01/20/2027 (removed at 12:00 AM on this date).", "2027-01-19"),
                            ("Please apply before Wednesday, January 20.", "2027-01-19"), ("Applications must be received before 1 February 2027.", "2027-01-31"),
                            ("Apply by January 20, 2027.", "2027-01-20"), ("Apply before January 20, 2027 at 5 pm.", "2027-01-20"),
                            ("Apply before noon on January 20, 2027.", "2027-01-20"), ("Submit your resume on or before January 20, 2027.", "2027-01-20")):

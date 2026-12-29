@@ -57,7 +57,8 @@ _TO_YOU = re.compile(rf"\b(?:{_YOU}|your|please|kindly|(?:to|with|from|through|v
                      r"|^\W*(?:reply|respond|answer|write back) with\b", re.I)
 _PLAINLY_US = re.compile(rf"\b(?:to|with|from|through|via|at|on) {_HIRERS}\b|\b(?:send|pay|wire|give|mail|e-?mail|text|tell|message) (?:us|me)\b", re.I)
 # What the state charges anyone in the trade, which is no price of the job.
-PUBLIC = re.compile(r"\b(?:state|city|county|district|town|federal|government|dmv)(?:['’]s)?\b(?![- ](?:id|issued|manager))", re.I)
+PUBLIC = re.compile(r"\b(?:state|city|county|district|town|federal|government|dmv|(?<!our )test(?:ing)? (?:center|site|agency))(?:['’]s)?\b(?![- ](?:id"
+                    r"|issued|manager))", re.I)
 # Papers of a trade, which whoever works in it buys for themselves.
 _OF_A_TRADE = re.compile(r"\b(?:real estate|insurance|guard|nursing|driver['’]?s?|cdl|teaching|cosmetology|notary|food handler\w*|cpr|medical"
                          r"|dot)\b[^.;\n]{0,20}?"
@@ -119,7 +120,7 @@ _WAGES = re.compile(rf"^\W*(?:\w+\s+){{0,3}}?(?<!you )(?<!applicants )(?<!candid
 
 # What makes it the employer's to pay, or nobody's.
 _PAID_FOR = re.compile(
-    r"\b(?:[Ww]e|[Oo]ur \w+|[Tt]he (?:company|employer|firm|client)|(?!(?:You|Applicants?|Candidates?|Trainees?|New|Selected|Everyone|Everybody"
+    r"\b(?:I|[Ww]e|[Oo]ur \w+|[Tt]he (?:company|employer|firm|client)|(?!(?:You|Applicants?|Candidates?|Trainees?|New|Selected|Everyone|Everybody"
     r"|Each|Every|All|Please|Kindly|To|And"
     r"|Then|Just|Once|First|Must)\b)[A-Z][\w&-]+)"
     r"(?:['’]ll| will| can| also| gladly| fully)*\s+(?:cover|pay|provide|buy|supply)s?\b(?! (?:you |it )?back\b)"
@@ -127,7 +128,8 @@ _PAID_FOR = re.compile(
     r"|the (?:company|employer))\b"
     r"|\bat no (?:cost|charge)\b|\bis on us\b|\bfree of charge\b|\b(?:deducted|withheld|taken) from\b|\bstipend\b|\ballowance\b"
     rf"|{_AMOUNT} (?:to|towards?) (?:(?!cover)\w+ )?(?:buy|purchase|spend|set up|your|a|an)\b")
-_PAID_BACK = re.compile(r"\breimburs\w*|\b(?:is|are|will be|get|gets) (?:fully )?(?:covered(?! by an?\b)|waived|free)\b|\bback after \d", re.I)
+_PAID_BACK = re.compile(r"\breimburs\w*|\b(?:is|are|will be|get|gets) (?:fully )?(?:covered(?! by an?\b)|waived|free|optional)\b|\bback after \d|\b(?:back"
+                        r"|returned|refunded) when you (?:leave|go|finish|turn|hand|return)\b", re.I)
 _YOU_FIRST = re.compile(rf"\b(?:{_YOU}\s+(?:\w+\s+){{0,2}}?(?:pay|buy|purchase|order|send)|up-?front|buy your|purchase your|pay for your|order your)\b", re.I)
 _YOU_PAY = re.compile(rf"\b{_YOU}\s+(?:(?:will|must|should|need to|have to|has to)\s+)?(?:pay|cover|send)\b", re.I)
 # The job's own work with money that's somebody else's.
@@ -210,7 +212,7 @@ _LISTED = re.compile(
     rf"|slack|teams|signal|sms|texts?|chat|apps?|messag\w+|social|media|whats ?app|telegram|we ?chat"
     rf"|google|hangouts|facebook|messenger|discord|viber|phone|e-?mail|interviews?|applicants?|candidates?|conduct|hold|use|contact|recruit|hire"
     rf"|send|{_WAYS}|{_KIND})\b)*", re.I)
-_LETS_OFF_AFTER = re.compile(r"^\s*:?\s*(?:is |are |will be |was )?(?:never|not|waived|none|n/a|free)\b", re.I)
+_LETS_OFF_AFTER = re.compile(r"^\s*,\s*waived\b|^\s*:?\s*(?:is |are |will be |was )?(?:never|not|waived|none|n/a|free)\b", re.I)
 
 
 def denied(before: str, after: str = "") -> bool:
@@ -420,11 +422,17 @@ _OF_YOURS = re.compile(rf"\b(?:your|please|kindly|applicants?|candidates?|(?:int
 _BEFORE_THEY_TALK = re.compile(r"\b(?:before|prior to)\b[^.;\n]{0,30}?\b(?:interview|offer|call|we (?:can )?(?:schedule|book|speak|talk))\b", re.I)
 # A bank account to have, and a login to keep to yourself.
 _KEPT = re.compile(r"\bwith (?:no one|nobody|anyone|anybody)\b|\b(?:need|have|open|want) an? (?:\w+ )?(?:bank|checking) account\b", re.I)
+# Papers to show in person, at a test or a first day, are seen and handed back.
+_BROUGHT = re.compile(r"^\W*(?:please |you must |applicants (?:must |should )?|candidates (?:must |should )?)?bring\b", re.I)
+_IN_PERSON = re.compile(r"\bbring\b[^.;\n]{0,30}?\bin person\b", re.I)
+_FROM_AFAR = re.compile(rf"\b(?:send|text|e-?mail|upload|reply|photos?|pictures?|pics?|selfies?|scans?|{_WAYS}|log-?in|password|pin)\b", re.I)
 _LAST_FOUR = re.compile(rf"\blast (?:four|4)\b[^.;\n]{{0,20}}?\b{_SOCIAL}", re.I)
 
 
 def _papers(said: str, around: str) -> re.Match[str] | None:
     """Where a sentence asks for your bank details or proof of who you are, other than as every new hire gives them."""
+    if (_BROUGHT.search(said) and not _FROM_AFAR.search(said)) or _IN_PERSON.search(said):
+        return None
     if _NOT_YOURS.search(said) or _LAST_FOUR.search(said) or _KEPT.search(said) or (PUBLIC.search(said) and not _OF_YOURS_TO_US.search(said)):
         return None
     for pattern in (_ASKED_FOR, _WANTED_TOO, _A_PICTURE):

@@ -1503,7 +1503,7 @@ def _closing_dates(description: str, today: date | None, place: str, yours: tupl
 
 
 _IN_NUMBERS = re.compile(r"(?<![\d/])\d{1,2}/\d{1,2}(?!\d)")
-_BEFORE_A_DAY = re.compile(r"(?<!or )(?<!not )\bbefore\s+(?:the\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?(?:the\s+)?$", re.I)
+_BEFORE_A_DAY = re.compile(r"(?<!or )(?<!not )\bbefore\s*:?\s+(?:the\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?(?:the\s+)?$", re.I)
 
 
 def comes_before(dated: str, after: str) -> bool:

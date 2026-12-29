@@ -1031,6 +1031,20 @@ class InDecades(unittest.TestCase):
         self.assertIn("Cover letter gives over ten years in 'I have worked for over ten years in dental offices.', and no line of your sources gives that. Your "
                       "record's dates for that work come to 6. If it's true, add it to your fact bank; if not, change the line.", warnings)
 
+    def test_an_employers_dates_are_those_of_a_role_with_none(self):
+        """The import writes a job so where the dates are beside the employer's name, and every length of time then warned."""
+        record = ("# Jordan Ellis\n\n## Experience\n### Quill County Hospital | Mar 2015 \u2013 Oct 2025\n#### Registered Nurse | Dayton, OH\n- Cared for 5 patients a shift.\n"
+                  "### Contoso Clinic | Jun 2012 \u2013 Feb 2015\n#### Medical Assistant | Dayton, OH\n- Took vitals.\n#### Registered Nurse | Dayton, OH\n- Ran a ward.\n"
+                  "### Fabrikam Freight\n#### Clerk | Dayton, OH | Jan 2008 \u2013 Dec 2010\n- Filed.\n### Ternbase Foods | Jan 2004 \u2013 Dec 2007\n- Loaded trucks.\n")
+        lines = (("I have more than ten years as a registered nurse.", ""), ("I have over a decade of nursing experience.", ""), ("I spent ten years at Quill County Hospital.", ""),
+                 ("I spent two years at Contoso Clinic.", ""), ("I have more than twenty years of experience.", ""), ("I spent four years at Ternbase Foods.", ""),
+                 ("I spent ten years at Contoso Clinic.", "come to 3."), ("I spent ten years at Fabrikam Freight.", "come to 3."), ("I spent twenty years as a registered nurse.", "come to 13."))
+        for line, says in lines:
+            with self.subTest(line):
+                warnings = [w for w in checks.check_text(line, "letter", CFG, record, record=record, today=self.TODAY)[1] if "no line of your sources gives that" in w]
+                self.assertEqual(len(warnings), bool(says), warnings)
+                self.assertIn(says, "".join(warnings))
+
     def test_a_long_line_takes_linear_time(self):
         for piece in ("ten years in firmware, ", "for ten years at Contoso, I have led ", "two decades of ", "a decade in firmware, ", "more than a ", "decade and ", "Contoso "):
             with self.subTest(piece):

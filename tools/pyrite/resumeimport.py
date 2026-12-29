@@ -1411,7 +1411,24 @@ ENTRY_SEP = re.compile(r"\s*(?:\||\t+| {3,})\s*|\s+[•·●◦]\s+")
 
 def _entry_fields(text: str) -> list[str]:
     # A dash left at either end stood between the entry and its dates, which are out of it by now.
-    return [part for part in (_trim(re.sub(r"^\s*[–—-]\s|\s[–—-]\s*$", "", piece)) for piece in ENTRY_SEP.split(text)) if part]
+    return [part for part in (_trim(re.sub(r"^\s*[–—-]\s|\s[–—-]\s*$", "", piece)) for piece in ENTRY_SEP.split(text)) if re.search(r"\w", part)]
+
+
+def _dates_apart(text: str) -> bool:
+    """Whether an entry's dates are a part of their own, which can go at its end: they end it, or bars or gaps set them apart. "12 credits in
+    2025–2026, including Laser Therapy" says something with them, and is kept as it's written."""
+    found = DATES.search(text)
+    if not found or _describes(text):
+        return False
+    before, after = text[:found.start()].rstrip(), text[found.end():].lstrip(")]")
+    if after.strip(" .,;") and not ENTRY_SEP.match(after):
+        return False
+    in_brackets = before.count("(") + before.count("[") > before.count(")") + before.count("]")
+    return not _IN_A_SENTENCE.search(before) and (not in_brackets or before.endswith(("(", "[")))
+
+
+# A word the dates after it go with: "from 2019 to 2021", "in 2025–2026".
+_IN_A_SENTENCE = re.compile(r"\b(?:between|by|during|for|from|in|of|since|through|throughout|until)$", re.I)
 
 
 # The words of an employer's own name that has an "at" in it, "The Inn at Mill Bay" and "University of Ohio at Lima", and not of
@@ -1419,11 +1436,44 @@ def _entry_fields(text: str) -> list[str]:
 VENUE = re.compile(r"\b(?:the|apartments?|arena|bar|cafe|café|center|centre|church|clinic|club|college|commons|estates?|farms?|galleria|gardens?|"
                    r"grill|homes?|hospital|hotel|house|inn|landing|lodge|lofts|mall|manor|market|marketplace|museum|park|place|plaza|residences?|"
                    r"resort|restaurant|school|shoppes|shops|spa|stores?|suites?|tavern|theat(?:er|re)|towers?|university|villages?|villas?)\b", re.I)
+# The words an employer's name ends in, and one it has an "of" after, that no title does: "Family Dental", "Quill Partners", "City of Erie". They
+# only help a guess between two names that are neither a title this knows.
+_ORG_LAST = re.compile(
+    r"(?:academy|agency|associates|association|auto|bakery|bank|brothers|bros|builders|bureau|care|chiropractic|company|construction|contracting|"
+    r"contractors|corporation|council|county|credit union|dental|dentistry|dermatology|diner|district|electric|enterprises|farms|financial|fitness|"
+    r"foods|foundation|foundry|freight|group|grocers|grocery|gym|haulage|health|healthcare|heating|holdings|imaging|incorporated|industries|"
+    r"institute|insurance|kitchen|laboratories|laboratory|labs?|landscaping|library|limited|logistics|manufacturing|media|medical|medicine|mills?|"
+    r"ministries|motors|nursery|optical|orthodontics|partners|pediatrics|pharmacy|plumbing|properties|realty|rehab|rehabilitation|roofing|salon|"
+    r"schools|services|society|solutions|sons|staffing|steel|studios?|supply|systems|technologies|transport|transportation|trucking|warehouse|works)", re.I)
+_ORG_OF = re.compile(r"\b(?:bank|board|church|city|college|county|department|friends|institute|school|state|town|university|village) of\b", re.I)
 COMPANY_ENDINGS = re.compile(r"^(?:inc|llc|ltd|plc|corp|co|gmbh|lp|llp|pc|sa|ag|bv)\.?$", re.I)
 STATE_NAMES = frozenset(name.lower() for name in US_STATES.values())
 # "Milwaukee WI": a town and a state's code with no comma between. Only a US state's code counts, so a title that ends
 # in two capitals, such as "Engineer II", isn't read as a place.
 TOWN_AND_STATE = re.compile(r"^(?P<town>[A-Z][A-Za-z.' -]*[A-Za-z.])\s+(?P<state>[A-Z]{2})$")
+
+
+def _an_employers(name: str) -> bool:
+    """Whether a name that's no title this knows has an employer's words in it."""
+    last = name.split()[-1:] or [""]
+    return bool(COMPANY_ENDINGS.match(last[0]) or _ORG_LAST.fullmatch(last[0]) or VENUE.fullmatch(last[0])
+                or VENUE.fullmatch(last[0].removesuffix("s")) or _ORG_OF.search(name)
+                or name.lower().startswith("the ") or name.lower().endswith(" credit union"))
+
+
+# The titles that are people's names as well, and so a business's.
+_A_NAME_TOO = re.compile(r"\b(?:baker|carpenter|coach|cook|driver|farmer|gardener|packer|painter)$", re.I)
+
+
+def _unsure_of(employer: str, title: str) -> bool:
+    """Whether a title could as well be a business's name, as "Thomas Cook" is, and nothing in the employer's says it's one."""
+    return bool(_A_NAME_TOO.search(title)) and not _sure_title(title) and not _an_employers(employer)
+
+
+def _name_at_a_place(fields: list[str]) -> str:
+    """The one name on a line that has a place after it, as an employer's line does, or ""."""
+    names = [part for part in fields if _kind(part) != "place"]
+    return names[0] if len(names) == 1 and len(fields) > 1 and fields[0] == names[0] and _real_place(fields[-1]) else ""
 
 
 def _region(text: str) -> bool:
@@ -1486,12 +1536,16 @@ def _split_title(parts: list[str]) -> list[str]:
                 and not re.search(r"\s(?:at|@)\s", placed["title"])):
             out += [Titled(placed["title"]), Employed(placed["org"].strip())]
             continue
-        split = re.fullmatch(r"(?P<title>.+?)(?:,\s+|\s+at\s+|\s+@\s+)(?P<org>[^,]+)", part)
+        split = re.fullmatch(rf"(?P<title>.+?)(?:,\s+|\s+at\s+|\s+@\s+)(?P<org>[^,]+(?:,\s+{COMPANY_ENDINGS.pattern[1:-1]})?)", part, re.I)
         if not split or PLACE.match(split["org"]) or COMPANY_ENDINGS.match(split["org"].strip()):
             out.append(part)
             continue
         first, second = split["title"].strip(), split["org"].strip()
         at = part[split.end("title"):split.start("org")].strip() in ("at", "@")
+        head, _, middle = first.rpartition(", ")
+        if not at and head and _titled(head) and not _titled(middle) and _an_employers(middle) and not _an_employers(second) and not _titled(second):
+            out += [head, Employed(middle), second]  # "HR Assistant, Bellhaven Clinics, Springfield"
+            continue
         if _titled(first) and (not _titled(second) or (at and not TITLE_WORD.search(second))):
             out += [first, Employed(second)]
         elif _titled(first) and not _sure_title(first) and _sure_title(second) and not TITLE_WORD.search(second):
@@ -1662,6 +1716,7 @@ class _Experience:
         self.dates_first = False  # Whether the jobs open with dates on a line of their own.
         self.found: set[str] = set()  # Where the jobs so far name their employers: on the "line" with the dates, "under" it or "over" it.
         self.beside: list[str] = []  # Lines that name another employer over the job being read, kept with it.
+        self.title_first: bool | None = None  # Whether the last job sure of both names its title before its employer.
         self.doubts: list[tuple[str, str]] = []  # A name read as part of a job, and the note for it unless it turns out an employer's.
 
     @property
@@ -1681,6 +1736,40 @@ class _Experience:
             self.employers.append(Employer(""))
             self.notes.append(f"No employer was found for '{title}', so its ### line has none. Fill it in. ({source})")
         self.employers[-1].roles.append(Role(title, place, dates))
+
+    def _guess(self, first: str, second: str, placed: str = "") -> tuple[str, str]:
+        """Which of two names, neither a title this knows, is the employer, then the title: by an employer's words in one, by the place
+        after it, `placed`, by how the jobs before were written, and otherwise the first."""
+        words = _an_employers(first), _an_employers(second)
+        if words[0] != words[1]:
+            self.title_first = words[1]
+            return (first, second) if words[0] else (second, first)
+        if placed in (first, second):
+            return (first, second) if placed == first else (second, first)
+        return (second, first) if self.title_first else (first, second)
+
+    def _guessed(self, employer: str, title: str, source: str) -> None:
+        self.notes.append(f"Guessed {str(employer)!r} is the employer and {str(title)!r} the title. Swap them if not. ({source})")
+
+    def _below_is_ours(self) -> bool:
+        """Whether the next line belongs with the dates on this one: it has none, and what's under it is what was done there, its town, or
+        the next job, set apart from it."""
+        below, under = (self.lines[at] if at < len(self.lines) else None for at in (self.at + 1, self.at + 2))
+        if not below or below.bullet or DATES.search(below.text):
+            return False
+        return (not under or under.bullet or _describes(under.text) or (under.gap and not below.gap)
+                or not DATES.search(under.text) and all(_kind(part) == "place" for part in _fields(under.text)))
+
+    def _name_below(self) -> list[str]:
+        """The next line's fields where it's a name that belongs with the dates on this one, and no title anybody would know."""
+        if not self._below_is_ours():
+            return []
+        text = self.lines[self.at + 1].text
+        if self.lines[self.at + 1].label or len(" ".join(text.split())) > 70 or _describes(text) or _says_what(text) or OF_THE_JOB.match(text):
+            return []
+        fields = _fields(text)
+        names = [part for part in fields if _kind(part) != "place"]
+        return fields if names and not any(map(_sure_title, names)) and not _a_team(names[0]) else []
 
     def _title_under(self, pending: list[str]) -> bool:
         """Take the first of `pending` as the title of the employer above it, which has its dates on its own line and no title
@@ -1846,7 +1935,7 @@ class _Experience:
         above = self.employers[-1] if self.employers else None
         if sure and above and above.name and above.dates and not above.roles and not told:
             self.notes.append(f"Guessed {first!r} is your title at {above.name!r}. If it isn't, change it.")
-            self._undated([first])
+            self._undated([first], said=True)
             self.pending = others
             return []
         if sure and not titled and not self._roles_next():
@@ -1982,6 +2071,11 @@ class _Experience:
         if not any(_kind(p) == "org" for p in parts + before):
             both = _with_employer(before + parts, first=bool(before))
             before, parts = both[:len(before)], both[len(before):]
+        at = next((at for at, p in enumerate(before) if _kind(p) == "place" and not _real_place(p) and "," in p), None)
+        if at is not None and not any(_kind(p) == "org" for p in parts + before) and any(_kind(p) == "title" for p in parts + before[at + 1:]):
+            name, _, town = before[at].rpartition(", ")  # "HANLEY HARDWARE, Pell Grove" over "Stock Clerk", with no state to say it's a town.
+            before[at:at + 1] = [Employed(name), town]
+            self.notes.append(f"Guessed {name!r} is the employer, and {town!r} where it is. If not, change it.")
         own = self._own_work(parts, before)
         if not own and not pending and [_kind(p) for p in parts if _kind(p) != "place"] == ["title"] and self._roles_next():
             at = next(at for at, p in enumerate(parts) if _kind(p) == "title")
@@ -2019,8 +2113,10 @@ class _Experience:
             employer.own = bool(own) and orgs[0] == own
             self.found.add(("over and line" if any(p in here for p in orgs[1:]) else "over") if orgs[0] in earlier else "under" if orgs[0] in under else "line")
             said = re.search(rf"\s(?:at|@)\s+{re.escape(orgs[0])}", source)  # "Barista at Northside Coffee"
-            if _titled(orgs[0]) and not said:
-                self.notes.append(f"Guessed {orgs[0]!r} is the employer and {titles[0]!r} the title. Swap them if not. ({source})")
+            tail = titles[0].rpartition(", ")[2] if ", " in titles[0] and not isinstance(titles[0], Titled) else ""
+            if _titled(orgs[0]) and not said or not (said or own) and (_unsure_of(orgs[0], titles[0])
+                                                                       or tail and _kind(tail) == "org" and not _a_team(tail) and orgs[0] in source):
+                self._guessed(orgs[0], titles[0], source)
             elif above and above is not employer and not own and above.headed and orgs[0] in here and place in ("", above.place) and not said:
                 self.notes.append(f"Read {orgs[0]!r} as the employer of {titles[0]!r}. If it's a team at {above.name!r}, this job is "
                                   "under the wrong one.")
@@ -2028,6 +2124,9 @@ class _Experience:
             if said and isinstance(titles[0], Titled) and not _a_team(first):  # "Department Lead, Produce at Contoso"
                 self.notes.append(f"Read {str(titles[0])!r} as the title at {orgs[0]!r}. If the employer's name starts with {first!r}, change both. "
                                   f"({source})")
+            if _sure_title(titles[0]) and not _titled(orgs[0]) and not own:
+                read = [*before, *parts]
+                self.title_first = read.index(titles[0]) < read.index(orgs[0])
             employer.headed = employer.headed or orgs[0] in earlier
             if place and place not in parts:
                 employer.place = place  # It came on the employer's own line.
@@ -2053,13 +2152,18 @@ class _Experience:
                 self.notes.append(f"Took {titles[0]!r} as the title and left out {', '.join(map(repr, titles[1:]))}. ({source})")
         elif len(orgs) >= 2:
             # Two names, neither an obvious title: "Employer" on one line and "Title, dates" on the next is the common
-            # order, so the earlier one is taken as the employer.
-            employer = self._employer(orgs[0])
-            employer.headed = orgs[0] in earlier
+            # order, so the earlier one is taken as the employer where nothing says which is. A place on the line with the dates can be
+            # the title's as well, and with a title on the line below, the second is a part of the first.
+            placed = next(filter(None, (_name_at_a_place(_fields(text)) for text in pending)), "")
+            name, title = (orgs[0], orgs[1]) if self._roles_next() and self._below_is_ours() else self._guess(orgs[0], orgs[1], placed)
+            employer = self._employer(name)
+            employer.headed = name in earlier
             if place and place not in parts:
                 employer.place = place
-            self._add_role(orgs[1], place, dates, source)
-            self.notes.append(f"Guessed {orgs[0]!r} is the employer and {orgs[1]!r} the title. Swap them if not. ({source})")
+            self._add_role(title, place, dates, source)
+            self._guessed(name, title, source)
+        elif orgs and (below := self._name_below()) and self._titled_here(orgs[0], place, dates, below, source):
+            pass
         elif orgs:
             # An employer with its overall dates. Its roles come on the lines after.
             employer = self._employer(orgs[0], dates)
@@ -2071,7 +2175,28 @@ class _Experience:
             else:  # Before any role, it stands on its own, as a bullet there does, rather than being lost.
                 self._employer("").roles.append(Role("", body=[source]))
 
-    def _undated(self, pending: list[str]) -> None:
+    def _titled_here(self, name: str, place: str, dates: str, below: list[str], source: str) -> bool:
+        """Take a dated line's one name as the title and the line under it as its employer, where that's the better guess: "Phlebotomist, dates"
+        over "Quill Partners, Erie, PA". False, with nothing taken, where the name here is the employer."""
+        other = next(part for part in below if _kind(part) != "place")
+        if _titled(other):  # Only its words could be an employer's, "Thomas Cook", so only the jobs before can say it is.
+            if not self.title_first or _an_employers(name):
+                return False
+            employer = other
+        else:
+            employer, _title = self._guess(name, other, _name_at_a_place(below))
+        if employer != other:
+            return False
+        self.at += 1
+        self._employer(other)
+        self.found.add("under")
+        self._add_role(name, next((part for part in below if _kind(part) == "place"), place), dates, source)
+        self._guessed(other, name, source)
+        if extra := [part for part in below if part != other and _kind(part) != "place"]:
+            self.notes.append(f"Read {name!r} at {other!r}; also on those lines and left out: {', '.join(map(repr, extra))}. ({source})")
+        return True
+
+    def _undated(self, pending: list[str], said: bool = False) -> None:
         """Lines with no dates right before a bullet: a role whose dates are its employer's, or a role's paragraph."""
         parts = [p for text in pending for p in _fields(text)]
         place = next((p for p in parts if _kind(p) == "place"), "")
@@ -2083,6 +2208,8 @@ class _Experience:
             at = next(at for at, text in enumerate(pending) if named[0] in _fields(text))
             kept = [text for n, text in enumerate(pending) if n != at and _fields(text) != [place]]  # What was done there.
             employer.roles.append(Role(_whole_line(pending[at], (place.casefold(), employer.name.casefold())) or named[0], place, body=kept))
+            if not said and employer.name and (not _titled(named[0]) or _unsure_of(employer.name, named[0])):
+                self._guessed(employer.name, named[0], pending[at])
             return
         if self.role:
             self._keep(pending)
@@ -2254,7 +2381,7 @@ def convert(lines: list[Line], name: str = "") -> Draft:
             for line in body:
                 entry = line.text
                 if not line.bullet:
-                    dates, remainder = _dates(entry)
+                    dates, remainder = _dates(entry) if _dates_apart(entry) else ("", entry)
                     entry = ", ".join([*_entry_fields(remainder), *([dates] if dates else [])])
                 out.append(f"- {entry}")
     for row in out:

@@ -2648,7 +2648,7 @@ def marks(conn, row, job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]
     """What the page and a run say of a job from its record and not its words alone: a scam's tells, and why one past its
     closing date is still here. `job` is the row with its signals, `row` as the database has it."""
     signs, sentence = _scam(conn, row)
-    return {"scam_signs": list(signs), "scam_said": sentence,
+    return {"scam_signs": list(signs), "scam_said": sentence, "scam_sure": quality.sure(signs),
             "kept_past": kept_past(conn, row, cfg) if job["deadline_expired"] and job["status"] in NOT_SENT else ""}
 
 

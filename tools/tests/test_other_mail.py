@@ -313,6 +313,24 @@ class OnToDo(BothWays):
         store.set_status(self.conn, self.jobs[0], "rejected")
         self.assertEqual(self.listed(), [])
 
+    def test_back_a_stage_lists_again_what_the_mistake_settled(self):
+        before = self.listed()
+        self.assertEqual(len(before), 1)
+        server.apply_action(self.conn, self.jobs[0], {"action": "heard_back", "kind": "interview"}, CFG)
+        self.assertEqual(self.listed(), [])
+        server.apply_action(self.conn, self.jobs[0], {"action": "back_a_stage"}, CFG)
+        self.assertEqual([order["reply"] for order in self.listed()], [order["reply"] for order in before])
+        # An earlier press that still stands settled it, and one dismissed stays so.
+        for press in ({"action": "heard_back", "kind": "interview"}, {"action": "heard_back", "kind": "offer"}, {"action": "back_a_stage"}):
+            server.apply_action(self.conn, self.jobs[0], press, CFG)
+        self.assertEqual(self.listed(), [])
+        server.apply_action(self.conn, self.jobs[0], {"action": "back_a_stage"}, CFG)
+        self.assertEqual(len(self.listed()), 1)
+        store.dismiss_reply(self.conn, self.jobs[0], before[0]["reply"])
+        for press in ({"action": "heard_back", "kind": "interview"}, {"action": "back_a_stage"}):
+            server.apply_action(self.conn, self.jobs[0], press, CFG)
+        self.assertEqual(self.listed(), [])
+
 
 class ADepartmentsAddress(BothWays):
     DEPARTMENTS = ("applications", "application", "applicants", "humanresources", "human.resources", "hrdept", "hr-team", "resumes", "workday", "admin", "office",
