@@ -247,7 +247,8 @@ class ReplyKind(unittest.TestCase):
 
     def test_a_long_run_of_words_is_read_quickly(self):
         support.assert_linear(self, lambda size: reply_kind("", "set up a new short quick " * (size // 25)), 40_000)
-        for words in ("please ", "please to and send ", "can you ", "your ", "optional ", "we need ", "a", "if any ", "questions? ", ", "):
+        for words in ("please ", "please to and send ", "can you ", "your ", "optional ", "we need ", "a", "if any ", "questions? ", ", ", "click here to ",
+                      "to complete the ", "you have not ", "not go without ", "can't review ", "are you a ", "let us know ", "is your ", "link "):
             with self.subTest(words=words):
                 support.assert_linear(self, lambda size, words=words: reply_kind("", "We received your application. " + words * (size // len(words))), 40_000)
 
