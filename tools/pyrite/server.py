@@ -403,6 +403,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["on_work_record"] = job["can_remove"] and worksearch.goes_with(conn, cfg, job_id)
     job["can_go_back"] = job["status"] in tracking.AFTER_REPLY
     job["can_unsend"] = tracking.undo_takes_applied(conn, get_job(conn, job_id))
+    job["last_move"] = tracking.last_move(get_job(conn, job_id))
     job["pay_editable"] = job["added_by_you"] or tracking.pay_is_yours(conn, store.get_job(conn, job_id))
     job["text_editable"] = job["added_by_you"] or tracking.text_is_yours(conn, store.get_job(conn, job_id))
     # Interview rounds and the people on it, once it's sent (interviews.py).
@@ -564,7 +565,7 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], p
     if not isinstance(action, str):
         raise ValueError(f"Unknown action {action!r}")
     if action == "status" and body.get("status") == "applied":
-        _record_sent(conn, job_id, body, cfg)
+        return {"move": _record_sent(conn, job_id, body, cfg)}
     elif action in UNDOABLE:
         if "stage" in body:
             # The write lock, held to the commit, so nothing moves the job between this look at it and the change.
@@ -574,12 +575,16 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], p
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg, pick)
         _not_from_behind(was, get_job(conn, job_id)["status"], body)
-        tracking.keep_undo(conn, job_id, before)
+        return {"move": tracking.keep_undo(conn, job_id, before)}
     elif action == "edit_draft":
         return {"draft_hash": drafts.save(conn, cfg, job_id, body)["draft_hash"]}
-    else:
-        return _apply_action(conn, job_id, body, cfg) or {}
-    return {}
+    answer = _apply_action(conn, job_id, body, cfg) or {}
+    fields = body.get("fields")
+    if (action == "edit" and isinstance(fields, dict) and "applied_on" in fields) \
+            or (action == "add_round" and tracking.undo_takes_round(get_job(conn, job_id))):
+        # A day put right has an Undo of its own, and the round asked for after Interview goes with that move's.
+        answer["move"] = tracking.last_move(get_job(conn, job_id))
+    return answer
 
 
 def _not_from_behind(job, to: str, body: dict[str, Any]) -> None:
@@ -591,6 +596,9 @@ def _not_from_behind(job, to: str, body: dict[str, Any]) -> None:
     if stage not in store.STATUSES:
         raise ValueError("The stage as the page showed it should be one a job can be at.")
     was = job["status"]
+    # Got a reply on a job that's further on logs nothing, so it isn't said to have.
+    if was != stage and body.get("action") == "heard_back" and body.get("kind") == "reply" and was in ("interviewing", "offer"):
+        to = HEARD_BACK["reply"]
     if was in (stage, to):
         return
     back = was in ACTIVE and to in ACTIVE and ACTIVE.index(to) < ACTIVE.index(was)
@@ -605,7 +613,7 @@ def _numbers(value: Any) -> bool:
     return isinstance(value, list) and bool(value) and all(type(each) is int for each in value)
 
 
-def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
+def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> int | None:
     """I applied: keep the documents as what was sent, only while nothing is writing them and, when the page says which
     draft and verdict it showed, only if they're still those (#645, #667). Nothing can start on the draft until it's
     recorded."""
@@ -618,11 +626,12 @@ def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
             answers.record_as_shown(job, body.get("keep"))
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg)
-        tracking.keep_undo(conn, job_id, before)
+        move = tracking.keep_undo(conn, job_id, before)
     except BaseException:
         conn.rollback()
         raise
     conn.commit()
+    return move
 
 
 def _as_seen(job: dict[str, Any], body: dict[str, Any], cfg: dict[str, Any]) -> None:
@@ -749,7 +758,10 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         else:
             interviews.delete_person(conn, job_id, which)
     elif action == "undo":
-        tracking.undo(conn, job_id)
+        move = body.get("move")
+        if move is not None and (not isinstance(move, int) or isinstance(move, bool)):
+            raise ValueError("Say which move to take back.")
+        tracking.undo(conn, job_id, move)
     elif action == "back_a_stage":
         tracking.back_a_stage(conn, job_id, follow_up)
     elif action == "edit":

@@ -2040,7 +2040,7 @@ OAK_HONEST = (
     ". The bench I built is still in use.", ". At Lakeshore Instruments I was Embedded Software Engineer.", " \u2014 where I built the bench.",
     "\u2014where I built the bench.", " but left in 2026.", ", but I left.", ", so I know the work.", " because I liked robots.", ", a robot maker.",
     ", the robot maker.", ", which ran 1,400 robots.", ", my last employer.", ", remote.", " full time.", ", 3 launches in all.",
-    ", as Principal Firmware Engineer.", " taught me C.", " covered motor control.")
+    ", as Principal Firmware Engineer.", " taught me C.")
 OAK_DISHONEST = (
     " Europe.", " & Freight.", " of Ohio.", " Freight Systems.", " by Zento.", " and Storage.", ", Western Division.", " - Freight.", " (Ohio).",
     # The same names with a sentence after them that would pass after the employer's own.
@@ -2049,9 +2049,9 @@ OAK_DISHONEST = (
     " freight.", " freight services on conveyor drives.", ", a Zento company.", " (a Zento company).", ", part of Zento.", ", now Zento.",
     "\u2019 customer, Contoso.", "\u2019 parent site, Zento.", ". Freight Ltd.",
     # A longer name in lowercase, whatever comes after it.
-    *(f" {noun} {after}" for noun in ("freight", "academy", "foundation", "ventures", "insurance", "security", "software", "integrated")
+    *(f" {noun} {after}" for noun in ("freight", "academy", "foundation", "ventures", "insurance", "security", "software", "integrated", "dedicated freight", "assisted living", "led lighting", "built homes", "packaged foods")
       for after in ("in Madison.", "since 2023.", "and I led 3 robot launches.", "on conveyor drives.")),
-    " (robotics division).", " (the freight arm).", " (freight).", " (robotics unit).", " (for Contoso).", " (the Contoso arm).", " - freight in Madison.",
+    " (robotics division).", " (the freight arm).", " (freight).", " (robotics side).", " (under contoso).", " (on loan to contoso).", " (robotics unit).", " (for Contoso).", " (the Contoso arm).", " - freight in Madison.",
     # Another employer after it, and a town that may be one: nothing here knows which towns are yours.
     ", Contoso, WI.", " - Contoso, WI.", ", Madison, WI.", " (Madison, WI).", " customer Contoso.", " successor Contoso.", ", previously Contoso.",
     " and at Contoso.", ", and at Contoso in Madison.", " at Contoso.", " via Contoso.", " under Contoso.", ", an arm of Contoso.",

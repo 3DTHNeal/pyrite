@@ -348,10 +348,42 @@ class FromAnOlderPage(Dated):
                 self.press(job, None, **body)
                 self.assertNotEqual(store.get_job(self.conn, job)["status"], now[-1])
 
+    def test_a_reply_it_wouldnt_log_isnt_said_to_be(self):
+        job = self.at("applied", "offer")
+        with self.assertRaisesRegex(server.settings.Conflict, "at Offer now"):
+            self.press(job, "applied", action="heard_back", kind="reply")
+        self.press(job, "offer", action="heard_back", kind="reply")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "offer")
+
+    def test_undo_takes_back_the_move_it_was_offered_for_and_no_later_one(self):
+        """Undo I applied, in a panel left open, took off the interview another window had logged since."""
+        job = self.at("shortlisted")
+        applied = server.apply_action(self.conn, job, {"action": "applied_without_draft"}, CFG)["move"]
+        heard = server.apply_action(self.conn, job, {"action": "heard_back", "kind": "interview"}, CFG)["move"]
+        added = server.apply_action(self.conn, job, {"action": "add_round", "fields": {"at": date.today().isoformat(), "kind": "technical"}}, CFG)["move"]
+        self.assertEqual(added, heard)  # The day asked for after Interview goes with it.
+        kept = self.as_kept(job)
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            server.apply_action(self.conn, job, {"action": "undo", "move": applied}, CFG)
+        self.assertEqual(self.as_kept(job), kept)
+        # Pressed again elsewhere it moves nothing, so there's no move of its own to name.
+        self.assertIsNone(server.apply_action(self.conn, job, {"action": "heard_back", "kind": "interview"}, CFG)["move"])
+        server.apply_action(self.conn, job, {"action": "undo", "move": heard}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+        with self.assertRaisesRegex(ValueError, "Say which move"):
+            server.apply_action(self.conn, job, {"action": "undo", "move": "1"}, CFG)
+
+    def test_the_undo_of_a_day_put_right_names_itself(self):
+        job = self.at("shortlisted")
+        server.apply_action(self.conn, job, {"action": "applied_without_draft"}, CFG)
+        day = (date.today() - timedelta(days=2)).isoformat()
+        move = server.apply_action(self.conn, job, {"action": "edit", "fields": {"applied_on": day}}, CFG)["move"]
+        server.apply_action(self.conn, job, {"action": "undo", "move": move}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["applied_day"], date.today().isoformat())
+
     def test_one_that_loses_nothing_goes_through_from_an_older_page_too(self):
         for stage, now, body, then in (
                 ("applied", ("applied", "responded"), {"action": "heard_back", "kind": "interview"}, "interviewing"),
-                ("applied", ("applied", "interviewing"), {"action": "heard_back", "kind": "reply"}, "interviewing"),
                 ("applied", ("applied", "offer"), {"action": "heard_back", "kind": "offer"}, "offer"),
                 ("applied", ("applied", "interviewing"), {"action": "heard_back", "kind": "rejected"}, "rejected"),
                 ("applied", ("applied", "offer"), {"action": "status", "status": "withdrawn"}, "withdrawn"),

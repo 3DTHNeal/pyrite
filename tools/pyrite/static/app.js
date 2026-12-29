@@ -476,6 +476,10 @@ function movesTo(job, body) {
   return "";
 }
 
+// Which move this window last made of each job, as the server named it, for its Undo to take back that one and not one
+// another window has made since.
+const moveMade = new Map();
+
 // Sends one action for a job. One that moves it to another stage moves it on the page as soon as the server has done
 // it, since the state that says so takes seconds to come: until then the job stayed where it was, and I applied or
 // Got a reply looked as if it had done nothing. `stage` is the status the button's own page showed, which every button
@@ -484,6 +488,7 @@ async function jobAction(id, body, stage = null) {
   const job = state && state.jobs.find((j) => j.id === id);
   const status = job ? movesTo(job, body) : "";
   const answer = await sendAction(id, stage ? { ...body, stage } : body);
+  if (answer && "move" in answer) moveMade.set(id, answer.move);
   if (status) moveNow(id, status, body.date || (body.action === "status" && job.kept_on) || "");
   else settleNow(id, body);
   return answer;
@@ -4837,7 +4842,7 @@ async function moveWithUndo(job, body) {
 
 // Takes back the last move, with the round added in answer to Interview, and drops the question it asked.
 async function undoMove(id) {
-  await api(`/api/job/${id}/action`, { action: "undo" });
+  await api(`/api/job/${id}/action`, { action: "undo", move: moveMade.get(id) });
   if (roundAsked !== id) return;
   roundAsked = null;
   forgetDraft(id, ROUND_BOXES);
@@ -4871,7 +4876,7 @@ async function undoApplied(job) {
     title.focus();
   };
   try {
-    await act(job.id, { action: "undo" }, [], { shown, landed: () => toast(said) });
+    await act(job.id, { action: "undo", move: job.last_move }, [], { shown, landed: () => toast(said) });
   } catch (err) {
     if (err.status) await showWhatChanged(job.id);  // The server won't take it now, so the panel doesn't go on offering it.
     panelRefused("Couldn't undo that", err.message, job.id);
@@ -4983,7 +4988,7 @@ function showAppliedForm(job, noteEl) {
       if (!refusedElsewhere(job.id, err.message, error)) error.textContent = err.message;
       return;
     }
-    toast(`${job.company}: ${job.title} is recorded as sent.`, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
+    toast(`${job.company}: ${job.title} is recorded as sent.`, () => undoMove(job.id));
   } }, "Record it");
   fill(box, h("strong", {}, "I applied without a draft"),
     h("p", { class: "muted" }, `Records that you applied to ${job.company} another way, such as through a referral or with a resume of your own. `
@@ -5264,13 +5269,13 @@ async function triageNow(job, action, fromPanel, note, left = null) {
     });
   } else if (action === "gone") {
     toast(`Closed ${job.company}: ${job.title}, since its posting is gone. It isn't counted as a pass.`, async () => {
-      await api(`/api/job/${job.id}/action`, { action: "undo" });
+      await undoMove(job.id);
       moveNow(job.id, before);
     });
   } else {
     // Tailor on a draft already in line only moves it up, which isn't worth an Undo.
     toast(`${job.company}: ${job.title} is queued for tailoring.`, ["new", "passed", "closed"].includes(before)
-      ? () => api(`/api/job/${job.id}/action`, { action: "undo" }) : null);
+      ? () => undoMove(job.id) : null);
   }
   if (left) left();
   if (navAdvance) nav = nav.filter((id) => id !== job.id);

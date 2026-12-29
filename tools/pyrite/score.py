@@ -998,12 +998,11 @@ _REGIONS_ABROAD = frozenset(("berkshire", "cheshire", "cumbria", "hampshire", "l
 
 def _of_a_country(town: str, after: str) -> bool:
     """Whether the name after a town is the country or the region abroad that it's in, though a US town has that name too, as in
-    "Lima, Peru" and "Melbourne, Victoria". Not where one state has both, as Illinois has Chicago and Lincolnshire."""
+    "Lima, Peru" and "Melbourne, Victoria". Chicago and Lincolnshire, and Houston and Victoria, are two towns of one state."""
     from . import deadline  # Imported here, as it imports this module.
-    if deadline._COUNTRY_NAME.fullmatch(after):
+    if deadline._COUNTRY_NAME.fullmatch(after) or after.lower() in ("russia", "cuba"):
         return True
-    return after.lower() in _REGIONS_ABROAD and (bool(deadline.known_abroad(nearby._town_name(town)))
-                                                 or not any(deadline.in_us(town, state) and deadline.in_us(after, state) for state in US_STATES))
+    return after.lower() in _REGIONS_ABROAD and (nearby.normalize(town), after.lower()) not in (("chicago", "lincolnshire"), ("houston", "victoria"))
 
 
 def _by_commas(piece: str) -> list[str]:

@@ -449,7 +449,7 @@ class ManyProspects(Browsing):
 
 class AfterTheReply(Browsing):
     def test_a_round_and_a_person_go_on_the_job_and_the_round_is_the_next_step(self):
-        job = self.job_at("interviewing")
+        job, next_year = self.job_at("interviewing"), date.today().year + 1
         self.conn.execute("UPDATE jobs SET next_action = 'Follow up' WHERE id = ?", (job,))
         self.conn.commit()
 
@@ -459,7 +459,7 @@ class AfterTheReply(Browsing):
             page.wait_for_selector("#drawer:not([hidden]) .job-number")
             page.click("#drawer [role=tab]:text-is('Overview')")
             page.click("#drawer .add-round summary")
-            page.fill("#drawer .add-round input[type=date]", "2099-01-05")
+            page.fill("#drawer .add-round input[type=date]", f"{next_year}-01-05")
             page.fill("#drawer .add-round input[type=time]", "14:30")
             page.select_option("#drawer .add-round select", "onsite")
             page.fill("#drawer .add-round input[placeholder^='With whom']", "the firmware team")
@@ -483,7 +483,7 @@ class AfterTheReply(Browsing):
 
         step, ics = self.browse(look)
         self.assertEqual(step, "Onsite with the firmware team, 2:30 PM")
-        self.assertIn("DTSTART:20990105T143000", ics)
+        self.assertIn(f"DTSTART:{next_year}0105T143000", ics)
         from pyrite import interviews
         added = [r for r in interviews.rounds(self.conn, job) if r["with_whom"] == "the firmware team"]
         self.assertEqual([r["notes"] for r in added], ["Asked about bootloaders."])

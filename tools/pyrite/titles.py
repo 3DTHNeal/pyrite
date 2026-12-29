@@ -3017,13 +3017,12 @@ _STOPS = r"(?=[ ]*(?:$|[.,;:!?)]))"
 # What says no more of the name, before anything in _FOLLOWS.
 _HOW = r"(?:remote|remotely|briefly|directly|contract|full[- ]time|part[- ]time|today|again|too|alone|twice)(?!\w)"
 _SPAN = rf"(?:since[ ]|from[ ])?{_DATE_SAID}(?:[ ]?(?:[-–—]|to|until)[ ]?(?:{_DATE_SAID}|present|now|today))?"
-_ASIDE = (rf"(?:[ ]\((?:{_HOW}|{_SPAN}|(?!(?:[\w'’,-]+[ ]){{0,7}}?{_ANOTHER})(?:(?:the|an?)[ ])?{_LOWER}(?:,?[ ]{_LOWER}){{1,7}})\)"
+_ASIDE = (rf"(?:[ ]\((?:{_HOW}|{_SPAN}|(?!under[ ]|via[ ]|on[ ]loan|(?:[\w'’,-]+[ ]){{0,7}}?(?:{_ANOTHER}|side(?!\w)))"
+          rf"(?:(?:the|an?)[ ])?{_LOWER}(?:,?[ ]{_LOWER}){{1,7}})\)"
           rf"|,?[ ](?!contract){_HOW})")
-# Words that end in "-ed" and go on with a name, "NB Robotics integrated", and not with a sentence, "NB Robotics covered".
-_JOINED_ON = (r"(?:integrated|(?:re)?united|combined|advanced|applied|allied|associated|affiliated|certified|limited|unlimited|incorporated"
-              r"|consolidated|federated|amalgamated|unified|connected|shared|trusted|licensed|registered|chartered|branded|based|renamed|rebranded|acquired|merged|owned|named|called|managed"
-              r"|speed|breed|embed)(?!\w)")
-_SAID_OF_IT = (rf"(?:was|is|has|had|ran|led|built|gave|taught|made|meant|grew|began|kept|let|paid|took|(?!{_JOINED_ON})[a-z]{{3,20}}ed)[ ]"
+# What a sentence says of the job next. No word in "-ed" is here, nor "led" or "built": "NB Robotics dedicated freight" and "NB
+# Robotics led lighting" are longer names.
+_SAID_OF_IT = (rf"(?:was|is|has|had|ran|gave|taught|made|meant|grew|began|kept|let|paid|took)[ ]"
                rf"(?!{_ON_A_NAME}|(?:[a-z]+[ ])?(?:to|by|into|under|with|as|for|at)[ ][A-Z])(?:[a-z]|\d)")
 _NEXT_PHRASE = (
     rf",?[ ](?:where|while|when|because)[ ](?:[a-z]|{_PRONOUN}|[A-Z][\w+#]*[ ][a-z])"

@@ -459,13 +459,14 @@ def _marks(conn, job) -> dict[str, Any]:
     return {"job": job["posting_closed_at"], "listings": [list(row) for row in rows]}
 
 
-def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
-    """Keep what `before_change` saw, if the button changed the job, along with the status it left it at."""
+def keep_undo(conn, job_id: int, before: dict[str, Any]) -> int | None:
+    """Keep what `before_change` saw, if the button changed the job, along with the status it left it at. Answers which
+    move it was, for Undo to name (`last_move`), or None where nothing moved."""
     job = get_job(conn, job_id)
     if all(job[key] == value for key, value in before["fields"].items()):
         # Nothing moved, as when a stale second tab presses what the first already did, so the last change is still
         # the one Undo takes back, and the tab that made it can still undo it.
-        return
+        return None
     after = {key: job[key] for key in UNDO_FIELDS}
     before = {**before}
     # Kept only where the button changed them, as Posting is gone and Reopen do: a board check marks a posting down too,
@@ -476,6 +477,13 @@ def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
     if had and job["sent_files"]:
         before["sent"] = store.sent_after(job, had)
     conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps({**before, "after": after, "to": job["status"]}), job_id))
+    return int(before["event"])
+
+
+def last_move(job) -> int | None:
+    """Which move Undo would take back: the timeline's last line before it, which no other move of a job has."""
+    kept = _kept(job)
+    return int(kept["event"]) if kept else None
 
 
 def _kept(job) -> dict[str, Any] | None:
@@ -555,13 +563,16 @@ def _instead(job) -> str:
     return "" if job["status"] in (*store.ACTIVE, "passed") else " Use Reopen to move it."
 
 
-def undo(conn, job_id: int) -> str:
+def undo(conn, job_id: int, move: int | None = None) -> str:
     """Take back the last status button's change, if nothing has moved the job since and it was a few minutes ago at
-    most. Answers the status it went back to. Undo of I applied commits, since only then can its copies go."""
+    most. `move` is the one the page offered to take back, so one another window made since stays, with its own Undo.
+    Answers the status it went back to. Undo of I applied commits, since only then can its copies go."""
     job = get_job(conn, job_id)
     kept = _kept(job)
     if kept is None:
         raise ValueError(f"Nothing to undo on this job.{_instead(job)}")
+    if move is not None and move != last_move(job):
+        raise ValueError(f"This job has changed since, so that can't be undone.{_instead(job)}")
     # A round added with the move that has notes or another time by now holds words of yours, so it isn't taken off.
     added = kept.get("rounds") or []
     if _moved_since(job, kept) or any(row not in interviews.rounds(conn, job_id) for row in added):

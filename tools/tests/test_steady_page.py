@@ -229,6 +229,39 @@ class MovedInAnotherWindow(Steady):
         self.assertEqual(said.strip(), f"Halcyon {self.BEHIND}")
         self.assertEqual(self.status(job), "offer")
 
+    def test_undo_i_applied_leaves_what_another_window_logged_since(self):
+        self.clear()
+        job = self.jobs("shortlisted", count=2)[0]
+        server.apply_action(self.conn, job, {"action": "applied_without_draft"}, CFG)
+        self.conn.commit()
+
+        def look(page):
+            self.up(page)
+            page.evaluate("(id) => openJob(id)", job)
+            page.wait_for_selector("#drawer .job-actions summary")
+            server.apply_action(self.conn, job, {"action": "heard_back", "kind": "interview"}, CFG)
+            self.conn.commit()
+            self.press(page, "#drawer", "Undo I applied")
+            page.wait_for_function("() => document.querySelector('#refresh-error').innerText.includes('changed since')")
+        self.browse(look, "#pipeline/waiting")
+        self.assertEqual(self.status(job), "interviewing")
+
+    def test_undo_in_a_message_leaves_another_windows_move(self):
+        self.clear()
+        job = self.jobs("applied", count=2, applied_at="2026-12-01T12:00:00+00:00", applied_day="2026-12-01")[0]
+
+        def look(page):
+            self.up(page)
+            page.click(f"[aria-controls='waiting-status-{job}']")
+            self.press(page, f"#waiting-status-{job}", "Got a reply")
+            page.wait_for_selector("#toast button:text-is('Undo')")
+            server.apply_action(self.conn, job, {"action": "heard_back", "kind": "offer"}, CFG)
+            self.conn.commit()
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_function("() => document.querySelector('#toast').innerText.includes('changed since')")
+        self.browse(look, "#pipeline/waiting")
+        self.assertEqual(self.status(job), "offer")
+
     def test_in_its_panel_too(self):
         def look(page, job, move):
             page.evaluate("(id) => openJob(id)", job)
