@@ -54,6 +54,13 @@ FULL_DATE = re.compile(_full_date("sep") + r"(?!\d)")
 DATES = re.compile(rf"(?P<start>{_end('from_sep')})\s*(?:[–—-]|\bto\b|\buntil\b)\s*"
                    rf"(?P<end>{_end('to_sep')}|present|current|now|today)\b",
                    re.I)
+# The same with a word before each end, as a form has it: "From: June 2022 To: Present", "Start Date: 06/2022  End Date: 05/2023".
+_FROM = r"\b(?:from|start(?:\s+date)?|started|date\s+started)\s*:\s*"
+_UNTIL = r"\b(?:to|until|end(?:\s+date)?|ended|date\s+ended)\s*:?\s*"
+LABELLED_DATES = re.compile(rf"{_FROM}(?P<start>{_end('from_sep')})[\s,;|–—-]*{_UNTIL}(?P<end>{_end('to_sep')}|present|current|now|today)\b", re.I)
+LABELLED_START = re.compile(rf"\s*{_FROM}{_end('sep')}\s*", re.I)
+FORM_LABEL = re.compile(r"\s*(?:employer|company|organi[sz]ation|position|job\s+title|title|role)\s*:\s+(?=\S)", re.I)
+DATES_LABEL = re.compile(r"\b(?:dates?(?:\s+(?:of\s+employment|employed|worked))?|employed|from)\s*:\s*(?=\S)", re.I)
 # A bullet's mark as extractors give it: the usual glyphs, Symbol-font private-use ones, and "o" from Word's lists.
 BULLET_MARK = re.compile(r"^(?:[•●▪■◦○◆◇➢➤►▸✓✔‣⁃∙·*\-–]|o(?=\s))\s*")
 LONE_MARK = re.compile(r"^(?:[•●▪■◦○◆◇➢➤►▸✓✔‣⁃∙·*\-–]|o)$")
@@ -1208,8 +1215,8 @@ def _section(text: str, styled: bool = False, in_experience: bool = False) -> st
         return words if not words.isupper() else words.capitalize()
     if not words or len(words.split()) > 5 or re.search(r"\d", words) or DATES.search(words):
         return None
-    if styled or (words.isupper() and len(words) > 3 and not in_experience):
-        return words.capitalize() if words.isupper() else words
+    if styled or (words.isupper() and len(words) > 3 and not in_experience) or text.isupper() and resumelist.set_aside(words):
+        return words.capitalize() if text.isupper() else words
     return None
 
 
@@ -1273,7 +1280,8 @@ def _parts_of_jobs(lines: list[Line]) -> set[int]:
     what's under it. One with a job right under it, or with none before the next section, is a section."""
     parts: set[int] = set()
     for at in reversed(range(len(lines))):  # From the end, since one with another such word after it goes by that one.
-        if " ".join(lines[at].text.strip().rstrip(":").lower().replace("&", "and").split()) not in IN_A_JOB:
+        if (" ".join(lines[at].text.strip().rstrip(":").lower().replace("&", "and").split()) not in IN_A_JOB
+                and not (lines[at].text.isupper() and resumelist.set_aside(lines[at].text))):
             continue
         big = lines[at].heading or lines[at].text.isupper()
         end = next((n for n in range(at + 1, len(lines)) if _section(lines[n].text, lines[n].heading, in_experience=not big)
@@ -1338,12 +1346,19 @@ def _when(text: str) -> str:
     return text
 
 
+# How long a job was, right after its dates, which say it already: "· 2 yrs 9 mos", "(2 years)".
+_LENGTH = r"\d{1,2}(?:\.\d)?\+?\s*(?:years?|yrs?|months?|mos?)\b\.?"
+HOW_LONG = re.compile(rf"\s*(?:[·•|,–—-]\s*{_LENGTH}(?:(?:\s*,|\s+and)?\s*{_LENGTH})?(?=\s*(?:$|[·•|,)]))|\(\s*{_LENGTH}(?:(?:\s*,|"
+                      rf"\s+and)?\s*{_LENGTH})?\s*\))", re.I)
+
+
 def _dates(text: str) -> tuple[str, str]:
     """The line's date range written as "Jan 2020 – Present", and the line without it."""
     found = DATES.search(text)
     if not found:
         return "", text
-    rest = (text[:found.start()] + " | " + text[found.end():])
+    long = HOW_LONG.match(text, found.end())
+    rest = (text[:found.start()] + " | " + text[long.end() if long else found.end():])
     rest = re.sub(r"\(\s*\|\s*\)|\[\s*\|\s*\]", " | ", rest)
     return f"{_when(found['start'])}{DATE_SEP}{_when(found['end'])}", rest
 
@@ -1631,6 +1646,12 @@ LOOSE_DATE = re.compile(r"(?:\b(?:19|20)\d{2}|\d{1,2}/\d{2}|\b\d{4}\s*[–—-]\
                         r"(?:[–—-]|\bto)\s*(?:present|current|now|today|ongoing|date))\W*$", re.I)
 
 
+# What a line says of the job over it, by a label of its own: "Supervisor: Dana Lee".
+OF_THE_JOB = re.compile(r"\s*(?:(?:immediate|direct)\s+)?(?:supervisors?|managers?|report(?:s|ed|ing)\s+to|references?|contact|reason\s+for\s+leaving|"
+                        r"salary|pay|duties|responsibilities|"
+                        r"hours?(?:\s+(?:per|a)\s+week)?)\s*:\s*\S", re.I)
+
+
 class _Experience:
     """Employers and roles read from an Experience section, line by line."""
 
@@ -1874,6 +1895,9 @@ class _Experience:
             if self.role and not (self.role.place or self.role.body or self.pending) and PLACE.match(line.text) and _real_place(line.text):
                 self.role.place = line.text  # The town, on a line of its own under the job.
                 return
+            if self.role and self.role.title and not self.pending and OF_THE_JOB.match(line.text):
+                self.role.body.append(line.text)  # Whatever title is in it, it's no next job's.
+                return
             self.pending.append(line.text)  # The next line settles what it is: an employer, a title or a paragraph.
             return
         above, alone = self.role, not _fields(rest)
@@ -2097,8 +2121,28 @@ def _role_line(title: str, place: str, dates: str) -> str:
     return f"{head} | {dates}" if dates else head
 
 
+def _with_plain_dates(lines: list[Line]) -> list[Line]:
+    """The lines with a form's dates written as any others are: "From: June 2022 To: Present" on one line or on two."""
+    out: list[Line] = []
+    a_form = False
+    for line in lines:
+        both = replace(line, text=f"{out[-1].text} {line.text}", gap=out[-1].gap) if out and LABELLED_START.fullmatch(out[-1].text) else line
+        found = LABELLED_DATES.search(both.text)
+        if found:
+            if both is not line:
+                out.pop()
+            a_form = True
+            line = replace(both, text=f"{both.text[:found.start()]}{found['start']} – {found['end']}{both.text[found.end():]}", rows=())
+        elif (dated := DATES.search(line.text)) and (label := DATES_LABEL.search(line.text, 0, dated.end())) and label.end() == dated.start():
+            line = replace(line, text=line.text[:label.start()] + line.text[label.end():])
+        out.append(line)
+    # Such a form names the rest the same way, "Employer: Contoso", and a job is read by what it's called.
+    return [line if line.bullet else replace(line, text=FORM_LABEL.sub("", line.text, count=1)) for line in out] if a_form else out
+
+
 def convert(lines: list[Line], name: str = "") -> Draft:
     """Pyrite's Markdown form of a resume, read from its lines. `name` is [candidate] name, used to find the name line."""
+    lines = _with_plain_dates(lines)
     notes: list[str] = []
     header: list[Line] = []
     sections: list[tuple[str, list[Line]]] = []
