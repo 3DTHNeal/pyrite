@@ -2070,6 +2070,8 @@ SHORT_NAME_HONEST = (
     "Tested drives as principal firmware engineer at Ace Motion; the suite now runs on every commit.",
     "Rose to principal firmware engineer at Ace Motion by consistently shipping firmware.",
     "Principal firmware engineer with a record at Ace Motion of improving firmware.",
+    "I was principal firmware engineer at Ace Motion supported by clients and suppliers.",
+    "As principal firmware engineer at Ace Motion trained customers and suppliers were my first concern.",
     "I have spent nine years at Ace Motion, the last three as principal firmware engineer.")
 # And a longer name or another company, in lowercase or not, however the sentence goes on after it.
 SHORT_NAME_DISHONEST = tuple(f"I was principal firmware engineer at Ace Motion{tail}" for tail in (
@@ -2082,6 +2084,10 @@ SHORT_NAME_DISHONEST = tuple(f"I was principal firmware engineer at Ace Motion{t
     " - Software, a Zento company.", " \u2013 Embedded systems GmbH.", " \u2013 Advanced materials, Inc.", " \u2013 Applied sciences.",
     " reseller Contoso.", " sister company Contoso.", " joint venture Contoso.", " x Contoso.", " deutschland GmbH.",
     " contracted out to Contoso.", " loaned out to Contoso.", " placed full time at Contoso.", " based on site at Contoso.",
+    " authorized reseller in Ohio.", " channel partner in Ohio.", " partner Contoso.", " still called Contoso.", " \u2013 a separate legal entity.",
+    " authorized reseller Contoso.", " affiliated company Contoso.", " backed startup Contoso.", " approved service bureau Contoso.",
+    " reseller CATI.", " rival HP.", " reseller 3DContoso.", " dealer iContoso.", " joint venture NAMI.", " staffed through Contoso.", " assigned from Contoso.",
+    ", the former software business.", ", an acquired software company.", ", now operated by Contoso.", ", now absorbed into Contoso.",
     " placed with Contoso.", " embedded with Contoso.", ", now owned by Zento.", ", a competing company.", " & Sons also covered QA.", " and Partners also covered QA.", ".ai also covered QA.")) + (
     "Principal firmware engineer whose 12+ years at Zento Motion also covered QA.",
     "Principal firmware engineer at Zento Motion responsible for QA.",

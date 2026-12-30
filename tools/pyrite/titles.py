@@ -3023,10 +3023,12 @@ _STOPS = r"(?=[ ]*(?:$|[.,;:!?)]))"
 # What says no more of the name, before anything in _FOLLOWS.
 _HOW = r"(?:remote|remotely|briefly|directly|contract|full[- ]time|part[- ]time|today|again|too|alone|twice)(?!\w)"
 _SPAN = rf"(?:since[ ]|from[ ])?{_DATE_SAID}(?:[ ]?(?:[-–—]|to|until)[ ]?(?:{_DATE_SAID}|present|now|today))?"
+_OTHER_KIND = (r"(?:sister|affiliated|acquiring|rival|competing|unrelated|portfolio|partner|related|separate|different|new|other|spun|spun-?off"
+               r"|former|acquired|sold)(?!\w)")
 # What a company does, said of it: "a 3D printing company", not "a sister company" or "a Zento company".
 _A_COMPANY = (rf"(?:the|an?)[ ](?:(?!{_ANOTHER}"
-              rf"|(?:sister|affiliated|acquiring|rival|competing|unrelated|portfolio|partner|related|separate|different|new|other|spun-?off)(?!\w)){_LOWER}[ ])"
-              r"{1,5}(?:company|firm|business)(?!\w)")
+              rf"|{_OTHER_KIND}){_LOWER}[ ])"
+              r"{1,5}(?:company|firm)(?!\w)")
 _ASIDE = (rf"(?:[ ]\((?:{_HOW}|{_SPAN}|{_A_COMPANY}|(?!under[ ]|via[ ]|on[ ]loan|(?:[\w'’,-]+[ ]){{0,7}}?(?:{_ANOTHER}|side(?!\w)))"
           rf"(?:(?:the|an?)[ ])?{_LOWER}(?:,?[ ]{_LOWER}){{1,7}})\)"
           rf"|,?[ ](?!contract){_HOW})")
@@ -3066,9 +3068,17 @@ _TRADE_NOUNS = (r"(?i:freight|logistics|foods?|homes?|health|healthcare|medical|
 # - one that says a name changed, or a job for someone else, before a capital: "previously Contoso", "contracted to Contoso";
 _RENAMED = r"(?:previously|once|renamed|rebranded|alias|dba|aka|acquired|bought|merged)[ ](?:as[ ]|by[ ]|with[ ]|into[ ])?[A-Z]"
 _ROLE_SAID = rf"(?:[A-Z][\w&-]*[ ]+){{0,4}}(?i:{'|'.join(sorted(ROLE_NOUNS))})(?!\w)"
-_FOR_ANOTHER = (r"(?!(?:responsible|accountable)[ ])[a-z][\w'’-]*[ ](?:(?:out|over|on[ -]?site|full[ -]time|part[ -]time|services)[ ])?"
+_FOR_ANOTHER = (r"(?:hired|assigned|supplied|staffed|loaned|borrowed)[ ](?:through|from)[ ][A-Z]"
+                r"|(?!(?:responsible|accountable)[ ])[a-z][\w'’-]*[ ](?:(?:out|over|on[ -]?site|full[ -]time|part[ -]time|services)[ ])?"
                 rf"(?:for|to|at|by|via|under)[ ](?!{_ROLE_SAID})[A-Z]|(?:placed|embedded|seconded|contracted|merged)[ ](?:with|into)[ ][A-Z]")
 # - a word before another company's name: "NB Robotics reseller Contoso", "NB Robotics sister company Contoso".
+# A word for such a company says so after "authorized" or "backed" too, and before a name written any way: "dealer iRobot".
+_RELATED = (r"(?:re-?sellers?|dealers?|distributors?|rivals?|competitors?|affiliates?|licensees?|integrators?|bureaus?|ventures?|start-?ups?"
+            r"|spin-?(?:offs?|outs?)|offshoots?|compan(?:y|ies)|subsidiar(?:y|ies)|customers?|clients?|suppliers?|vendors?|contractors?|labs?"
+            r"|partners?|neighbou?rs?|consortium|acquirer|acquisition|franchisees?)")
+_RELATION = (rf"(?:(?:(?!(?:the|an?|my|our|its|not|no)[ ])[a-z][a-z'’-]*[ ]){{0,2}}{_RELATED}[ ](?!{_ROLE_SAID})(?:[A-Z]|\d\w*[A-Z]|[a-z]+[A-Z])"
+             rf"|(?:authorized|licensed|approved|branded|affiliated|channel|integration|service|parts|joint)[ ](?:[a-z]+[ ])?{_RELATED}(?!\w)"
+             r"|(?:once|first|just|still|until recently|also)[ ](?:called|renamed|named)[ ][A-Z])")
 _BEFORE_ANOTHER = rf"[a-z][a-z'’-]*[ ](?:[a-z][a-z'’-]*[ ])?(?!{_ROLE_SAID})(?:[A-Z][a-z]|(?i:{_LEGAL_WORDS})(?!\w))"
 # - or a word that isn't a verb, an adverb or the like, where the clause ends or a phrase starts right after it, as after a
 #   noun: "NB Robotics widgets in Madison". An adjective a name uses, with its noun, is one too: "NB Robotics united freight".
@@ -3079,9 +3089,9 @@ _GOES_ON_WORD = (rf"(?:(?!{_NAMES_ADJECTIVE})[a-z]{{2,20}}ed|also|always|often|n
                  r"(?!\w)")
 # "A", "the" or "its" starts a phrase that says nothing of another company: "the year we moved", not "the parent company".
 _THE_PHRASE = (r"(?:the[ ](?:year|month|week|day|summer|winter|spring|fall|time|moment|first|last|next|final)[ ][a-z]"
-               rf"|(?:the|an?|its)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?(?!(?:now|later|then)[ ]){_ANOTHER}){_LOWER}[ ]{_LOWER})")
+               rf"|(?:the|an?|its)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?(?:(?!(?:now|later|then)[ ]){_ANOTHER}|separate[ ])){_LOWER}[ ]{_LOWER})")
 _ORDINARY = (rf"(?:{_THE_PHRASE}|plus[ ](?:an?|the|my|\d)(?!\w)|now[ ]{_DOING}|by[ ][a-z]+ly[ ]{_DOING}|of[ ]{_DOING}"
-             rf"|(?!{_ON_A_NAME}|{_ANOTHER}|{_TRADE_NOUNS}|{_RENAMED}|{_FOR_ANOTHER}|(?:by|as|{_ABOUT_THE_JOB}|[a-z]{{1,20}}ing)(?!\w)"
+             rf"|(?!{_ON_A_NAME}|{_ANOTHER}|{_TRADE_NOUNS}|{_RENAMED}|{_FOR_ANOTHER}|{_RELATION}|(?:by|as|{_ABOUT_THE_JOB}|[a-z]{{1,20}}ing)(?!\w)"
              rf"|{_NAMES_ADJECTIVE}[ ](?!to[ ]|by[ ])|(?:led[ ]lighting|built[ ]homes)(?!\w))"
              rf"(?:{_GOES_ON_WORD}|(?!{_BEFORE_ANOTHER})[a-z][a-z'’-]{{0,30}}(?!\w)(?!{_NOUN_ENDS})(?=[ ][\w\"“])))")
 # What stands before it, and what else says the name has ended:
@@ -3096,7 +3106,7 @@ _VERB_FIRST = rf"(?!(?i:embedded|automated|distributed|{_NAMES_ADJECTIVE}))(?:[A
 _SENTENCE = (rf"[ ](?:[-–—|][ ])?{_ORDINARY}|[—–]{_ORDINARY}|[ ]?[-–—|][ ](?:{_DOING}|\d[\d,.]*\+?[ ][a-z]|{_VERB_FIRST})"
              rf"|[ ][-–—|][ ](?=[a-z])(?!{_ON_A_NAME}){_TRADE_NOUNS}(?:,|[ ](?:and|&|\||[a-z]+[ ]and))[ ][a-zA-Z]"
              rf"|,[ ]{_NO_COMPANYS}[A-Z][\w+#-]*[ ](?:was|were|is|are|became|came|meant)[ ][a-z]|,[ ]{_THE_PHRASE}|;[ ]{_THE_PHRASE}"
-             r"|,?[ ]now[ ](?!(?:owned|acquired|renamed|rebranded|merged|called|named)(?!\w))[a-z]+ed[ ]"
+             r"|,?[ ]now[ ](?!(?:owned|acquired|renamed|rebranded|merged|called|named|operated|absorbed|folded|rebadged|sold)(?!\w))[a-z]+ed[ ]"
              r"|,?[ ](?:they|he|she|you|it|that|there)['’][a-z]+[ ][a-z]"
              rf"|[,.!?]?[\"”]|[.!?][ ]+(?!(?:[\w&'’-]+[., ]+){{0,4}}?(?:{_ON_A_NAME}|{_ANOTHER}|{_CLOSING}|{_TRADE_NOUNS}))[A-Z\d]"
              rf"|['’]s?[ ](?:(?!{_ON_A_NAME}|{_ANOTHER}|partner(?!\w))[\w-]+[ ]){{0,4}}?{_TITLE_WORD}(?![ ][A-Z][a-z])"
