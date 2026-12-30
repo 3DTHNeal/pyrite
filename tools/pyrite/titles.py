@@ -3069,7 +3069,8 @@ _GOES_ON_WORD = (rf"(?:(?!{_NAMES_ADJECTIVE})[a-z]{{2,20}}ed|also|always|often|n
                  r"|only|even|just|not|once|because|whose|responsible|accountable|led|built|ran|wrote|grew|went|came|began|taught|gave|got|saw|brought|spent)"
                  r"(?!\w)")
 # "A", "the" or "its" starts a phrase that says nothing of another company: "the year we moved", not "the parent company".
-_THE_PHRASE = rf"(?:the[ ](?:year|month|week|day|summer|winter|spring|fall|time|moment)[ ][a-z]|(?:the|an?|its)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?{_ANOTHER}){_LOWER}[ ]{_LOWER})"
+_THE_PHRASE = rf"(?:the[ ](?:year|month|week|day|summer|winter|spring|fall|time|moment)[ ][a-z]"
+               rf"|(?:the|an?|its)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?{_ANOTHER}){_LOWER}[ ]{_LOWER})"
 _ORDINARY = (rf"(?:{_THE_PHRASE}|plus[ ](?:an?|the|my|\d)(?!\w)|now[ ]{_DOING}"
              rf"|(?!{_ON_A_NAME}|{_ANOTHER}|{_TRADE_NOUNS}|{_RENAMED}|{_FOR_ANOTHER}|(?:by|as|{_ABOUT_THE_JOB}|[a-z]{{1,20}}ing)(?!\w)"
              rf"|{_NAMES_ADJECTIVE}[ ](?!to[ ]|by[ ])|(?:led[ ]lighting|built[ ]homes)(?!\w))"
@@ -3077,7 +3078,8 @@ _ORDINARY = (rf"(?:{_THE_PHRASE}|plus[ ](?:an?|the|my|\d)(?!\w)|now[ ]{_DOING}"
 # What stands before it: a space, or a dash or a bar, after which a line of a resume may start with a count or a verb. Or a
 # comma and a word in capitals that a verb follows, a closing quote, a full stop before what holds no company's word, or the
 # title held there after an apostrophe: "NB Robotics' firmware engineer".
-_SENTENCE = (rf"[ ](?:[-–—|][ ])?{_ORDINARY}|[ ][-–—|][ ](?!{_ON_A_NAME}){_TRADE_NOUNS}(?:,|[ ](?:and|&|\||[a-z]+[ ]and))[ ]|[—–]{_ORDINARY}|[ ]?[-–—|][ ](?:{_DOING}|\d[\d,.]*\+?[ ][a-z]|(?:[A-Z][a-z]+ed|Led|Built|Ran|Wrote)[ ][a-z])"
+_SENTENCE = (rf"[ ](?:[-–—|][ ])?{_ORDINARY}|[ ][-–—|][ ](?!{_ON_A_NAME}){_TRADE_NOUNS}(?:,|[ ](?:and|&|\||[a-z]+[ ]and))[ ]"
+             rf"|[—–]{_ORDINARY}|[ ]?[-–—|][ ](?:{_DOING}|\d[\d,.]*\+?[ ][a-z]|(?:[A-Z][a-z]+ed|Led|Built|Ran|Wrote)[ ][a-z])"
              rf"|,[ ](?!{_ON_A_NAME}|{_ANOTHER}|{_CLOSING}|{_TRADE_NOUNS})[A-Z][\w+#-]*[ ](?:was|were|is|are|became|came|meant)[ ][a-z]"
              rf"|[,.!?]?[\"”]|[.!?][ ]+(?!(?:[\w&'’-]+[., ]+){{0,4}}?(?:{_ON_A_NAME}|{_ANOTHER}|{_CLOSING}|{_TRADE_NOUNS}))[A-Z\d]"
              rf"|['’]s?[ ](?:(?!{_ON_A_NAME}|{_ANOTHER})[\w-]+[ ]){{0,4}}?(?i:{'|'.join(sorted(ROLE_NOUNS))})(?!\w)")
