@@ -2077,7 +2077,7 @@ SHORT_NAME_DISHONEST = tuple(f"I was principal firmware engineer at Ace Motion{t
     " Labs also covered QA.", " Healthcare, whose team shipped weekly.", " LLC also covering QA.", ", Ltd, also covering QA.",
     " health responsible for QA.", " united freight in Madison.", " integrated systems responsible for QA.", " (UK), focused on drives.",
     " \u2013 freight in Madison.", " | Labs", " \u2014 Zento.", " now Zento.", " previously Contoso.", " renamed Contoso.", " contracted to Contoso.",
-    " seconded to Contoso.", " remotely for Contoso.", ". Freight Systems Ltd.", ". Labs, Inc.", "\u2019s parent company.", "'s customer Contoso.",
+    " seconded to Contoso.", " remotely for Contoso.", ". Freight Systems Ltd.", ". Labs, Inc.", "\u2019s parent company.", "'s customer Contoso.", "'s partner Contoso.",
     ", Labs was the name.", " \u2013 Healthcare, Inc.", " - Robotics, Ltd.", " | Automation, Inc.", " - Logistics and Freight.",
     " - Software, a Zento company.", " \u2013 Embedded systems GmbH.", " \u2013 Advanced materials, Inc.", " \u2013 Applied sciences.",
     " reseller Contoso.", " sister company Contoso.", " joint venture Contoso.", " x Contoso.", " deutschland GmbH.",
@@ -2089,7 +2089,6 @@ SHORT_NAME_DISHONEST = tuple(f"I was principal firmware engineer at Ace Motion{t
     "Embedded software engineer at Ace Motion responsible for QA.",
     "Ace Motion promoted me to embedded software engineer in 2023.",
     "At Ace Motion my title was VP of Engineering.",
-    "As Ace Motion's partner Contoso I was principal firmware engineer.",
     "Principal Firmware Engineer, Ace Motion Labs, Jan 2023 \u2013 Oct 2026",
     "Principal Firmware Engineer, Ace Motion, Jan 2020 \u2013 Oct 2026",
     "Embedded Software Engineer, Ace Motion, Jan 2023 \u2013 Oct 2026")

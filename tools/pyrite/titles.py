@@ -2946,9 +2946,10 @@ LEGAL_SUFFIX = re.compile(r"[\s,]+(" + "|".join(re.escape(form) for group in LEG
 # All that may follow an employer's name written without its legal suffix, or with its own suffix shortened, for it to
 # be that employer (#508). After it, a word in capitals, a bracket or a comma is mostly read by a list of what's
 # allowed, since anything else could make another legal entity or a longer name. A word in lowercase, and what follows a full
-# stop, are the other way round: only what makes a longer name is listed (_ORDINARY, _SENTENCE). What could be another: another suffix in any spelling ("NB Robotics, Ltd."), a division in brackets ("NB Robotics
-# (UK)"), an odd space, a domain ("NB Robotics.ai"), a possessive ("NB Robotics' parent"), or more words ("NB Robotics
-# and Partners", "NB Robotics labs", "NB Robotics freight in Madison", "NB Robotics, spinout Kraken"). What's allowed:
+# stop, are the other way round: only what makes a longer name is listed (_ORDINARY, _SENTENCE). What could be another:
+# another suffix in any spelling ("NB Robotics, Ltd."), a division in brackets ("NB Robotics (UK)"), an odd space, a domain
+# ("NB Robotics.ai"), a possessive ("NB Robotics' parent"), or more words ("NB Robotics and Partners", "NB Robotics labs",
+# "NB Robotics freight in Madison", "NB Robotics, spinout Kraken"). What's allowed:
 # - the end of the line, and what says no more of the name before any of these: a bracket in lowercase that says what the
 #   employer does or gives dates ("NB Robotics (warehouse robots)"), and "remote", "today" or "full time" (_ASIDE);
 # - a full stop, "!" or "?" before the end, or before a new sentence;
