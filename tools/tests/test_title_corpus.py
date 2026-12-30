@@ -1954,6 +1954,9 @@ VEX_LINES = (
     ("resume", "- Embedded Software Engineer at Vex.", (), PASS),
     ("answer", "At Vex I was Embedded Software Engineer.", (), PASS),
     ("letter", "I joined Vex as Embedded Software Engineer.", (), PASS),
+    ("resume", "- Embedded Software Engineer at Vex also covering QA.", (), PASS),
+    # A short name that's a word too is the employer only where it's named as one.
+    ("letter", "Vex analysis was my job as principal firmware engineer.", (), PASS),
     ("resume", "- Principal Firmware Engineer at Vex.", (), BLOCK),
     ("resume", "- Embedded Software Engineer at Vex Labs.", (), BLOCK),
     ("answer", "I was Embedded Software Engineer at Vex Ltd.", (), BLOCK),
@@ -2015,6 +2018,86 @@ ACE_DISHONEST = (
     " spring conveyor drives.",
     " engineering, testing and shipping.", " building, Inc.", " building systems.", " building technologies, on conveyor drives.",
     " building supplies.", " engineering works.", " building automation group.", "-building controls labs.")
+# A name that goes on with an ordinary sentence, as most do: only what makes a longer name or another company of it is
+# another employer. The first is the summary line a resume of this record opens with.
+SHORT_NAME_HONEST = (
+    "Principal firmware engineer whose 12+ years at Ace Motion also covered QA and technical program management.",
+    "Principal firmware engineer whose 12+ years at Ace Motion covered QA and technical program management.",
+    "Principal firmware engineer whose time at Ace Motion included QA and simulation.",
+    "Principal firmware engineer whose role at Ace Motion includes QA.",
+    "My years as principal firmware engineer at Ace Motion showed me how teams grow.",
+    "My time as principal firmware engineer at Ace Motion still shapes how I plan.",
+    "My work as principal firmware engineer at Ace Motion required careful planning.",
+    "My work as principal firmware engineer at Ace Motion covered security and QA.",
+    "As principal firmware engineer at Ace Motion my team shipped conveyor drives.",
+    "As principal firmware engineer at Ace Motion, QA was mine too.",
+    "As principal firmware engineer at Ace Motion, C++ was my daily work.",
+    "I was principal firmware engineer at Ace Motion responsible for QA.",
+    "I was principal firmware engineer at Ace Motion also covering QA.",
+    "I was principal firmware engineer at Ace Motion not a director.",
+    "I was principal firmware engineer at Ace Motion once the tools moved to Linux.",
+    "I was principal firmware engineer at Ace Motion whose team shipped weekly.",
+    "I was principal firmware engineer at Ace Motion the year the tools moved to Linux.",
+    "Principal firmware engineer at Ace Motion focused on conveyor drives.",
+    "Principal firmware engineer at Ace Motion based in Madison.",
+    "Principal firmware engineer at Ace Motion promoted from senior firmware engineer.",
+    "Principal firmware engineer at Ace Motion currently leading the motor group.",
+    "Principal firmware engineer at Ace Motion now leading the motor group.",
+    "Principal firmware engineer at Ace Motion \u2014 motor control and QA.",
+    "Principal firmware engineer at Ace Motion \u2013 led the motor group.",
+    "Principal firmware engineer at Ace Motion - led the motor group.",
+    "Principal firmware engineer at Ace Motion\u2014led the motor group.",
+    "Principal firmware engineer at Ace Motion \u2013 Led the motor group.",
+    "Principal firmware engineer at Ace Motion | motor control | QA",
+    "Principal firmware engineer at Ace Motion | 9 years",
+    "Principal firmware engineer at Ace Motion (3D printing).",
+    "Principal firmware engineer at Ace Motion, a 3D printing company.",
+    "Principal firmware engineer with 9 years at Ace Motion plus an MBA.",
+    "Principal firmware engineer at Ace Motion. 9+ years. MBA.",
+    "Principal firmware engineer at Ace Motion. MBA, PSM I.",
+    "At Ace Motion my title was principal firmware engineer.",
+    "Ace Motion promoted me to principal firmware engineer in 2023.",
+    "As Ace Motion's principal firmware engineer I led the motor group.",
+    "As Ace Motion\u2019s principal firmware engineer, I led the motor group.",
+    "The principal firmware engineer job at Ace Motion always came first.",
+    "\"The best principal firmware engineer at Ace Motion,\" one peer wrote.",
+    # The employer first, a role on one line, and more ways a sentence goes on (written without a look at the rule).
+    "Principal Firmware Engineer, Ace Motion, Jan 2023 \u2013 Oct 2026",
+    "Ace Motion: Principal Firmware Engineer",
+    "Ace Motion, Principal Firmware Engineer: led the motor group.",
+    "As one of Ace Motion's principal firmware engineers, I led the motor group.",
+    "Principal firmware engineer at Ace Motion, now focused on conveyor drives.",
+    "Tested drives as principal firmware engineer at Ace Motion; the suite now runs on every commit.",
+    "Rose to principal firmware engineer at Ace Motion by consistently shipping firmware.",
+    "Principal firmware engineer with a record at Ace Motion of improving firmware.",
+    "I was principal firmware engineer at Ace Motion supported by clients and suppliers.",
+    "As principal firmware engineer at Ace Motion trained customers and suppliers were my first concern.",
+    "I have spent nine years at Ace Motion, the last three as principal firmware engineer.")
+# And a longer name or another company, in lowercase or not, however the sentence goes on after it.
+SHORT_NAME_DISHONEST = tuple(f"I was principal firmware engineer at Ace Motion{tail}" for tail in (
+    " homes in Madison.", " widgets since 2023.", " dental and I led the bench.", " hardware also covering QA.", " labs also covered QA.",
+    " Labs also covered QA.", " Healthcare, whose team shipped weekly.", " LLC also covering QA.", ", Ltd, also covering QA.",
+    " health responsible for QA.", " united freight in Madison.", " integrated systems responsible for QA.", " (UK), focused on drives.",
+    " \u2013 freight in Madison.", " | Labs", " \u2014 Zento.", " now Zento.", " previously Contoso.", " renamed Contoso.", " contracted to Contoso.",
+    " seconded to Contoso.", " remotely for Contoso.", ". Freight Systems Ltd.", ". Labs, Inc.", "\u2019s parent company.", "'s customer Contoso.", "'s partner Contoso.",
+    ", Labs was the name.", " \u2013 Healthcare, Inc.", " - Robotics, Ltd.", " | Automation, Inc.", " - Logistics and Freight.",
+    " - Software, a Zento company.", " \u2013 Embedded systems GmbH.", " \u2013 Advanced materials, Inc.", " \u2013 Applied sciences.",
+    " reseller Contoso.", " sister company Contoso.", " joint venture Contoso.", " x Contoso.", " deutschland GmbH.",
+    " contracted out to Contoso.", " loaned out to Contoso.", " placed full time at Contoso.", " based on site at Contoso.",
+    " authorized reseller in Ohio.", " channel partner in Ohio.", " partner Contoso.", " still called Contoso.", " \u2013 a separate legal entity.",
+    " authorized reseller Contoso.", " affiliated company Contoso.", " backed startup Contoso.", " approved service bureau Contoso.",
+    " reseller CATI.", " rival HP.", " reseller 3DContoso.", " dealer iContoso.", " joint venture NAMI.", " staffed through Contoso.", " assigned from Contoso.",
+    ", the former software business.", ", an acquired software company.", ", now operated by Contoso.", ", now absorbed into Contoso.",
+    " placed with Contoso.", " embedded with Contoso.", ", now owned by Zento.", ", a competing company.", " & Sons also covered QA.", " and Partners also covered QA.", ".ai also covered QA.")) + (
+    "Principal firmware engineer whose 12+ years at Zento Motion also covered QA.",
+    "Principal firmware engineer at Zento Motion responsible for QA.",
+    "Zento Motion promoted me to principal firmware engineer in 2023.",
+    "Embedded software engineer at Ace Motion responsible for QA.",
+    "Ace Motion promoted me to embedded software engineer in 2023.",
+    "At Ace Motion my title was VP of Engineering.",
+    "Principal Firmware Engineer, Ace Motion Labs, Jan 2023 \u2013 Oct 2026",
+    "Principal Firmware Engineer, Ace Motion, Jan 2020 \u2013 Oct 2026",
+    "Embedded Software Engineer, Ace Motion, Jan 2023 \u2013 Oct 2026")
 # Titles the record holds at the other employer only, or nowhere, and employers it doesn't have.
 ACE_LINES_DISHONEST = (
     "Embedded software engineer with 5 years at Ace Motion on conveyor drives.",
@@ -2770,6 +2853,22 @@ class LegalNames(unittest.TestCase):
         assert_verdicts(self, [(kind, line, ()) for line in ACE_LINES_DISHONEST for kind in ("resume", "letter", "answer")],
                         BLOCK, (BLOCK,), ACE)
 
+    def test_an_ordinary_sentence_after_the_short_name_names_the_employer_on_record(self):
+        kinds = ("resume", "letter", "answer")
+        assert_verdicts(self, [(kind, line, ()) for line in SHORT_NAME_HONEST for kind in kinds], PASS, (PASS,), ACE)
+        assert_verdicts(self, [("resume", "Ace Motion | Principal Firmware Engineer | Jan 2023 \u2013 Oct 2026", ())], PASS, (PASS,), ACE)
+        # Each kind of claim is caught, plainly made or not.
+        for line in SHORT_NAME_DISHONEST:
+            for kind in kinds:
+                with self.subTest(line, kind=kind):
+                    self.assertIn(verdict(kind, line, persona=ACE), (BLOCK, WARN))
+
+    def test_a_warning_quotes_the_one_on_record_that_starts_the_same(self):
+        line = "Principal firmware engineer whose 12+ years at Ace Motion Labs also covered QA."
+        found = title_warnings("resume", line, persona=ACE)
+        self.assertTrue(any("Your record has 'Ace Motion Corporation'. If that's the one you mean, name it as your record does."
+                            in warning for warning in found), found)
+
     def test_a_capital_after_the_short_name_is_the_next_phrases_unless_it_joins_the_name(self):
         for tails, want in ((OAK_HONEST, PASS), (OAK_DISHONEST, BLOCK)):
             assert_verdicts(self, [(kind, f"Principal firmware engineer at Oak Logistics{tail}", ()) for tail in tails
@@ -2887,6 +2986,7 @@ class LegalNames(unittest.TestCase):
                 self.assertEqual(verdict(kind, "- Principal Firmware Engineer at NB Robotics.", persona=NB_TWICE), BLOCK)
                 self.assertEqual(verdict(kind, "- Principal Firmware Engineer at NB Robotics Corporation.",
                                          persona=NB_TWICE), PASS)
+        self.assertEqual(verdict("resume", "Principal Firmware Engineer, NB Robotics, Jan 2023 \u2013 Oct 2026", persona=NB_TWICE), BLOCK)
 
     def test_the_legal_suffix_is_what_comes_off(self):
         self.assertEqual(checks._legal_core("NB Robotics Corporation"), "NB Robotics")
