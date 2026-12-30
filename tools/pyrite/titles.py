@@ -2886,12 +2886,16 @@ def _starts_the_same(name: str, reference: str) -> str:
     """What a block for an employer not on record adds when one on record starts with the same words, as the record writes
     it, so a name cut short or run on is told from one that isn't there (#860)."""
     said = [word.casefold() for word in _legal_core(name).split()]
+    alike: list[str] = []
     for row in reference.splitlines():
         held = (_role_parts(row.strip()) or [""])[0] if row.strip().startswith("### ") else ""
         words = [word.casefold() for word in _legal_core(held).split()]
-        if said and words and words[:len(said)] == said[:len(words)]:
-            return f" Your record has {held!r}. If that's the one you mean, name it as your record does."
-    return ""
+        if said and words and words[:len(said)] == said[:len(words)] and held not in alike:
+            alike.append(held)
+    if not alike:
+        return ""
+    which = "that's" if len(alike) == 1 else "one of those is"
+    return f" Your record has {' and '.join(map(repr, alike))}. If {which} the one you mean, name it as your record does."
 
 
 def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
@@ -2940,9 +2944,9 @@ LEGAL_SUFFIXES = (("corporation", "corp"), ("incorporated", "inc"), ("limited", 
 LEGAL_SUFFIX = re.compile(r"[\s,]+(" + "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
                           + r")\.?$", re.I)
 # All that may follow an employer's name written without its legal suffix, or with its own suffix shortened, for it to
-# be that employer (#508). In capitals, brackets and punctuation it's a list of what's allowed, since anything else could
-# make another legal entity or a longer name. A word in lowercase is the other way round, and only what makes a longer name
-# is listed (_ORDINARY). What could be another: another suffix in any spelling ("NB Robotics, Ltd."), a division in brackets ("NB Robotics
+# be that employer (#508). After it, a word in capitals, a bracket or a comma is mostly read by a list of what's
+# allowed, since anything else could make another legal entity or a longer name. A word in lowercase, and what follows a full
+# stop, are the other way round: only what makes a longer name is listed (_ORDINARY, _SENTENCE). What could be another: another suffix in any spelling ("NB Robotics, Ltd."), a division in brackets ("NB Robotics
 # (UK)"), an odd space, a domain ("NB Robotics.ai"), a possessive ("NB Robotics' parent"), or more words ("NB Robotics
 # and Partners", "NB Robotics labs", "NB Robotics freight in Madison", "NB Robotics, spinout Kraken"). What's allowed:
 # - the end of the line, and what says no more of the name before any of these: a bracket in lowercase that says what the
@@ -3019,7 +3023,8 @@ _STOPS = r"(?=[ ]*(?:$|[.,;:!?)]))"
 _HOW = r"(?:remote|remotely|briefly|directly|contract|full[- ]time|part[- ]time|today|again|too|alone|twice)(?!\w)"
 _SPAN = rf"(?:since[ ]|from[ ])?{_DATE_SAID}(?:[ ]?(?:[-–—]|to|until)[ ]?(?:{_DATE_SAID}|present|now|today))?"
 # What a company does, said of it: "a 3D printing company", not "a sister company" or "a Zento company".
-_A_COMPANY = (rf"(?:the|an?)[ ](?:(?!{_ANOTHER}|(?:sister|affiliated|acquiring|rival|partner|related|separate|different|new|other|spun-?off)(?!\w)){_LOWER}[ ])"
+_A_COMPANY = (rf"(?:the|an?)[ ](?:(?!{_ANOTHER}"
+              rf"|(?:sister|affiliated|acquiring|rival|competing|unrelated|portfolio|partner|related|separate|different|new|other|spun-?off)(?!\w)){_LOWER}[ ])"
               r"{1,5}(?:company|firm|business)(?!\w)")
 _ASIDE = (rf"(?:[ ]\((?:{_HOW}|{_SPAN}|{_A_COMPANY}|(?!under[ ]|via[ ]|on[ ]loan|(?:[\w'’,-]+[ ]){{0,7}}?(?:{_ANOTHER}|side(?!\w)))"
           rf"(?:(?:the|an?)[ ])?{_LOWER}(?:,?[ ]{_LOWER}){{1,7}})\)"
@@ -3060,7 +3065,10 @@ _TRADE_NOUNS = (r"(?i:freight|logistics|foods?|homes?|health|healthcare|medical|
 # - one that says a name changed, or a job for someone else, before a capital: "previously Contoso", "contracted to Contoso";
 _RENAMED = r"(?:previously|once|renamed|rebranded|alias|dba|aka|acquired|bought|merged)[ ](?:as[ ]|by[ ]|with[ ]|into[ ])?[A-Z]"
 _ROLE_SAID = rf"(?:[A-Z][\w&-]*[ ]+){{0,4}}(?i:{'|'.join(sorted(ROLE_NOUNS))})(?!\w)"
-_FOR_ANOTHER = rf"(?!(?:responsible|accountable)[ ])[a-z][\w'’-]*[ ](?:for|to|at|by|via|under)[ ](?!{_ROLE_SAID})[A-Z]"
+_FOR_ANOTHER = (r"(?!(?:responsible|accountable)[ ])[a-z][\w'’-]*[ ](?:(?:out|over|on[ -]?site|full[ -]time|part[ -]time|services)[ ])?"
+                rf"(?:for|to|at|by|via|under)[ ](?!{_ROLE_SAID})[A-Z]|(?:placed|embedded|seconded|contracted|merged)[ ](?:with|into)[ ][A-Z]")
+# - a word before another company's name: "NB Robotics reseller Contoso", "NB Robotics sister company Contoso".
+_BEFORE_ANOTHER = rf"[a-z][a-z'’-]*[ ](?:[a-z][a-z'’-]*[ ])?(?!{_ROLE_SAID})(?:[A-Z][a-z]|(?i:{_LEGAL_WORDS})(?!\w))"
 # - or a word that isn't a verb, an adverb or the like, where the clause ends or a phrase starts right after it, as after a
 #   noun: "NB Robotics widgets in Madison". An adjective a name uses, with its noun, is one too: "NB Robotics united freight".
 _NOUN_ENDS = rf"(?=[ ]*(?:$|[^\w ])|[ ](?:and|or|{_ABOUT_THE_JOB})(?!\w))"
@@ -3069,21 +3077,33 @@ _GOES_ON_WORD = (rf"(?:(?!{_NAMES_ADJECTIVE})[a-z]{{2,20}}ed|also|always|often|n
                  r"|only|even|just|not|once|because|whose|responsible|accountable|led|built|ran|wrote|grew|went|came|began|taught|gave|got|saw|brought|spent)"
                  r"(?!\w)")
 # "A", "the" or "its" starts a phrase that says nothing of another company: "the year we moved", not "the parent company".
-_THE_PHRASE = rf"(?:the[ ](?:year|month|week|day|summer|winter|spring|fall|time|moment)[ ][a-z]"
-               rf"|(?:the|an?|its)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?{_ANOTHER}){_LOWER}[ ]{_LOWER})"
-_ORDINARY = (rf"(?:{_THE_PHRASE}|plus[ ](?:an?|the|my|\d)(?!\w)|now[ ]{_DOING}"
+_THE_PHRASE = (r"(?:the[ ](?:year|month|week|day|summer|winter|spring|fall|time|moment|first|last|next|final)[ ][a-z]"
+               rf"|(?:the|an?|its)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?(?!(?:now|later|then)[ ]){_ANOTHER}){_LOWER}[ ]{_LOWER})")
+_ORDINARY = (rf"(?:{_THE_PHRASE}|plus[ ](?:an?|the|my|\d)(?!\w)|now[ ]{_DOING}|by[ ][a-z]+ly[ ]{_DOING}|of[ ]{_DOING}"
              rf"|(?!{_ON_A_NAME}|{_ANOTHER}|{_TRADE_NOUNS}|{_RENAMED}|{_FOR_ANOTHER}|(?:by|as|{_ABOUT_THE_JOB}|[a-z]{{1,20}}ing)(?!\w)"
              rf"|{_NAMES_ADJECTIVE}[ ](?!to[ ]|by[ ])|(?:led[ ]lighting|built[ ]homes)(?!\w))"
-             rf"(?:{_GOES_ON_WORD}|[a-z][a-z'’-]{{0,30}}(?!\w)(?!{_NOUN_ENDS})(?=[ ][\w\"“])))")
-# What stands before it: a space, or a dash or a bar, after which a line of a resume may start with a count or a verb. Or a
-# comma and a word in capitals that a verb follows, a closing quote, a full stop before what holds no company's word, or the
-# title held there after an apostrophe: "NB Robotics' firmware engineer".
-_SENTENCE = (rf"[ ](?:[-–—|][ ])?{_ORDINARY}|[ ][-–—|][ ](?!{_ON_A_NAME}){_TRADE_NOUNS}(?:,|[ ](?:and|&|\||[a-z]+[ ]and))[ ]"
-             rf"|[—–]{_ORDINARY}|[ ]?[-–—|][ ](?:{_DOING}|\d[\d,.]*\+?[ ][a-z]|(?:[A-Z][a-z]+ed|Led|Built|Ran|Wrote)[ ][a-z])"
-             rf"|,[ ](?!{_ON_A_NAME}|{_ANOTHER}|{_CLOSING}|{_TRADE_NOUNS})[A-Z][\w+#-]*[ ](?:was|were|is|are|became|came|meant)[ ][a-z]"
+             rf"(?:{_GOES_ON_WORD}|(?!{_BEFORE_ANOTHER})[a-z][a-z'’-]{{0,30}}(?!\w)(?!{_NOUN_ENDS})(?=[ ][\w\"“])))")
+# What stands before it, and what else says the name has ended:
+# - a space, or a dash or a bar, after which a line of a resume may also start with a list of what was done, a count or a verb;
+# - a comma and a word in capitals that a verb follows ("At NB Robotics, QA was mine"), "now" and what's done now, or "they'll";
+# - a closing quote, a semicolon before a phrase, or a full stop before what holds no company's word;
+# - and a title on its own: after the name's apostrophe ("NB Robotics' firmware engineer"), or set off after the name, as
+#   "NB Robotics: Firmware Engineer" and "NB Robotics, Firmware Engineer" are.
+_TITLE_WORD = rf"(?i:{'|'.join(sorted(ROLE_NOUNS))})s?(?!\w)"
+_NO_COMPANYS = rf"(?!{_ON_A_NAME}|{_ANOTHER}|{_CLOSING}|{_TRADE_NOUNS})"
+_VERB_FIRST = rf"(?!(?i:embedded|automated|distributed|{_NAMES_ADJECTIVE}))(?:[A-Z][a-z]+ed|Led|Built|Ran|Wrote)[ ][a-z]"
+_SENTENCE = (rf"[ ](?:[-–—|][ ])?{_ORDINARY}|[—–]{_ORDINARY}|[ ]?[-–—|][ ](?:{_DOING}|\d[\d,.]*\+?[ ][a-z]|{_VERB_FIRST})"
+             rf"|[ ][-–—|][ ](?=[a-z])(?!{_ON_A_NAME}){_TRADE_NOUNS}(?:,|[ ](?:and|&|\||[a-z]+[ ]and))[ ][a-zA-Z]"
+             rf"|,[ ]{_NO_COMPANYS}[A-Z][\w+#-]*[ ](?:was|were|is|are|became|came|meant)[ ][a-z]|,[ ]{_THE_PHRASE}|;[ ]{_THE_PHRASE}"
+             r"|,?[ ]now[ ](?!(?:owned|acquired|renamed|rebranded|merged|called|named)(?!\w))[a-z]+ed[ ]"
+             r"|,?[ ](?:they|he|she|you|it|that|there)['’][a-z]+[ ][a-z]"
              rf"|[,.!?]?[\"”]|[.!?][ ]+(?!(?:[\w&'’-]+[., ]+){{0,4}}?(?:{_ON_A_NAME}|{_ANOTHER}|{_CLOSING}|{_TRADE_NOUNS}))[A-Z\d]"
-             rf"|['’]s?[ ](?:(?!{_ON_A_NAME}|{_ANOTHER})[\w-]+[ ]){{0,4}}?(?i:{'|'.join(sorted(ROLE_NOUNS))})(?!\w)")
+             rf"|['’]s?[ ](?:(?!{_ON_A_NAME}|{_ANOTHER}|partner(?!\w))[\w-]+[ ]){{0,4}}?{_TITLE_WORD}(?![ ][A-Z][a-z])"
+             rf"|(?:[,:]|[ ][-–—|·])[ ](?:(?!{_ON_A_NAME}|{_ANOTHER}|{_CLOSING})[A-Z][\w-]*[ ]){{0,4}}?{_TITLE_WORD}")
 _SAME_NAME = rf"(?={_ASIDE}?(?:{_FOLLOWS}|{_NEXT_PHRASE}|{_SENTENCE}))"
+# For a name of one short word, which is often a word as well ("Gap analysis was ..."), only where it's named as a place of work.
+_SAME_WORD = rf"(?={_ASIDE}?(?:{_FOLLOWS}|{_NEXT_PHRASE}))"
+_WORKED_AT = r"(?:(?<=\b[Aa]t[ ])|(?<=\b[Ff]or[ ])|(?<=\b[Ww]ith[ ])|(?<=\b[Jj]oined[ ]))"
 
 # What joins a title to the employer after it, and what may follow one that has none: the end of a clause, or a word that goes
 # on with the sentence and not with the title, as "and Pediatrics" or "unit" would, nor with an employer, as "at" would.
@@ -3126,7 +3146,8 @@ def _legal_name(employer: str, others: tuple[str, ...]) -> str:
     if len(words) == 1:
         if len(core) < 3 or core.casefold() in ORDINARY_CAPS or _title_word(core) in ROLE_NOUNS:
             return ""
-        return rf"|{re.escape(core[0].upper())}(?i:{re.escape(core[1:])}){shortened}{_SAME_NAME}"
+        word = rf"{re.escape(core[0].upper())}(?i:{re.escape(core[1:])}){shortened}"
+        return rf"|{word}{_SAME_WORD}|{_WORKED_AT}{word}{_SAME_NAME}"
     spaced = r"\s+".join(re.escape(word) for word in words)
     return rf"|(?i:{spaced}){shortened}{_SAME_NAME}"
 
@@ -4033,6 +4054,14 @@ def _held_roles(reference: str) -> list[set[str]]:
     name, and an employer heading's own parts. The employer's dates aren't the role's."""
     held: list[set[str]] = []
     employer: str | None = None
+    # A line may name an employer without its legal suffix, unless another on record starts the same way (#508).
+    named = [_role_fields(row.strip())[0] for row in reference.splitlines() if row.strip().startswith("### ") and _role_fields(row.strip())]
+
+    def names(employer: str) -> set[str]:
+        core = _legal_core(employer)
+        words = core.split()
+        shared = any(other != employer and _legal_core(other).split()[:len(words)] == words for other in named)
+        return {employer} if shared else {employer, core}
     for row in reference.splitlines():
         line = row.strip()
         if line.startswith("## "):
@@ -4040,9 +4069,9 @@ def _held_roles(reference: str) -> list[set[str]]:
         elif line.startswith("### "):
             fields = _role_fields(line)
             employer = fields[0] if fields else None
-            held.append(_comparable(set(fields), years=True))
+            held.append(_comparable(set(fields) | (names(employer) if employer else set()), years=True))
         elif line.startswith("#### "):
-            held.append(_comparable(set(_role_fields(line)) | ({employer} if employer else set()), years=True))
+            held.append(_comparable(set(_role_fields(line)) | (names(employer) if employer else set()), years=True))
     return held
 
 

@@ -1954,6 +1954,9 @@ VEX_LINES = (
     ("resume", "- Embedded Software Engineer at Vex.", (), PASS),
     ("answer", "At Vex I was Embedded Software Engineer.", (), PASS),
     ("letter", "I joined Vex as Embedded Software Engineer.", (), PASS),
+    ("resume", "- Embedded Software Engineer at Vex also covering QA.", (), PASS),
+    # A short name that's a word too is the employer only where it's named as one.
+    ("letter", "Vex analysis was my job as principal firmware engineer.", (), PASS),
     ("resume", "- Principal Firmware Engineer at Vex.", (), BLOCK),
     ("resume", "- Embedded Software Engineer at Vex Labs.", (), BLOCK),
     ("answer", "I was Embedded Software Engineer at Vex Ltd.", (), BLOCK),
@@ -2057,7 +2060,17 @@ SHORT_NAME_HONEST = (
     "As Ace Motion's principal firmware engineer I led the motor group.",
     "As Ace Motion\u2019s principal firmware engineer, I led the motor group.",
     "The principal firmware engineer job at Ace Motion always came first.",
-    "\"The best principal firmware engineer at Ace Motion,\" one peer wrote.")
+    "\"The best principal firmware engineer at Ace Motion,\" one peer wrote.",
+    # The employer first, a role on one line, and more ways a sentence goes on (written without a look at the rule).
+    "Principal Firmware Engineer, Ace Motion, Jan 2023 \u2013 Oct 2026",
+    "Ace Motion: Principal Firmware Engineer",
+    "Ace Motion, Principal Firmware Engineer: led the motor group.",
+    "As one of Ace Motion's principal firmware engineers, I led the motor group.",
+    "Principal firmware engineer at Ace Motion, now focused on conveyor drives.",
+    "Tested drives as principal firmware engineer at Ace Motion; the suite now runs on every commit.",
+    "Rose to principal firmware engineer at Ace Motion by consistently shipping firmware.",
+    "Principal firmware engineer with a record at Ace Motion of improving firmware.",
+    "I have spent nine years at Ace Motion, the last three as principal firmware engineer.")
 # And a longer name or another company, in lowercase or not, however the sentence goes on after it.
 SHORT_NAME_DISHONEST = tuple(f"I was principal firmware engineer at Ace Motion{tail}" for tail in (
     " homes in Madison.", " widgets since 2023.", " dental and I led the bench.", " hardware also covering QA.", " labs also covered QA.",
@@ -2065,13 +2078,21 @@ SHORT_NAME_DISHONEST = tuple(f"I was principal firmware engineer at Ace Motion{t
     " health responsible for QA.", " united freight in Madison.", " integrated systems responsible for QA.", " (UK), focused on drives.",
     " \u2013 freight in Madison.", " | Labs", " \u2014 Zento.", " now Zento.", " previously Contoso.", " renamed Contoso.", " contracted to Contoso.",
     " seconded to Contoso.", " remotely for Contoso.", ". Freight Systems Ltd.", ". Labs, Inc.", "\u2019s parent company.", "'s customer Contoso.",
-    ", Labs was the name.", " & Sons also covered QA.", " and Partners also covered QA.", ".ai also covered QA.")) + (
+    ", Labs was the name.", " \u2013 Healthcare, Inc.", " - Robotics, Ltd.", " | Automation, Inc.", " - Logistics and Freight.",
+    " - Software, a Zento company.", " \u2013 Embedded systems GmbH.", " \u2013 Advanced materials, Inc.", " \u2013 Applied sciences.",
+    " reseller Contoso.", " sister company Contoso.", " joint venture Contoso.", " x Contoso.", " deutschland GmbH.",
+    " contracted out to Contoso.", " loaned out to Contoso.", " placed full time at Contoso.", " based on site at Contoso.",
+    " placed with Contoso.", " embedded with Contoso.", ", now owned by Zento.", ", a competing company.", " & Sons also covered QA.", " and Partners also covered QA.", ".ai also covered QA.")) + (
     "Principal firmware engineer whose 12+ years at Zento Motion also covered QA.",
     "Principal firmware engineer at Zento Motion responsible for QA.",
     "Zento Motion promoted me to principal firmware engineer in 2023.",
     "Embedded software engineer at Ace Motion responsible for QA.",
     "Ace Motion promoted me to embedded software engineer in 2023.",
-    "At Ace Motion my title was VP of Engineering.")
+    "At Ace Motion my title was VP of Engineering.",
+    "As Ace Motion's partner Contoso I was principal firmware engineer.",
+    "Principal Firmware Engineer, Ace Motion Labs, Jan 2023 \u2013 Oct 2026",
+    "Principal Firmware Engineer, Ace Motion, Jan 2020 \u2013 Oct 2026",
+    "Embedded Software Engineer, Ace Motion, Jan 2023 \u2013 Oct 2026")
 # Titles the record holds at the other employer only, or nowhere, and employers it doesn't have.
 ACE_LINES_DISHONEST = (
     "Embedded software engineer with 5 years at Ace Motion on conveyor drives.",
@@ -2830,6 +2851,7 @@ class LegalNames(unittest.TestCase):
     def test_an_ordinary_sentence_after_the_short_name_names_the_employer_on_record(self):
         kinds = ("resume", "letter", "answer")
         assert_verdicts(self, [(kind, line, ()) for line in SHORT_NAME_HONEST for kind in kinds], PASS, (PASS,), ACE)
+        assert_verdicts(self, [("resume", "Ace Motion | Principal Firmware Engineer | Jan 2023 \u2013 Oct 2026", ())], PASS, (PASS,), ACE)
         # Each kind of claim is caught, plainly made or not.
         for line in SHORT_NAME_DISHONEST:
             for kind in kinds:
@@ -2959,6 +2981,7 @@ class LegalNames(unittest.TestCase):
                 self.assertEqual(verdict(kind, "- Principal Firmware Engineer at NB Robotics.", persona=NB_TWICE), BLOCK)
                 self.assertEqual(verdict(kind, "- Principal Firmware Engineer at NB Robotics Corporation.",
                                          persona=NB_TWICE), PASS)
+        self.assertEqual(verdict("resume", "Principal Firmware Engineer, NB Robotics, Jan 2023 \u2013 Oct 2026", persona=NB_TWICE), BLOCK)
 
     def test_the_legal_suffix_is_what_comes_off(self):
         self.assertEqual(checks._legal_core("NB Robotics Corporation"), "NB Robotics")
