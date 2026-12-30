@@ -2015,6 +2015,63 @@ ACE_DISHONEST = (
     " spring conveyor drives.",
     " engineering, testing and shipping.", " building, Inc.", " building systems.", " building technologies, on conveyor drives.",
     " building supplies.", " engineering works.", " building automation group.", "-building controls labs.")
+# A name that goes on with an ordinary sentence, as most do: only what makes a longer name or another company of it is
+# another employer. The first is the summary line a resume of this record opens with.
+SHORT_NAME_HONEST = (
+    "Principal firmware engineer whose 12+ years at Ace Motion also covered QA and technical program management.",
+    "Principal firmware engineer whose 12+ years at Ace Motion covered QA and technical program management.",
+    "Principal firmware engineer whose time at Ace Motion included QA and simulation.",
+    "Principal firmware engineer whose role at Ace Motion includes QA.",
+    "My years as principal firmware engineer at Ace Motion showed me how teams grow.",
+    "My time as principal firmware engineer at Ace Motion still shapes how I plan.",
+    "My work as principal firmware engineer at Ace Motion required careful planning.",
+    "My work as principal firmware engineer at Ace Motion covered security and QA.",
+    "As principal firmware engineer at Ace Motion my team shipped conveyor drives.",
+    "As principal firmware engineer at Ace Motion, QA was mine too.",
+    "As principal firmware engineer at Ace Motion, C++ was my daily work.",
+    "I was principal firmware engineer at Ace Motion responsible for QA.",
+    "I was principal firmware engineer at Ace Motion also covering QA.",
+    "I was principal firmware engineer at Ace Motion not a director.",
+    "I was principal firmware engineer at Ace Motion once the tools moved to Linux.",
+    "I was principal firmware engineer at Ace Motion whose team shipped weekly.",
+    "I was principal firmware engineer at Ace Motion the year the tools moved to Linux.",
+    "Principal firmware engineer at Ace Motion focused on conveyor drives.",
+    "Principal firmware engineer at Ace Motion based in Madison.",
+    "Principal firmware engineer at Ace Motion promoted from senior firmware engineer.",
+    "Principal firmware engineer at Ace Motion currently leading the motor group.",
+    "Principal firmware engineer at Ace Motion now leading the motor group.",
+    "Principal firmware engineer at Ace Motion \u2014 motor control and QA.",
+    "Principal firmware engineer at Ace Motion \u2013 led the motor group.",
+    "Principal firmware engineer at Ace Motion - led the motor group.",
+    "Principal firmware engineer at Ace Motion\u2014led the motor group.",
+    "Principal firmware engineer at Ace Motion \u2013 Led the motor group.",
+    "Principal firmware engineer at Ace Motion | motor control | QA",
+    "Principal firmware engineer at Ace Motion | 9 years",
+    "Principal firmware engineer at Ace Motion (3D printing).",
+    "Principal firmware engineer at Ace Motion, a 3D printing company.",
+    "Principal firmware engineer with 9 years at Ace Motion plus an MBA.",
+    "Principal firmware engineer at Ace Motion. 9+ years. MBA.",
+    "Principal firmware engineer at Ace Motion. MBA, PSM I.",
+    "At Ace Motion my title was principal firmware engineer.",
+    "Ace Motion promoted me to principal firmware engineer in 2023.",
+    "As Ace Motion's principal firmware engineer I led the motor group.",
+    "As Ace Motion\u2019s principal firmware engineer, I led the motor group.",
+    "The principal firmware engineer job at Ace Motion always came first.",
+    "\"The best principal firmware engineer at Ace Motion,\" one peer wrote.")
+# And a longer name or another company, in lowercase or not, however the sentence goes on after it.
+SHORT_NAME_DISHONEST = tuple(f"I was principal firmware engineer at Ace Motion{tail}" for tail in (
+    " homes in Madison.", " widgets since 2023.", " dental and I led the bench.", " hardware also covering QA.", " labs also covered QA.",
+    " Labs also covered QA.", " Healthcare, whose team shipped weekly.", " LLC also covering QA.", ", Ltd, also covering QA.",
+    " health responsible for QA.", " united freight in Madison.", " integrated systems responsible for QA.", " (UK), focused on drives.",
+    " \u2013 freight in Madison.", " | Labs", " \u2014 Zento.", " now Zento.", " previously Contoso.", " renamed Contoso.", " contracted to Contoso.",
+    " seconded to Contoso.", " remotely for Contoso.", ". Freight Systems Ltd.", ". Labs, Inc.", "\u2019s parent company.", "'s customer Contoso.",
+    ", Labs was the name.", " & Sons also covered QA.", " and Partners also covered QA.", ".ai also covered QA.")) + (
+    "Principal firmware engineer whose 12+ years at Zento Motion also covered QA.",
+    "Principal firmware engineer at Zento Motion responsible for QA.",
+    "Zento Motion promoted me to principal firmware engineer in 2023.",
+    "Embedded software engineer at Ace Motion responsible for QA.",
+    "Ace Motion promoted me to embedded software engineer in 2023.",
+    "At Ace Motion my title was VP of Engineering.")
 # Titles the record holds at the other employer only, or nowhere, and employers it doesn't have.
 ACE_LINES_DISHONEST = (
     "Embedded software engineer with 5 years at Ace Motion on conveyor drives.",
@@ -2769,6 +2826,21 @@ class LegalNames(unittest.TestCase):
                             want, (want,), ACE)
         assert_verdicts(self, [(kind, line, ()) for line in ACE_LINES_DISHONEST for kind in ("resume", "letter", "answer")],
                         BLOCK, (BLOCK,), ACE)
+
+    def test_an_ordinary_sentence_after_the_short_name_names_the_employer_on_record(self):
+        kinds = ("resume", "letter", "answer")
+        assert_verdicts(self, [(kind, line, ()) for line in SHORT_NAME_HONEST for kind in kinds], PASS, (PASS,), ACE)
+        # Each kind of claim is caught, plainly made or not.
+        for line in SHORT_NAME_DISHONEST:
+            for kind in kinds:
+                with self.subTest(line, kind=kind):
+                    self.assertIn(verdict(kind, line, persona=ACE), (BLOCK, WARN))
+
+    def test_a_warning_quotes_the_one_on_record_that_starts_the_same(self):
+        line = "Principal firmware engineer whose 12+ years at Ace Motion Labs also covered QA."
+        found = title_warnings("resume", line, persona=ACE)
+        self.assertTrue(any("Your record has 'Ace Motion Corporation'. If that's the one you mean, name it as your record does."
+                            in warning for warning in found), found)
 
     def test_a_capital_after_the_short_name_is_the_next_phrases_unless_it_joins_the_name(self):
         for tails, want in ((OAK_HONEST, PASS), (OAK_DISHONEST, BLOCK)):

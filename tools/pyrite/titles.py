@@ -2679,7 +2679,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
             (errors if elsewhere[3] else notes).append(
                 f"{_DIFFER if elsewhere[3] else _MAY_DIFFER}: {quoted!r} names {elsewhere[0]!r} at {elsewhere[1]!r}, "
                 f"which isn't an employer on your record{elsewhere[2]}."
-                + (_starts_the_same(elsewhere[1], reference) if elsewhere[3] else "")
+                + _starts_the_same(elsewhere[1], reference)
                 + (" Name a title only where your record holds it, and the job's own only as the role you're applying "
                    "for." if elsewhere[3] else _CHECK_PAIRING))
             continue
@@ -2890,7 +2890,7 @@ def _starts_the_same(name: str, reference: str) -> str:
         held = (_role_parts(row.strip()) or [""])[0] if row.strip().startswith("### ") else ""
         words = [word.casefold() for word in _legal_core(held).split()]
         if said and words and words[:len(said)] == said[:len(words)]:
-            return f" Your record has {held!r}."
+            return f" Your record has {held!r}. If that's the one you mean, name it as your record does."
     return ""
 
 
@@ -2940,8 +2940,9 @@ LEGAL_SUFFIXES = (("corporation", "corp"), ("incorporated", "inc"), ("limited", 
 LEGAL_SUFFIX = re.compile(r"[\s,]+(" + "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
                           + r")\.?$", re.I)
 # All that may follow an employer's name written without its legal suffix, or with its own suffix shortened, for it to
-# be that employer (#508). A list of what's allowed, not of what isn't, since anything else could make another legal
-# entity or a longer name: another suffix in any spelling ("NB Robotics, Ltd."), a division in brackets ("NB Robotics
+# be that employer (#508). In capitals, brackets and punctuation it's a list of what's allowed, since anything else could
+# make another legal entity or a longer name. A word in lowercase is the other way round, and only what makes a longer name
+# is listed (_ORDINARY). What could be another: another suffix in any spelling ("NB Robotics, Ltd."), a division in brackets ("NB Robotics
 # (UK)"), an odd space, a domain ("NB Robotics.ai"), a possessive ("NB Robotics' parent"), or more words ("NB Robotics
 # and Partners", "NB Robotics labs", "NB Robotics freight in Madison", "NB Robotics, spinout Kraken"). What's allowed:
 # - the end of the line, and what says no more of the name before any of these: a bracket in lowercase that says what the
@@ -3011,13 +3012,16 @@ _ANOTHER = (rf"(?i:{_LEGAL_WORDS}|{_COMPANY_WORDS}|parent|divisions?|subsidiar(?
             r"|successor|predecessor|customers?|clients?|suppliers?|vendors?|contractors?|competitors?|owners?|owned|brands?|agency|firm|teams?|start-?up"
             r"|ventures?|foundation|trust|fund|bank|academy|school|college|university|hospital|clinic|networks?|studios?|business|organi[sz]ation"
             r"|services?|solutions|supply|industries|international|global|canada|europe|uk|usa|north|south|east|west|formerly|now|later|then)(?!\w)")
-_LOWER = r"(?:(?!(?:the|an?)[ ])[a-z][\w'’-]*|\d[\d,.]*\+?|I)(?!\w)"
+_LOWER = r"(?:(?!(?:the|an?)[ ])[a-z][\w'’-]*|\d[\w,.]*\+?|I)(?!\w)"
 _DATE_SAID = rf"(?:{_MONTH}[ ])?(?:19|20)\d\d(?!\w)"
 _STOPS = r"(?=[ ]*(?:$|[.,;:!?)]))"
 # What says no more of the name, before anything in _FOLLOWS.
 _HOW = r"(?:remote|remotely|briefly|directly|contract|full[- ]time|part[- ]time|today|again|too|alone|twice)(?!\w)"
 _SPAN = rf"(?:since[ ]|from[ ])?{_DATE_SAID}(?:[ ]?(?:[-–—]|to|until)[ ]?(?:{_DATE_SAID}|present|now|today))?"
-_ASIDE = (rf"(?:[ ]\((?:{_HOW}|{_SPAN}|(?!under[ ]|via[ ]|on[ ]loan|(?:[\w'’,-]+[ ]){{0,7}}?(?:{_ANOTHER}|side(?!\w)))"
+# What a company does, said of it: "a 3D printing company", not "a sister company" or "a Zento company".
+_A_COMPANY = (rf"(?:the|an?)[ ](?:(?!{_ANOTHER}|(?:sister|affiliated|acquiring|rival|partner|related|separate|different|new|other|spun-?off)(?!\w)){_LOWER}[ ])"
+              r"{1,5}(?:company|firm|business)(?!\w)")
+_ASIDE = (rf"(?:[ ]\((?:{_HOW}|{_SPAN}|{_A_COMPANY}|(?!under[ ]|via[ ]|on[ ]loan|(?:[\w'’,-]+[ ]){{0,7}}?(?:{_ANOTHER}|side(?!\w)))"
           rf"(?:(?:the|an?)[ ])?{_LOWER}(?:,?[ ]{_LOWER}){{1,7}})\)"
           rf"|,?[ ](?!contract){_HOW})")
 # What a sentence says of the job next. No word in "-ed" is here, nor "led" or "built": "NB Robotics dedicated freight" and "NB
@@ -3032,7 +3036,7 @@ _NEXT_PHRASE = (
     rf"|,?[ ](?:and[ ])?(?:{_ABOUT_THE_JOB}|as)[ ](?:{_DATE_SAID}|\d[\d,.]*\+?[ ][a-z])|,[ ](?:{_ABOUT_THE_JOB})[ ][a-z]|,[ ]as[ ]\w"
     rf"|,?[ ]and[ ](?:{_PRONOUN}|(?:{_ABOUT_THE_JOB}|as)[ ][a-z]|(?:the|an?|my|our)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?{_ANOTHER})[a-z])"
     rf"|,[ ](?:the|an?|my|our)[ ](?!(?:[\w'’-]+[ ]){{0,5}}?{_ANOTHER}){_LOWER}(?:[ ]{_LOWER}){{0,5}}{_STOPS}|,[ ]\d[\d,.]*\+?[ ][a-z]"
-    rf"|[ ]{_SAID_OF_IT}"
+    rf"|,[ ]{_A_COMPANY}{_STOPS}|[ ]{_SAID_OF_IT}"
     rf"|['’]s?[ ](?:(?!{_ON_A_NAME}|{_ANOTHER})[\w'’-]+[ ]){{0,2}}(?:sites?|plants?|offices?|labs?|laboratory|warehouses?|factory|facility|campus|shops?"
     r"|stores?|branch|wards?|clinics?|teams?|department|floor|yard|depot|cent(?:er|re)|headquarters)(?!\w)"
     # A new sentence, unless it's all a name: "NB Robotics. Labs Inc."
@@ -3044,7 +3048,40 @@ _FOLLOWS = (rf"(?:[ ]*$|{_GOES_ON}"
             rf"|[)\]](?:$|[ ]*[,.;:!?]|[ ](?:[-–—|][ ])?{_YEAR_ENDS})"
             rf"|[ ](?:{_YEAR_OPENS}|{_MONTH}[ ]{_YEAR_ENDS}|{_PRONOUN})|[ ][-–—|][ ]{_YEAR_ENDS}|[ ]as[ ]+\w"
             rf"|[ ](?:{_ABOUT_THE_JOB})[ ](?:[a-z]|\d[\d,.]*\+?[ ][a-z]|{_CLAUSE_AFTER})|[ ](?:by[ ])?{_DOING})")
-_SAME_NAME = rf"(?={_ASIDE}?(?:{_FOLLOWS}|{_NEXT_PHRASE}))"
+# Or an ordinary sentence goes on in lowercase: "whose 12 years at NB Robotics also covered QA". The lists above can't hold
+# every word one goes on with, so here the rule turns round: a word in lowercase after the name goes on with the sentence
+# unless it's one of these, that make a longer name of it or bring in another company.
+# - a legal form, a part of a company or a word that joins names (_ON_A_NAME, _ANOTHER), or a trade: "NB Robotics freight";
+_TRADE_NOUNS = (r"(?i:freight|logistics|foods?|homes?|health|healthcare|medical|dental|pharma\w*|biotech|insurance|security|software|hardware|energy"
+                r"|power|electric|electronics|motors|automotive|aerospace|aviation|airlines?|automation|robotics|controls|instruments|devices|products"
+                r"|capital|financial|finance|realty|properties|construction|builders|contractors|media|entertainment|pictures|telecom|communications"
+                r"|wireless|semiconductors?|chemicals?|plastics|steel|metals|sciences|laborator(?:y|ies)|institute|cent(?:er|re)s?|stores|retail"
+                r"|restaurants?|hotels?|travel|transport|transportation|trucking|farms?|brewery|bakery|apparel|furniture|storage|living|lighting)(?!\w)")
+# - one that says a name changed, or a job for someone else, before a capital: "previously Contoso", "contracted to Contoso";
+_RENAMED = r"(?:previously|once|renamed|rebranded|alias|dba|aka|acquired|bought|merged)[ ](?:as[ ]|by[ ]|with[ ]|into[ ])?[A-Z]"
+_ROLE_SAID = rf"(?:[A-Z][\w&-]*[ ]+){{0,4}}(?i:{'|'.join(sorted(ROLE_NOUNS))})(?!\w)"
+_FOR_ANOTHER = rf"(?!(?:responsible|accountable)[ ])[a-z][\w'’-]*[ ](?:for|to|at|by|via|under)[ ](?!{_ROLE_SAID})[A-Z]"
+# - or a word that isn't a verb, an adverb or the like, where the clause ends or a phrase starts right after it, as after a
+#   noun: "NB Robotics widgets in Madison". An adjective a name uses, with its noun, is one too: "NB Robotics united freight".
+_NOUN_ENDS = rf"(?=[ ]*(?:$|[^\w ])|[ ](?:and|or|{_ABOUT_THE_JOB})(?!\w))"
+_NAMES_ADJECTIVE = r"(?:united|integrated|dedicated|assisted|packaged|advanced|applied|allied|associated|certified|combined|connected|limited)(?!\w)"
+_GOES_ON_WORD = (rf"(?:(?!{_NAMES_ADJECTIVE})[a-z]{{2,20}}ed|also|always|often|never|ever|still|first|mostly|mainly|largely|partly|usually|rarely|currently"
+                 r"|only|even|just|not|once|because|whose|responsible|accountable|led|built|ran|wrote|grew|went|came|began|taught|gave|got|saw|brought|spent)"
+                 r"(?!\w)")
+# "A", "the" or "its" starts a phrase that says nothing of another company: "the year we moved", not "the parent company".
+_THE_PHRASE = rf"(?:the[ ](?:year|month|week|day|summer|winter|spring|fall|time|moment)[ ][a-z]|(?:the|an?|its)[ ](?!(?:[\w'’-]+[ ]){{0,3}}?{_ANOTHER}){_LOWER}[ ]{_LOWER})"
+_ORDINARY = (rf"(?:{_THE_PHRASE}|plus[ ](?:an?|the|my|\d)(?!\w)|now[ ]{_DOING}"
+             rf"|(?!{_ON_A_NAME}|{_ANOTHER}|{_TRADE_NOUNS}|{_RENAMED}|{_FOR_ANOTHER}|(?:by|as|{_ABOUT_THE_JOB}|[a-z]{{1,20}}ing)(?!\w)"
+             rf"|{_NAMES_ADJECTIVE}[ ](?!to[ ]|by[ ])|(?:led[ ]lighting|built[ ]homes)(?!\w))"
+             rf"(?:{_GOES_ON_WORD}|[a-z][a-z'’-]{{0,30}}(?!\w)(?!{_NOUN_ENDS})(?=[ ][\w\"“])))")
+# What stands before it: a space, or a dash or a bar, after which a line of a resume may start with a count or a verb. Or a
+# comma and a word in capitals that a verb follows, a closing quote, a full stop before what holds no company's word, or the
+# title held there after an apostrophe: "NB Robotics' firmware engineer".
+_SENTENCE = (rf"[ ](?:[-–—|][ ])?{_ORDINARY}|[ ][-–—|][ ](?!{_ON_A_NAME}){_TRADE_NOUNS}(?:,|[ ](?:and|&|\||[a-z]+[ ]and))[ ]|[—–]{_ORDINARY}|[ ]?[-–—|][ ](?:{_DOING}|\d[\d,.]*\+?[ ][a-z]|(?:[A-Z][a-z]+ed|Led|Built|Ran|Wrote)[ ][a-z])"
+             rf"|,[ ](?!{_ON_A_NAME}|{_ANOTHER}|{_CLOSING}|{_TRADE_NOUNS})[A-Z][\w+#-]*[ ](?:was|were|is|are|became|came|meant)[ ][a-z]"
+             rf"|[,.!?]?[\"”]|[.!?][ ]+(?!(?:[\w&'’-]+[., ]+){{0,4}}?(?:{_ON_A_NAME}|{_ANOTHER}|{_CLOSING}|{_TRADE_NOUNS}))[A-Z\d]"
+             rf"|['’]s?[ ](?:(?!{_ON_A_NAME}|{_ANOTHER})[\w-]+[ ]){{0,4}}?(?i:{'|'.join(sorted(ROLE_NOUNS))})(?!\w)")
+_SAME_NAME = rf"(?={_ASIDE}?(?:{_FOLLOWS}|{_NEXT_PHRASE}|{_SENTENCE}))"
 
 # What joins a title to the employer after it, and what may follow one that has none: the end of a clause, or a word that goes
 # on with the sentence and not with the title, as "and Pediatrics" or "unit" would, nor with an employer, as "at" would.
