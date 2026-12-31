@@ -611,13 +611,15 @@ def _is_candidate(title: str, location: str, cfg: dict[str, Any], workplace: str
     return any(_chances(title, location, cfg, workplace, company))
 
 
-def _chances(title: str, location: str, cfg: dict[str, Any], workplace: str = "", company: str = "") -> tuple[bool, bool]:
+def _chances(title: str, location: str, cfg: dict[str, Any], workplace: str = "", company: str = "",
+             near: dict[tuple[str, str], bool] | None = None) -> tuple[bool, bool]:
     """Whether a posting's title and place could keep it: with a title a role type takes, and for the words its text asks for
     though none does, as near home or a remote one with no senior word.
 
     A track limited to industries counts as one that takes it, since the industry is judged from the description this
     would fetch. A job outside your area counts in an industry kept anywhere or in a preferred city, and so does one whose
-    place the description's pay could put in your area."""
+    place the description's pay could put in your area. `near` remembers which places are near home by these settings, for a
+    caller that asks of thousands: most have a title no role type takes, and few places between them."""
     def takes(place: str) -> bool:
         return scoring.match_track(title, cfg, {"company": company}, industry_unknown=True, place=place) is not None
 
@@ -626,6 +628,12 @@ def _chances(title: str, location: str, cfg: dict[str, Any], workplace: str = ""
         return False, False
     if scoring.MULTI_LOCATION.match(location):
         return named, False
+    if not named:
+        near, at = {} if near is None else near, (location, workplace)
+        if at not in near:
+            near[at] = any(scoring.whereabouts(scoring.classify_location(place, workplace, cfg), place, cfg, [], workplace=workplace) == scoring.NEAR
+                           for place in dict.fromkeys((location, deadline.as_country(location))))
+        return False, near[at]
     by_title = by_words = False
     # A code a US state shares with a country that only the posting's pay could settle, as in "Kassel, DE", is judged
     # both ways here, since the pay isn't in until the fetch. The full reading after it decides.
@@ -1226,18 +1234,19 @@ def _let_in_again(conn, cfg: dict[str, Any]) -> int:
     judged, was = _gate_cfg(cfg), scoring.settings_judged(had)
     before = _gate_cfg(was) if was is not None else None
     reasons = ("title", "location", "score") if _score_may_rise(had, used) else ("title", "location")
+    near: tuple[dict[tuple[str, str], bool], dict[tuple[str, str], bool]] = {}, {}
     other_words = before is not None and _keywords(before) != _keywords(judged)
 
     def let_in(row) -> bool:
         args = (row["title"] or "", row["location"] or "")
         named = (row["workplace"] or "", row["company"] or "")
-        by_title, by_words = _chances(*args, judged, *named)
+        by_title, by_words = _chances(*args, judged, *named, near[0])
         if not by_title and not by_words:
             return False
         if row["reason"] == "score":
             return True
         try:
-            title_before, words_before = (False, False) if before is None else _chances(*args, before, *named)
+            title_before, words_before = (False, False) if before is None else _chances(*args, before, *named, near[1])
             return (by_title and not title_before) or (by_words and (not words_before or other_words))
         except (re.error, TypeError, ValueError, KeyError, AttributeError):
             return True  # Settings kept from before that can't be judged with any more: read it again.
@@ -2173,13 +2182,15 @@ def left_out_sample(conn, reason: str, cfg: dict[str, Any], before: dict[str, An
                         "SELECT company, title, location, workplace, last_seen FROM jobs WHERE left_out = ? AND last_seen >= ? "
                         "ORDER BY at DESC, title", (reason, since, reason, since)).fetchall()
     found: dict[str, Any] = {"total": len(rows), "sample": [], "let_in": [], "let_in_count": 0}
+    near_after: dict[tuple[str, str], bool] = {}
+    near_before = near_after if was is not None and was.get("location") == after.get("location") else {}  # Roles you want moves no place.
     for company, title, location, workplace, _ in rows:
         named = {"company": company or "", "title": title or "", "location": location or ""}
         if len(found["sample"]) < limit:
             found["sample"].append(named)
         args = (title or "", location or "")
-        before_it = (False, False) if was is None else _chances(*args, was, workplace or "", company or "")
-        if any(now_ and not then for now_, then in zip(_chances(*args, after, workplace or "", company or ""), before_it, strict=True)):
+        before_it = (False, False) if was is None else _chances(*args, was, workplace or "", company or "", near_before)
+        if any(now_ and not then for now_, then in zip(_chances(*args, after, workplace or "", company or "", near_after), before_it, strict=True)):
             found["let_in_count"] += 1
             if len(found["let_in"]) < limit:
                 found["let_in"].append(named)

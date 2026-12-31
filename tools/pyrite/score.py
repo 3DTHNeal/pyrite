@@ -1457,8 +1457,10 @@ def other_title(title: str, cfg: dict[str, Any], description: str | None = None)
     if (loc_cfg.get("nearby_any_title", True) is False or (loc_cfg.get("nearby_any_level", True) is False and not level(title, cfg))
             or _any([rf"\b(?:{p})\b" for p in _scoring(cfg, "exclude_titles")], title)):
         return False
-    _, points, most = asks_for(f"{title}\n{description or ''}", cfg)
-    return most > 0 and (description is None or points >= most * OTHER_TITLE_SHARE)
+    if description is None:
+        return any(weight > 0 for _pattern, weight in _scoring(cfg, "keywords"))
+    _, points, most = asks_for(f"{title}\n{description}", cfg)
+    return most > 0 and points >= most * OTHER_TITLE_SHARE
 
 
 def match_track(title: str, cfg: dict[str, Any], job: dict[str, Any] | None = None, industry_unknown: bool = False,

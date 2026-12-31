@@ -352,10 +352,6 @@ def try_title(title: str, cfg: dict[str, Any]) -> dict[str, Any]:
     seniority = score.level(title, cfg)
     matched = score.match_track(title, cfg, {"company": "", "description": ""})
     near = score.match_track(title, cfg, {"company": "", "description": ""}, place=score.NEAR)
-    try:
-        other = not near and score.other_title(title, cfg)
-    except re.error:  # A pattern that can't be read is named beside it, and this still says what the rest make of a title.
-        other = False
     any_level = _table(cfg, "location").get("nearby_any_level", True) is not False
     tracks = []
     for track in _tracks(cfg):
@@ -380,7 +376,7 @@ def try_title(title: str, cfg: dict[str, Any]) -> dict[str, Any]:
             "remote": bool(not excluded and not matched and _table(cfg, "location").get("accept_remote", True)
                            and score.match_track(title, cfg, {"company": "", "description": ""}, place=score.CITY)),
             # And whether one none of them takes may still be kept there, for what its posting asks for.
-            "other": other}
+            "other": not near and score.other_title(title, cfg)}
 
 
 def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> dict[str, Any]:

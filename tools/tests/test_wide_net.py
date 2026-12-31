@@ -247,7 +247,7 @@ class TryATitle(WideNet):
     def test_a_word_that_cannot_be_read_is_not_this_section_s_to_fail_for(self):
         cfg = config()
         cfg["scoring"]["keywords"].append(["(", 4])
-        self.assertFalse(roles.try_title("Turbine Test Specialist", cfg)["other"])
+        self.assertTrue(roles.try_title("Turbine Test Specialist", cfg)["other"])
 
 
 if __name__ == "__main__":
