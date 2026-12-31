@@ -124,11 +124,12 @@ def comp_for(job: dict[str, Any]) -> str:
 
 
 def rarity(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str, Any]:
-    """Whether a local job is rare in its track, and the priority that earns it."""
+    """Whether a local job is rare in its track, and the priority that earns it. One whose title no role type takes has no
+    kind to be rare in."""
     rules = cfg.get("freshness") or {}
     result = {"rare": False, "rare_reason": "", "rare_points": 0}
     track = job.get("track") or ""
-    if job.get("location_kind") != "local" or not track or (ctx.watched_days or 0) < RARE_WATCHED_DAYS:
+    if job.get("location_kind") != "local" or track in ("", score.OTHER_TRACK) or (ctx.watched_days or 0) < RARE_WATCHED_DAYS:
         return result
     others = ctx.local.get(track, 0) - (1 if _recent(job.get("first_seen"), ctx.today) else 0)
     if others > int(rules.get("rare_max", DEFAULT_RARE_MAX)):

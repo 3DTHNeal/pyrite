@@ -6,7 +6,8 @@ import unittest
 from datetime import UTC, date, datetime, timedelta
 from unittest import mock
 
-from support import CFG, Base, Clock
+from support import BY_TITLE as CFG
+from support import Base, Clock
 
 from pyrite import discover, inbox, interviews, mail, pagestate, postings, sources, store, util, words
 

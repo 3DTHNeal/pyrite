@@ -1,12 +1,14 @@
 """Near home a posting is kept for what it asks for, though none of your role types takes its title, and a remote one whose
 title only lacks a senior word is kept when it asks for most of what you listed. Everywhere else the title decides."""
+import dataclasses
 import unittest
 import unittest.mock as mock
+from datetime import date
 
 import support
 
 import test_areas
-from pyrite import discover, score, sources, store
+from pyrite import discover, pay, score, signals, sources, store, tracking, words
 from pyrite.sections import roles
 
 assert support  # imported first, for the throwaway workspace
@@ -54,6 +56,33 @@ class NearHome(WideNet):
         # 15 for the place and 12 for the words, and the 25 a title of yours gives makes 52.
         self.assertTrue(self.judged("Turbine Test Specialist", run={"min_score": 52}).keep)
         self.assertEqual(self.judged("Turbine Test Specialist", run={"min_score": 53}).reason, "score")
+
+    def test_a_flag_that_takes_all_its_points_leaves_it_out(self):
+        cfg = config(run={"min_score": 20})
+        cfg["scoring"]["flags"] = [["Night shift", "night shift", 45]]
+        for title in ("Turbine Test Specialist", "Firmware Engineer"):
+            with self.subTest(title):
+                self.assertEqual(score.evaluate(title, "Madison, WI", "", f"{SOME} Night shift.", cfg, "Initech").reason, "score")
+
+    def test_the_words_it_needs_are_a_share_of_the_most_that_count(self):
+        """Forty points at most count, however many more your list could give: 12 keep one near home, 24 a remote one."""
+        for title, place, least in (("Turbine Test Specialist", "Madison, WI", 12), ("Firmware Engineer", "Remote - US", 24)):
+            for points in (least - 1, least):
+                cfg = config()
+                cfg["scoring"]["keywords"] = [["python", points], ["cobol", 90], ["night shift", -30]]
+                with self.subTest(title=title, points=points):
+                    self.assertEqual(score.evaluate(title, place, "", "Python.", cfg, "Initech").keep, points == least)
+
+    def test_text_you_give_one_scores_it_again(self):
+        conn = store.connect(self.folder / "edit.db")
+        self.addCleanup(conn.close)
+        verdict = self.judged("Python Simulation Sensor Lead", said="")
+        job = conn.execute("INSERT INTO jobs (source_key, source_id, company, title, location, description, first_seen, last_seen, status, "
+                           "status_changed_at, score, track, location_kind) VALUES ('lever:x', '1', 'Initech', 'Python Simulation Sensor Lead', "
+                           "'Middleton, WI', '', ?, ?, 'new', ?, ?, ?, 'local')", (*[store.now()] * 3, verdict.score, verdict.track)).lastrowid
+        tracking.edit(conn, job, {"description": MOST}, config())
+        row = store.get_job(conn, job)
+        self.assertEqual((row["track"], row["score"]), (score.OTHER_TRACK, self.judged("Python Simulation Sensor Lead", said=MOST).score))
 
     def test_it_can_be_turned_off(self):
         self.assertEqual(self.judged("Turbine Test Specialist", said=MOST, nearby_any_title=False).reason, "title")
@@ -142,20 +171,68 @@ class ReadInFull(WideNet):
         self.assertFalse(discover._unmeasured_place("title", {**row, "description": "You'll order lunch."}, cfg))
 
 
-    def test_your_role_types_are_read_first(self):
-        """So a slow board's time goes to them before any other title near you."""
-        listed = {path: {"title": title, "locationsText": "Middleton, WI"}
-                  for path, title in (("/job/1", "Turbine Test Specialist"), ("/job/2", "Turbine Test Intern"), ("/job/3", "Firmware Engineer"))}
-        read = []
-        spec = {"name": "Initech", "wd": "wd1", "site": "Ext", "tenant": "initech"}
+    def test_your_role_types_and_the_jobs_you_follow_are_read_first(self):
+        """So a slow board's time goes to them before any other title near you. On a Workday site and on a light list."""
+        def reads(kind, **seconds):
+            """What a check of a board of this kind reads, in order, and what it says of it, at so many seconds a text."""
+            listed = [sources.Posting(f"{kind}:initech", path, "Initech", title, "Middleton, WI") for path, title in (
+                ("/job/1", "Turbine Test Specialist"), ("/job/2", "Turbine Test Intern"), ("/job/3", "Firmware Engineer"), ("/job/4", "Pump Buyer"))]
+            read, clock = [], [0.0]
 
-        def detail(spec, company, path):
-            read.append(path)
-            return sources.Posting("workday:initech", path, company, listed[path]["title"], "Middleton, WI", "", description=SOME)
-        with mock.patch.multiple(sources, workday_search=lambda *args: listed, workday_near=lambda *args, **kwargs: ({}, True), workday_detail=detail):
-            result = discover._fetch_one(("workday", "initech", spec), config(), set(), set(), discover.net.clock() + 60)
-        self.assertEqual(result["error"], "")
-        self.assertEqual(read, ["/job/3", "/job/1"])
+            def detail(spec, company, path):
+                read.append(path)
+                clock[0] += seconds.get("each", 0)
+                return dataclasses.replace(next(p for p in listed if p.source_id == path), description=SOME)
+            hits = {p.source_id: {"title": p.title, "locationsText": p.location} for p in listed}
+            fakes = {"workday_search": lambda *args: hits, "workday_near": lambda *args, **kwargs: ({}, True), "workday_detail": detail,
+                     "greenhouse_detail": detail}
+            spec = {"name": "Initech", "wd": "wd1", "site": "Ext", "tenant": "initech"}
+            with mock.patch.multiple(sources, **fakes), mock.patch.object(discover.net, "clock", lambda: clock[0]), \
+                    mock.patch.object(discover, "_read_feed", lambda *args: listed):
+                result = discover._fetch_one((kind, "initech", spec if kind == "workday" else "Initech"), config(), set(), set(), seconds.get("limit", 60), textless=["/job/2"])
+            self.assertEqual(result["error"], "")
+            return read, result
+        for kind in ("workday", "greenhouse"):
+            with self.subTest(kind):
+                read, result = reads(kind)
+                self.assertEqual(read, ["/job/3", "/job/2", "/job/1", "/job/4"])
+                self.assertEqual((result["missed"], len(result["whole"])), ({}, 3))
+                read, result = reads(kind, each=10, limit=25)
+                self.assertEqual(read, ["/job/3", "/job/2", "/job/1"])
+                # It says what it didn't get to, apart from the postings that fit, which say whether a board works.
+                self.assertEqual(result["missed"], {"others": 1, "others_titles": ["Pump Buyer"]})
+                self.assertEqual(words.missed(result["missed"]), "1 more posting with a title none of your role types takes was not read: Pump Buyer.")
+
+    def test_one_an_industry_could_have_kept_is_read_again_for_its_words_too(self):
+        """Its title alone could pass before the industry is known, so a change that lets its words keep it says so apart."""
+        tracks = [{"name": "Printing", "titles": ["turbine"], "industries": ["Print"]}]
+        for name, before in (("turned on", config(tracks=tracks, nearby_any_title=False)), ("other words", config(tracks=tracks))):
+            with self.subTest(name):
+                if name == "other words":
+                    before["scoring"]["keywords"] = [["kafka", 4]]
+                conn = store.connect(self.folder / f"{name}.db")
+                self.addCleanup(conn.close)
+                store.set_meta(conn, discover.LEFT_OUT_SETTINGS, score.settings_used(before))
+                conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) VALUES "
+                             "('lever:x', '1', 'title', ?, 'Initech', 'Turbine Test Specialist', 'Middleton, WI', '')", (store.now(),))
+                self.assertEqual(discover._let_in_again(conn, config(tracks=tracks)), 1)
+
+
+class Compared(WideNet):
+    """Any kind of job can be under Other titles near you, so they say nothing of each other."""
+
+    def test_its_pay_and_how_rare_it_is_are_not_judged_by_the_others(self):
+        rows = [{"comp": "$200,000 - $240,000", "track": track, "level": "", "location_kind": "local"}
+                for track in (score.OTHER_TRACK, "Firmware") for _ in range(8)]
+        known = pay.peers(rows)
+        self.assertEqual(set(known), {"Firmware|", "Firmware", "*", *(pay.NEAR + name for name in ("Firmware|", "Firmware", "*"))})
+        self.assertEqual(len(known["*"]), 8)
+        said = pay.judge("$90,000 - $110,000", score.OTHER_TRACK, "", config(), known, local=True)
+        self.assertEqual((said["pay_too_low"], said["pay_signs"]), (False, []))
+        context = mock.Mock(watched_days=300, local={}, today=date(2026, 12, 31))
+        job = {"location_kind": "local", "first_seen": "2026-12-30T00:00:00+00:00"}
+        self.assertFalse(signals.rarity({**job, "track": score.OTHER_TRACK}, config(), context)["rare"])
+        self.assertTrue(signals.rarity({**job, "track": "Firmware"}, config(), context)["rare"])
 
 
 class TryATitle(WideNet):
@@ -163,7 +240,14 @@ class TryATitle(WideNet):
         self.assertTrue(roles.try_title("Turbine Test Specialist", config())["other"])
         self.assertFalse(roles.try_title("Turbine Test Specialist", config(nearby_any_title=False))["other"])
         self.assertFalse(roles.try_title("Turbine Test Intern", config())["other"])
-        self.assertFalse(roles.try_title("Firmware Engineer", config())["other"])
+        firmware = roles.try_title("Firmware Engineer", config())
+        self.assertEqual((firmware["other"], firmware["near"], firmware["remote"]), (False, "Firmware", True))
+        self.assertFalse(roles.try_title("Firmware Engineer", config(accept_remote=False))["remote"])
+
+    def test_a_word_that_cannot_be_read_is_not_this_section_s_to_fail_for(self):
+        cfg = config()
+        cfg["scoring"]["keywords"].append(["(", 4])
+        self.assertFalse(roles.try_title("Turbine Test Specialist", cfg)["other"])
 
 
 if __name__ == "__main__":

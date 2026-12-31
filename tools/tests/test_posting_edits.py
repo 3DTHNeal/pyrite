@@ -7,7 +7,8 @@ import unittest
 from datetime import date, timedelta
 from unittest import mock
 
-from support import CFG, LETTER, OnThePage, settled
+from support import BY_TITLE as CFG
+from support import LETTER, OnThePage, settled
 
 from pyrite import checks, discover, keepdraft, pipeline, refresh, score, server, sources, store, tracking, words
 from test_coming_back import FAR, HOME, REMOTE, SETTINGS, TEXT, TITLE, Boards

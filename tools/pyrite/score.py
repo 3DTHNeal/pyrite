@@ -1786,9 +1786,9 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
             reasons.append(f"{label.lower()} {f'-{penalty}' if penalty > 0 else f'+{-penalty}'}")
 
     # One kept for its words is held to your least score as if its title were one of yours, or none would ever pass.
-    least -= withheld + (TITLE_POINTS if other else 0)
+    short = max(0, score + (TITLE_POINTS if other else 0)) < least - withheld
     score = max(0, min(100, score))
-    if score < least and not added:
+    if short and not added:
         return Verdict(False, "score", score=score, track=track, location_kind=kind)
     return Verdict(True, "", score, OTHER_TRACK if other else track, kind, reasons, flags)
 

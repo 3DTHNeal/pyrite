@@ -176,7 +176,7 @@ class TownAlone(unittest.TestCase):
 
 class LeftOutBefore(Base):
     def test_one_left_out_before_this_is_read_again_once(self):
-        cfg = {**support.CFG, "location": {"places": ["Boston, MA"], "local": [], "local_exact": []}}
+        cfg = {**support.CFG, "location": {"places": ["Boston, MA"], "local": [], "local_exact": [], "nearby_any_title": False}}
         for ident, location, reason in (("1", "Boston", "location"), ("2", "Boston, TX", "location"), ("3", "Boston", "title"),
                                         ("4", "Boston Office", "location"), ("5", None, "location")):
             self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, title, location) VALUES ('greenhouse:acme', ?, ?, ?, 'x', ?)",

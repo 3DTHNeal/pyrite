@@ -323,6 +323,8 @@ MODEL_PROBLEM = claude_code.model_problem
 claude_code.model_problem = lambda name, conn=None: None
 
 CFG = store.load_config()
+# For tests of what a title alone decides: near home a posting's words can keep it whatever its title (test_wide_net.py).
+BY_TITLE = {**CFG, "location": {**CFG["location"], "nearby_any_title": False}}
 MODEL = store.ROOT / "applications" / "2026-11-acme-robotics-principal-robotics-software-engineer"
 BAD_DRAFT = store.ROOT / "applications" / "2026-11-globex-automation-staff-firmware-engineer"
 RESUME = (MODEL / "resume.md").read_text(encoding="utf-8")

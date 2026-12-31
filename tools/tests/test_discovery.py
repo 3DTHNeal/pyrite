@@ -13,13 +13,10 @@ import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
-import support
+from support import BY_TITLE as CFG
 from support import Base, Clock, assert_linear, stub_feed
 
 from pyrite import cli, deadline, discover, score, server, settings, sources, store, tasks, words
-
-# What a title alone leaves out, which near home its words could keep. test_wide_net.py has that.
-CFG = {**support.CFG, "location": {**support.CFG["location"], "nearby_any_title": False}}
 
 
 class Filtering(unittest.TestCase):

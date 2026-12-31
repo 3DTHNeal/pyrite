@@ -329,6 +329,10 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway:
         merged = {key: changes.get(key, job[key]) or "" for key in SCORED}
         verdict = scoring.evaluate(merged["title"], merged["location"], job["workplace"] or "", merged["description"], cfg,
                                    merged["company"], added=True, link=merged["url"])
+        if not verdict.track and not added_by_you(job):  # One near home may be kept for what it asks for.
+            kept = scoring.evaluate(merged["title"], merged["location"], job["workplace"] or "", merged["description"], cfg,
+                                    merged["company"], link=merged["url"])
+            verdict = kept if kept.keep else verdict
         # A board's posting whose title or place your settings no longer take keeps its score until a rescore.
         moved = verdict.location_kind == scoring.ELSEWHERE != job["location_kind"]
         if added_by_you(job) or (verdict.track and not moved):

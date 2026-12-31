@@ -8,7 +8,8 @@ import unittest.mock as mock
 from contextlib import closing, suppress
 from pathlib import Path
 
-from support import CFG, Base
+from support import BY_TITLE as CFG
+from support import Base
 
 from pyrite import discover, inbox, nearby, net, sources, store, tasks
 

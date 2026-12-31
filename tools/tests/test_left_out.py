@@ -9,13 +9,12 @@ import unittest.mock as mock
 from contextlib import closing
 from pathlib import Path
 
-import support
+from support import BY_TITLE as CFG
 from support import Base, Clock, stub_feed
 
 from pyrite import backup, cli, coverage, discover, market, postings, score, server, signals, sources, store, tasks, tracking
 
 DESCRIPTION = "firmware embedded c++ python robot hardware"
-CFG = {**support.CFG, "location": {**support.CFG["location"], "nearby_any_title": False}}  # So a title is left out near home too.
 NO_REMOTE = {**CFG, "location": {**CFG["location"], "accept_remote": False}}
 GREENHOUSE = {**CFG, "watch": {"greenhouse": {"acme": "Acme"}}, "workday": {"queries": [], "max_pages": 1}}
 

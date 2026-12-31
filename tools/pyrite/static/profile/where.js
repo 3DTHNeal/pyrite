@@ -307,7 +307,7 @@ profileStep("where", {
         toggle("nearby_any_level", "Take titles with no senior word in my area and my preferred cities"),
         h("small", { class: "muted" }, "Fewer jobs come up there, and one worth a look may not say its level. Everywhere else, a role type that needs a senior title still does, unless a remote role asks for most of the skills you'd like to use."),
         toggle("nearby_any_title", "Keep any other title in my area that asks for enough of the skills I'd like to use"),
-        h("small", { class: "muted" }, "Pick those skills in Roles you want. These jobs rank under your role types, as Other titles near you, and the titles you never want stay out.")),
+        h("small", { class: "muted" }, "Pick those skills in Roles you want. These jobs are listed as Other titles near you, and score less than the same job with a title of yours. The titles you never want stay out.")),
       h("section", { class: "panel stack", "aria-label": "Remote and relocation" },
         h("h3", { class: "profile-sub" }, "Anywhere else"),
         h("div", { class: "row" },

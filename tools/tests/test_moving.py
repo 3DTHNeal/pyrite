@@ -20,6 +20,9 @@ HELPS = [
     "RELOCATION ASSISTANCE AVAILABLE", "Relocation reimbursement up to $10,000", "Not local? We offer relocation assistance.",
     "Relocation assistance is not limited to senior staff.", "Relocation support is available for candidates not already local.",
     "We offer relocation assistance for new hires, and this role isn’t available remotely.", "Relocation Assistance",
+    "Visa sponsorship is not available, relocation assistance is available.", "Is relocation offered for this role? Yes",
+    "We do not offer sponsorship but do offer relocation assistance.", "No matter where you live, we offer relocation assistance.",
+    "If you are not based in Springfield, we provide relocation support.", "Not local yet? We’re open to relocating you.",
 ]
 LOCAL_ONLY = [
     "Local candidates only.", "Candidates must be local; relocation is not provided", "Springfield, IL (Onsite / Local Candidates Required)",
@@ -29,7 +32,11 @@ LOCAL_ONLY = [
     "Relocation assistance or visa sponsorship will not be provided for this role.", "We are only considering local candidates.",
     "Candidates must currently live in the greater Springfield area.", "Must already reside within commuting distance of Springfield.",
     "Relocation expenses won’t be covered.", "Without relocation assistance", "Relocation is not offered", "Relocation not provided",
-    "We only consider candidates who live in the Springfield area.",
+    "We only consider candidates who live in the Springfield area.", "Relocation Assistance Provided: No", "Relocation Available: No",
+    "Relocation offered: No", "Relocation assistance: Not provided", "Is relocation offered for this role? No", "Relocation: Not available",
+    "Relocation assistance is currently unavailable.", "Relocation costs are the responsibility of the candidate.",
+    "Neither relocation nor sponsorship is offered.", "Must be local to Springfield, IL.", "We are only able to consider local candidates.",
+    "We do not provide housing, visa sponsorship, or relocation assistance.", "Candidates are responsible for their own relocation costs.",
 ]
 SILENT = [
     "", "Work with our controls team.", "This is not a remote or hybrid position and will require relocation if not already local to Springfield.",
@@ -41,6 +48,10 @@ SILENT = [
     "Relocation will be required if not already local to the area", "Relocation is not required.", "You'll build not only local prototypes but products.",
     "This position requires relocation to Springfield if not already local – remote or hybrid work not considered",
     "Relocation assistance programs are among the products our software runs.",
+    "Must currently reside in the United States.", "Candidates must be local or willing to relocate.", "No relocation required.",
+    "Relocation is not a requirement.", "Remote work is not available and relocation is mandatory.", "You won't have to pay for relocation.",
+    "We only hire people who live our values.", "Must be open to relocation.", "Are you open to relocation?",
+    "Support the relocation of test equipment.", "Local to Springfield (or open to relocation)", "You do not need to relocate for this role.",
 ]
 
 
@@ -101,7 +112,7 @@ class Worth(unittest.TestCase):
         self.assertFalse(moving.worth_moving(job(), "Python. We offer relocation assistance.", config())["close"])
 
     def test_a_role_type_that_needs_no_senior_word_is_held_to_fewer_words(self):
-        said = "Firmware and controls."
+        said = "Firmware, controls and simulation."
         self.assertFalse(moving.worth_moving(job(), said, config())["close"])
         self.assertTrue(moving.worth_moving(job("Technical Program Manager", track="Technical program and product"), said, config())["close"])
 
@@ -117,6 +128,29 @@ class Worth(unittest.TestCase):
         self.assertFalse(said["close"])
         self.assertEqual(said["against"], [{"label": "PhD required", "detail": "PhD required."}])
         self.assertTrue(moving.worth_moving(job(), f"{CLOSE} You must relocate. No sponsorship.", config())["close"])
+
+    def test_a_flag_isnt_let_off_for_a_sentence_that_also_speaks_of_moving(self):
+        self.assertFalse(moving.worth_moving(job(), f"{CLOSE} PhD required; relocation assistance is offered.", config())["close"])
+
+    def test_how_near_the_bar_each_kind_is_held(self):
+        """Forty points at most count, so 36 is the least here, and 24 for a role type that needs no senior word."""
+        for points, senior, lead in ((36, True, True), (35, False, True), (24, False, True), (23, False, False)):
+            cfg = config(keywords=[["firmware", points], ["kafka", 60]])
+            with self.subTest(points=points):
+                self.assertEqual(moving.worth_moving(job(), "Firmware.", cfg)["close"], senior)
+                self.assertEqual(moving.worth_moving(job("Head, Firmware", track="Engineering leadership"), "Firmware.", cfg)["close"], lead)
+
+    def test_once_judged_the_verdict_says_more_than_the_words(self):
+        for fit, said, close in (("skip", CLOSE, False), ("stretch", CLOSE, False), ("good", "Python.", True), ("strong", "Python.", True)):
+            with self.subTest(fit=fit):
+                read = moving.worth_moving({**job(), "fit": fit, "fit_reason": "It wants a chemist."}, said, config())
+                self.assertEqual(read["close"], close)
+                if close:
+                    self.assertEqual(read["why"], [f"judged a {fit} fit"])
+                else:
+                    self.assertEqual(read["against"], [{"label": f"Judged a {fit}", "detail": "It wants a chemist."}])
+        said = moving.worth_moving({**job(), "fit": "strong"}, "Python. Local candidates only.", config())
+        self.assertFalse(said["close"], "Nobody there would take someone who has to move")
 
     def test_a_title_with_no_senior_word_isnt_close_where_its_role_type_wants_one(self):
         said = moving.worth_moving(job("Firmware Engineer"), CLOSE, config())
