@@ -365,6 +365,13 @@ def local_noon(day: date | str) -> str:
     return datetime.combine(day, time(12)).astimezone(UTC).isoformat(timespec="seconds")
 
 
+def day_shown(day: date | str) -> str:
+    """A day as the page shows it, in the browser's own English: with its year only when that isn't this one, so a test of a
+    fixed day still passes once the year has turned."""
+    day = date.fromisoformat(day) if isinstance(day, str) else day
+    return f"{day:%b} {day.day}" + (f", {day.year}" if day.year != date.today().year else "")
+
+
 def called_soon(called: mock.Mock, seconds: float = 10, times: int = 1) -> mock.Mock:
     """The mock once it has been called `times` times, or after `seconds` whether it has or not. For what the dashboard
     does once it has answered, such as restarting: it happens on the server's thread, so the answer can arrive before

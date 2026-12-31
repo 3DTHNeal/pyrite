@@ -1053,7 +1053,7 @@ class Floor426(Dashboard):
           const shown = deadlinePill(job), floor = { ...job, deadline_gone: false, decide_soon: true };
           return [shown.textContent, shown.title, beforeApplyBlock(job).textContent, deadlinePill(floor).textContent,
                   tailoringAtRisk(job, { run: 2 }, null, false), tailoringAtRisk(floor, { run: 2 }, null, false)]; }""")
-        self.assertRegex(pill, r"^Deadline \w+ \d+ passed$")
+        self.assertRegex(pill, r"^Deadline \w+ \d+(, \d{4})? passed$")
         self.assertNotIn("still open", why)
         self.assertIn("has passed", block)
         self.assertNotIn("at least until", block)
@@ -1067,7 +1067,7 @@ class Floor426(Dashboard):
           const pill = deadlinePill(job);
           return [pill.textContent, pill.title, beforeApplyBlock(job).textContent, tailoringLeftWhy(job), readyHolds(job).find((hold) => hold.kind === "deadline").text]; }""", kept)
         pill, *said = places(listed)
-        self.assertRegex(pill, r"^Deadline \w+ \d+ passed$")
+        self.assertRegex(pill, r"^Deadline \w+ \d+(, \d{4})? passed$")
         for told in said:
             self.assertIn(listed.rstrip("."), told)
             self.assertNotIn("next board check passes", told)

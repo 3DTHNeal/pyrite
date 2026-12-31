@@ -1610,7 +1610,7 @@ class RuleFolds(Panel):
             return line, folded, opened, page.evaluate(self.FORM), page.evaluate("document.activeElement.id"), page.evaluate("document.body.scrollWidth <= innerWidth")
 
         line, folded, opened, after, focus, fits = self.tab(look)
-        self.assertEqual(line, "3 activities a week, 1 of them with employers, Sunday to Saturday, Wisconsin. Claim began Nov 1. Change")
+        self.assertEqual(line, f"3 activities a week, 1 of them with employers, Sunday to Saturday, Wisconsin. Claim began {support.day_shown(RULE['claim_start'])}. Change")
         self.assertEqual((folded, opened, after, focus, fits), (1, (2, "State", 1), 1, "work-rule-change", True))  # The log has a form of its own.
 
     def test_a_lookup_that_found_another_rule_is_said_folded_and_open(self):
