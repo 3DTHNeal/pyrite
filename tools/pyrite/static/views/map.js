@@ -17,9 +17,11 @@ let mapInHand = null;  // Whether jobs you're working on are drawn too, once you
 let mapShapes = null;  // The outlines, once they've come: each state as rings of [latitude, longitude].
 let mapAsked = null;  // The request for them, while it's out.
 let mapFailed = false;
+let mapWhy = new Map();  // What hides each job on show, by number, while the filtered out are.
 
 function prospectView(view) {
   prospectsOn = view;
+  radarKeep({ view });
   mapTowns = null;
   renderRadar();
 }
@@ -160,7 +162,9 @@ const svg = (tag, attrs, ...children) => {
   return el;
 };
 
-const townsSaid = (towns) => (towns.length > 2 ? `${towns[0].name} and ${towns.length - 1} more towns` : listed(towns.map((town) => town.name)));
+// Home's own town first, where it's one of several, as it's the one that says where they are.
+const leadTown = (towns) => towns.find((town) => state.map.home && town.name === state.map.home.name) || towns[0];
+const townsSaid = (towns) => (towns.length > 2 ? `${leadTown(towns).name} and ${towns.length - 1} more towns` : listed(towns.map((town) => town.name)));
 
 function mapPicture(map, towns, near, reach, width, height) {
   const lay = near ? nearAt(map.home.at, reach, width, height) : countryAt(width, height);
@@ -197,10 +201,15 @@ function mapPicture(map, towns, near, reach, width, height) {
     return spot ? svg("text", { class: cls, x: spot[0].toFixed(1), y: spot[1].toFixed(1) }, document.createTextNode(text)) : null;
   };
   const home = map.home && inside(lay.at(map.home.at)) ? lay.at(map.home.at) : null;
-  const homeMark = home ? svg("path", { class: "map-home", d: `M${home[0] - 6},${home[1]}l6,-6l6,6v6h-12Z` }) : null;
+  // On its own dot's edge rather than under it, or over its number.
+  const over = home && dots.find((dot) => Math.hypot(dot.x - home[0], dot.y - home[1]) < dotSize(dot.jobs.size) + 6);
+  if (over) home.splice(0, 2, over.x, over.y - dotSize(over.jobs.size) - 5);
+  if (home) taken.push([home[0] - 7, home[1] - 7, home[0] + 7, home[1] + 7]);
+  const homeMark = home ? svg("path", { class: "map-home", d: `M${home[0] - 6},${home[1]}l6,-6l6,6v6h-12Z` }, svg("title", {}, document.createTextNode(`Home: ${map.home.name}`))) : null;
   const marks = dots.map((dot) => {
     const jobs = [...dot.jobs];
-    const kind = jobs.some((job) => groupOf(job) === "local") ? "near" : "far";
+    const near = jobs.some((job) => groupOf(job) === "local");
+    const kind = !near ? "far" : jobs.some((job) => groupOf(job) !== "local") ? "near both" : "near";
     const picked = mapTowns && dot.towns.some((town) => mapTowns.includes(town.name));
     const size = dotSize(jobs.length);
     const mark = svg("g", { class: `map-dot ${kind}${jobs.every((job) => job.status !== "new") ? " held" : ""}${picked ? " on" : ""}`, transform: `translate(${dot.x.toFixed(1)},${dot.y.toFixed(1)})` },
@@ -212,7 +221,7 @@ function mapPicture(map, towns, near, reach, width, height) {
   });
   // Close in, the outline of a state says little, so the towns with jobs are named, then home, then the larger ones round it.
   const names = !near ? [] : [
-    ...dots.map((dot) => words(dot.x, dot.y, dotSize(dot.jobs.size) + 4, `${dot.towns[0].name.replace(/, \w\w$/, "")}${dot.towns.length > 1 ? ` +${dot.towns.length - 1}` : ""}`, "map-name")),
+    ...dots.map((dot) => words(dot.x, dot.y, dotSize(dot.jobs.size) + 4, `${leadTown(dot.towns).name.replace(/, \w\w$/, "")}${dot.towns.length > 1 ? ` +${dot.towns.length - 1}` : ""}`, "map-name")),
     ...map.towns.slice(0, 40).filter((town) => !dots.some((dot) => dot.towns.some((one) => one.name.startsWith(`${town.name}, `)))).map((town) => {
       const [x, y] = lay.at(town.at);
       return inside([x, y]) ? words(x, y, 4, town.name, "map-town") : null;
@@ -220,7 +229,7 @@ function mapPicture(map, towns, near, reach, width, height) {
   const drawn = new Set(dots.flatMap((dot) => [...dot.jobs]));
   const picture = svg("svg", { class: "map-picture", viewBox: `0 0 ${width} ${height}`, width, height, role: "img",
     "aria-label": `${near ? `A map of about ${Math.round(reach)} miles round home` : "A map of the United States"}, with ${plural(drawn.size, "job")} in ${plural(new Set(dots.flatMap((dot) => dot.towns.map((town) => town.name))).size, "town")}. The list beside it has every town.` },
-  ...states, ...areas, homeMark, ...names, ...marks);
+  ...states, ...areas, ...names, ...marks, homeMark);
   return { picture, drawn };
 }
 
@@ -230,7 +239,10 @@ function mapPick(names) {
   mapTowns = names;
   renderRadar();
   const back = document.querySelector("#radar-map .map-back");
-  if (back) back.focus();
+  if (!back) return;
+  back.focus();
+  // Under the picture, what was pressed for would open past the bottom of a short window.
+  if (matchMedia("(max-width: 900px)").matches) back.closest(".map-side").scrollIntoView({ block: "start" });
 }
 
 function mapBack() {
@@ -248,11 +260,17 @@ function mapJob(job, ids) {
     triage(job, action, false).finally(() => { button.disabled = false; });
   } }, label);
   const fresh = job.status === "new";
+  // Which of several towns it's in, where a dot stands for more than one.
+  const town = mapTowns && mapTowns.length > 1 ? listed(townsOf(job).map((one) => one.name).filter((name) => mapTowns.includes(name)).slice(0, 3)) : "";
+  // What its row says against it, a likely scam or ghost among them, since Tailor is right under it.
+  const warnings = fresh ? [...(mapWhy.get(job.id) || []).map((why) => pill("warn", why.label, why.detail)), ...urgentPills(job), ...flagPills(job, (job.flags || []).filter((flag) => flag !== OUTSIDE)),
+    ...freshnessPills(job, false).filter((mark) => mark.matches(".warn, .bad"))] : [];
   return h("li", { "data-id": job.id },
     h("button", { class: "linkish", type: "button", onclick: () => openJob(job.id, ids, fresh) }, job.title),
-    h("span", { class: "muted" }, [job.company, shortPay(job.comp), job.miles === null || job.miles === undefined ? "" : milesAway(job.miles),
+    h("span", { class: "muted" }, [job.company, town, shortPay(job.comp), job.miles === null || job.miles === undefined ? "" : milesAway(job.miles),
       fresh ? "" : (COLUMNS.find((stage) => stage.statuses.includes(job.status)) || {}).title].filter(Boolean).join(" · ")),
     fresh ? moveLine(job) : null,
+    warnings.length ? h("span", { class: "signals" }, warnings) : null,
     fresh ? h("span", { class: "row" }, act("Tailor", "tailor_next"), act("Pass", "pass")) : null);
 }
 
@@ -260,9 +278,10 @@ const MAP_LISTED = 300;  // More at once would take a second or more to draw.
 const mapList = (jobs, ids) => [h("ul", { class: "map-jobs" }, jobs.slice(0, MAP_LISTED).map((job) => mapJob(job, ids))),
   jobs.length > MAP_LISTED ? h("p", { class: "muted map-cut" }, `The first ${MAP_LISTED} of ${jobs.length}. Search, or filter them, for the rest.`) : null];
 
-function mapSide(towns) {
+// `none` is what to say when there are no towns.
+function mapSide(towns, none) {
   if (!mapTowns) {
-    return [h("h3", {}, towns.length ? plural(towns.length, "town") : "No towns"),
+    return [h("h3", {}, towns.length ? plural(towns.length, "town") : "No towns"), towns.length ? null : h("p", { class: "muted" }, none),
       h("ul", { class: "map-towns" }, towns.map((town) => h("li", {}, h("button", { class: "map-town-row", type: "button", "data-town": town.name, onclick: () => mapPick([town.name]) },
         h("span", {}, town.name), h("span", { class: "count" }, town.jobs.length)))))];
   }
@@ -292,7 +311,8 @@ function mapSaid(words, ...more) {
   fill($("radar-map"), h("p", { class: "map-none" }, words, " ", ...more));
 }
 
-function renderProspectMap(groups, shared) {
+function renderProspectMap(groups, why, shared) {
+  mapWhy = why;
   const on = prospectsOn === "map";
   document.querySelectorAll("#radar-views button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.prospects === prospectsOn)));
   const box = $("radar-map");
@@ -320,20 +340,25 @@ function renderProspectMap(groups, shared) {
     if (!box.childElementCount) mapSaid("Drawing the map.");
     return;
   }
-  const near = Boolean(map.home) && (mapView ? mapView === MAP_NEAR : prospectGroup === "local" && jobs.some((job) => townsOf(job).some((town) => milesFrom(map.home.at, town.at) <= MAP_MOST)));
+  // Your area opens close in, if anything in it is close. So do the jobs in hand alone, where most of them are.
+  const close = jobs.filter((job) => map.home && townsOf(job).some((town) => milesFrom(map.home.at, town.at) <= MAP_MOST)).length;
+  const near = Boolean(map.home) && (mapView ? mapView === MAP_NEAR : (fresh ? prospectGroup === "local" && close > 0 : close > jobs.length / 2));
   const towns = townsFor(jobs);
   // The frame first, so the picture is drawn to the room there is: its words are then the size of the page's.
   const frame = h("div", { class: "map-frame" });
-  const side = h("div", { class: "map-side" }, mapSide(towns));
+  const none = jobs.length ? "None of these is in a town on the map. The line under it says why." : fresh ? "Your filters leave no posting to draw."
+    : anyHeld.length ? "Tick Jobs in hand to see the ones you're working on." : "No job is in play. New postings and the ones you're working on are drawn here.";
+  const side = h("div", { class: "map-side" }, mapSide(towns, none));
   const view = (id, label) => h("button", { type: "button", "aria-pressed": String((id === MAP_NEAR) === near), onclick: () => { mapView = id; renderRadar(); } }, label);
-  const hand = anyHeld.length ? h("label", { class: "map-held" }, h("input", { type: "checkbox", id: "map-in-hand" }), ` Jobs in hand too (${held.length})`) : null;
+  const hand = anyHeld.length ? h("label", { class: "map-held" }, h("input", { type: "checkbox", id: "map-in-hand" }), ` Jobs in hand${fresh ? " too" : ""} (${held.length})`) : null;
   if (hand) {
     hand.querySelector("input").checked = withHeld;
     hand.querySelector("input").addEventListener("change", (e) => { mapInHand = e.target.checked; renderRadar(); });
   }
   const bar = h("div", { class: "map-bar" }, map.home ? h("div", { class: "prospect-lens", role: "group", "aria-label": "How much of the map" }, view(MAP_NEAR, "Near home"), view(MAP_WIDE, "Whole country"))
     : h("span", { class: "muted" }, "Set home under ", setPlaces, " to see the towns round it."), hand,
-  h("span", { class: "map-key muted" }, h("span", { class: "map-swatch near" }), "In your area ", h("span", { class: "map-swatch far" }), "Would mean a move"));
+  h("span", { class: "map-key muted" }, h("span", { class: "map-swatch near" }), "In your area ", h("span", { class: "map-swatch far" }), "Would mean a move",
+    near ? [h("span", { class: "map-swatch reach" }), "Within your miles"] : null));
   // What's open and how far down the page is, since taking the old one out shortens the page.
   const opened = Boolean(box.querySelector(".map-rest[open]"));
   const page = window.scrollY;

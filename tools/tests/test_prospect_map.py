@@ -113,6 +113,20 @@ class Picture(Mapped):
             return page.get_by_role("img", name="A map of the United States").count(), page.evaluate(TOWNS)
         self.assertEqual(self.look(steps), (1, {"New York, NY": 3}))
 
+    def test_home_is_marked_and_named_and_a_dot_of_both_kinds_says_so(self):
+        self.conn.execute("UPDATE jobs SET location = 'Madison, WI' WHERE company = 'Near A'")
+        self.conn.execute("UPDATE jobs SET location = 'Verona, WI' WHERE company = 'Far B'")
+        self.conn.commit()
+
+        def steps(page):
+            both = page.locator(".map-dot.both").count(), page.evaluate("getComputedStyle(document.querySelector('.map-dot.far .map-press')).stroke")
+            self.group(page, "In your area")
+            return *both, page.locator(".map-picture > :last-child").get_attribute("class"), page.locator(".map-name").all_text_contents(), page.inner_text(".map-key")
+        both, press, last, named, key = self.look(steps)
+        self.assertEqual((both, press, last), (1, "none", "map-home"))
+        self.assertTrue(any(name.startswith("Madison") for name in named), named)
+        self.assertIn("Within your miles", key)
+
     def test_the_filters_are_the_lists_own(self):
         def steps(page):
             page.fill("#radar-search", "Boise")
@@ -126,9 +140,7 @@ class Picture(Mapped):
             self.group(page, "In your area")
             page.click(".map-dot")
             page.wait_for_selector(".map-back")
-            page.reload()
-            page.wait_for_selector("#radar tbody tr")
-            page.click("#radar-views button:text-is('Map')")
+            page.reload()  # Which opens on the map again.
             page.wait_for_selector(".map-picture")
             here = page.evaluate("location.origin")
             return here, asked
@@ -198,6 +210,47 @@ class Beside(Mapped):
         self.assertNotEqual(on["tag"], "BODY")
         self.assertNotIn("Middleton, WI", towns)
 
+    def test_the_key_pressed_again_passes_the_next_job_and_no_other(self):
+        """The list is drawn too, out of sight, so counting its buttons sent focus to a job further down (as did a list off the map)."""
+        for n in range(5):
+            self.add(status="new", source_id=f"more{n}", company=f"More {n}", title="Firmware Engineer", location="Middleton, WI", location_kind="local", score=50 - n)
+        self.conn.commit()
+
+        def steps(page):
+            page.click(".map-town-row[data-town='Middleton, WI']")
+            before = page.evaluate(LISTED)
+            page.focus(f"[aria-label^='Pass {before[0]}']")
+            page.keyboard.press("Enter")
+            page.wait_for_function("(count) => document.querySelectorAll('.map-side .map-jobs > li').length < count", arg=len(before))
+            page.wait_for_function("() => document.activeElement !== document.body")
+            return before, page.evaluate(ON)["text"]
+        before, on = self.look(steps)
+        self.assertEqual(len(before), 7)
+        self.assertTrue(on.startswith(f"Pass {before[1]}:"), (before, on))
+
+    def test_a_dot_of_several_towns_says_which_each_job_is_in_and_what_is_wrong_with_it(self):
+        self.conn.execute("UPDATE jobs SET location = 'Verona, WI', flags = '[\"No visa sponsorship\"]', description = 'We cannot sponsor visas.' WHERE company = 'Near B'")
+        self.conn.commit()
+
+        def steps(page):
+            page.evaluate("pickGroup('local')")
+            page.click("#radar-map button:text-is('Whole country')")
+            page.click(".map-dot")
+            return page.inner_text(".map-side")
+        said = self.look(steps)
+        for words in ("Near A · Middleton, WI", "Near B · Verona, WI", "No visa sponsorship"):
+            self.assertIn(words, said)
+
+    def test_the_filtered_out_say_why(self):
+        def steps(page):
+            page.evaluate("pickGroup('local')")
+            page.click("#radar-limits > summary")
+            page.fill("#radar-min-score", "90")
+            page.click("#radar-count button:text-is('Show the filtered out')")
+            page.click(".map-town-row[data-town='Rockford, IL']")
+            return page.inner_text(".map-side")
+        self.assertIn("Score under 90", self.look(steps))
+
     def test_ticks_and_filters_are_there_when_you_come_back_to_the_list(self):
         def steps(page):
             page.click("#radar-views button:text-is('List')")
@@ -254,6 +307,19 @@ class NothingNew(Mapped):
 
     def test_the_jobs_in_hand_are_on_it_from_the_start(self):
         self.assertEqual(self.look(lambda page: (page.is_checked("#map-in-hand"), page.evaluate(TOWNS))), (True, {"St. Louis, MO": 1}))
+
+    def test_the_list_says_what_the_map_has(self):
+        def steps(page):
+            page.uncheck("#map-in-hand")
+            off = page.inner_text(".map-side")
+            page.click("#radar-views button:text-is('List')")
+            said = page.inner_text("#radar tbody")
+            page.click("#radar tbody button:text-is('The map')")
+            return off, said, page.is_visible(".map-picture")
+        off, said, drawn = self.look(steps)
+        self.assertIn("Tick Jobs in hand to see", off)
+        self.assertIn("come in groups by place, each with filters of its own. The map shows the one you have in hand.", said)
+        self.assertTrue(drawn)
 
     def test_a_group_picked_before_hides_none_of_them(self):
         """The groups go with the last prospect, so one couldn't be changed."""

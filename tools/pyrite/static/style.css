@@ -368,12 +368,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .map-key { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .map-swatch { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--brass-lo); background: var(--brass); }
 .map-swatch.far { border-color: var(--info); background: var(--surface); margin-left: 8px; }
+.map-swatch.reach { border: 1px dashed var(--brass-lo); background: color-mix(in srgb, var(--brass) 10%, transparent); margin-left: 8px; }
 .map-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; align-items: start; }
 .map-frame { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
 .map-picture { display: block; max-width: 100%; height: auto; }
 .map-state { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1; stroke-linejoin: round; }
 .map-reach { fill: color-mix(in srgb, var(--brass) 10%, transparent); stroke: var(--brass-lo); stroke-width: 1; stroke-dasharray: 4 3; }
-.map-home { fill: var(--ink-2); }
+.map-home { fill: var(--ink-2); stroke: var(--surface); stroke-width: 1.5; }
 .map-picture text { font: 600 12px var(--sans); fill: var(--ink); }
 .map-picture .map-town { font-weight: 400; font-size: 11px; fill: var(--ink-3); }
 .map-dot { cursor: pointer; }
@@ -382,7 +383,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .map-dot.far circle { fill: var(--surface); stroke: var(--info); stroke-width: 2; }
 .map-dot.far text { fill: var(--ink); }
 .map-dot.held circle { stroke-dasharray: 3 2; }
-.map-dot .map-press { fill: transparent; stroke: none; }
+.map-dot.both circle { stroke: var(--info); stroke-width: 3; }
+.map-dot circle.map-press { fill: transparent; stroke: none; }
 .map-dot:hover circle:not(.map-press), .map-dot.on circle:not(.map-press) { stroke: var(--ink); stroke-width: 3; }
 .map-side { max-height: var(--map-height, 68vh); overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 10px 12px; font-size: 13px; }
 .map-side h3 { font-size: 14px; margin: 2px 0 6px; }
@@ -404,7 +406,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
    under both, so neither moves as it does (#691). */
 @media (max-width: 640px), (max-height: 480px) and (max-width: 1000px) {
   /* The last column is the fold's own line, "Filters (2)", which is laid over the row. */
-  #view-radar .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 74px; gap: 8px; }
+  #view-radar .filters { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr) 74px; gap: 8px; }
   #radar-search, #radar-count { grid-column: 1 / -1; }
   #radar-groups { display: none; }
   #radar-group { display: block; grid-area: 2 / 1; }

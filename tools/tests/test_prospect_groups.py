@@ -95,6 +95,17 @@ class OneGroupAlone(Grouped):
         groups = self.look(lambda page: page.evaluate(GROUPS))
         self.assertEqual({name: len(rows) for name, rows in groups.items()}, {"": 20})
 
+    def test_a_limit_it_has_on_is_said_over_it_in_all(self):
+        def steps(page):
+            return page.evaluate(CHIPS), {name: len(rows) for name, rows in page.evaluate(GROUPS).items()}
+        self.assertEqual(self.look(steps, stored={"radar-min-score": "80"}), (["Score 80+"], {"In your area": 11}))
+
+    def test_an_empty_group_says_what_it_is_for(self):
+        def steps(page):
+            self.pick(page, "Remote")
+            return page.inner_text("#radar tbody")
+        self.assertIn("Nothing here now. Done from home, wherever that is.", self.look(steps))
+
 
 class LongGroups(Grouped):
     JOBS = (*((f"Near {n:02}", "local", 90 - n, None) for n in range(15)), ("Away", "remote", 95, None))
@@ -185,6 +196,17 @@ class LimitsOfItsOwn(Grouped):
             page.wait_for_selector("#radar tbody tr")
             return sorted_by, (page.input_value("#radar-min-score"), page.input_value("#radar-min-pay"), page.evaluate(LENSES)[3][1])
         self.assertEqual(self.look(steps, stored=stored), (("newest", "50", "150k", "true"), ("50", "150k", "true")))
+
+    def test_clear_in_all_says_it_clears_the_hidden_places_alone(self):
+        def steps(page):
+            page.click("#radar-limits > summary")
+            named = page.inner_text("#radar-limits-clear")
+            page.click("#radar-limits-clear")
+            left = page.evaluate(CHIPS)
+            self.pick(page, "Remote")
+            return named, left, page.inner_text("#radar-limits-clear")
+        stored = {"radar-hide-places": "Texas", "limits": {"local": {"radar-min-score": "50"}}}
+        self.assertEqual(self.look(steps, stored=stored), ("Clear hidden places", ["Score 50+"], "Clear"))
 
     def test_a_limit_named_in_all_says_whose_it_is(self):
         def steps(page):
@@ -352,7 +374,7 @@ class ManyPlaces(Grouped):
     def test_the_nearest_are_named_once_each_and_the_rest_counted(self):
         self.cfg = {**support.CFG, "location": {"home": "Madison, WI", "radius_miles": 25}}
         for listed, shown in (("New York, NY; Middleton, Wisconsin; Chicago, IL; St. Louis, MO", "Middleton, Wisconsin | Chicago, IL | St. Louis, MO and 1 more"),
-                              ("New York, NY; US-WI-Middleton; Chicago, IL, USA; Atlantis, FL", "US-WI-Middleton | Chicago, IL, USA | New York, NY and 1 more")):
+                              ("New York, NY; US-WI-Middleton; Chicago, IL, USA; Middleton, WI; Atlantis, FL", "US-WI-Middleton | Chicago, IL, USA | New York, NY and 1 more")):
             with self.subTest(listed):
                 self.conn.execute("UPDATE jobs SET location = ?, location_kind = 'local' WHERE company = 'Everywhere'", (listed,))
                 self.conn.commit()

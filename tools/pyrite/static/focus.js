@@ -73,7 +73,8 @@ function focusNoted(el) {
   if (scope && scope.contains(el)) {
     place.under = focusUnder(scope, el);
     const like = focusLike(scope, place);
-    Object.assign(place, { nth: like.here.indexOf(el), nthOfKind: like.kind.indexOf(el), only: like.same.filter(focusShown).length === 1 });
+    // Counted among those on show, as they're counted again: a list drawn beside this one, and hidden, may have more of them.
+    Object.assign(place, { nth: like.here.filter(focusShown).indexOf(el), nthOfKind: like.kind.filter(focusShown).indexOf(el), only: like.same.filter(focusShown).length === 1 });
   }
   return place;
 }

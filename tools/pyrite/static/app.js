@@ -1936,6 +1936,9 @@ function placeRadarFilters() {
   const fold = $("radar-limits");
   const held = bar.contains(document.activeElement) || fold.contains(document.activeElement) ? document.activeElement : null;
   $("radar-picks").hidden = !narrow;
+  // The group's name and count need the room there more than "Sort" does, which the box's own name says.
+  [...$("radar-sort").options].forEach((one) => { one.textContent = one.textContent.replace(/^(Sort b|B)y /, narrow ? "By " : "Sort by "); });
+  nameClear();
   if (narrow) {
     $("radar-picks").append(...RADAR_PICKS.map($));
     bar.insertBefore(fold, $("radar-count"));
@@ -1981,7 +1984,12 @@ function backToYourFilters() {
 // all, or that what you've set hides them (#634).
 function noProspects(prospects, out) {
   if (prospects.length) return out.length ? "Your filters hide every posting here." : "No prospects match.";
-  if (state.jobs.length) return `No postings left to look at.${watchesBoards() ? " The next board check adds any new ones." : ""}`;
+  if (state.jobs.length) {
+    // The groups and their filters go with the last prospect, so this says where they went and what the map still has.
+    const held = state.jobs.filter((job) => IN_HAND.includes(job.status)).length;
+    return [`No postings left to look at. ${watchesBoards() ? "The next board check adds any new ones. They" : "New ones"} come in groups by place, each with filters of its own.`,
+      ...(held && prospectsOn === "list" ? [" ", inWords("The map", () => prospectView("map")), ` shows ${held === 1 ? "the one" : `the ${held}`} you have in hand.`] : [])];
+  }
   return ["No postings yet. ", inWords("Add one", () => $("add-open").click()), ", or ",
     inWords("choose companies", () => showTab("profile/companies")), " to watch and check their boards."];
 }
@@ -2008,9 +2016,11 @@ function renderRadar() {
   const onShow = groups.filter((group) => !prospectGroup || group.id === prospectGroup);
   const all = (part) => onShow.flatMap((group) => group[part]);
   if (!all("out").length) radarOut = false;
-  // With one group alone there's nothing to tell apart, so it has no heading, and nothing to hold back for.
-  const headed = !prospectGroup && groups.filter((group) => group.all.length).length > 1;
-  const capped = headed && !query && prospectsAside === null && !radarOut;
+  // With one group alone there's nothing to tell apart, so it has no heading, and nothing to hold back for, unless it has a
+  // limit on, which its heading says.
+  const some = groups.filter((group) => group.all.length);
+  const headed = !prospectGroup && (some.length > 1 || some.some(limitsOn));
+  const capped = some.length > 1 && !prospectGroup && !query && prospectsAside === null && !radarOut;
   const drawn = onShow.map((group) => {
     const rows = radarOut ? group.out : group.rows;
     return { group, rows, shown: rows.slice(0, capped && rows.length > GROUP_SHOWN + 2 ? GROUP_SHOWN : 300) };
@@ -2038,7 +2048,7 @@ function renderRadar() {
   $("radar-limits-on").textContent = radarNarrow.matches && chips.length ? ` (${chips.length})` : "";
   const total = rows.length < mine.length ? `${rows.length} of ${plural(mine.length, "posting")}` : plural(rows.length, "posting");
   const cut = !capped && ids.length < rows.length;
-  const count = cut ? `Showing ${ids.length} of ${total}` : total;
+  const count = cut ? `Showing ${ids.length} of ${plural(rows.length, "posting")}` : total;
   const by = narrowing.length ? `, filtered by ${listed(narrowing.map(([, name]) => name))}` : "";
   const small = (label, onclick) => h("button", { class: "btn small", type: "button", onclick }, label);
   const showAll = narrowing.length ? [" ", small("Show all", showAllProspects)] : [];
@@ -2137,7 +2147,7 @@ function renderRadar() {
   const none = !prospects.length;
   document.querySelectorAll("#view-radar :is(.filters, .radar-limits, thead, #radar-groups)").forEach((el) => { el.hidden = none; });
   // The jobs in hand on the map go by the same search, role type and IC or manager. The listing filter is of prospects alone.
-  renderProspectMap(groups, (j) => (!query || searchText(`${j.company} ${j.title} ${j.location || ""}`).includes(query))
+  renderProspectMap(groups, why, (j) => (!query || searchText(`${j.company} ${j.title} ${j.location || ""}`).includes(query))
     && (!trackSel.value || j.track === trackSel.value) && (!manages || j.manages === manages));
   fitRadar();
 }
@@ -2256,7 +2266,13 @@ function shortPlace(location, near = "") {
 // A prospect's place on its row. One that lists more than three, however its board sets them apart, has the nearest first
 // (mapped.nearest_first), then how many more.
 function rowPlace(job) {
-  const places = [...new Set((job.places || []).map((place) => place.text.replace(/^any of:\s*/i, "")))];
+  // One town may be written several ways in one posting, and is one place.
+  const written = new Map();
+  for (const place of job.places || []) {
+    const key = place.town && place.town.length ? `${place.town[place.town.length - 1]}|${place.state}` : place.text;
+    if (!written.has(key)) written.set(key, place.text.replace(/^any of:\s*/i, ""));
+  }
+  const places = [...written.values()];
   if (places.length <= 3) return shortPlace(job.location, job.near_place);
   return `${places.slice(0, 3).join(" | ")} and ${places.length - 3} more`;
 }

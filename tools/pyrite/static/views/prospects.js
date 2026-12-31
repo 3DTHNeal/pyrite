@@ -5,12 +5,12 @@
 //
 // Loads before app.js, and uses its helpers once the page is up.
 
-// In the order they're listed, by the server's word for where a job is. `why` is what each means, for its button.
+// In the order they're listed, by the server's word for where a job is. `means` is for its button, and for a group with none.
 const PROSPECT_GROUPS = [
-  { id: "local", name: "In your area", more: "in your area", miles: true, why: "In a place you listed, or within your miles of home, as Where you'll work has them" },
-  { id: "elsewhere", name: "Would mean a move", more: "that would mean a move", miles: true, why: "On-site somewhere else, kept for a preferred city or industry, or because you'd relocate" },
-  { id: "remote", name: "Remote", more: "remote", why: "Done from home, wherever that is" },
-  { id: "unknown", name: "Place unclear", more: "with no clear place", why: "The posting doesn't say where, or names a town that could be in several states" },
+  { id: "local", name: "In your area", more: "in your area", miles: true, means: "In a place you listed, or within your miles of home, as Where you'll work has them" },
+  { id: "elsewhere", name: "Would mean a move", more: "that would mean a move", miles: true, means: "On-site somewhere else, kept for a preferred city or industry, or because you'd relocate" },
+  { id: "remote", name: "Remote", more: "remote", means: "Done from home, wherever that is" },
+  { id: "unknown", name: "Place unclear", more: "with no clear place", means: "The posting doesn't say where, or names a town that could be in several states" },
 ];
 const groupNamed = (id) => PROSPECT_GROUPS.find((group) => group.id === id);
 // A job with no word for its place, as an old one may have, is as unclear as one that says so.
@@ -77,6 +77,7 @@ function restoreProspects() {
   groupLimits = limitsKept(kept);
   closeOnly = kept.closeOnly !== false;
   prospectsAside = null;
+  prospectsOn = kept.view === "map" ? "map" : "list";
   fillLimitBoxes();
 }
 
@@ -92,6 +93,12 @@ function fillLimitBoxes() {
   }
   $("radar-close").checked = closeOnly;
   $("radar-by-group").hidden = Boolean(group);
+  nameClear();
+}
+
+// Clear takes off what's in the fold, which in All is only what the groups share, so there it says so.
+function nameClear() {
+  $("radar-limits-clear").textContent = prospectGroup ? "Clear" : radarNarrow.matches ? "Clear these" : "Clear hidden places";
 }
 
 function pickGroup(id) {
@@ -176,8 +183,8 @@ const prospectsAnew = () => { fillLimitBoxes(); renderRadar(); };
 
 function renderGroups(groups) {
   const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
-  const lenses = [{ id: "", name: "All", why: "Every group, one under another", count: total }, ...groups.map((group) => ({ ...group, count: group.rows.length }))];
-  fill($("radar-groups"), lenses.map((lens) => h("button", { type: "button", "aria-pressed": String(lens.id === prospectGroup), title: lens.why, onclick: () => pickGroup(lens.id) },
+  const lenses = [{ id: "", name: "All", means: "Every group, one under another", count: total }, ...groups.map((group) => ({ ...group, count: group.rows.length }))];
+  fill($("radar-groups"), lenses.map((lens) => h("button", { type: "button", "aria-pressed": String(lens.id === prospectGroup), title: lens.means, onclick: () => pickGroup(lens.id) },
     lens.name, " ", h("span", { class: "count" }, lens.count))));
   const box = $("radar-group");
   fill(box, lenses.map((lens) => h("option", { value: lens.id }, `${lens.name} (${lens.count})`)));
@@ -199,6 +206,7 @@ function chip(label, off, whose = "") {
   } }, label);
 }
 
+const limitsOn = (group) => group.limits.close || Object.values(LIMIT_SAID).some((id) => group.limits[id] !== null);
 const LIMIT_SAID = { "radar-min-score": "score", "radar-min-priority": "priority", "radar-min-pay": "pay", "radar-max-miles": "miles" };
 function limitChips(group) {
   const { limits } = group;
@@ -233,7 +241,7 @@ function groupEmpty(group) {
     return `No close matches now. ${plural(group.out.length, "other")} would mean a move.`;
   }
   if (group.out.length) return "Your filters hide every posting here.";
-  return group.all.length ? "No prospects match." : `Nothing here now. ${group.why}.`;
+  return group.all.length ? "No prospects match." : `Nothing here now. ${group.means}.`;
 }
 
 // ---- The far jobs past Prospects ----
