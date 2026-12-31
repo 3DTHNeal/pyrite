@@ -1752,22 +1752,17 @@ const MANAGES = { own: "Individual contributor", people: "People manager", work:
 // Said under the track for a manager's job alone: most are an individual contributor's, and a line on every row says nothing.
 const managesTag = (j) => (j.manages && j.manages !== "own" ? MANAGES[j.manages] : "");
 
-// The Prospects filters that set a bar a posting has to clear. They hide, never drop: Show the filtered out lists
-// what they leave out, each with why.
-const RADAR_LIMITS = ["radar-min-score", "radar-min-priority", "radar-min-pay", "radar-max-miles", "radar-hide-places"];
-// The Prospects filters you last used, kept in this browser only. Storage can be switched off, so a failed read or write is ignored.
-const RADAR_FILTERS = ["radar-track", "radar-manages", "radar-place", "radar-show", "radar-sort", ...RADAR_LIMITS];
+// The Prospects filters every group shares, as you last used them, kept in this browser only. Each group's own limits
+// are views/prospects.js's.
+const RADAR_FILTERS = ["radar-track", "radar-manages", "radar-show", "radar-sort", "radar-hide-places"];
 const RADAR_STORE = "pyrite.radar-filters";
+// How many of each group All lists before a press shows the rest, so a long group doesn't bury the next.
+const GROUP_SHOWN = 10;
 // Whether the table lists the postings the limits hide, in place of the ones they let through. Never remembered.
 let radarOut = false;
 
 function restoreRadarFilters() {
-  let saved = {};
-  try {
-    saved = JSON.parse(localStorage.getItem(RADAR_STORE) || "{}") || {};
-  } catch (err) {
-    return;
-  }
+  const saved = radarKept();
   for (const id of RADAR_FILTERS) {
     const value = saved[id];
     if (typeof value !== "string") continue;
@@ -1776,6 +1771,7 @@ function restoreRadarFilters() {
     else if ($(id).tagName !== "SELECT") $(id).value = value;
     else if ([...$(id).options].some((o) => o.value === value)) $(id).value = value;
   }
+  restoreProspects();
 }
 
 // A figure as the Pay at least box takes it: "120k", "$120,000" or "1.2M", and a bare number under 1,000 as thousands,
@@ -1790,7 +1786,7 @@ function payFigure(text) {
   return found[2] || value >= 1000 ? value : value * 1e3;
 }
 
-const wholeNumber = (id) => ($(id).value.trim() === "" || !Number.isFinite(Number($(id).value)) ? null : Math.round(Number($(id).value)));
+const asWhole = (text) => (text.trim() === "" || !Number.isFinite(Number(text)) ? null : Math.round(Number(text)));
 // A remote job's place on a row, with the country its board files it under where it gives one, set off by a no-break space
 // (score.with_country).
 const remoteWhere = (job) => `Remote${(/\u00a0\([^()]+\)$/.exec(job.location || "") || [""])[0]}`;
@@ -1871,16 +1867,6 @@ function hides(each, place) {
     || place.town.includes(each.town));
 }
 
-// The limits as the boxes set them, each null while its box is empty.
-function radarLimits() {
-  const pay = payFigure($("radar-min-pay").value);
-  $("radar-pay-error").textContent = Number.isNaN(pay) ? "Pay at least takes a figure, such as 120k or 120,000." : "";
-  const places = hiddenPlaces($("radar-hide-places").value);
-  const miles = wholeNumber("radar-max-miles");
-  return { score: wholeNumber("radar-min-score"), priority: wholeNumber("radar-min-priority"),
-    pay: Number.isNaN(pay) ? null : pay, miles: miles !== null && miles > 0 ? miles : null, places };
-}
-
 // Each limit that hides a posting, as a short label and the sentence its tooltip gives. None when it clears them all.
 function limitReasons(job, limits) {
   const why = [];
@@ -1910,21 +1896,23 @@ function limitReasons(job, limits) {
     const names = [...new Set(hits.map((each) => each.name))];
     why.push({ label: `In ${listed(names)}`, detail: `Every place it lists is one you hide: ${[...new Set(places.map((place) => place.text))].join("; ")}.` });
   }
+  if (limits.close) why.push(...moveReasons(job));
   return why;
 }
 
-// The limits that are set, in a few words, for the Filters heading and the count line.
-function limitsSet(limits) {
-  return [limits.score !== null ? `score ${limits.score}+` : "", limits.priority !== null ? `priority ${limits.priority}+` : "",
-    limits.pay !== null ? `pay ${briefPay(limits.pay)}+` : "", limits.miles !== null ? `within ${limits.miles} mi` : "",
-    limits.places.length ? `hiding ${listed(limits.places.map((p) => p.name))}` : ""].filter(Boolean);
-}
-
+// Clear takes off what the fold holds: the limits of the group on show, the places you hide and, on a phone, the rest.
 function clearRadarLimits() {
-  const inFold = radarNarrow.matches ? RADAR_PICKS : [];
-  [...RADAR_LIMITS, ...inFold].forEach((id) => { $(id).value = ""; });
+  const boxes = [...(radarNarrow.matches ? RADAR_PICKS : []), "radar-hide-places"];
+  boxes.forEach((id) => { $(id).value = ""; });
+  const change = Object.fromEntries(boxes.map((id) => [id, ""]));
+  if (prospectGroup) {
+    groupLimits[prospectGroup] = {};
+    change.limits = { ...limitsKept(radarKept()), [prospectGroup]: {} };
+  }
+  if (prospectGroup === "elsewhere") change.closeOnly = closeOnly = false;
   radarOut = false;
-  saveRadarFilters();
+  radarKeep(change);
+  fillLimitBoxes();
   renderRadar();
 }
 
@@ -1933,38 +1921,30 @@ function showFilteredOut(on) {
   renderRadar();
 }
 
-function saveRadarFilters() {
-  try {
-    localStorage.setItem(RADAR_STORE, JSON.stringify(Object.fromEntries(RADAR_FILTERS.map((id) => [id, $(id).value]))));
-  } catch (err) {
-    // Nothing to do: the filters just won't be remembered.
-  }
-}
-
 // The filters that leave postings out, with the word the count line uses for each. Sorting hides nothing.
-const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "role type"], ["radar-manages", "IC or manager"], ["radar-place", "location"], ["radar-show", "listing"]];
+const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "role type"], ["radar-manages", "IC or manager"], ["radar-show", "listing"]];
 
-// On a phone the filters are one fold beside Sort, with the filters by role type, IC or manager, location and listing and the line on
+// On a phone the filters are one fold beside Sort, with the filters by role type, IC or manager and listing and the line on
 // Priority in it too, so the first job isn't two-thirds of a screen down (#691). Moved rather than drawn twice, so each
 // box keeps its value and what listens to it.
-const RADAR_PICKS = ["radar-track", "radar-manages", "radar-place", "radar-show"];
+const RADAR_PICKS = ["radar-track", "radar-manages", "radar-show"];
 // A short window, such as a laptop's at 200% zoom or a phone on its side, is the same. style.css has this query too.
 const radarNarrow = matchMedia("(max-width: 640px), (max-height: 480px) and (max-width: 1000px)");
 function placeRadarFilters() {
   const narrow = radarNarrow.matches;
   const bar = document.querySelector("#view-radar .filters");
   const fold = $("radar-limits");
-  const note = document.querySelector("#view-radar .radar-note");
   const held = bar.contains(document.activeElement) || fold.contains(document.activeElement) ? document.activeElement : null;
   $("radar-picks").hidden = !narrow;
+  // The group's name and count need the room there more than "Sort" does, which the box's own name says.
+  [...$("radar-sort").options].forEach((one) => { one.textContent = one.textContent.replace(/^(Sort b|B)y /, narrow ? "By " : "Sort by "); });
+  nameClear();
   if (narrow) {
     $("radar-picks").append(...RADAR_PICKS.map($));
     bar.insertBefore(fold, $("radar-count"));
-    $("radar-how").append(note);
   } else {
     RADAR_PICKS.forEach((id) => bar.insertBefore($(id), $("radar-sort")));
     bar.after(fold);
-    fold.after(note);
   }
   // Moving a box drops focus from it, so zooming in or turning a phone would lose your place in the filters.
   // One that's now in a shut fold hands it to the fold's own line.
@@ -1973,24 +1953,43 @@ function placeRadarFilters() {
 
 function showAllProspects() {
   RADAR_NARROWING.forEach(([id]) => { $(id).value = ""; });
-  saveRadarFilters();
+  radarKeep(Object.fromEntries(RADAR_NARROWING.map(([id]) => [id, ""])));
   renderRadar();
 }
 
-// Prospects on the postings a To do item counts. Your own filters aren't overwritten, so they're back when the page next loads.
+// Prospects on the postings a To do item counts, in whichever group each is. Your own filters and limits are set aside
+// rather than overwritten, so every one it counts is listed, and Back to your filters has them as they were.
 function showProspects(show) {
-  RADAR_NARROWING.forEach(([id]) => { $(id).value = ""; });
+  if (prospectsAside === null) prospectsAside = $("radar-search").value;
+  [...RADAR_NARROWING.map(([id]) => id), "radar-hide-places"].forEach((id) => { $(id).value = ""; });
   $("radar-show").value = show;
+  prospectGroup = "";
+  groupLimits = noLimits();
   radarOut = false;
+  prospectsOn = "list";
+  fillLimitBoxes();
   renderRadar();
   showTab("radar", true);
+}
+
+function backToYourFilters() {
+  [...RADAR_NARROWING.map(([id]) => id), "radar-hide-places"].forEach((id) => { $(id).value = ""; });
+  $("radar-search").value = prospectsAside || "";
+  radarOut = false;
+  restoreRadarFilters();
+  renderRadar();
 }
 
 // What Prospects says with nothing to list: that there's nothing yet and what fills it, that you've been through them
 // all, or that what you've set hides them (#634).
 function noProspects(prospects, out) {
   if (prospects.length) return out.length ? "Your filters hide every posting here." : "No prospects match.";
-  if (state.jobs.length) return `No postings left to look at.${watchesBoards() ? " The next board check adds any new ones." : ""}`;
+  if (state.jobs.length) {
+    // The groups and their filters go with the last prospect, so this says where they went and what the map still has.
+    const held = state.jobs.filter((job) => IN_HAND.includes(job.status)).length;
+    return [`No postings left to look at. ${watchesBoards() ? "The next board check adds any new ones. They" : "New ones"} come in groups by place, each with filters of its own.`,
+      ...(held && prospectsOn === "list" ? [" ", inWords("The map", () => prospectView("map")), ` shows ${held === 1 ? "the one" : `the ${held}`} you have in hand.`] : [])];
+  }
   return ["No postings yet. ", inWords("Add one", () => $("add-open").click()), ", or ",
     inWords("choose companies", () => showTab("profile/companies")), " to watch and check their boards."];
 }
@@ -2006,42 +2005,60 @@ function renderRadar() {
 
   const query = searchText($("radar-search").value.trim());
   const manages = $("radar-manages").value;
-  const place = $("radar-place").value;
   const prospects = state.jobs.filter((j) => j.status === "new");
-  const narrowed = prospects.filter((j) => (!query || searchText(`${j.company} ${j.title} ${j.location || ""}`).includes(query))
+  // The filters every group shares. Each group's own limits then split what they leave into what it lists and what it hides.
+  const keeps = (j) => (!query || searchText(`${j.company} ${j.title} ${j.location || ""}`).includes(query))
     && (!trackSel.value || j.track === trackSel.value)
     && (!manages || j.manages === manages)
-    && (!place || j.location_kind === place)
-    && RADAR_SHOWS[$("radar-show").value](j));
-  // The limits split what the filters above leave into what they let through and what they hide, with why.
-  const limits = radarLimits();
-  const set = limitsSet(limits);
-  const why = new Map(narrowed.map((j) => [j.id, limitReasons(j, limits)]));
-  const out = narrowed.filter((j) => why.get(j.id).length);
-  if (!out.length) radarOut = false;
-  const rows = narrowed.filter((j) => radarOut === Boolean(why.get(j.id).length)).sort(RADAR_SORTS[$("radar-sort").value]);
-  const shown = rows.slice(0, 300);
-  const ids = shown.map((j) => j.id);
-  const unseen = prospects.filter((j) => !j.seen).length;
+    && RADAR_SHOWS[$("radar-show").value](j);
+  const places = hiddenPlaces($("radar-hide-places").value);
+  const groups = prospectGroups(prospects, keeps, places, RADAR_SORTS[$("radar-sort").value]);
+  const onShow = groups.filter((group) => !prospectGroup || group.id === prospectGroup);
+  const all = (part) => onShow.flatMap((group) => group[part]);
+  if (!all("out").length) radarOut = false;
+  // With one group alone there's nothing to tell apart, so it has no heading, and nothing to hold back for, unless it has a
+  // limit on, which its heading says.
+  const some = groups.filter((group) => group.all.length);
+  const headed = !prospectGroup && (some.length > 1 || some.some(limitsOn));
+  const capped = some.length > 1 && !prospectGroup && !query && prospectsAside === null && !radarOut;
+  const drawn = onShow.map((group) => {
+    const rows = radarOut ? group.out : group.rows;
+    return { group, rows, shown: rows.slice(0, capped && rows.length > GROUP_SHOWN + 2 ? GROUP_SHOWN : 300) };
+  });
+  const rows = drawn.flatMap((part) => part.rows);
+  const ids = drawn.flatMap((part) => part.shown.map((j) => j.id));
+  const why = new Map(onShow.flatMap((group) => [...group.why]));
+  const mine = all("all");
+  const unseen = mine.filter((j) => !j.seen).length;
+  renderGroups(groups);
+  renderInHand();
   // A remembered filter outlives the visit that set it, so the count says when one is hiding postings, and which.
   const narrowing = RADAR_NARROWING.filter(([id]) => $(id).value.trim());
   RADAR_NARROWING.forEach(([id]) => $(id).classList.toggle("filtered", Boolean($(id).value.trim())));
-  RADAR_LIMITS.forEach((id) => $(id).classList.toggle("filtered", Boolean($(id).value.trim())));
-  // Beside Sort on a phone there's room for how many are set. The line under it says what they hide.
-  const inFold = set.length + (radarNarrow.matches ? RADAR_PICKS.filter((id) => $(id).value).length : 0);
-  $("radar-limits").classList.toggle("filtered", inFold > 0);
-  $("radar-limits-on").textContent = !inFold ? "" : radarNarrow.matches ? ` (${inFold})` : `: ${set.join(", ")}`;
-  const total = rows.length < prospects.length ? `${rows.length} of ${plural(prospects.length, "posting")}` : plural(rows.length, "posting");
-  const count = rows.length > shown.length ? `Showing ${shown.length} of ${total}` : total;
+  [...GROUP_LIMITS, "radar-hide-places"].forEach((id) => $(id).classList.toggle("filtered", Boolean($(id).value.trim())));
+  $("radar-pay-error").textContent = Number.isNaN(payFigure($("radar-min-pay").value)) ? "Pay at least takes a figure, such as 120k or 120,000." : "";
+  // A filter that's folded away, or a group's own, is a chip beside the count, with a press to take it off.
+  const folded = radarNarrow.matches ? RADAR_PICKS.filter((id) => $(id).value) : [];
+  const clearBox = (id) => () => { $(id).value = ""; radarKeep({ [id]: "" }); renderRadar(); };
+  const chips = [...(prospectGroup ? limitChips(onShow[0]) : []),
+    ...(places.length ? [chip(`Hiding ${listed(places.map((p) => p.name))}`, clearBox("radar-hide-places"))] : []),
+    ...folded.map((id) => chip($(id).selectedOptions[0].textContent, clearBox(id)))];
+  $("radar-limits").classList.toggle("filtered", chips.length > 0);
+  // Beside Sort on a phone there's room for how many are set.
+  $("radar-limits-on").textContent = radarNarrow.matches && chips.length ? ` (${chips.length})` : "";
+  const total = rows.length < mine.length ? `${rows.length} of ${plural(mine.length, "posting")}` : plural(rows.length, "posting");
+  const cut = !capped && ids.length < rows.length;
+  const count = cut ? `Showing ${ids.length} of ${plural(rows.length, "posting")}` : total;
   const by = narrowing.length ? `, filtered by ${listed(narrowing.map(([, name]) => name))}` : "";
   const small = (label, onclick) => h("button", { class: "btn small", type: "button", onclick }, label);
-  const showAll = narrowing.length ? [" ", small("Show all", showAllProspects)] : null;
+  const showAll = narrowing.length ? [" ", small("Show all", showAllProspects)] : [];
+  const back = prospectsAside !== null ? [" ", small("Back to your filters", backToYourFilters)] : [];
+  const out = all("out").length;
   if (radarOut) {
-    fill($("radar-count"), `${count}${by}, hidden by your filters (${set.join(", ")}).`, " ", small("Back to the rest", () => showFilteredOut(false)), showAll);
+    fill($("radar-count"), `${count}${by}, hidden by your filters.`, " ", small("Back to the rest", () => showFilteredOut(false)), showAll, back, chips);
   } else {
-    const hidden = out.length ? ` ${out.length} more filtered out.` : "";
-    fill($("radar-count"), `${count}${by}.${hidden}${unseen ? ` ${unseen} not looked at yet.` : ""}`,
-      out.length ? [" ", small("Show the filtered out", () => showFilteredOut(true))] : null, showAll);
+    fill($("radar-count"), `${count}${by}.${out ? ` ${out} more filtered out.` : ""}${unseen ? ` ${unseen} not looked at yet.` : ""}`,
+      out ? [" ", small("Show the filtered out", () => showFilteredOut(true))] : [], showAll, back, chips);
   }
   // Tailor and Pass act straight from the row, so a quick no never needs the panel.
   const quick = (j, label, action, cls) => h("button", { class: cls, type: "button",
@@ -2052,7 +2069,9 @@ function renderRadar() {
       triage(j, action, false).finally(() => { button.disabled = false; });
     } }, label);
   // What hid it comes first, since that's what the filtered-out list is for.
-  const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j), flagPills(j), freshnessPills(j));
+  const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j),
+    // Its group says it's outside your area, so a mark for that would only say it twice.
+    flagPills(j, (j.flags || []).filter((flag) => flag !== OUTSIDE || (!headed && !prospectGroup))), freshnessPills(j));
   // Ticks outlive a redraw, but only for postings still in the list on show.
   [...radarTicked].forEach((id) => { if (!ids.includes(id)) radarTicked.delete(id); });
   const tickAll = h("input", { type: "checkbox", "aria-label": "Select all postings on show" });
@@ -2077,6 +2096,39 @@ function renderRadar() {
     });
     return h("td", { class: "tick", onclick: (e) => e.stopPropagation() }, box);
   };
+  const row = (j) => {
+    const posted = daysAgo(j.age_days);
+    // One you added with no date of its own says the day you added it, marked as that, not the employer's (#539).
+    const added = !posted && j.added && j.first_seen ? `Added ${shortDate(j.first_seen)}` : "";
+    const postedOn = added ? "The day you added it. The posting's own date isn't known." : shortDate(j.first_posted_at || j.posted_at);
+    return h("tr", { "data-id": j.id, class: j.seen ? "" : "unseen", onclick: () => openJob(j.id, ids, true) },
+      tick(j),
+      h("td", { class: "num" }, j.rank),
+      h("td", { class: "num muted" }, j.score),
+      h("td", {}, clamped(j.company)),
+      // In a narrow frame the role type, the signals and the age fold in under the title, so the pinned buttons never
+      // cover them. Only one copy of each shows at a time.
+      h("td", {}, h("button", { class: "linkish clamp", type: "button", title: j.title }, j.title),
+        j.seen ? null : h("span", { class: "visually-hidden" }, "Not opened yet"),
+        moveLine(j),
+        h("span", { class: "fold-track muted" }, [j.track, managesTag(j)].filter(Boolean).join(" · ")),
+        h("span", { class: "fold-posted muted", title: postedOn }, posted ? `Posted ${posted}` : added || "Posting date unknown"),
+        signals(j, "signals fold-signals")),
+      h("td", {}, h("span", { class: "place", title: j.location || "" }, rowPlace(j)), milesTag(j)),
+      h("td", { class: "col-track" }, j.track, managesTag(j) ? h("small", { class: "manages muted" }, managesTag(j)) : null),
+      payCell(j.comp),
+      h("td", { class: "col-posted nowrap", title: postedOn }, posted || added || "Unknown"),
+      h("td", { class: "col-signals" }, signals(j, "signals")),
+      h("td", { class: "row-actions" }, quick(j, "Tailor", "tailor_next", "btn small"), quick(j, "Pass", "pass", "btn small")));
+  };
+  const across = 11;  // Columns, for a row that says something of the whole list.
+  // A group in All with nothing to list keeps its heading while its own filters are why, so nothing is hidden unsaid.
+  const bodies = drawn.filter(({ group, shown }) => shown.length || (headed && group.out.length && !radarOut)).map(({ group, rows: whole, shown }) => h("tbody", {},
+    headed ? groupHead(group, across) : null,
+    shown.map(row),
+    headed && !shown.length ? h("tr", { class: "place-none" }, h("td", { colspan: across, class: "muted" }, groupEmpty(group))) : null,
+    headed && shown.length < whole.length ? h("tr", { class: "place-more" }, h("td", { colspan: across },
+      small(`Show all ${whole.length} ${group.more}`, () => pickGroup(group.id)))) : null));
   renderRadarBulk();
   fill($("radar"),
     h("thead", {}, h("tr", {},
@@ -2090,33 +2142,13 @@ function renderRadar() {
       h("th", { class: "col-posted" }, "Posted"),
       h("th", { class: "col-signals" }, "Signals"),
       h("th", {}, h("span", { class: "visually-hidden" }, "Actions")))),
-    h("tbody", {}, shown.length ? shown.map((j) => {
-      const posted = daysAgo(j.age_days);
-      // One you added with no date of its own says the day you added it, marked as that, not the employer's (#539).
-      const added = !posted && j.added && j.first_seen ? `Added ${shortDate(j.first_seen)}` : "";
-      const postedOn = added ? "The day you added it. The posting's own date isn't known." : shortDate(j.first_posted_at || j.posted_at);
-      return h("tr", { "data-id": j.id, class: j.seen ? "" : "unseen", onclick: () => openJob(j.id, ids, true) },
-        tick(j),
-        h("td", { class: "num" }, j.rank),
-        h("td", { class: "num muted" }, j.score),
-        h("td", {}, clamped(j.company)),
-        // In a narrow frame the role type, the signals and the age fold in under the title, so the pinned buttons never
-        // cover them. Only one copy of each shows at a time.
-        h("td", {}, h("button", { class: "linkish clamp", type: "button", title: j.title }, j.title),
-          j.seen ? null : h("span", { class: "visually-hidden" }, "Not opened yet"),
-          h("span", { class: "fold-track muted" }, [j.track, managesTag(j)].filter(Boolean).join(" · ")),
-          h("span", { class: "fold-posted muted", title: postedOn }, posted ? `Posted ${posted}` : added || "Posting date unknown"),
-          signals(j, "signals fold-signals")),
-        h("td", {}, h("span", { class: "place", title: j.location || "" }, shortPlace(j.location, j.near_place)), milesTag(j)),
-        h("td", { class: "col-track" }, j.track, managesTag(j) ? h("small", { class: "manages muted" }, managesTag(j)) : null),
-        payCell(j.comp),
-        h("td", { class: "col-posted nowrap", title: postedOn }, posted || added || "Unknown"),
-        h("td", { class: "col-signals" }, signals(j, "signals")),
-        h("td", { class: "row-actions" }, quick(j, "Tailor", "tailor_next", "btn small"), quick(j, "Pass", "pass", "btn small")));
-    })
-      : h("tr", {}, emptyState("pan", noProspects(prospects, out), "td", { colspan: 11 }))));
+    bodies.length ? bodies : h("tbody", {}, h("tr", {}, emptyState("pan",
+      prospects.length && prospectGroup ? groupEmpty(onShow[0]) : noProspects(prospects, all("out")), "td", { colspan: across }))));
   const none = !prospects.length;
-  document.querySelectorAll("#view-radar :is(.filters, .radar-limits, .radar-note, thead)").forEach((el) => { el.hidden = none; });
+  document.querySelectorAll("#view-radar :is(.filters, .radar-limits, thead, #radar-groups)").forEach((el) => { el.hidden = none; });
+  // The jobs in hand on the map go by the same search, role type and IC or manager. The listing filter is of prospects alone.
+  renderProspectMap(groups, why, (j) => (!query || searchText(`${j.company} ${j.title} ${j.location || ""}`).includes(query))
+    && (!trackSel.value || j.track === trackSel.value) && (!manages || j.manages === manages));
   fitRadar();
 }
 
@@ -2228,6 +2260,20 @@ function shortPlace(location, near = "") {
   const listed = placesOf(location);
   const places = [...new Set(listed.includes(near) ? [near, ...listed] : listed)];
   if (places.length <= 3) return places.join(" | ");
+  return `${places.slice(0, 3).join(" | ")} and ${places.length - 3} more`;
+}
+
+// A prospect's place on its row. One that lists more than three, however its board sets them apart, has the nearest first
+// (mapped.nearest_first), then how many more.
+function rowPlace(job) {
+  // One town may be written several ways in one posting, and is one place.
+  const written = new Map();
+  for (const place of job.places || []) {
+    const key = place.town && place.town.length ? `${place.town[place.town.length - 1]}|${place.state}` : place.text;
+    if (!written.has(key)) written.set(key, place.text.replace(/^any of:\s*/i, ""));
+  }
+  const places = [...written.values()];
+  if (places.length <= 3) return shortPlace(job.location, job.near_place);
   return `${places.slice(0, 3).join(" | ")} and ${places.length - 3} more`;
 }
 
@@ -7527,7 +7573,7 @@ const LIST_ITEMS = {
   todo: "#orders button.order",
   pipeline: "#board .card",
   stage: "#stage-page .stage-open",
-  radar: "#view-radar tr[data-id] .linkish",
+  radar: "#view-radar :is(tr[data-id] .linkish, .map-town-row, .map-side .map-jobs .linkish)",
   companies: "#company-list .company-row",
   archive: "#view-archive tr[data-id] .linkish",
 };
@@ -7979,7 +8025,11 @@ $("radar-search").addEventListener("input", renderRadar);
 $("company-sort").addEventListener("input", renderCompanies);
 $("company-add").addEventListener("click", companyAddForm);
 ["archive-search", "archive-outcome"].forEach((id) => $(id).addEventListener("input", renderArchive));
-RADAR_FILTERS.forEach((id) => $(id).addEventListener("input", () => { saveRadarFilters(); renderRadar(); }));
+RADAR_FILTERS.forEach((id) => $(id).addEventListener("input", () => { radarKeep({ [id]: $(id).value }); renderRadar(); }));
+GROUP_LIMITS.forEach((id) => $(id).addEventListener("input", () => limitTyped(id)));
+$("radar-group").addEventListener("input", () => pickGroup($("radar-group").value));
+$("radar-close").addEventListener("change", () => setCloseOnly($("radar-close").checked));
+document.querySelectorAll("#radar-views button").forEach((button) => button.addEventListener("click", () => prospectView(button.dataset.prospects)));
 $("radar-limits-clear").addEventListener("click", clearRadarLimits);
 placeRadarFilters();
 radarNarrow.addEventListener("change", () => { placeRadarFilters(); if (state) renderRadar(); });
@@ -7991,6 +8041,14 @@ new ResizeObserver(([entry]) => {
   radarFrameWidth = entry.contentRect.width;
   fitRadar();
 }).observe($("radar").parentElement);
+// The map is drawn to the room it has, so it's drawn anew once that changes, and once its view is shown after being hidden.
+let mapFrameWidth = 0;
+new ResizeObserver(([entry]) => {
+  const width = Math.round(entry.contentRect.width);
+  if (width === mapFrameWidth) return;
+  mapFrameWidth = width;
+  if (width && state) requestAnimationFrame(renderRadar);
+}).observe($("radar-map"));
 $("scrim").addEventListener("click", closeDrawer);
 // The More menu closes on a click anywhere else, as a menu does.
 document.addEventListener("click", (e) => {

@@ -94,7 +94,11 @@
   </section>
 
   <section id="view-radar" class="view" hidden>
-    <div class="view-head"><h2>Prospects</h2></div>
+    <!-- By place: views/prospects.js draws the groups, and on a phone the box beside Sort has the same ones. -->
+    <div class="view-head"><h2>Prospects</h2>
+      <div id="radar-groups" class="prospect-lens" role="group" aria-label="Which prospects"></div>
+      <div id="radar-views" class="prospect-lens" role="group" aria-label="How to show them"><button type="button" data-prospects="list" aria-pressed="true">List</button><button type="button" data-prospects="map" aria-pressed="false">Map</button></div>
+    </div>
     <div class="filters">
       <input id="radar-search" type="search" placeholder="Search company, title or place" aria-label="Search postings" title="Shortcut: /">
       <select id="radar-track" aria-label="Filter by role type"></select>
@@ -103,13 +107,6 @@
         <option value="own">Individual contributor</option>
         <option value="people">People manager</option>
         <option value="work">Product or other manager</option>
-      </select>
-      <select id="radar-place" aria-label="Filter by location">
-        <option value="">Any location</option>
-        <option value="local">Local</option>
-        <option value="remote">Remote</option>
-        <option value="unknown">Unclear</option>
-        <option value="elsewhere">Outside your area</option>
       </select>
       <select id="radar-show" aria-label="Filter by freshness">
         <option value="">All listings</option>
@@ -122,6 +119,7 @@
         <option value="dealbreaker">Held back by a dealbreaker</option>
         <option value="no-text">No text to judge</option>
       </select>
+      <select id="radar-group" aria-label="Which prospects"></select>
       <select id="radar-sort" aria-label="Sort postings">
         <option value="priority">Sort by priority</option>
         <option value="deadline">Sort by deadline</option>
@@ -131,34 +129,42 @@
       </select>
       <span id="radar-count" class="muted"></span>
     </div>
-    <!-- Limits that hide postings below a bar you set. They never drop a posting: Show the filtered out lists what they
-         hide, each with why. Kept in this browser, as the filters above are. -->
+    <!-- Limits that hide postings below a bar you set, kept for each group by itself, and the places you hide in all of
+         them. They never drop a posting: Show the filtered out lists what they hide, each with why. Kept in this browser,
+         as the filters above are. -->
     <details id="radar-limits" class="radar-limits">
-      <summary>Filters<span id="radar-limits-on" class="muted"></span></summary>
-      <!-- On a phone, app.js moves the filters by track, IC or manager, location and listing here, so one fold holds every filter. -->
+      <summary>Filters<span id="radar-limits-for"></span><span id="radar-limits-on" class="muted"></span></summary>
+      <!-- On a phone, app.js moves the filters by track, IC or manager and listing here, so one fold holds every filter. -->
       <div id="radar-picks" class="limits-row" hidden></div>
       <div class="limits-row">
         <label>Score at least <input id="radar-min-score" type="number" min="0" max="100" step="1" inputmode="numeric" placeholder="Any"></label>
         <label>Priority at least <input id="radar-min-priority" type="number" step="1" inputmode="numeric" placeholder="Any"></label>
         <label>Pay at least <input id="radar-min-pay" type="text" inputmode="decimal" maxlength="20" placeholder="e.g. 120k" spellcheck="false"></label>
         <label title="Miles from home, set under Where you'll work, to the nearest place a posting lists">Within <input id="radar-max-miles" type="number" min="1" max="500" step="1" inputmode="numeric" placeholder="Any"> miles</label>
+        <label id="radar-close-label" title="Jobs you'd move for that match most of what you asked for, from an employer that hasn't ruled out someone from elsewhere" hidden><input id="radar-close" type="checkbox"> Close matches only</label>
+        <span id="radar-by-group" class="muted">Score, priority, pay and miles are set for each group: pick one, or press Filters on its heading.</span>
         <label class="limits-places">Hide places <input id="radar-hide-places" type="text" maxlength="500" placeholder="e.g. Texas, Seattle, Remote - Canada" spellcheck="false"></label>
         <button id="radar-limits-clear" class="btn small" type="button">Clear</button>
         <!-- One press away, so opening the filters doesn't push the list off the screen. -->
         <details id="radar-how" class="limits-how">
           <summary>How these work</summary>
           <ul class="muted limits-help">
+            <li><strong>Tailor</strong> puts a job in line for Claude to write its resume and letter. <strong>Pass</strong> takes it off this list.</li>
+            <li><strong>Priority</strong> is the score, plus points for a recent posting, for one in your area, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost.</li>
+            <li><strong>Each group</strong> keeps its own score, priority, pay and miles, so In your area can be wide open while a job you'd move for has a lot to clear. The other filters hold in all of them.</li>
             <li><strong>Pay</strong> compares the top of a posting's range, as a year's pay, so a range that reaches your number stays. A posting with no pay stated is kept.</li>
-            <li><strong>Within</strong> so many miles keeps only postings measured that close to home, in a straight line, so it hides remote roles and places Pyrite couldn't find. Set home under Where you'll work on the Profile tab.</li>
-            <li><strong>Hide places</strong> takes places separated by commas: a state by its name or its letters, a town, or a town and its state, as in Madison, WI, for that town alone. The <strong>Filters</strong> line says how each was read. It hides a posting only when every place it lists is one of them, so one that's also remote stays. A posting with no place stated is kept.</li>
+            <li><strong>Within</strong> so many miles keeps only postings measured that close to home, in a straight line, so it hides one whose place Pyrite couldn't find. It's asked only of jobs in your area and jobs you'd move for. Set home under Where you'll work on the Profile tab.</li>
+            <li><strong>Hide places</strong> takes places separated by commas: a state by its name or its letters, a town, or a town and its state, as in Madison, WI, for that town alone. The button for it by the count says how each was read, and takes it off. It hides a posting only when every place it lists is one of them, so one that's also remote stays. A posting with no place stated is kept.</li>
           </ul>
         </details>
       </div>
       <p id="radar-pay-error" class="error" role="alert"></p>
     </details>
-    <p class="muted radar-note"><strong>Tailor</strong> puts a job in line for Claude to write its resume and letter. <strong>Pass</strong> takes it off this list. Priority is the score, plus points for a recent posting, for one in your area, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost.</p>
+    <details id="radar-in-hand" class="in-hand" hidden></details>
     <div id="radar-bulk" class="bulk-bar row" role="region" aria-label="Ticked postings" hidden></div>
     <div class="table-wrap"><table id="radar" class="grid"></table></div>
+    <!-- The same jobs on a map, which views/map.js draws. -->
+    <div id="radar-map" hidden></div>
   </section>
 
   <!-- One list for both kinds of interest, and beside it the company picked from it. companies.js draws both. -->

@@ -1,8 +1,18 @@
 # Third-party notices
 
-Pyrite's own code is under the [MIT License](LICENSE). It doesn't bundle or vendor any third-party code, fonts or assets: the dashboard's HTML, CSS and JavaScript are its own, and the core runs on the Python standard library.
+Pyrite's own code is under the [MIT License](LICENSE). It bundles one thing made by others, the state outlines below, and no third-party code or fonts: the dashboard's HTML, CSS and JavaScript are its own, and the core runs on the Python standard library.
 
 `tools/assay` and `tools/drillcore` are copies of packages kept in [Drillcore](https://github.com/3DTHNeal/drillcore). They aren't third-party: Drillcore has the same author and the same MIT License, and they use the standard library only.
+
+## Shipped with Pyrite
+
+`tools/pyrite/static/us-states.json`, the outlines the map on Prospects is drawn on, is the U.S. Census Bureau's cartographic boundary files of 2017, which are in the public domain, as redistributed by [us-atlas](https://github.com/topojson/us-atlas) 3.0.1 and trimmed by `art/map/build.py`. us-atlas is under the ISC License:
+
+> Copyright 2013-2019 Michael Bostock
+>
+> Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+>
+> THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 The software below is installed or run separately, under its own license. It's listed here so you know what you're agreeing to when you install it.
 

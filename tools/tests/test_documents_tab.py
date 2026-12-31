@@ -336,7 +336,7 @@ class WhatYouSent(Documents):
         self.assertTrue(self.draft(RESUME)["ok"])
         self.send(".docx", ".pdf", ".txt")
         parts, buttons, box, text, files = self.panel(self.look)
-        self.assertEqual(parts, ["what you sent on jan 22", "all files (8) (shut)", "resume (open)", "cover letter (shut)", "fit and interview notes (shut)"])
+        self.assertEqual(parts, [f"what you sent on {support.day_shown('2026-01-22').lower()}", "all files (8) (shut)", "resume (open)", "cover letter (shut)", "fit and interview notes (shut)"])
         self.assertEqual(buttons, ["Resume (.pdf)", "Cover letter (.pdf)"])
         self.assertIn("Kept as they were. Nothing changes them now.", box)
         for gone in ("Frozen", "Acme", "new application gets a new job", "can't be edited"):
@@ -400,7 +400,7 @@ class WhatYouSent(Documents):
         self.conn.commit()
         (self.folder / "resume.md").write_text(RESUME, encoding="utf-8")
         parts, buttons, box, _text, files = self.panel(self.look)
-        self.assertEqual((parts[:2], buttons, files), (["you applied on jan 22", "the draft"], [], []))
+        self.assertEqual((parts[:2], buttons, files), ([f"you applied on {support.day_shown('2026-01-22').lower()}", "the draft"], [], []))
         self.assertIn("the folder's files may not match", box)
 
     def test_which_file_is_which(self):
