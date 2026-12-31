@@ -19,7 +19,7 @@ from .util import FileStamp
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
 # The line says why it was last raised, so two branches that both raise it conflict when they merge, rather than sharing
 # one number (#831).
-VERSION = 18  # 18: an "Apply before: 01/20" date closes the day before
+VERSION = 19  # 19: near home a posting is kept for its words though no role type takes its title
 # The first that keeps a posting naming your town with no state (names_your_town). One left out before it is read again.
 TOWN_ALONE_VERSION = 10
 # The first that counts a city as its area, keeps a preferred city's postings outside yours, and takes a title with no
@@ -29,12 +29,19 @@ AREA_VERSION = 11
 # words, or, since 15, every town in a state you list, or, since 16, each town and country a place names, and a plain title's
 # plural. The same is read again.
 SUBURB_VERSION = 16
+# The first that keeps a posting near home whose title no role type takes, and a remote one whose title only lacks a senior
+# word, for the words it asks for. The same is read again.
+OTHER_TITLE_VERSION = 19
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
 LEVEL_POINTS = {"top": 10, "mid": 5}
 PLACE_POINTS = {"local": 15, "remote": 10, "unknown": 3}
 KEYWORD_CAP = 40
+# The share of the most those words can give that keeps a posting near home whose title no role type takes, and a remote
+# one whose title only lacks a senior word. Set on 12,000 real postings: 0.3 kept the jobs their titles hid and left out the
+# rest of the same offices, and 0.6 the few remote ones that asked for the search's own mix.
+OTHER_TITLE_SHARE, NO_LEVEL_SHARE = 0.3, 0.6
 # How far over min_score a posting kept only for its preferred city must score, unless relocate_min_score says.
 MOVING_MARGIN = 10
 # What the points for the keywords under [scoring] say: the posting asks for what you listed. They were "skills", which
@@ -1429,6 +1436,33 @@ def level(title: str, cfg: dict[str, Any]) -> str:
     return "mid" if _any([rf"\b(?:{p})\b\.?" for p in _scoring(cfg, "level_mid")], title or "") else ""
 
 
+def asks_for(text: str, cfg: dict[str, Any]) -> tuple[list[str], int, int]:
+    """The words under [scoring] a posting asks for, as it says them, the points they give, uncapped, and the most the
+    score would count."""
+    hits, points, most = [], 0, 0
+    for pattern, weight in _scoring(cfg, "keywords"):
+        most += max(weight, 0)
+        found = re.search(pattern, text, re.I)
+        if found:
+            points += weight
+            hits.append(_matched_words(found))
+    return hits, points, min(most, KEYWORD_CAP)
+
+
+def other_title(title: str, cfg: dict[str, Any], description: str | None = None) -> bool:
+    """Whether a posting near home whose title none of your role types takes is kept for what it asks for. With no
+    description, whether it could be, so its text is worth fetching. A title you never want never is, nor one with no
+    senior word where you ask for it even near home, and nearby_any_title = false under [location] keeps none."""
+    loc_cfg = _table(cfg.get("location"))
+    if (loc_cfg.get("nearby_any_title", True) is False or (loc_cfg.get("nearby_any_level", True) is False and not level(title, cfg))
+            or _any([rf"\b(?:{p})\b" for p in _scoring(cfg, "exclude_titles")], title)):
+        return False
+    if description is None:
+        return any(weight > 0 for _pattern, weight in _scoring(cfg, "keywords"))
+    _, points, most = asks_for(f"{title}\n{description}", cfg)
+    return most > 0 and points >= most * OTHER_TITLE_SHARE
+
+
 def match_track(title: str, cfg: dict[str, Any], job: dict[str, Any] | None = None, industry_unknown: bool = False,
                 place: str = "") -> tuple[str, int] | None:
     """Return (track name, seniority points) for an eligible title, else None.
@@ -1621,6 +1655,8 @@ def quoted_reasons(reasons: list[str], quotes: dict[str, str]) -> list[str]:
 ELSEWHERE = "elsewhere"
 # The track shown for a posting you added whose title matches none of yours.
 ADDED_TRACK = "Added by you"
+# And one kept near home for what it asks for, which stands with your role types on Prospects.
+OTHER_TRACK = "Other titles near you"
 
 
 def place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "",
@@ -1679,16 +1715,22 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     say which country a code a US state shares with one names, as the description's pay can (read_place).
     """
     job = {"company": company, "description": description}
-    # Most postings' titles match nothing wherever they are, and are left out before their place is read.
-    if not match_track(title, cfg, job, place=ANY) and not added:
+    # A title you never want, and with no other title taken near home one no role type takes, is left out before its place is read.
+    if not added and not match_track(title, cfg, job, place=ANY) and not other_title(title, cfg):
         return Verdict(False, "title")
     kind = placed(location, workplace, cfg, description, link)
     # You said you'd relocate, so an onsite job anywhere is kept, as one you'd move for.
     moving = kind == FAR and bool(cfg["location"].get("accept_relocation"))
     kind = "out" if kind == FAR else kind
     cities = kept_for_city(location, cfg, description, link, workplace) if kind in ("out", "unknown") else []
-    matched = match_track(title, cfg, job, place=whereabouts(kind, location, cfg, cities, description, link, workplace))
-    if not matched and not added:
+    where = whereabouts(kind, location, cfg, cities, description, link, workplace)
+    matched = match_track(title, cfg, job, place=where)
+    # As a city you'd move to waives the senior word, but not a role type's place.
+    if not matched and kind == "remote" and (waived := match_track(title, cfg, job, place=CITY)):
+        _, points, most = asks_for(f"{title}\n{description}", cfg)
+        matched = waived if most > 0 and points >= most * NO_LEVEL_SHARE else None
+    other = not matched and not added
+    if other and not (where == NEAR and other_title(title, cfg, description)):
         return Verdict(False, "title")
     track, level_points = matched or ("", LEVEL_POINTS.get(level(title, cfg), 0))
 
@@ -1699,14 +1741,14 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     if kind == "out" and cities and not anywhere and not moving:
         least = max(least, moving_score(cfg))
 
-    reasons = [f"{track} title +{TITLE_POINTS}"] if track else ["no role type for this title +0"]
+    reasons = [f"{track} title +{TITLE_POINTS}" if track else f"no role type for this title{', kept near home for what it asks for' if other else ''} +0"]
     score = TITLE_POINTS if track else 0
     withheld = 0
     if level_points:
         score += level_points
         reasons.append(f"seniority +{level_points}")
     elif track and any(each.get("needs_level") for each in _tables(cfg.get("track")) if each.get("name") == track):
-        reasons.append("no senior word, taken for its place +0")
+        reasons.append(f"no senior word, taken for {'what it asks for' if kind == 'remote' else 'its place'} +0")
 
     if kind == "out":
         # Kept for its industry or its city, or because you added it, with nothing for the place, so a local or remote
@@ -1730,14 +1772,8 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
         reasons.append(f"{kind} +{location_points}")
 
     body = f"{title}\n{description}"
-    keyword_points = 0
-    hits = []
-    for pattern, weight in _scoring(cfg, "keywords"):
-        found = re.search(pattern, body, re.I)
-        if found:
-            keyword_points += weight
-            hits.append(_matched_words(found))
-    keyword_points = min(keyword_points, KEYWORD_CAP)
+    hits, points, _ = asks_for(body, cfg)
+    keyword_points = min(points, KEYWORD_CAP)
     score += keyword_points
     if hits:
         reasons.append(f"{KEYWORDS_SAID} +{keyword_points}: " + ", ".join(hits[:8]))
@@ -1751,11 +1787,12 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
             score -= penalty
             reasons.append(f"{label.lower()} {f'-{penalty}' if penalty > 0 else f'+{-penalty}'}")
 
-    least -= withheld
+    # One kept for its words is held to your least score as if its title were one of yours, or none would ever pass.
+    short = max(0, score + (TITLE_POINTS if other else 0)) < least - withheld
     score = max(0, min(100, score))
-    if score < least and not added:
+    if short and not added:
         return Verdict(False, "score", score=score, track=track, location_kind=kind)
-    return Verdict(True, "", score, track, kind, reasons, flags)
+    return Verdict(True, "", score, OTHER_TRACK if other else track, kind, reasons, flags)
 
 
 def reach(cfg: dict[str, Any]) -> tuple[int, int]:

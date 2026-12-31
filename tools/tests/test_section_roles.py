@@ -577,6 +577,9 @@ class RolesForm(support.ProfileSection):
         return path
 
     def test_the_preview_scores_the_prospects_as_a_rescore_would(self):
+        config = profile.read("config").replace("# nearby_any_title = true", "nearby_any_title = false")
+        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8", newline="")
+        self.load()
         path = self.prospects()
         self.assertEqual(self.draft("roles", self.roles_form())["preview"]["prospects"]["total"], 4)
         form = self.roles_form()
@@ -602,7 +605,7 @@ class RolesForm(support.ProfileSection):
             conn = store.connect(path)
             try:
                 cfg = tomllib.loads(lf(self.draft("roles", form), "config"))
-                done = discover.rescore(conn, {**support.CFG, "track": cfg["track"]})
+                done = discover.rescore(conn, {**support.CFG, "track": cfg["track"], "location": cfg["location"]})
             finally:
                 conn.close()
         self.assertEqual((done["kept"], done["dropped"], done["held"]), (3, 1, 1))  # kept counts the one you added

@@ -11,7 +11,8 @@ from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
-from support import CFG, Base, ClaudeRun, Clock, OnThePage, page_code
+from support import BY_TITLE as CFG
+from support import Base, ClaudeRun, Clock, OnThePage, page_code
 
 from pyrite import discover, mail, nearby, pagestate, pipeline, postings, score, server, signals, sources, store, tasks, tracking, words
 from pyrite.sections import roles, where

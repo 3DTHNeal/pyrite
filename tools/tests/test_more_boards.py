@@ -6,7 +6,8 @@ import unittest
 import unittest.mock as mock
 from datetime import date
 
-from support import CFG, Base, ProfileSection
+from support import BY_TITLE as CFG
+from support import Base, ProfileSection
 
 from pyrite import deadline, dealbreakers, discover, doctor, fill, pagestate, profile, score, server, signals, sources, store, words
 

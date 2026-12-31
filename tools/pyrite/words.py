@@ -97,18 +97,25 @@ def garbled(found: dict[str, Any], most: int = NAMED) -> str:
             f"{_titles(found['garbled_titles'], count, most)}.") if count else ""
 
 
+def others_unread(found: dict[str, Any], most: int = NAMED) -> str:
+    """The postings a board check would have kept only for what they ask for (score.other_title), and couldn't read, by title."""
+    count = found.get("others")
+    return (f"{plural(count, 'more posting')} with {'a title' if count == 1 else 'titles'} none of your role types takes "
+            f"{'was' if count == 1 else 'were'} not read: {_titles(found['others_titles'], count, most)}.") if count else ""
+
+
 def missed(found: dict[str, Any], names: int = NAMED) -> str:
     """The postings on one board a check couldn't take in: the ones that fit whose text it couldn't read
     (discover._missed), how many and why, with up to `names` of their titles, the ones the board sent wrong, and the ones it
     couldn't save."""
     if not found.get("count"):
-        return " ".join(filter(None, (garbled(found, names), unsaved(found, names))))
+        return " ".join(filter(None, (garbled(found, names), unsaved(found, names), others_unread(found, names))))
     late, one = found["late"], found["of"] == 1
     said = (f"{found['count']:,} of {plural(found['of'], 'posting')} that fit{'s' if one else ''} by title and place couldn't be read. "
             f"{found['why']}")
     if late:
         said += f" The board check's time limit came before {f'{late:,} of them' if found['why'] else 'it got to them'}."
-    rest = (garbled(found, names), unsaved(found, names)) if names else ()
+    rest = (garbled(found, names), unsaved(found, names), others_unread(found, names)) if names else ()
     return " ".join(filter(None, (said.replace("  ", " ").strip(), missed_names(found, names), *rest)))
 
 

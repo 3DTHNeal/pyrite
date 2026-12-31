@@ -371,7 +371,12 @@ def try_title(title: str, cfg: dict[str, Any]) -> dict[str, Any]:
             # What takes it in your area, where a title needn't say it's senior.
             "near": near[0] if near and not excluded else None,
             # Whether your preferred cities take it too: a role type for your area alone doesn't.
-            "city": bool(not excluded and score.match_track(title, cfg, {"company": "", "description": ""}, place=score.CITY))}
+            "city": bool(not excluded and score.match_track(title, cfg, {"company": "", "description": ""}, place=score.CITY)),
+            # Whether a remote one is taken too, when it asks for enough (score.NO_LEVEL_SHARE).
+            "remote": bool(not excluded and not matched and _table(cfg, "location").get("accept_remote", True)
+                           and score.match_track(title, cfg, {"company": "", "description": ""}, place=score.CITY)),
+            # And whether one none of them takes may still be kept there, for what its posting asks for.
+            "other": not near and score.other_title(title, cfg)}
 
 
 def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> dict[str, Any]:

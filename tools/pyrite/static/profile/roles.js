@@ -399,7 +399,8 @@ profileStep("roles", {
         t.excluded ? h("div", { class: "stack" }, h("p", { class: "error" }, `Never kept: it has ${profilePatternWords(t.excluded)}, which is under Never these titles.`),
           h("div", {}, takeOffButton(t.excluded)))
           : t.track ? h("p", { class: "profile-ok" }, `Kept as ${t.track}.`)
-          : t.near ? h("p", { class: "profile-ok" }, `Kept as ${t.near} in your area${t.city ? " and your preferred cities" : ""}, and dropped elsewhere.`)
+          : t.near ? h("p", { class: "profile-ok" }, `Kept as ${t.near} in your area${t.city ? " and your preferred cities" : ""}, and dropped elsewhere${t.remote ? ", unless a remote posting asks for most of the skills you'd like to use" : ""}.`)
+          : t.other ? h("p", { class: "profile-ok" }, "No role type takes it, so it's kept only in your area, when the posting asks for enough of the skills you'd like to use.")
             : h("p", { class: "error" }, "No role type takes it, so a posting with this title is dropped."),
         h("ul", { class: "muted profile-rules" },
           h("li", {}, `It reads as ${level}.`),
@@ -410,7 +411,7 @@ profileStep("roles", {
     const main = h("div", { class: "stack profile-form" },
       h("section", { class: "panel stack", "aria-label": "Role types" },
         h("h3", { class: "profile-sub" }, "Role types"),
-        h("small", { class: "muted" }, "A posting's title goes to the first role type that matches it, from the top. A title none of them match is dropped."),
+        h("small", { class: "muted" }, "A posting's title goes to the first role type that matches it, from the top. One none of them match is dropped, unless it's in your area and asks for enough of the skills you'd like to use."),
         list, h("div", {}, addTrack)),
       h("section", { class: "panel stack", "aria-label": "Skills you'd like to use" },
         h("h3", { class: "profile-sub" }, "Skills you'd like to use"),
@@ -429,7 +430,7 @@ profileStep("roles", {
         h("div", { class: "profile-parts" }, h("div", { class: "profile-pair" },
           h("section", { class: "stack", "aria-label": "Senior titles" },
             h("b", {}, "Senior titles"),
-            h("small", { class: "muted" }, "A role type that needs a senior title takes only titles with one of these words, except in your area and your preferred cities (Titles near home in Where you'll work). Top-level words add 10 points, senior ones 5."),
+            h("small", { class: "muted" }, "A role type that needs a senior title takes only titles with one of these words, except in your area and your preferred cities (Titles near home in Where you'll work), and in a remote job that asks for most of the skills you'd like to use. Top-level words add 10 points, senior ones 5."),
             listField("Top-level words", editable(form.level_top, data.level_top, { placeholder: "Such as principal", empty: "None." })),
             listField("Senior words", editable(form.level_mid, data.level_mid, { placeholder: "Such as senior", empty: "None." }))),
           h("section", { class: "stack", "aria-label": "Words to drop" },

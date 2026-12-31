@@ -169,7 +169,7 @@ def board_verdict(row) -> dict[str, str]:
     missed = json.loads(row["missed"] or "{}")
     if row["last_error"]:
         return {"state": "failing", "state_said": "Failing", "about": " ".join(filter(None, (
-            words.missed_names(missed), words.garbled(missed), words.unsaved(missed))))}
+            words.missed_names(missed), words.garbled(missed), words.unsaved(missed), words.others_unread(missed))))}
     searched = kind == "workday"  # Which gives only what its searches and the places near you find.
     if row["empty_since"] and not row["listed_at"]:
         return {"state": "empty", "state_said": "Nothing found yet" if searched else "Nothing listed yet",
@@ -607,16 +607,34 @@ def check_patterns(cfg: dict[str, Any]) -> None:
 
 
 def _is_candidate(title: str, location: str, cfg: dict[str, Any], workplace: str = "", company: str = "") -> bool:
-    """Worth the slower call for a full description? A track limited to industries counts here, since the industry
-    is judged from the description this would fetch. So does a job outside your area in an industry kept anywhere or in
-    a preferred city, and one whose place the description's pay could put in your area."""
+    """Worth the slower call for a full description, for its title or for its words (_chances)?"""
+    return any(_chances(title, location, cfg, workplace, company))
+
+
+def _chances(title: str, location: str, cfg: dict[str, Any], workplace: str = "", company: str = "",
+             near: dict[tuple[str, str], bool] | None = None) -> tuple[bool, bool]:
+    """Whether a posting's title and place could keep it: with a title a role type takes, and for the words its text asks for
+    though none does, as near home or a remote one with no senior word.
+
+    A track limited to industries counts as one that takes it, since the industry is judged from the description this
+    would fetch. A job outside your area counts in an industry kept anywhere or in a preferred city, and so does one whose
+    place the description's pay could put in your area. `near` remembers which places are near home by these settings, for a
+    caller that asks of thousands: most have a title no role type takes, and few places between them."""
     def takes(place: str) -> bool:
         return scoring.match_track(title, cfg, {"company": company}, industry_unknown=True, place=place) is not None
 
-    if not takes(scoring.ANY):
-        return False
+    named, other = takes(scoring.ANY), scoring.other_title(title, cfg)
+    if not named and not other:
+        return False, False
     if scoring.MULTI_LOCATION.match(location):
-        return True
+        return named, False
+    if not named:
+        near, at = {} if near is None else near, (location, workplace)
+        if at not in near:
+            near[at] = any(scoring.whereabouts(scoring.classify_location(place, workplace, cfg), place, cfg, [], workplace=workplace) == scoring.NEAR
+                           for place in dict.fromkeys((location, deadline.as_country(location))))
+        return False, near[at]
+    by_title = by_words = False
     # A code a US state shares with a country that only the posting's pay could settle, as in "Kassel, DE", is judged
     # both ways here, since the pay isn't in until the fetch. The full reading after it decides.
     for place in dict.fromkeys((location, deadline.as_country(location))):
@@ -624,9 +642,10 @@ def _is_candidate(title: str, location: str, cfg: dict[str, Any], workplace: str
         cities = scoring.kept_for_city(place, cfg, workplace=workplace) if kind in ("out", "unknown") else []
         if kind == "out" and not cities and not scoring.kept_anywhere(company, title, place, cfg):
             continue
-        if takes(scoring.whereabouts(kind, place, cfg, cities)):
-            return True
-    return False
+        where = scoring.whereabouts(kind, place, cfg, cities)
+        by_title = by_title or takes(where)
+        by_words = by_words or (other and where == scoring.NEAR) or (kind == "remote" and takes(scoring.CITY))
+    return by_title, by_words
 
 
 def _near(place: str, cfg: dict[str, Any]) -> bool:
@@ -743,6 +762,8 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         result["error"] = NOT_REACHED
         return result
     fits, unread = 0, []
+    # The ones only their words may keep are read last, after all this check follows, so a time limit cuts those short first.
+    others: list[tuple[str, Callable[[], sources.Posting]]] = []
     result["whole"] = []  # The ones read apart from the list, whose words aren't the list's.
 
     def take(title: str, read: Callable[[], sources.Posting]) -> None:
@@ -761,10 +782,27 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 why = err
         unread.append((title, why))
 
+    def take_others() -> None:
+        """Read those. They don't count among the postings that fit, which say whether a board gives its texts."""
+        late = []
+        for title, read in others:
+            try:
+                if net.clock() < deadline:
+                    found = read()
+                    result["postings"].append(found)
+                    result["whole"].append(found.source_id)
+                    continue
+            except Exception as err:
+                if _came_down(err):
+                    continue
+            late.append(title)
+        if late:
+            result["missed"] |= {"others": len(late), "others_titles": late[:words.NAMED]}
+
     def in_all(listed: Iterable[tuple[str, str, str, str]]) -> int:
         """How many postings that fit the board lists, given each one's id, title, place and workplace: the ones asked for
         now, and the ones read before, whether they were saved or left out for what their text said."""
-        return fits + sum(_is_candidate(title, place, cfg, workplace, company) for source_id, title, place, workplace in listed
+        return fits + sum(_chances(title, place, cfg, workplace, company)[0] for source_id, title, place, workplace in listed
                           if source_id in known or source_id in rejected) if unread else fits
 
     try:
@@ -797,10 +835,12 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                     continue
                 # Some sites list a remote role under a city and say it's remote only in this field.
                 workplace = str(hit.get("remoteType") or "").lower()
-                if not _is_candidate(title, listed, cfg, workplace, company):
+                by_title, by_words = _chances(title, listed, cfg, workplace, company)
+                if not by_title and not by_words:
                     result["postings"].append(sources.Posting(source_key, path, company, title, listed, workplace))
                 else:
-                    take(sources.plain_text(title), partial(sources.workday_detail, spec, company, path))
+                    title, read_whole = sources.plain_text(title), partial(sources.workday_detail, spec, company, path)
+                    take(title, read_whole) if by_title else others.append((title, read_whole))
             result["missed"] = _missed(unread, in_all(
                 (path, str(hit.get("title") or ""), str(hit.get("locationsText") or ""), str(hit.get("remoteType") or "").lower())
                 for path, hit in hits.items())) | _garbled(garbled)
@@ -819,6 +859,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 said["listed_date"] = result["dates"][path] or ""
             result["edits"] = {**result["closing"], **_read_texts(_to_read_again(result, followed or {}),
                                                                   lambda path: sources.workday_detail(spec, company, path), deadline)}
+            take_others()
             return result
 
         postings = _read_feed(kind, ident, spec, company)
@@ -839,11 +880,13 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 continue
             # A board with no description to fetch apart from its listing sent all it has, so a candidate with none
             # is judged on its title and place.
-            if (posting.description or kind not in sources.DETAILS
-                    or not _is_candidate(posting.title, posting.location, cfg, posting.workplace, company)):
+            by_title, by_words = ((False, False) if posting.description or kind not in sources.DETAILS
+                                  else _chances(posting.title, posting.location, cfg, posting.workplace, company))
+            if not by_title and not by_words:
                 result["postings"].append(posting)
             else:
-                take(posting.title, partial(getattr(sources, sources.DETAILS[kind]), ident, company, posting.source_id))
+                read_whole = partial(getattr(sources, sources.DETAILS[kind]), ident, company, posting.source_id)
+                take(posting.title, read_whole) if by_title else others.append((posting.title, read_whole))
         result["missed"] = _missed(unread, in_all(
             (posting.source_id, posting.title, posting.location, posting.workplace) for posting in postings)) | _garbled(garbled)
         listed = {posting.source_id: posting for posting in postings}
@@ -858,6 +901,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         # A board that sends every text is compared by it. One that lists without is asked again only where its list says something else.
         again = _to_read_again(result, followed or {}) if kind in sources.DETAILS else [source_id for source_id in followed or {} if source_id in listed]
         result["edits"] = {**result["closing"], **_read_texts(again, read, deadline)}
+        take_others()
     except Exception as err:  # Reported on the dashboard, so a dead source is never silent.
         result["error"] = f"{type(err).__name__}: {err}"[:300]
     return result
@@ -1178,6 +1222,8 @@ def _let_in_again(conn, cfg: dict[str, Any]) -> int:
     one the settings now let past is read again, once. A posting left out before Pyrite kept its title and place can't
     be judged from what's kept, so _read_untitled_again has the pan read it again instead.
 
+    One that only its words could keep, with a title no role type takes, is read again when the words you score change.
+
     A score comes from the whole posting, which isn't kept, so one left out for its score is read again whenever its
     title and place still pass and the change could raise a score: anything that scores it, or a lower `min_score`.
     A higher limit alone lets none in. One that still falls short is left out again."""
@@ -1188,16 +1234,20 @@ def _let_in_again(conn, cfg: dict[str, Any]) -> int:
     judged, was = _gate_cfg(cfg), scoring.settings_judged(had)
     before = _gate_cfg(was) if was is not None else None
     reasons = ("title", "location", "score") if _score_may_rise(had, used) else ("title", "location")
+    near: tuple[dict[tuple[str, str], bool], dict[tuple[str, str], bool]] = {}, {}
+    other_words = before is not None and _keywords(before) != _keywords(judged)
 
     def let_in(row) -> bool:
         args = (row["title"] or "", row["location"] or "")
         named = (row["workplace"] or "", row["company"] or "")
-        if not _is_candidate(*args, judged, *named):
+        by_title, by_words = _chances(*args, judged, *named, near[0])
+        if not by_title and not by_words:
             return False
         if row["reason"] == "score":
             return True
         try:
-            return before is None or not _is_candidate(*args, before, *named)
+            title_before, words_before = (False, False) if before is None else _chances(*args, before, *named, near[1])
+            return (by_title and not title_before) or (by_words and (not words_before or other_words))
         except (re.error, TypeError, ValueError, KeyError, AttributeError):
             return True  # Settings kept from before that can't be judged with any more: read it again.
 
@@ -1207,6 +1257,11 @@ def _let_in_again(conn, cfg: dict[str, Any]) -> int:
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
     set_meta(conn, LEFT_OUT_SETTINGS, used)
     return len(gone)
+
+
+def _keywords(cfg: dict[str, Any]) -> Any:
+    """The words that score, which settings kept from before (score.settings_judged) may hold as another kind of list."""
+    return json.loads(json.dumps(cfg["scoring"].get("keywords") or []))
 
 
 def _read_newer_scoring(conn, cfg: dict[str, Any]) -> set[tuple[str, str]]:
@@ -1219,7 +1274,7 @@ def _read_newer_scoring(conn, cfg: dict[str, Any]) -> set[tuple[str, str]]:
         gone |= {(row["source_key"], row["source_id"]) for row in conn.execute(
             "SELECT source_key, source_id, location FROM rejected WHERE reason = 'location'").fetchall()
             if scoring.names_your_town(row["location"] or "", cfg.get("location") or {})}
-    if was < scoring.SUBURB_VERSION:  # And so before AREA_VERSION, for the same ones.
+    if was < scoring.OTHER_TITLE_VERSION:  # And so before AREA_VERSION and SUBURB_VERSION, for the same ones.
         judged = _gate_cfg(cfg)
         gone |= {(row["source_key"], row["source_id"]) for row in conn.execute(
             "SELECT source_key, source_id, company, title, location, workplace FROM rejected "
@@ -2127,13 +2182,15 @@ def left_out_sample(conn, reason: str, cfg: dict[str, Any], before: dict[str, An
                         "SELECT company, title, location, workplace, last_seen FROM jobs WHERE left_out = ? AND last_seen >= ? "
                         "ORDER BY at DESC, title", (reason, since, reason, since)).fetchall()
     found: dict[str, Any] = {"total": len(rows), "sample": [], "let_in": [], "let_in_count": 0}
+    near_after: dict[tuple[str, str], bool] = {}
+    near_before = near_after if was is not None and was.get("location") == after.get("location") else {}  # Roles you want moves no place.
     for company, title, location, workplace, _ in rows:
         named = {"company": company or "", "title": title or "", "location": location or ""}
         if len(found["sample"]) < limit:
             found["sample"].append(named)
         args = (title or "", location or "")
-        if _is_candidate(*args, after, workplace or "", company or "") and not (
-                was is not None and _is_candidate(*args, was, workplace or "", company or "")):
+        before_it = (False, False) if was is None else _chances(*args, was, workplace or "", company or "", near_before)
+        if any(now_ and not then for now_, then in zip(_chances(*args, after, workplace or "", company or "", near_after), before_it, strict=True)):
             found["let_in_count"] += 1
             if len(found["let_in"]) < limit:
                 found["let_in"].append(named)
@@ -2675,7 +2732,8 @@ def _unmeasured_place(reason: str, row, cfg: dict[str, Any]) -> bool:
     if reason not in ("location", "title") or not nearby.towns_and_states(row["location"] or "") or not nearby.waiting(cfg):
         return False
     job = {"company": row["company"], "description": row["description"] or ""}
-    return reason == "location" or scoring.match_track(row["title"], cfg, job, place=scoring.ANY) is not None
+    return (reason == "location" or scoring.match_track(row["title"], cfg, job, place=scoring.ANY) is not None
+            or scoring.other_title(row["title"], cfg, row["description"] or ""))
 
 
 # The jobs a rescore judges: a board's prospects, and the ones your filters left out, which come back once they pass.

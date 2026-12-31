@@ -1143,7 +1143,7 @@ class Init(unittest.TestCase):
         # It leads with the one step that fills most of setup (#634).
         self.assertIs(blank, todos[0])
         self.assertEqual((blank["title"], blank["step"], blank["action"]), ("Start with your resume", "masters", "pick-resume"))
-        self.assertIn("profile/search.toml lists no roles under [[track]], so a board check keeps no postings.", whats)
+        self.assertIn("profile/search.toml lists no roles under [[track]], so a board check keeps few postings, if any.", whats)
         self.assertIn("profile/search.toml watches no companies, so a board check reads no job boards.", whats)
         # Named as blank, so not again as masters the assay can't read, or as the example's.
         self.assertFalse([what for what in whats if "can pass the assay" in what or "example's" in what or "Do not use" in what])

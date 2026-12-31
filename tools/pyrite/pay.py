@@ -272,6 +272,8 @@ def level(title: str, cfg: dict[str, Any]) -> str:
 
 def _groups(track: str, level: str) -> list[str]:
     """The comparison groups for a posting, narrowest first. An entry-level one is compared only with its own kind."""
+    if track == score.OTHER_TRACK:  # Any kind of job, so it's no yardstick for another one there, nor for a role type.
+        return []
     if level == ENTRY:
         return [f"{track}|{ENTRY}", f"*|{ENTRY}"]
     return [f"{track}|{level}", track, "*"]
@@ -292,6 +294,8 @@ def peers(rows, currency: str = "USD") -> dict[str, list[float]]:
         if not found or found.currency != currency:
             continue
         track, rung = row["track"] or "", row["level"] or ""
+        if track == score.OTHER_TRACK:
+            continue
         near = row.get("location_kind") == "local"
         for group in dict.fromkeys([*_groups(track, rung), track, "*"]):
             for name in (group, NEAR + group) if near else (group,):
@@ -314,7 +318,7 @@ def _yardstick(track: str, level: str, known: dict[str, list[float]], own: float
     words = ([f"other {said} {track} postings", f"other {said} postings"] if level == ENTRY
              else [f"other {said} {track} postings", f"other {track} postings", "other postings across your role types"])
     groups = [(group, described, rank == 0 or level == ENTRY)
-              for rank, (group, described) in enumerate(zip(_groups(track, level), words, strict=True))]
+              for rank, (group, described) in enumerate(zip(_groups(track, level), words, strict=False))]
     seen = "Pyrite has seen"
     if local or maybe_local:
         # Not every track near you: what another kind of role pays here says less than what this kind pays elsewhere.

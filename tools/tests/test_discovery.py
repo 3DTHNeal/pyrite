@@ -13,7 +13,8 @@ import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
-from support import CFG, Base, Clock, assert_linear, stub_feed
+from support import BY_TITLE as CFG
+from support import Base, Clock, assert_linear, stub_feed
 
 from pyrite import cli, deadline, discover, score, server, settings, sources, store, tasks, words
 
@@ -928,7 +929,7 @@ class WithoutThePlacesList(Discovery):
 
     def setUp(self):
         super().setUp()
-        self.cfg = {**self.cfg, "location": {"local": [], "local_exact": [], "home": "Madison, WI", "radius_miles": 25,
+        self.cfg = {**self.cfg, "location": {"local": [], "local_exact": [], "home": "Madison, WI", "radius_miles": 25, "nearby_any_title": False,
                                              "accept_remote": True, "accept_relocation": False}}
         self.real_folder = discover.nearby.folder
         self.empty = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))

@@ -6,7 +6,8 @@ import tomllib
 import unittest
 import unittest.mock as mock
 
-from support import CFG, Base, Clock, ProfileSection
+from support import BY_TITLE as CFG
+from support import Base, Clock, ProfileSection
 
 from pyrite import discover, fill, profile, server, sources
 

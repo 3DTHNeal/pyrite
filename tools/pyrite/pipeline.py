@@ -17,7 +17,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, blocked, checks, deadline, dealbreakers, discover, drafthold, handedit, nearby, places, quality, score, signals, store, util
+from . import aiusage, blocked, checks, deadline, dealbreakers, discover, drafthold, handedit, moving, nearby, places, quality, score, signals, store, util
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status, shorten
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -226,6 +226,11 @@ def _far(job: dict[str, Any], cfg: dict[str, Any]) -> bool:
     return job["location_kind"] == score.ELSEWHERE and signals.near_points(cfg) > 0
 
 
+def _close(job: dict[str, Any], cfg: dict[str, Any]) -> bool:
+    """Whether a job outside your area is a close match, by the rule Prospects shows."""
+    return bool((moving.worth_moving(job, job.get("description"), cfg) or {}).get("close"))
+
+
 def _far_deadlines(line: list[dict[str, Any]], cfg: dict[str, Any], group: Callable[[dict[str, Any]], Any] = lambda job: None) -> list[dict[str, Any]]:
     """The line with each job outside your area that closes soon moved ahead of the ones that aren't in your area, back to the
     last that is: a deadline says when to go for a job, not that it's worth a move (#848). None leaves its `group`."""
@@ -248,7 +253,8 @@ def judging_line(jobs, cfg: dict[str, Any], places: int) -> list[dict[str, Any]]
     `near_points` at 0, none is kept.
 
     A job outside your area goes first for its deadline only among others outside it (_far_deadlines), and the one or two
-    with the best scores are judged each day while any wait, whatever their priority, which falls as they age. They take
+    with the best scores are judged each day while any wait, whatever their priority, which falls as they age, close matches
+    (moving.worth_moving) before the rest, since most far ones tie on their score. They take
     the places of the last jobs that aren't in your area, or with none, of the last ones past the share kept (#848)."""
     jobs = list(jobs)
     ahead = {job["id"]: bool(_yours(job) or (job["decide_soon"] and not _far(job, cfg))) for job in jobs}
@@ -261,7 +267,7 @@ def judging_line(jobs, cfg: dict[str, Any], places: int) -> list[dict[str, Any]]
         kept += itertools.islice((job for job in rest if job["your_town"]), share - len(kept))
     held = {job["id"] for job in kept}
     others = [job for job in rest if job["id"] not in held][:max(0, places - len(first) - len(kept))]
-    best = sorted((job for job in rest if job["location_kind"] == score.ELSEWHERE), key=lambda j: (-j["score"], -j["rank"]))
+    best = sorted((job for job in rest if job["location_kind"] == score.ELSEWHERE), key=lambda j: (not _close(j, cfg), -j["score"], -j["rank"]))
     far = best[:min(far_places(places), len(others))]
     held = {job["id"] for job in far}
     left = [job for job in others if job["id"] not in held]

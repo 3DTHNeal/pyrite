@@ -35,6 +35,7 @@ def _where_view(cfg: dict[str, Any]) -> dict[str, Any]:
         "market": {key: str(chosen.get(key) or "") for key in MARKET_KEYS},
         "home": str(loc.get("home") or ""), "radius_miles": nearby.radius(loc),
         "area_miles": _whole(nearby.area_miles(loc)), "nearby_any_level": loc.get("nearby_any_level", True) is not False,
+        "nearby_any_title": loc.get("nearby_any_title", True) is not False,
         "nearby": _nearby_view(loc),
     }
 
@@ -351,7 +352,7 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
                                             add=[p for p in wanted if p not in before], literal=True)
             count += len(set(wanted) ^ set(before))
 
-    for key in ("accept_remote", "accept_relocation", "nearby_any_level"):
+    for key in ("accept_remote", "accept_relocation", "nearby_any_level", "nearby_any_title"):
         if key not in edits:
             continue
         value = edits[key]
@@ -438,6 +439,7 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         notes.append("With no places, no remote roles and no relocation, every posting that names a place is dropped.")
     filters_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_remote",
                                                                "accept_relocation", "home", "radius_miles", "area_miles", "nearby_any_level",
+                                                               "nearby_any_title",
                                                                *WHERE_REMOTE_LISTS))
     prospects = _place_prospects(old_cfg, new_cfg)
     if filters_changed and prospects and prospects["moved"]:

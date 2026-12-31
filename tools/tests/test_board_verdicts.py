@@ -10,7 +10,8 @@ import urllib.error
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from support import CFG, Base, Clock
+from support import BY_TITLE as CFG
+from support import Base, Clock
 
 import test_announce
 from pyrite import discover, health, net, pipeline, postings, score, server, signals, sources, store, tasks, words
