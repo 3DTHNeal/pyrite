@@ -1,6 +1,7 @@
 """The day an application was sent: given as I applied is pressed, today unless you say, and put right later in Edit
 (#770). The timeline, the work search week, the follow-up and the mail read for it all go by that day."""
 import json
+import re
 import unittest
 from datetime import date, datetime, timedelta
 
@@ -352,6 +353,12 @@ class OnATrip(OnThePage, Days):
     TRIPS = (("Asia/Tokyo", f"{SENT + timedelta(days=1)}T04:30:00+00:00", SENT + timedelta(days=1)),
              ("America/Los_Angeles", f"{SENT - timedelta(days=1)}T23:00:00+00:00", SENT - timedelta(days=1)))
 
+    @staticmethod
+    def day(on):
+        """A day without its year, which the page adds to one in another year than its own. Around New Year that's another one
+        in Tokyo than here, so read() takes the year out."""
+        return f"{on:%b} {on.day}"
+
     TODAY = "() => new Date().toLocaleDateString('en-CA')"
 
     def setUp(self):
@@ -394,12 +401,12 @@ class OnATrip(OnThePage, Days):
                 said[name] = there.evaluate("""() => [document.body.innerText, ...[...document.querySelectorAll('[title]')]
                     .filter((el) => el.offsetParent).map((el) => el.title)].join('\\n').replace(/\\s+/g, ' ')""")
             away.close()
-            return said
+            return {name: re.sub(r"\b([A-Z][a-z]{2} \d{1,2}), \d{4}(?!\d)", r"\1", words) for name, words in said.items()}
         return self.on_page(look)
 
     def test_every_page_has_the_day_the_record_has(self):
         panel = (f"#job-{self.sent['applied']}", "#drawer .job-number")
-        right = label(self.SENT)
+        right = self.day(self.SENT)
         places = {
             "Companies": ("#companies/contoso", ".company-detail"), "Closed": ("#archive", "#archive tbody tr[data-id]"),
             "Waiting": ("#pipeline/waiting", ".waiting-row"), "Replied": ("#pipeline/replied", ".replied-card .replied-entry"),
@@ -416,10 +423,10 @@ class OnATrip(OnThePage, Days):
             for name, said in self.read(places, zone).items():
                 with self.subTest(name, zone=zone):
                     self.assertIn(words[name], said)
-                    self.assertNotRegex(said, rf"{label(wrong)}\b")
+                    self.assertNotRegex(said, rf"{self.day(wrong)}\b")
 
     def test_a_reply_an_interview_or_an_offer_recorded_with_it_is_on_its_day(self):
-        right = label(self.SENT)
+        right = self.day(self.SENT)
         places = {"Replied": ("#pipeline/replied", ".replied-card .replied-entry"), "Interviewing": ("#pipeline/interviewing", ".interviewing-story"),
                   "Offer": ("#pipeline/offer", ".offer-steps"), "Companies": ("#companies/contoso", ".company-detail")}
         words = {"Replied": [f"Heard back {right}, the day you applied · {{ago}}"], "Interviewing": [f"Interviewing since {right}"],
@@ -435,15 +442,15 @@ class OnATrip(OnThePage, Days):
                 with self.subTest(name, zone=zone):
                     for each in words[name]:
                         self.assertIn(each.replace("{ago}", f"{(self.today - self.SENT).days} days ago"), said)
-                    self.assertNotRegex(said, rf"{label(wrong)}\b")
+                    self.assertNotRegex(said, rf"{self.day(wrong)}\b")
 
     def test_a_job_closed_on_a_trip_is_on_the_day_it_closed_there(self):
         day = date.today() - timedelta(days=9)
         panel = (f"#job-{self.sent['rejected']}", "#drawer .job-number")
         places = {"Closed": ("#archive", "#archive tbody tr[data-id]"), "Companies": ("#companies/contoso", ".company-detail"),
                   "overview": panel, "activity": panel, "Offer": ("#pipeline/offer", ".offer-steps")}
-        words = {"Closed": label(day), "Companies": f"closed {label(day)}", "overview": f"Heard back {label(day)}",
-                 "activity": f"{label(day)}Rejected", "Offer": f"Accepted {label(day)}"}
+        words = {"Closed": self.day(day), "Companies": f"closed {self.day(day)}", "overview": f"Heard back {self.day(day)}",
+                 "activity": f"{self.day(day)}Rejected", "Offer": f"Accepted {self.day(day)}"}
         self.conn.execute("DELETE FROM events")
         self.conn.execute("UPDATE jobs SET applied_at = ? WHERE applied_day IS NOT NULL", (support.local_noon(self.SENT),))
         self.conn.execute("UPDATE jobs SET status = 'accepted' WHERE id = ?", (self.sent["offer"],))
@@ -458,10 +465,10 @@ class OnATrip(OnThePage, Days):
             for name, said in self.read(places, zone).items():
                 with self.subTest(name, zone=zone):
                     self.assertIn(words[name], said)
-                    self.assertNotRegex(said, rf"{label(wrong)}\b")
+                    self.assertNotRegex(said, rf"{self.day(wrong)}\b")
         # A day an earlier closing left behind isn't this one's.
         self.conn.execute("UPDATE jobs SET closed_out_day = ? WHERE id = ?", ((day - timedelta(days=30)).isoformat(), self.sent["rejected"]))
-        self.assertIn(f"closed {label(wrong)}", self.read({"Companies": places["Companies"]}, zone)["Companies"])
+        self.assertIn(f"closed {self.day(wrong)}", self.read({"Companies": places["Companies"]}, zone)["Companies"])
 
     def test_one_passed_on_a_trip_and_never_sent_is_on_the_day_you_passed_there(self):
         day = date.today() - timedelta(days=9)
@@ -469,17 +476,17 @@ class OnATrip(OnThePage, Days):
         self.conn.execute("UPDATE jobs SET status = 'passed', status_changed_at = ?, closed_out_at = ?, closed_out_day = ? WHERE id = ?",
                           (stamp, stamp, day.isoformat(), self.new))
         said = self.read({"Closed": ("#archive", "#archive tbody tr[data-id]")}, "Asia/Tokyo")["Closed"]
-        self.assertIn(label(day), said)
-        self.assertNotRegex(said, rf"{label(day + timedelta(days=1))}\b")
+        self.assertIn(self.day(day), said)
+        self.assertNotRegex(said, rf"{self.day(day + timedelta(days=1))}\b")
 
     def test_one_from_before_the_day_was_kept_goes_by_its_stamp(self):
         zone, stamp, read = self.TRIPS[0]
         self.conn.execute("UPDATE jobs SET applied_at = ?, applied_day = NULL WHERE applied_day IS NOT NULL", (stamp,))
         said = self.read({"Companies": ("#companies/contoso", ".company-detail"), "Waiting": ("#pipeline/waiting", ".waiting-row"),
                           "Closed": ("#archive", "#archive tbody tr[data-id]")}, zone)
-        self.assertIn(f"applied {label(read)}", said["Companies"])
-        self.assertIn(f"Applied {label(read)}", said["Waiting"])
-        self.assertIn(label(read), said["Closed"])
+        self.assertIn(f"applied {self.day(read)}", said["Companies"])
+        self.assertIn(f"Applied {self.day(read)}", said["Waiting"])
+        self.assertIn(self.day(read), said["Closed"])
 
 
 if __name__ == "__main__":
