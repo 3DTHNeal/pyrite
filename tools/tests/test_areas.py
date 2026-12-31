@@ -41,7 +41,8 @@ class WithPlaces(unittest.TestCase):
 
 def config(cities=(), run=None, tracks=None, **location):
     """A search for AI roles that need a senior word, with only the places a test gives it."""
-    return {"location": {"local": [], "local_exact": [], "accept_remote": True, "accept_relocation": False, **location},
+    return {"location": {"local": [], "local_exact": [], "accept_remote": True, "accept_relocation": False,
+                         "nearby_any_title": False, **location},  # test_wide_net.py has what's kept for its words alone.
             "promote": {"city_points": 10, "cities": [c if isinstance(c, dict) else {"name": c} for c in cities], "industry": []},
             "track": tracks or [{"name": "AI", "titles": ["AI", "machine learning"], "needs_level": True}],
             "scoring": {"level_top": ["principal", "staff"], "level_mid": ["senior"], "exclude_titles": ["interns?"],
@@ -275,7 +276,7 @@ class NearHome(WithPlaces):
                 self.assertTrue(verdict.keep)
                 self.assertEqual(verdict.track, "AI")
                 self.assertIn("no senior word, taken for its place +0", verdict.reasons)
-        for location in ("Remote - US", "Austin, TX", ""):
+        for location in ("Austin, TX", ""):
             with self.subTest(location):
                 self.assertEqual(self.judged("AI Integration Engineer", location).reason, "title")
         self.assertEqual(self.judged("AI Intern", "Madison, WI").reason, "title")  # Never these titles still are.
@@ -305,7 +306,7 @@ class NearHome(WithPlaces):
         cfg = config(places=["Madison, WI"], cities=["Chicago, IL"])
         for title, location, wanted in (("AI Engineer", "Middleton, WI", True), ("AI Engineer", "Evanston, IL", True),
                                         ("AI Engineer", "Austin, TX", False), ("Senior AI Engineer", "Austin, TX", False),
-                                        ("AI Engineer", "Remote - US", False), ("Senior AI Engineer", "Remote - US", True),
+                                        ("AI Engineer", "Remote - US", True), ("Senior AI Engineer", "Remote - US", True),
                                         ("AI Engineer", "3 Locations", True), ("Accountant", "Madison, WI", False)):
             with self.subTest(title=title, location=location):
                 self.assertEqual(discover._is_candidate(title, location, cfg), wanted)

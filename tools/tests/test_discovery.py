@@ -13,9 +13,13 @@ import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
-from support import CFG, Base, Clock, assert_linear, stub_feed
+import support
+from support import Base, Clock, assert_linear, stub_feed
 
 from pyrite import cli, deadline, discover, score, server, settings, sources, store, tasks, words
+
+# What a title alone leaves out, which near home its words could keep. test_wide_net.py has that.
+CFG = {**support.CFG, "location": {**support.CFG["location"], "nearby_any_title": False}}
 
 
 class Filtering(unittest.TestCase):
@@ -928,7 +932,7 @@ class WithoutThePlacesList(Discovery):
 
     def setUp(self):
         super().setUp()
-        self.cfg = {**self.cfg, "location": {"local": [], "local_exact": [], "home": "Madison, WI", "radius_miles": 25,
+        self.cfg = {**self.cfg, "location": {"local": [], "local_exact": [], "home": "Madison, WI", "radius_miles": 25, "nearby_any_title": False,
                                              "accept_remote": True, "accept_relocation": False}}
         self.real_folder = discover.nearby.folder
         self.empty = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))

@@ -9,11 +9,13 @@ import unittest.mock as mock
 from contextlib import closing
 from pathlib import Path
 
-from support import CFG, Base, Clock, stub_feed
+import support
+from support import Base, Clock, stub_feed
 
 from pyrite import backup, cli, coverage, discover, market, postings, score, server, signals, sources, store, tasks, tracking
 
 DESCRIPTION = "firmware embedded c++ python robot hardware"
+CFG = {**support.CFG, "location": {**support.CFG["location"], "nearby_any_title": False}}  # So a title is left out near home too.
 NO_REMOTE = {**CFG, "location": {**CFG["location"], "accept_remote": False}}
 GREENHOUSE = {**CFG, "watch": {"greenhouse": {"acme": "Acme"}}, "workday": {"queries": [], "max_pages": 1}}
 
@@ -78,7 +80,7 @@ class LeftOut(Base):
         self.assertEqual(stats["new"], 1)
 
     def test_one_left_out_as_a_plural_or_in_a_list_of_towns_is_read_again_once_the_scoring_is_newer(self):
-        self.plurals_and_lists_left_out_by(score.VERSION, VERSION=score.VERSION + 1, SUBURB_VERSION=score.VERSION + 1)
+        self.plurals_and_lists_left_out_by(score.VERSION, VERSION=score.VERSION + 1, OTHER_TITLE_VERSION=score.VERSION + 1)
 
     def test_and_so_is_one_left_out_before_this_scoring(self):
         self.plurals_and_lists_left_out_by(15)  # The last that took neither, with the numbers as they are.

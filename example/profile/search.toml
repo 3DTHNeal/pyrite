@@ -30,6 +30,9 @@ accept_relocation = false # onsite roles elsewhere are dropped
 # A role type that needs a senior title takes one without it in your area and in a preferred city's, where fewer jobs
 # come up. false asks for the senior word everywhere.
 # nearby_any_level = true
+# In your area, a title none of your role types takes is kept too, when the posting asks for enough of the words under
+# [scoring]: near a third of the most they can give. exclude_titles still holds. false keeps none.
+# nearby_any_title = true
 # A remote role's location is read with built-in lists that assume you're in the US: "Remote - US"
 # passes and "Remote - Germany" doesn't. Elsewhere, set both of these and they replace those lists.
 # remote_home = ['\buk\b', 'united kingdom', '\bemea\b']    # a remote role naming one of these is open to you

@@ -400,6 +400,7 @@ profileStep("roles", {
           h("div", {}, takeOffButton(t.excluded)))
           : t.track ? h("p", { class: "profile-ok" }, `Kept as ${t.track}.`)
           : t.near ? h("p", { class: "profile-ok" }, `Kept as ${t.near} in your area${t.city ? " and your preferred cities" : ""}, and dropped elsewhere.`)
+          : t.other ? h("p", { class: "profile-ok" }, "No role type takes it, so it's kept only in your area, when the posting asks for enough of the skills you'd like to use.")
             : h("p", { class: "error" }, "No role type takes it, so a posting with this title is dropped."),
         h("ul", { class: "muted profile-rules" },
           h("li", {}, `It reads as ${level}.`),

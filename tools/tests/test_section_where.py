@@ -268,6 +268,15 @@ class Where(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.where(nearby_any_level="yes")
 
+    def test_keeping_other_titles_near_home_is_shown_and_turned_off(self):
+        self.assertTrue(self.view["where"]["nearby_any_title"])
+        result = self.where(nearby_any_title=False)
+        self.assertEqual((tomllib.loads(lf(result, "config"))["location"]["nearby_any_title"], result["count"]), (False, 1))
+        self.save(result)
+        self.assertFalse(self.view["where"]["nearby_any_title"])
+        with self.assertRaises(ValueError):
+            self.where(nearby_any_title="yes")
+
     def test_a_new_place_downloads_the_list_that_measures_its_area(self):
         config = profile.read("config").replace('home = "Madison, WI"', "", 1)
         (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8", newline="")

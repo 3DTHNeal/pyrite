@@ -15,7 +15,7 @@ profileStep("where", {
         remote_home: [...(data.remote_home || [])], remote_elsewhere: [...(data.remote_elsewhere || [])],
         accept_remote: data.accept_remote, accept_relocation: data.accept_relocation,
         market: { ...data.market }, test: "", home: data.home || "", radius_miles: data.radius_miles ?? "",
-        area_miles: data.area_miles, nearby_any_level: data.nearby_any_level,
+        area_miles: data.area_miles, nearby_any_level: data.nearby_any_level, nearby_any_title: data.nearby_any_title,
       };
     }
     const form = memo.form;
@@ -53,7 +53,7 @@ profileStep("where", {
       remote_home: form.remote_home, remote_elsewhere: form.remote_elsewhere,
       accept_remote: form.accept_remote, accept_relocation: form.accept_relocation, market: form.market, test,
       home: form.home, radius_miles: form.radius_miles === "" ? null : Number(form.radius_miles),
-      area_miles: form.area_miles === "" ? null : Number(form.area_miles), nearby_any_level: form.nearby_any_level,
+      area_miles: form.area_miles === "" ? null : Number(form.area_miles), nearby_any_level: form.nearby_any_level, nearby_any_title: form.nearby_any_title,
     }, now);
 
     const chip = (text, attrs, onRemove, label) => h("span", attrs, h("span", {}, text),
@@ -305,7 +305,9 @@ profileStep("where", {
       h("section", { class: "panel stack", "aria-label": "Titles near home" },
         h("h3", { class: "profile-sub" }, "Titles near home"),
         toggle("nearby_any_level", "Take titles with no senior word in my area and my preferred cities"),
-        h("small", { class: "muted" }, "Fewer jobs come up there, and one worth a look may not say its level. Everywhere else, a role type that needs a senior title still does.")),
+        h("small", { class: "muted" }, "Fewer jobs come up there, and one worth a look may not say its level. Everywhere else, a role type that needs a senior title still does, unless a remote role asks for most of the skills you'd like to use."),
+        toggle("nearby_any_title", "Keep any other title in my area that asks for enough of the skills I'd like to use"),
+        h("small", { class: "muted" }, "Pick those skills in Roles you want. These jobs rank under your role types, as Other titles near you, and the titles you never want stay out.")),
       h("section", { class: "panel stack", "aria-label": "Remote and relocation" },
         h("h3", { class: "profile-sub" }, "Anywhere else"),
         h("div", { class: "row" },
