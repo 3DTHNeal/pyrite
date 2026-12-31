@@ -4,10 +4,11 @@ import copy
 import unittest
 from unittest import mock
 
+import support
 from support import CFG  # Imported first, for the throwaway workspace.
 
 import test_announce
-from pyrite import nearby
+from pyrite import moving, nearby
 
 HOME = {**CFG, "location": {**CFG.get("location", {}), "home": "Madison, WI", "radius_miles": 25, "places": ["Rockford, IL"], "accept_remote": True}}
 # Company, place, group and status. The last three are in no town on the tests' list, remote, and unclear.
@@ -29,6 +30,9 @@ class Mapped(test_announce.InTheBrowser):
     def setUp(self):
         super().setUp()
         self.cfg = copy.deepcopy(self.CONFIG)
+        patch = mock.patch.object(moving, "worth_moving", return_value=None)  # Close matches alone would be on it at first.
+        patch.start()
+        self.addCleanup(patch.stop)
         for n, (company, location, kind, status) in enumerate(self.JOBS):
             self.add(status=status, source_id=f"m{n}", company=company, title=f"Firmware Engineer {n}", description="Firmware for drives.",
                      location=location, location_kind=kind, score=90 - n, comp="$150,000 - $170,000")
@@ -45,6 +49,22 @@ class Mapped(test_announce.InTheBrowser):
     @staticmethod
     def group(page, name: str) -> None:
         page.click(f"#radar-groups button:has-text('{name}')")
+
+
+class NotClose(Mapped):
+    def setUp(self):
+        super().setUp()
+        far = {"close": False, "why": [], "against": [{"label": "Asks for less of what you listed", "detail": ""}], "employer": {"says": "silent", "quote": ""}}
+        patch = mock.patch.object(moving, "worth_moving", side_effect=lambda job, *_: far if job["company"] == "Far B" else {**far, "close": True, "against": []} if job["location_kind"] == "elsewhere" else None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_what_close_matches_keeps_off_is_said_and_a_press_away(self):
+        def steps(page):
+            before = "Boise City, ID" in page.evaluate(TOWNS), page.locator(".map-close").inner_text()
+            page.click(".map-close button")
+            return *before, "Boise City, ID" in page.evaluate(TOWNS), page.locator(".map-close").count()
+        self.assertEqual(self.look(steps), (False, "1 job you'd move for isn't a close match, so it isn't on the map. Show it", True, 0))
 
 
 class Picture(Mapped):
@@ -199,7 +219,7 @@ class Beside(Mapped):
             page.focus("[aria-label='Pass Near A: Firmware Engineer 0']")
             page.keyboard.press("Enter")
             page.wait_for_function("() => document.querySelectorAll('.map-side .map-jobs > li').length === 1")
-            page.wait_for_function("() => document.activeElement !== document.body")
+            support.settled(page)  # The page is drawn again once the server has answered, with focus put back just after.
             left, on = page.evaluate(LISTED), page.evaluate(ON)
             page.click(".map-side button:text-is('Pass')")
             page.wait_for_selector(".map-side :text('Nothing left here.')")
@@ -209,6 +229,17 @@ class Beside(Mapped):
         self.assertEqual(left, ["Near B"])
         self.assertNotEqual(on["tag"], "BODY")
         self.assertNotIn("Middleton, WI", towns)
+
+    def test_a_redraw_for_a_new_width_leaves_focus_where_it_was(self):
+        """The page's scrollbar going, as a list gets shorter, is enough for one."""
+        def steps(page):
+            page.click(".map-town-row[data-town='Middleton, WI']")
+            page.focus("[aria-label='Pass Near B: Firmware Engineer 1']")
+            page.evaluate("() => { document.querySelector('.map-picture').dataset.old = '1'; }")
+            page.set_viewport_size({"width": 1340, "height": 768})
+            page.wait_for_function("() => !document.querySelector('.map-picture').dataset.old")
+            return page.evaluate(ON)["text"]
+        self.assertEqual(self.look(steps), "Pass Near B: Firmware Engineer 1")
 
     def test_the_key_pressed_again_passes_the_next_job_and_no_other(self):
         """The list is drawn too, out of sight, so counting its buttons sent focus to a job further down (as did a list off the map)."""

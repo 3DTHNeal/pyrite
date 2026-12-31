@@ -5,18 +5,21 @@ test depends on what BEA publishes next. The download is tested on small made-up
 Bureau's own formats, and nothing here reaches the network.
 """
 import contextlib
+import http.client
 import io
 import json
 import os
 import tempfile
+import threading
 import time
 import tomllib
 import unittest
 import unittest.mock as mock
 import zipfile
+import zlib
 from pathlib import Path
 
-from support import CFG, Base
+from support import CFG, PRICES_DOWNLOAD, Base
 
 from pyrite import cli, localtax, options, prices, relocate, settings, store, taxes
 from pyrite.score import US_STATES
@@ -161,6 +164,86 @@ def downloads(year: int = 2024) -> dict[str, bytes]:
             prices.CITIES: cities_xlsx(cities)}
 
 
+class Matching(FictionalPrices):
+    """The pay in a place that matches yours now, and what pay there is worth at home, are what a job's own comparison would say."""
+
+    def test_they_agree_with_the_view_that_leads(self):
+        for housing in ("rent", "own"):
+            cfg = self.config(current_pay=120_000, housing=housing)
+            here = relocate.home(cfg)
+            for said in ("Hill Valley, CA", "Pawnee, IN", "Texas"):
+                with self.subTest(housing=housing, said=said):
+                    place = prices.find(said)
+                    lead = relocate.compare(place, "$150,000", cfg)["views"][0]
+                    there = (here, place.area, place.state, place.city)
+                    self.assertAlmostEqual(relocate.matching(*there), lead["break_even"], delta=500)
+                    worth = relocate.worth_at_home(*there, 150_000)
+                    self.assertAlmostEqual(worth, lead["points"][0]["worth"], delta=2)
+                    self.assertAlmostEqual(relocate.worth_at_home(*there, relocate.matching(*there)), 120_000, delta=600)
+
+    def test_pay_at_home_is_worth_itself(self):
+        here = relocate.home(self.config())
+        self.assertAlmostEqual(relocate.worth_at_home(here, here.area, "WI", "Madison", 90_000), 90_000, delta=1)
+
+
+class PayAtHome(FictionalPrices):
+    """What a far job's own listed pay is worth at home, for its row, beside the pay as posted."""
+
+    def said(self, comp="$150,000 - $170,000", location="Hill Valley, CA", kind="elsewhere", cfg=None):
+        return relocate.pay_at_home({"comp": comp, "location": location, "location_kind": kind}, relocate.home(cfg or self.config()))
+
+    def test_it_is_each_end_of_the_range_worked_out_as_the_panel_does(self):
+        found = self.said()
+        here, place = relocate.home(self.config()), prices.find("Hill Valley, CA")
+        for end, amount in (("low", 150_000), ("high", 170_000)):
+            self.assertEqual(found[end], round(relocate.worth_at_home(here, place.area, "CA", "Hill Valley", amount)))
+        self.assertLess(found["high"], 150_000)
+
+    def test_none_where_theres_nothing_to_scale(self):
+        for change in ({"comp": ""}, {"comp": "Competitive"}, {"comp": "EUR 60,000 - 80,000"}, {"comp": "$150,000,000 - $170,000,000"}, {"location": "Nowhere Atall"}, {"location": ""}, {"kind": "local"}, {"kind": "remote"},
+                       {"kind": "unknown"}, {"location": "Madison, WI"}, {"cfg": {"market": {}}}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.said(**change))
+
+    def test_the_citys_own_tax_is_counted(self):
+        by_city = {**FIXTURE, "states": {**FIXTURE["states"], "NY": [105.0, 110.0], "NJ": [108.0, 120.0]}, "metros": [*FIXTURE["metros"], ["90010", "New York-Newark, NY-NJ", 112.0, 140.0, ["New York|NY", "Newark|NJ"]]]}
+        self.prices_path.write_text(json.dumps(by_city), encoding="utf-8")
+        there = self.said(location="New York, NY")
+        self.assertEqual(there, self.said(location="Manhattan, NY"))
+        self.assertLess(there["low"], self.said(location="Newark, NJ")["low"])
+        here, area = relocate.home(self.config()), prices.find("New York, NY").area
+        self.assertLess(there["low"], round(relocate.worth_at_home(here, area, "NY", "", 150_000)))
+
+    def test_one_in_several_places_says_which_it_is_for_and_up_to_stays(self):
+        self.assertEqual(self.said(location="Twin Peaks, CA | Pawnee, IN")["place"], "Pawnee, IN")
+        self.assertNotIn("place", self.said())
+        self.assertTrue(self.said(comp="Up to $180,000")["up_to"])
+        self.assertNotIn("up_to", self.said())
+        self.assertNotIn("up_to", self.said(comp="$180,000"))
+
+    def test_the_page_never_waits_for_the_price_levels(self):
+        with mock.patch.object(prices.threading, "Thread") as thread:
+            self.assertTrue(prices.here())
+            thread.assert_not_called()
+            os.utime(self.prices_path, (1, 1))
+            self.assertTrue(prices.here(), "an old copy is still one")
+            self.assertEqual(thread.call_count, 1, "and a newer one is looked for")
+            prices.data()
+            self.assertEqual(thread.call_count, 1, "one look for a newer one at a time")
+            forget()
+            prices._failed_at.append(time.monotonic())
+            self.assertTrue(prices.here())
+            self.assertEqual(thread.call_count, 1)
+            self.prices_path.unlink()
+            self.assertFalse(prices.here())
+            self.assertEqual(thread.call_count, 1)
+
+    def test_a_first_download_thats_out_doesnt_hold_up_the_page(self):
+        self.prices_path.unlink()
+        with prices._fetching:
+            self.assertFalse(prices.here())
+
+
 class Downloads(FictionalPrices):
     """The lists are downloaded the first time they're needed, kept in the workspace, and looked for again in time."""
 
@@ -216,11 +299,51 @@ class Downloads(FictionalPrices):
         os.utime(self.prices_path, (old, old))
         with self.fetch(error="apps.bea.gov answered 503."):
             self.assertEqual(prices.metro("90005").name, "Arlen, TX")
+            self.settle()
+            self.assertEqual(prices.metro("90005").name, "Arlen, TX")
+            self.settle()
         self.assertEqual(len(self.fetched), 1)
         os.utime(self.prices_path, (old, old))
         forget()
         with self.fetch(downloads(2025)):
+            self.assertEqual(prices.data()["year"], 2024, "nobody waits for it")
+            self.settle()
             self.assertEqual(prices.data()["year"], 2025)
+        os.utime(self.prices_path, (old, old))
+        with self.fetch(downloads(2026)):
+            prices.freshen()  # A command ends before anything behind it could.
+            self.assertEqual(prices.data()["year"], 2026)
+
+    @staticmethod
+    def settle():
+        """Wait for a look for newer ones that was begun."""
+        for thread in [one for one in threading.enumerate() if one.name == prices.LOOKING]:
+            thread.join(10)
+
+    def test_a_kept_file_that_isnt_right_is_none_at_all(self):
+        cut = json.dumps(FIXTURE)[:200]
+        for text in (cut, "", "{}", "[]", json.dumps({key: value for key, value in FIXTURE.items() if key != "housing_weight"}), json.dumps({**FIXTURE, "states": {"WI": ["a", 1]}}),
+                     json.dumps({**FIXTURE, "metros": [["90001", "Madison, WI", 100.0]]}), json.dumps({**FIXTURE, "metros": [["90001", "Madison, WI", 100.0, 100.0, ["Madison"]]]}),
+                     json.dumps({**FIXTURE, "source": "x"}), json.dumps({**FIXTURE, "states": {"WI": [0, 0]}})):
+            with self.subTest(text=text[:60]):
+                forget()
+                self.prices_path.write_text(text, encoding="utf-8")
+                self.assertFalse(prices.here())
+                with self.fetch():
+                    self.assertEqual(prices.find("Eagle Rock, CA").area.code, "90002")
+                self.prices_path.write_text(text, encoding="utf-8")
+                with self.fetch(error="apps.bea.gov answered 503."), self.assertRaises(prices.Unavailable):
+                    forget()
+                    prices.data()
+
+    def test_an_answer_cut_short_is_a_failure_like_any_other(self):
+        for broken in (zlib.error("x"), EOFError()):
+            with mock.patch.object(prices.zipfile.ZipFile, "read", side_effect=broken), self.assertRaises(prices.Unavailable):
+                prices._bea_table(downloads()[prices.BEA.format(table="MARPP")], "MARPP_")
+            with mock.patch.object(prices.zipfile.ZipFile, "read", side_effect=broken), self.assertRaises(prices.Unavailable):
+                prices._principal_cities(downloads()[prices.CITIES])
+        with mock.patch.object(prices.net, "fetch", side_effect=http.client.IncompleteRead(b"")), self.assertRaisesRegex(prices.Unavailable, "Couldn't reach"):
+            PRICES_DOWNLOAD("https://apps.bea.gov/x.zip")
 
     def test_a_copy_written_twice_in_the_same_moment_is_read_again(self):
         # #902: it was known by its time alone, and two writes a moment apart can have the same time.
@@ -320,7 +443,10 @@ class Taxes(unittest.TestCase):
         self.assertEqual(taxes.payroll_taxes(500_000, "TX"), [])
 
     def test_local_taxes_by_city_or_statewide(self):
-        self.assertEqual(taxes.local_for("NY", "Brooklyn"), ["nyc"])
+        for city in ("Brooklyn", "New York", "New York City", "NYC", "new york", "Greater New York", "Lower Manhattan"):
+            self.assertEqual(taxes.local_for("NY", city), ["nyc"], city)
+        for city in ("New York Mills", "East Rochester", ""):
+            self.assertEqual(taxes.local_for("NY", city), [], city)
         self.assertEqual(taxes.local_for("PA", "Philadelphia"), ["philadelphia"])
         self.assertEqual(taxes.local_for("PA", "Twin Peaks"), ["pa"])
         self.assertEqual(taxes.local_for("TX", "Arlen"), [])
@@ -377,8 +503,10 @@ class Comparison(FictionalPrices):
         points = result["views"][0]["points"]
         self.assertEqual([(p["label"], p["pay"]) for p in points], [("Bottom", 165_000), ("Middle", 190_000), ("Top", 215_000)])
         # Arlen's prices are Madison's, so a dollar there is a dollar at home: only the taxes differ.
-        self.assertEqual(points[0]["worth"], round(taxes.take_home(165_000, "TX").net))
-        self.assertAlmostEqual(points[1]["change"], taxes.take_home(190_000, "TX").net / home_net - 1, places=3)
+        # It's said as pay before tax, like the pay it's set beside: what at home would leave as much to live on.
+        self.assertAlmostEqual(taxes.take_home(points[0]["worth"], "WI").net, taxes.take_home(165_000, "TX").net, delta=2)
+        self.assertGreater(points[1]["worth"], home_net)
+        self.assertAlmostEqual(points[1]["change"], points[1]["worth"] / 150_000 - 1, places=3)
         self.assertIn("The middle of its range, $190k, is worth", result["summary"])
         self.assertIn(relocate.NOT_COUNTED, result["notes"])
 
@@ -401,12 +529,56 @@ class Comparison(FictionalPrices):
         self.assertIsNone(relocate.for_job(self.job("", "$200k", "unknown"), cfg))
 
     def test_what_stops_a_comparison_is_said(self):
-        self.assertIn("current pay", relocate.for_job(self.job("Hill Valley, CA"), self.config())["problem"])
+        self.assertIn("current or last pay", relocate.for_job(self.job("Hill Valley, CA"), self.config())["problem"])
         self.assertIn("couldn't tell where", relocate.for_job(self.job("Springfield"), self.config(current_pay=1))["problem"])
         no_home = {**CFG, "market": {}, "relocation": {"current_pay": 100_000}}
         self.assertIn("[market]", relocate.for_job(self.job("Hill Valley, CA"), no_home)["problem"])
         abroad = {**CFG, "market": {"country": "Canada"}, "relocation": {"current_pay": 100_000}}
         self.assertIn("United States only", relocate.for_job(self.job("Hill Valley, CA"), abroad)["problem"])
+
+    def test_with_no_pay_of_yours_set_its_still_worked_out(self):
+        job = self.job("Hill Valley, CA", "$150,000 - $170,000")
+        cfg = self.config()
+        result = relocate.for_job(job, cfg)
+        self.assertNotIn("problem", result)
+        row = relocate.pay_at_home(job, relocate.home(cfg))
+        points = result["views"][0]["points"]
+        self.assertEqual((points[0]["worth"], points[-1]["worth"]), (row["low"], row["high"]))
+        self.assertTrue(all(point["change"] is None for point in points))
+        self.assertIsNone(result["views"][0]["break_even"])
+        self.assertIn("is worth", result["summary"])
+        self.assertIn("your current or last pay", result["summary"])
+        self.assertIn("is worth", relocate.text(result))
+
+    def test_the_row_and_the_panel_give_one_figure(self):
+        cfg = self.config(current_pay=150_000)
+        for housing in ("rent", "own"):
+            cfg["relocation"]["housing"] = housing
+            job = self.job("Hill Valley, CA", "$150,000 - $170,000")
+            row, points = relocate.pay_at_home(job, relocate.home(cfg)), relocate.for_job(job, cfg)["views"][0]["points"]
+            self.assertEqual((row["low"], row["high"]), (points[0]["worth"], points[-1]["worth"]))
+
+    def test_a_metro_it_cant_find_leaves_the_state(self):
+        here = relocate.home({"market": {"metro": "Madson, WI", "state": "Wisconsin"}})
+        self.assertEqual((here.area.code, here.state), ("WI", "WI"))
+        self.assertIn("'Madson, WI'", here.missed)
+        self.assertIn("Wisconsin's average", here.missed)
+        self.assertEqual(relocate.home(self.config()).missed, "")
+        self.assertIn("'Madson, WI'", relocate.home({"market": {"metro": "Madson, WI"}}))
+        result = relocate.for_job(self.job("Hill Valley, CA", "$150k"), {"market": {"metro": "Madson, WI", "state": "Wisconsin"}, "relocation": {"current_pay": 1e5}})
+        self.assertIn(here.missed, result["notes"])
+
+    def test_a_choice_written_as_a_list_is_named_and_passed_over(self):
+        cfg = self.config(filing=["single"], housing={"a": 1}, current_pay=150_000)
+        self.assertEqual((relocate.home(cfg).filing, relocate.home(cfg).housing), ("single", "rent"))
+        self.assertEqual(len(relocate.problems(cfg)), 2)
+
+    def test_sections_that_arent_tables_are_passed_over(self):
+        for cfg in ({"market": "x"}, {"relocation": "x"}, {"relocation": [{"current_pay": 5}]}, {"market": [], "relocation": []}):
+            with self.subTest(cfg=cfg):
+                relocate.home({**self.config(), **cfg})
+                relocate.local_view({**self.config(), **cfg})
+                self.assertIsInstance(relocate.home({**cfg, "market": "x"}), str)
 
     def test_home_local_taxes_default_to_the_states_own_and_can_be_named(self):
         indiana = {**CFG, "market": {"state": "Indiana"}, "relocation": {"current_pay": 100_000}}

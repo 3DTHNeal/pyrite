@@ -34,6 +34,7 @@ from . import (
     mail,
     manages,
     mapped,
+    moving,
     nearby,
     offers,
     options,
@@ -41,11 +42,13 @@ from . import (
     outreach,
     pay,
     prep,
+    prices,
     profile,
     quality,
     recheck,
     recorded_twice,
     refresh,
+    relocate,
     sends,
     signals,
     signin,
@@ -1161,6 +1164,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # Claude's runs on it: one still going when you passed on its job says so when it ends.
         if job.get("short"):
             job.update({key: runs[job["id"]] for key, runs in (("refresh", refreshes), ("prep", preps), ("note_run", noted)) if job["id"] in runs})
+    # What a far prospect's pay is worth at home needs the price levels, and the page never waits for those to download.
+    postings = {row["id"]: row["description"] for row in rows if row["status"] == "new"}
+    here = relocate.home(cfg) if prices.here() else ""
     for job in live:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
@@ -1173,6 +1179,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
             job["ghosting"] = {**ghosted_on[job["id"]], "unread": unread}
         _attach_runs(job, replies, refreshes, preps, tries, scams)
         _attach_judging(job, unclear)
+        if job["status"] == "new":
+            job["move"] = moving.worth_moving(job, postings[job["id"]], cfg)
+            job["pay_home"] = relocate.pay_at_home(job, here)
         job["note_run"] = noted.get(job["id"])
         _attach_history(job, history, limit, context.keen)
         job["reached_out"] = job["id"] in reached

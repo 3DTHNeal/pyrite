@@ -89,9 +89,15 @@ def employer(description: str | None) -> dict[str, str]:
     return {"says": says, "quote": quote}
 
 
+@lru_cache(maxsize=4096)
+def _asks(title: str, text: str, words: tuple[tuple[str, Any], ...]) -> tuple[list[str], int, int]:
+    """score.asks_for, kept, since the page asks it of every far prospect each time it's drawn."""
+    return score.asks_for(f"{title}\n{text}", {"scoring": {"keywords": [list(row) for row in words]}})
+
+
 def worth_moving(job: dict[str, Any], description: str | None, cfg: dict[str, Any]) -> dict[str, Any] | None:
     """For a job outside your area, whether it's a close match, why, what counts against it and what its employer says of
-    moving. None for any other job, which needs no move."""
+    moving. None for any other job, which needs no move, and for one with nothing to judge it by."""
     if job.get("location_kind") != score.ELSEWHERE:
         return None
     title, text = job.get("title") or "", description or ""
@@ -99,8 +105,10 @@ def worth_moving(job: dict[str, Any], description: str | None, cfg: dict[str, An
     wants_level = any(track.get("needs_level") for track in score._tables(cfg.get("track")) if track.get("name") == job.get("track"))
     # A pattern that can't be read is named on Needs you, and passed over here so the page still opens.
     words = [row for row in score._scoring(cfg, "keywords") if len(row) == 2 and score._compiles(str(row[0]))]
-    hits, points, most = score.asks_for(f"{title}\n{text[:MAX_READ]}", {"scoring": {"keywords": words}})
+    hits, points, most = _asks(title, text[:MAX_READ], tuple((str(pattern), weight) for pattern, weight in words))
     fit = job.get("fit") or ""
+    if most <= 0 and not fit:
+        return None  # You've listed nothing for it to ask for, so there's nothing to tell a close match by.
     enough = most > 0 and points >= most * (CLOSE if wants_level else CLOSE_FOR_LEADS)
 
     things = f"{len(hits)} thing{'' if len(hits) == 1 else 's'} you listed"

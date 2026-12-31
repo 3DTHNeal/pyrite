@@ -6,24 +6,29 @@
 //
 // Loads before app.js, and uses its helpers once the page is up.
 
-const MAP_NEAR = "near", MAP_WIDE = "wide";
+const MAP_NEAR = "near", MAP_WIDE = "wide", ON_OUTLOOK = "outlook";
 const EARTH = 3958.8;  // Miles, as nearby.py has it.
 const MAP_OUTLINES = "/static/us-states.json";
+// The outlines go by the Census Bureau's number for each state, whose order is that of their names.
+const MAP_STATES = ("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI "
+  + "SC SD TN TX UT VT VA WA WV WI WY").split(" ");
 
-let prospectsOn = "list";  // How Prospects are shown: "list" or "map".
+let prospectsOn = "list";  // How Prospects are shown: "list", "map", or "outlook", the map of where your work is.
 let mapView = "";  // Near home or the whole country, once you've picked one. Until then the group decides.
 let mapTowns = null;  // The towns whose jobs are listed beside the map, by name, or null for the list of towns.
 let mapInHand = null;  // Whether jobs you're working on are drawn too, once you've said. Until then, only with no prospects.
-let mapShapes = null;  // The outlines, once they've come: each state as rings of [latitude, longitude].
+let mapShapes = null;  // The outlines, once they've come: each state's letters, and its rings of [latitude, longitude].
 let mapAsked = null;  // The request for them, while it's out.
 let mapFailed = false;
+let mapNotClose = [];  // The jobs that only Close matches keeps off the picture.
 let mapWhy = new Map();  // What hides each job on show, by number, while the filtered out are.
 
 function prospectView(view) {
   prospectsOn = view;
   radarKeep({ view });
   mapTowns = null;
-  renderRadar();
+  outlookOpened();
+  if (state) renderRadar();  // Pressed before the page has its jobs, it draws once they come.
 }
 
 // Another group starts from its own view, with no town picked.
@@ -44,7 +49,8 @@ function shapesFrom(file) {
     return arc.map(([dx, dy]) => [(y += dy) * sy + ty, (x += dx) * sx + tx]);
   });
   const run = (at) => (at < 0 ? [...borders[~at]].reverse() : borders[at]);
-  return Object.values(file.states).map((polygons) => polygons.flatMap((rings) => rings.map((ring) => ring.flatMap((at, n) => run(at).slice(n ? 1 : 0)))));
+  return Object.keys(file.states).sort().map((number, n) => ({ state: MAP_STATES[n],
+    rings: file.states[number].flatMap((rings) => rings.map((ring) => ring.flatMap((at, step) => run(at).slice(step ? 1 : 0)))) }));
 }
 
 async function mapOutlines() {
@@ -166,7 +172,26 @@ const svg = (tag, attrs, ...children) => {
 const leadTown = (towns) => towns.find((town) => state.map.home && town.name === state.map.home.name) || towns[0];
 const townsSaid = (towns) => (towns.length > 2 ? `${leadTown(towns).name} and ${towns.length - 1} more towns` : listed(towns.map((town) => town.name)));
 
-function mapPicture(map, towns, near, reach, width, height) {
+// The middle of a state's largest piece and the room there, for the number it's shaded by.
+function mapMiddle(rings, lay) {
+  const sized = rings.map((ring) => {
+    const points = ring.map((point) => lay.at(point));
+    let [twice, x, y] = [0, 0, 0];
+    points.forEach(([x1, y1], n) => {
+      const [x2, y2] = points[(n + 1) % points.length];
+      const cross = x1 * y2 - x2 * y1;
+      twice += cross;
+      x += (x1 + x2) * cross;
+      y += (y1 + y2) * cross;
+    });
+    return { area: Math.abs(twice / 2), x: x / (3 * twice), y: y / (3 * twice) };
+  });
+  return sized.sort((a, b) => b.area - a.area)[0];
+}
+const MAP_NUMBERED = 420;  // The least room, in square pixels, a state's number is put in.
+
+// `shade` says how the Outlook view draws a state, and is null for the others.
+function mapPicture(map, towns, near, reach, width, height, shade) {
   const lay = near ? nearAt(map.home.at, reach, width, height) : countryAt(width, height);
   const inside = ([x, y], edge = 0) => x >= -edge && y >= -edge && x <= width + edge && y <= height + edge;
   const path = (ring) => {
@@ -175,7 +200,19 @@ function mapPicture(map, towns, near, reach, width, height) {
     if (box[1] < 0 || box[0] > width || box[3] < 0 || box[2] > height) return "";
     return `M${points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join("L")}Z`;
   };
-  const states = (mapShapes || []).map((rings) => rings.map(path).join("")).filter(Boolean).map((d) => svg("path", { class: "map-state", d }));
+  const states = (mapShapes || []).map(({ state: abbr, rings }) => {
+    const d = rings.map(path).join("");
+    if (!d) return null;
+    const drawn = shade && shade(abbr);
+    if (!drawn) return svg("path", { class: "map-state", d });
+    const shape = svg("path", { class: `map-state shaded ${drawn.cls}`, "data-state": abbr, d, fill: drawn.band ? null : "url(#map-hatch)" }, svg("title", {}, document.createTextNode(drawn.says)));
+    shape.addEventListener("click", drawn.press);
+    shape.addEventListener("mouseenter", () => outlookPoint(abbr));
+    shape.addEventListener("mouseleave", () => outlookPoint(""));
+    return shape;
+  });
+  const hatch = shade ? svg("defs", {}, svg("pattern", { id: "map-hatch", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" },
+    svg("rect", { class: "map-hatch-under", width: 6, height: 6 }), svg("rect", { class: "map-hatch-line", width: 1.5, height: 6 }))) : null;
   const circle = (place, miles, cls) => {
     const [cx, cy] = lay.at(place.at);
     return svg("circle", { class: cls, cx: cx.toFixed(1), cy: cy.toFixed(1), r: (miles * lay.mile).toFixed(1) });
@@ -205,6 +242,15 @@ function mapPicture(map, towns, near, reach, width, height) {
   const over = home && dots.find((dot) => Math.hypot(dot.x - home[0], dot.y - home[1]) < dotSize(dot.jobs.size) + 6);
   if (over) home.splice(0, 2, over.x, over.y - dotSize(over.jobs.size) - 5);
   if (home) taken.push([home[0] - 7, home[1] - 7, home[0] + 7, home[1] + 7]);
+  const numbers = !shade ? [] : (mapShapes || []).map(({ state: abbr, rings }) => {
+    const { band } = shade(abbr);
+    const middle = band && mapMiddle(rings, lay);
+    if (!middle || middle.area < MAP_NUMBERED) return null;
+    // Beside a dot in the way, where the state is large enough for that to be in it still.
+    const step = Math.sqrt(middle.area) / 4;
+    const spot = [[0, 0], [-step, 0], [0, -step], [step, 0], [0, step]].slice(0, step > 9 ? 5 : 1).map(([x, y]) => [middle.x + x, middle.y + y]).find(([x, y]) => fits(x - 4, y + 4, "0"));
+    return spot ? svg("text", { class: `map-band s${band}`, x: spot[0].toFixed(1), y: (spot[1] + 4).toFixed(1), "text-anchor": "middle" }, document.createTextNode(String(band))) : null;
+  });
   const homeMark = home ? svg("path", { class: "map-home", d: `M${home[0] - 6},${home[1]}l6,-6l6,6v6h-12Z` }, svg("title", {}, document.createTextNode(`Home: ${map.home.name}`))) : null;
   const marks = dots.map((dot) => {
     const jobs = [...dot.jobs];
@@ -228,8 +274,8 @@ function mapPicture(map, towns, near, reach, width, height) {
     })];
   const drawn = new Set(dots.flatMap((dot) => [...dot.jobs]));
   const picture = svg("svg", { class: "map-picture", viewBox: `0 0 ${width} ${height}`, width, height, role: "img",
-    "aria-label": `${near ? `A map of about ${Math.round(reach)} miles round home` : "A map of the United States"}, with ${plural(drawn.size, "job")} in ${plural(new Set(dots.flatMap((dot) => dot.towns.map((town) => town.name))).size, "town")}. The list beside it has every town.` },
-  ...states, ...areas, ...names, ...marks, homeMark);
+    "aria-label": shade ? `A map of the United States, each state shaded ${{ now: "by how common this work is", later: "by how jobs in this work are expected to change", pay: "by what this work's pay there is worth where you live" }[outlookOver]}, with ${plural(drawn.size, "job")} of yours. The list beside it has every state.` : `${near ? `A map of about ${Math.round(reach)} miles round home` : "A map of the United States"}, with ${plural(drawn.size, "job")} in ${plural(new Set(dots.flatMap((dot) => dot.towns.map((town) => town.name))).size, "town")}. The list beside it has every town.` },
+  hatch, ...states, shade ? svg("path", { class: "map-outline" }) : null, ...areas, ...numbers, ...names, ...marks, homeMark);
   return { picture, drawn };
 }
 
@@ -248,6 +294,7 @@ function mapPick(names) {
 function mapBack() {
   const was = mapTowns ? mapTowns[0] : "";
   mapTowns = null;
+  outlookState = "";
   renderRadar();
   const rows = [...document.querySelectorAll("#radar-map .map-town-row")];
   (rows.find((row) => row.dataset.town === was) || rows[0] || $("radar-map")).focus();
@@ -261,7 +308,8 @@ function mapJob(job, ids) {
   } }, label);
   const fresh = job.status === "new";
   // Which of several towns it's in, where a dot stands for more than one.
-  const town = mapTowns && mapTowns.length > 1 ? listed(townsOf(job).map((one) => one.name).filter((name) => mapTowns.includes(name)).slice(0, 3)) : "";
+  const among = (name) => (mapTowns ? mapTowns.length > 1 && mapTowns.includes(name) : prospectsOn === ON_OUTLOOK && outlookState && name.endsWith(`, ${outlookState}`));
+  const town = listed(townsOf(job).map((one) => one.name).filter(among).slice(0, 3));
   // What its row says against it, a likely scam or ghost among them, since Tailor is right under it.
   const warnings = fresh ? [...(mapWhy.get(job.id) || []).map((why) => pill("warn", why.label, why.detail)), ...urgentPills(job), ...flagPills(job, (job.flags || []).filter((flag) => flag !== OUTSIDE)),
     ...freshnessPills(job, false).filter((mark) => mark.matches(".warn, .bad"))] : [];
@@ -288,9 +336,15 @@ function mapSide(towns, none) {
   const picked = towns.filter((town) => mapTowns.includes(town.name));
   const jobs = [...new Set(picked.flatMap((town) => town.jobs))];
   const ids = jobs.map((job) => job.id);
-  return [h("button", { class: "btn small map-back", type: "button", onclick: mapBack }, "All towns"),
+  return [h("button", { class: "btn small map-back", type: "button", onclick: mapBack }, prospectsOn !== ON_OUTLOOK ? "All towns" : outlookWork() ? "All states" : "Back"),
     h("h3", {}, picked.length ? townsSaid(picked) : listed(mapTowns.slice(0, 1))),
     jobs.length ? mapList(jobs, ids) : h("p", { class: "muted" }, "Nothing left here.")];
+}
+
+// The jobs Close matches keeps off the picture, and a press that lets them on.
+function mapClose(count, where = "") {
+  return count ? h("p", { class: "muted map-close" }, `${plural(count, "job")} you'd move for${where} ${count === 1 ? "isn't a close match" : "aren't close matches"}, so ${count === 1 ? "it isn't" : "they aren't"} on the map. `,
+    h("button", { class: "linkish", type: "button", onclick: () => setCloseOnly(false) }, count === 1 ? "Show it" : "Show them")) : null;
 }
 
 // The jobs that aren't on the picture, by why, each a press from being read. With those that are, they're the whole group.
@@ -313,7 +367,7 @@ function mapSaid(words, ...more) {
 
 function renderProspectMap(groups, why, shared) {
   mapWhy = why;
-  const on = prospectsOn === "map";
+  const on = prospectsOn !== "list";
   document.querySelectorAll("#radar-views button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.prospects === prospectsOn)));
   const box = $("radar-map");
   const bulk = $("radar-bulk");
@@ -327,13 +381,18 @@ function renderProspectMap(groups, why, shared) {
   const fresh = state.jobs.some((job) => job.status === "new");
   const inGroup = (id) => !fresh || !prospectGroup || id === prospectGroup;
   const prospects = groups.filter((group) => inGroup(group.id)).flatMap((group) => (radarOut ? group.out : group.rows));
+  mapNotClose = radarOut ? [] : groups.filter((group) => inGroup(group.id) && group.limits.close)
+    .flatMap((group) => group.out.filter((job) => group.why.get(job.id).length === moveReasons(job).length));
   const anyHeld = state.jobs.filter((job) => IN_HAND.includes(job.status) && inGroup(groupOf(job)));
   const held = fresh ? anyHeld.filter(shared) : anyHeld;  // Nor are there filters to change.
   const withHeld = anyHeld.length > 0 && (mapInHand === null ? !fresh : mapInHand);
   const jobs = withHeld ? [...prospects, ...held] : prospects;
   const setPlaces = inWords("Where you'll work", () => showTab("profile/where"));
-  if (!map.measured) {
-    return mapSaid("The map needs the Census Bureau's list of towns, which isn't here yet. Pyrite downloads it once home, or a city with its state, is set under", setPlaces, " or at the next board check.");
+  const ahead = prospectsOn === ON_OUTLOOK;
+  const view = (id, label, on) => h("button", { type: "button", "aria-pressed": String(on), onclick: () => { mapView = id; mapTowns = null; renderRadar(); } }, label);
+  if (!map.measured && !ahead) {
+    fill(box, h("p", { class: "map-none" }, "The map needs the Census Bureau's list of towns, which isn't here yet. Pyrite downloads it once home, or a city with its state, is set under ", setPlaces, " or at the next board check."));
+    return;
   }
   if (!mapShapes && !mapFailed) {
     mapAsked = mapAsked || mapOutlines();
@@ -342,38 +401,47 @@ function renderProspectMap(groups, why, shared) {
   }
   // Your area opens close in, if anything in it is close. So do the jobs in hand alone, where most of them are.
   const close = jobs.filter((job) => map.home && townsOf(job).some((town) => milesFrom(map.home.at, town.at) <= MAP_MOST)).length;
-  const near = Boolean(map.home) && (mapView ? mapView === MAP_NEAR : (fresh ? prospectGroup === "local" && close > 0 : close > jobs.length / 2));
+  const near = !ahead && Boolean(map.home) && (mapView ? mapView === MAP_NEAR : (fresh ? prospectGroup === "local" && close > 0 : close > jobs.length / 2));
   const towns = townsFor(jobs);
   // The frame first, so the picture is drawn to the room there is: its words are then the size of the page's.
   const frame = h("div", { class: "map-frame" });
   const none = jobs.length ? "None of these is in a town on the map. The line under it says why." : fresh ? "Your filters leave no posting to draw."
     : anyHeld.length ? "Tick Jobs in hand to see the ones you're working on." : "No job is in play. New postings and the ones you're working on are drawn here.";
-  const side = h("div", { class: "map-side" }, mapSide(towns, none));
-  const view = (id, label) => h("button", { type: "button", "aria-pressed": String((id === MAP_NEAR) === near), onclick: () => { mapView = id; renderRadar(); } }, label);
+  const waits = ahead ? outlookWaits() : null;
+  const side = h("div", { class: "map-side" }, waits ? null : ahead ? outlookSide(towns) : mapSide(towns, none));
   const hand = anyHeld.length ? h("label", { class: "map-held" }, h("input", { type: "checkbox", id: "map-in-hand" }), ` Jobs in hand${fresh ? " too" : ""} (${held.length})`) : null;
   if (hand) {
     hand.querySelector("input").checked = withHeld;
     hand.querySelector("input").addEventListener("change", (e) => { mapInHand = e.target.checked; renderRadar(); });
   }
-  const bar = h("div", { class: "map-bar" }, map.home ? h("div", { class: "prospect-lens", role: "group", "aria-label": "How much of the map" }, view(MAP_NEAR, "Near home"), view(MAP_WIDE, "Whole country"))
-    : h("span", { class: "muted" }, "Set home under ", setPlaces, " to see the towns round it."), hand,
+  const bar = h("div", { class: "map-bar" }, ahead ? outlookBar() : h("div", { class: "prospect-lens", role: "group", "aria-label": "How much of the map" },
+    map.home ? view(MAP_NEAR, "Near home", near) : null, view(MAP_WIDE, "Whole country", !near)),
+  map.home || ahead ? null : h("span", { class: "muted" }, "Set home under ", setPlaces, " to see the towns round it."), hand,
   h("span", { class: "map-key muted" }, h("span", { class: "map-swatch near" }), "In your area ", h("span", { class: "map-swatch far" }), "Would mean a move",
     near ? [h("span", { class: "map-swatch reach" }), "Within your miles"] : null));
   // What's open and how far down the page is, since taking the old one out shortens the page.
   const opened = Boolean(box.querySelector(".map-rest[open]"));
   const page = window.scrollY;
   const scrolled = box.querySelector(".map-side") ? box.querySelector(".map-side").scrollTop : 0;
-  fill(box, bar, h("div", { class: "map-body" }, frame, side));
+  if (waits) {
+    fill(box, bar, h("p", { class: "map-none" }, waits));
+    return;
+  }
+  const shade = ahead ? outlookShade() : null;
+  fill(box, bar, h("div", { class: "map-body" }, frame, side), ahead ? outlookSources() : null);
   const width = Math.max(240, Math.floor(frame.clientWidth));
   const height = Math.round(Math.min(near ? width * 0.8 : width * 0.62, Math.max(280, window.innerHeight - 340)));
   side.style.setProperty("--map-height", `${height + 2}px`);
-  const { picture, drawn } = mapPicture(map, towns, near, near ? nearMiles(map) : 0, width, height);
-  frame.append(picture, mapFailed ? h("p", { class: "muted" }, "The states' outlines didn't load. Reload the page to try again.") : "");
+  const { picture, drawn } = mapPicture(map, towns, near, near ? nearMiles(map) : 0, width, height, shade);
+  frame.append(picture);
+  if (shade) outlookPoint("");
+  frame.append(shade ? outlookLegend() : "", mapFailed ? h("p", { class: "muted" }, "The states' outlines didn't load. Reload the page to try again.") : "");
   const rest = mapRest(jobs, drawn, near);
   if (rest) {
     rest.open = opened;
     box.append(rest);
   }
+  if (!ahead || !outlookState) box.append(mapClose(mapNotClose.length) || "");
   if (window.scrollY !== page) window.scrollTo(window.scrollX, page);
   side.scrollTop = scrolled;
 }

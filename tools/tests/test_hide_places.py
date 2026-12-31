@@ -6,7 +6,7 @@ from unittest import mock
 from support import CFG, assert_linear  # Imported first, for the throwaway workspace.
 
 import test_announce
-from pyrite import nearby, score, server, store
+from pyrite import moving, nearby, score, server, store
 
 TODAY = date.today().isoformat()
 
@@ -101,7 +101,8 @@ class HidePlaces(test_announce.InTheBrowser):
         points = nearby.points
         listed = mock.patch.object(nearby, "points", lambda town, state: [(36.8, -119.8)] if (town.lower(), state) == ("fresno", "CA") else points(town, state))
         code = mock.patch.object(score, "place_code", lambda place, read=score.place_code: ("state", "California") if place == "Fresno, CA" else read(place))
-        for patcher in (listed, code):
+        near = mock.patch.object(moving, "worth_moving", return_value=None)  # Close matches alone would hide them all at first.
+        for patcher in (listed, code, near):
             patcher.start()
             self.addCleanup(patcher.stop)
         nearby.places_named.cache_clear()

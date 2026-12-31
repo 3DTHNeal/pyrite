@@ -434,6 +434,21 @@ class OfferPage(Base):
         self.assertEqual((free, own), (["Accept", "Withdraw or decline"],) * 2)
         self.assertEqual(other, ["Withdraw or decline"])
 
+    def test_without_your_own_pay_the_move_says_where_to_set_it(self):
+        demo.load(self.conn, CFG)
+
+        def look(browser, base):
+            page = browser.new_page()
+            page.goto(f"{base}/")
+            page.wait_for_selector("#orders li")
+            return page.evaluate("""() => [null, 100000].map((pay) => {
+                const points = [{ label: "Low", change: null }, { label: "High", change: null }].map((p) => pay ? { ...p, change: 0.1 } : p);
+                const block = offerMoving({ location_kind: "far" }, { relocation: { summary: "Worth $90k at home.", home: { pay }, views: [{ points }] } });
+                return [block.querySelectorAll("button").length, block.textContent.includes("Against your own pay")];
+            })""")
+
+        self.assertEqual(self.browse(look), [[1, False], [0, True]])
+
     def test_withdrawing_from_all_says_how_many_have_mail_not_read(self):
         asked = []
         self.add(company="Wonka", source_id="w", status="accepted", applied_at=store.now(), closed_out_at=store.now())

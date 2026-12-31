@@ -449,6 +449,7 @@ def cmd_relocate(args):
     if (args.id is None) == (args.where is None):
         sys.exit("Name a job's number, as in `pyrite relocate 12`, or a place with --where \"Austin, TX\", not both.")
     cfg = load_config()
+    prices.freshen()
     if args.id is not None:
         with closing(_open_db()) as conn:
             job = job_dict(get_job(conn, args.id))  # A number that isn't a job is said by main, as for every command.

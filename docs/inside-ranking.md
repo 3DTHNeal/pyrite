@@ -196,4 +196,6 @@ The middle, $130k, is 76% of the $170k median, under 80%: **Pays under the going
 
 ## What doesn't touch the order
 
+[`demand.py`](../tools/pyrite/demand.py) judges each state for Outlook on Prospects, and [`wages.py`](../tools/pyrite/wages.py) what the work pays in each metro area against home, by the same reckoning as Moving for it. [`publicfile.py`](../tools/pyrite/publicfile.py) fetches and keeps the files both read. They move nothing either.
+
 [`market.py`](../tools/pyrite/market.py), [`outlook.py`](../tools/pyrite/outlook.py), [`culture.py`](../tools/pyrite/culture.py) and [`coverage.py`](../tools/pyrite/coverage.py) serve the Industries tab, employer research and coverage by role, and move nothing.

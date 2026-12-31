@@ -9,7 +9,7 @@ from pathlib import Path
 import support
 from support import CFG, Base
 
-from pyrite import demo, interviews, server, store, worksearch
+from pyrite import demo, interviews, moving, server, store, worksearch
 
 assert support  # imported first, for the throwaway workspace
 
@@ -422,7 +422,8 @@ class ManyProspects(Browsing):
             all_ticked = page.text_content("#radar-bulk strong")
             return bar_hidden, drawer_shut, count, passed, back, all_ticked
 
-        bar_hidden, drawer_shut, count, passed, back, all_ticked = self.browse(look)
+        with mock.patch.object(moving, "worth_moving", return_value=None):  # Close matches alone would leave a far one out.
+            bar_hidden, drawer_shut, count, passed, back, all_ticked = self.browse(look)
         shown = self.conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'new'").fetchone()[0]
         self.assertTrue(bar_hidden)
         self.assertTrue(drawer_shut, "a tick doesn't open the job")

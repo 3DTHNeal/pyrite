@@ -26,6 +26,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import prices
 from .score import US_STATES
 
 INF = float("inf")
@@ -267,7 +268,7 @@ LOCAL: dict[str, LocalTax] = {
     "nyc": LocalTax("New York City income tax", "NY", 2026,
                     (((0, .03078), (12_000, .03762), (25_000, .03819), (50_000, .03876)),
                      ((0, .03078), (21_600, .03762), (45_000, .03819), (90_000, .03876))), base="taxable",
-                    places=("New York City", "New York, NY", "NYC", "Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island")),
+                    places=("New York City", "NYC", "Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island")),
     "yonkers": LocalTax("Yonkers resident surcharge", "NY", 2026, ((), ()), of_state_tax=.1675, places=("Yonkers",)),
     "philadelphia": LocalTax("Philadelphia wage tax", "PA", 2026, _flat(.0374), places=("Philadelphia",)),
     "pittsburgh": LocalTax("Pittsburgh earned income tax", "PA", 2026, _flat(.03), places=("Pittsburgh",)),
@@ -297,8 +298,10 @@ LOCAL: dict[str, LocalTax] = {
 
 def local_for(state: str, city: str) -> list[str]:
     """The LOCAL taxes a job in `city`, `state` comes under: the city's own, or else the state's statewide one."""
+    # "New York" alone is the city, and "New York Mills" isn't, so it's also asked for by the one name prices.py has for it.
+    known = prices.city_key(city)
     own = [key for key, tax in LOCAL.items() if tax.state == state and city and any(
-        re.search(rf"(?<!\w){re.escape(place)}(?!\w)", city, re.I) for place in tax.places)]
+        re.search(rf"(?<!\w){re.escape(place)}(?!\w)", city, re.I) or prices.city_key(place) == known for place in tax.places)]
     return own or [key for key, tax in LOCAL.items() if tax.state == state and tax.statewide]
 
 

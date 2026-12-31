@@ -51,6 +51,7 @@ What each word on the dashboard means. The mining ones come from the name: pyrit
 | **Prospect** | A posting you haven't picked or passed on, listed under **Prospects** |
 | **In your area** | Within your miles of home, or in a place you listed under **Where you'll work** |
 | **Would mean a move** | Outside your area, and kept because it's in a preferred city or industry or because you'd relocate |
+| **Close match** | A far job that asks for most of what you listed, at your level, from an employer that isn't only after local people |
 | **Pipeline** | The jobs you're working on, by the stage each one is at |
 | **Being tailored** | Its resume and letter are waiting to be written, being written or being fixed |
 | **Ready to send** | Its draft passed the assay, and applying is up to you |

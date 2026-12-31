@@ -77,7 +77,8 @@ function restoreProspects() {
   groupLimits = limitsKept(kept);
   closeOnly = kept.closeOnly !== false;
   prospectsAside = null;
-  prospectsOn = kept.view === "map" ? "map" : "list";
+  prospectsOn = ["map", ON_OUTLOOK].includes(kept.view) ? kept.view : "list";
+  outlookOver = ["later", "pay"].includes(kept.shade) ? kept.shade : "now";
   fillLimitBoxes();
 }
 
@@ -171,7 +172,8 @@ const EMPLOYER_SAYS = { helps: "Offers help with a move.", local_only: "Wants pe
 function moveLine(job) {
   if (!job.move) return null;
   const { close, why = [], employer } = job.move;
-  const says = employer && EMPLOYER_SAYS[employer.says];
+  // A close match's own reasons say so when its employer helps.
+  const says = employer && !(close && why.length && employer.says === "helps") && EMPLOYER_SAYS[employer.says];
   const words = [close ? `Close match${why.length ? `: ${why.join(", ")}` : ""}.` : "", says || ""].filter(Boolean).join(" ");
   return words ? h("span", { class: "move-line", title: (employer && employer.quote && `“${employer.quote}”`) || null }, words) : null;
 }

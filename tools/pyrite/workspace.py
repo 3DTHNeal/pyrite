@@ -57,7 +57,7 @@ BLANK_EMPTIED = (
     ("workday", "queries"), ("dashboard", "allowed_hosts"),
     ("dealbreakers", "places"), ("dealbreakers", "companies"), ("dealbreakers", "words"),
 )
-BLANK_DROPPED = (("market", "state"), ("market", "metro"))
+BLANK_DROPPED = (("market", "state"), ("market", "metro"), ("market", "occupations"))
 # Settings a blank search.toml starts with a value of its own for. The example leaves out the titles one engineering
 # search doesn't want, among them designers, analysts, nurses and recruiters, which would drop someone else's own
 # profession. A blank one starts with the few that hold for nearly any search, and Roles you want adds the rest.

@@ -521,12 +521,12 @@ The job's **Timeline**, every change of status, run, check and note, with the ti
 
 A job outside your area that names its place gets **Moving for it** on its panel: what it would take to live there as you do now, and what its pay range is worth back home. Remote jobs and jobs in your own area don't get it, since they don't ask you to move.
 
-It needs your pay now, set under **Settings › Relocation**, and where you live, which is the metro area or state under **Where you'll work** on the Profile tab. Until your pay is set, the panel says so.
+It needs where you live, which is the metro area or state under **Where you'll work** on the Profile tab, and your current or last pay, set under **Settings › Relocation**. Until your pay is set, it says what the job's pay is worth at home and has nothing to compare it with. If the price levels don't have your metro area, your state's average prices stand in, and a note says so.
 
 It shows two numbers, each in two views of prices:
 
 - **Break-even pay**: the pay there whose take-home, after the difference in prices, buys what your take-home buys now. Paid that, you'd live as you do; paid more, better.
-- **The range in home dollars**: the bottom, middle and top of the posting's range, each taken home there and scaled to prices where you live, with how far each is above or below your take-home now. A posting with no range gets the break-even alone.
+- **The range in home dollars**: the bottom, middle and top of the posting's range, each as the pay at home, before tax, that would leave you as much to live on after taxes and prices, with how far it is above or below your own pay. A posting with no range gets the break-even alone.
 
 The two views of prices:
 
@@ -614,7 +614,7 @@ The first **Tab** on the page offers **Skip to main content**, past the rail. Cl
 | **Daily run** | When the board check and the daily run start, in Task Scheduler, launchd or systemd. How many postings are judged and resumes written each morning, how much being in your area counts, how many tries a draft gets, whether a cover letter is written, whether Claude looks up how long a skill has existed, and your limits on Claude calls | The scheduler, for when. `[run]` `triage_per_day`, `tailor_per_day`, `fix_attempts` and `cover_letters`; `[freshness]` `near_points`; `[skills]` `research` |
 | **Dashboard** | When the to-do list reminds you to follow up, calls an application ghosted (after days with nothing heard, or once its posting has been down a while) or a deadline close, whether it reminds you to reach out, which [notifications](#notifications) it sends, whether single letters are [keys](#keys), whether it asks GitHub for updates, and whether it installs them automatically. [New look](#new-look) is there too, kept in your browser | `[run]` `follow_up_days`, `quiet_days`, `ghost_after_down_days` and `decide_days`; `[dashboard]` `reach_out`, `notify_run`, `notify_mail`, `notify_closing`, `notify_health`, `letter_keys`, `check_updates` and `auto_update` |
 | **Work search** | Whether you're claiming unemployment benefits, which shows the [Work search](work-search.md) tab. A new workspace starts with it off | `[work_search]` `claiming` |
-| **Relocation** | Your pay now, filing status, whether you rent or own, your share of spending on housing, and your local taxes at home, for [Moving for a job](#moving-for-a-job) | `[relocation]` `current_pay`, `filing`, `housing`, `housing_share`, `home_local_taxes` and `own_local_taxes` |
+| **Relocation** | Your current or last pay, filing status, whether you rent or own, your share of spending on housing, and your local taxes at home, for [Moving for a job](#moving-for-a-job) | `[relocation]` `current_pay`, `filing`, `housing`, `housing_share`, `home_local_taxes` and `own_local_taxes` |
 | **Cities and industries** | The places and industries to see first. [Preferred cities and industries](prospects.md#preferred-cities-and-industries) covers it | `[promote]` |
 | **Dealbreakers** | What you'd rather not apply to: places, employers, words, possible ghost jobs, old postings, low pay, contract roles and flags. A job with one isn't judged or tailored unless you pick it. [Dealbreakers](prospects.md#dealbreakers) covers it | `[dealbreakers]` |
 

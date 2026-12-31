@@ -23,7 +23,7 @@ A posting you add is kept whatever the filters think, and still gets a score so 
 Prospects come in groups by where the job is, since what's worth a look near home isn't what's worth moving for. **All** lists them one under another, the first ten of each, or every match while you're searching:
 
 - **In your area**: within your miles of home, or in a place you listed.
-- **Would mean a move**: outside your area, and kept for a preferred city, an industry or because you'd relocate.
+- **Would mean a move**: outside your area, and kept for a preferred city, an industry or because you'd relocate. It lists its [close matches](#close-matches-far-away) at first.
 - **Remote**: open to where you live.
 - **Place unclear**: the posting doesn't say where, or names a place Pyrite can't tell.
 
@@ -41,7 +41,41 @@ Claude reads a posting when a run gets to it, and it leaves Prospects then, so *
 
 **Jobs in hand too** adds the ones you're working on or have sent, by the same search, role type and IC or manager. It's on by itself when there are no prospects, and the map then opens near home if most of them are there.
 
-The map asks nothing of any other site. The outlines of the states come with Pyrite, and the towns are on the Census Bureau's list it already keeps to measure miles ([Miles from home](#miles-from-home)).
+Near home and Whole country ask nothing of any other site. The outlines of the states come with Pyrite, and the towns are on the Census Bureau's list it already keeps to measure miles ([Miles from home](#miles-from-home)).
+
+#### Outlook: where your prospects are best
+
+**Outlook**, beside List and Map, shades each state by one occupation, with your own jobs on top. It asks first which occupation is yours: it offers the ones your roles and the jobs you have in hand are counted under, and a search finds the rest. Pick up to three, and a box switches between them. They're kept as `occupations` under `[market]`, and **Change** adds and removes them. **Go to** finds it too, as "Where your prospects are best".
+
+Three buttons change what the shading means:
+
+- **Now** is how common the work is there: its share of the state's jobs against its share of the country's. It counts jobs that existed in the year shown, not openings. A plain count of jobs would only show where most people live.
+- **Long term** is how the state's own labor office expects those jobs to grow or shrink over ten years, against the middle state's figure for the same work. Each state works that out its own way, so a small difference between two of them means little.
+- **Pay** is what the work pays there scaled to what that's worth where you live, after both places' taxes and prices, against what the same work pays at home. $200,000 in one city isn't $200,000 in another.
+
+There's no single rank of the three, since how much each should count is yours to say. A darker state has more, or in dark mode a lighter one, and its number is on it and in the key. A hatched state has no figure to go by: there's none, it has fewer than 100 such jobs, or its projection is for other years than most. It never means the least.
+
+Press a state, or its name in the list, for its figures and your jobs there. Search, the filters and the groups change the dots and never the shading. None of it says anything about one employer, so it changes no score.
+
+**Pay goes by metro area**, since the cities of one state can differ as much as two states do. A state is the average of its metro areas by how many people live in each, and with **Pay** on, its panel lists them, the largest first, each with its average pay, what that's worth where you live and, with [your current or last pay](dashboard.md#moving-for-a-job) set, what you'd need there to live as well. An area over a state line has a figure for each side, since the taxes differ. Where an area has no figure of its own, the panel says whether it's counted with the areas next to it or has the state's, and a state that rests mostly on those says so too. Where most of the pay is so high that the files say only "$239,200 or more", as for some physicians, the area isn't ranked, and neither is its state if many of its people live there. Over the list of states are the large metro areas, of 500,000 people or more, where the pay goes furthest. A small area's average rests on few jobs, so it isn't held up as one of the best, nor is one with no figure of its own. The averages are base pay for everyone in that work there, so someone senior earns more in either place.
+
+Pyrite downloads the figures whole the first time they're needed, so no site learns what you do or where, and looks for newer ones once a month. They're kept in `data/market/occupations/`:
+
+- Now and Long term come from the states' projections, gathered by [Projections Central](https://projectionscentral.org/).
+- Pay comes from the [wage files](https://flag.dol.gov/wage-data/wage-data-downloads) the Labor Department puts out each July, made from the Bureau of Labor Statistics' survey, with the Census Bureau's [count of people](https://www.census.gov/programs-surveys/popest.html) in each metro area. It also needs the price levels that [Moving for it](dashboard.md#moving-for-a-job) uses.
+
+### Close matches far away
+
+You'd move only for a job that fits all round, so **Would mean a move** lists its close matches at first, which are few. A job there is one when all of this is so:
+
+- It asks for most of what you listed under **Roles you want**, or Claude has judged it a strong or good fit.
+- Its title has the senior word its role type needs, if it needs one.
+- It doesn't ask for local people or refuse to pay for a move. A posting that says nothing of moving still counts.
+- It has none of the warnings that take points off, and Claude hasn't judged it a stretch or a skip.
+
+The line under its title says why it's one and what its posting says of moving. It says what the posting asks for, never that you'd be hired. Nothing is dropped: **Show the filtered out** lists the others, each with why it isn't one, and taking off **Close matches only** lists them all. With nothing listed under **Roles you want** there's nothing to tell one by, so all of them show.
+
+A far job that gives its pay in dollars also shows, under the pay as posted, what that's worth where you live after both places' taxes and prices. That's before tax, like the pay it's under: the pay at home that would leave you as much to live on. The job's **Overview** has it too, and a press on it opens how it's worked out ([Moving for it](dashboard.md#moving-for-a-job)). It needs your state or metro area under **Where you'll work**, and the price levels, which come the first time you open a far job or **Outlook**.
 
 ### Dead links
 
