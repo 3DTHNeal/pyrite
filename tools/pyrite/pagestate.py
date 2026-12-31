@@ -33,6 +33,7 @@ from . import (
     interviews,
     mail,
     manages,
+    mapped,
     nearby,
     offers,
     options,
@@ -197,9 +198,12 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # role, which names no place to measure, and for a place the list doesn't have.
     job["miles"] = scoring.miles(job["location"], job["location_kind"], cfg)
     job["near_place"] = scoring.near_place(job["location"], job["location_kind"], cfg)
-    # The places it lists and the states they're in, for Hide places on Prospects.
+    # The places it lists, nearest first, and the states they're in, for its row and Hide places on Prospects.
     if job["status"] == "new":
-        job["places"] = nearby.places_named(job["location"] or "")
+        job["places"] = mapped.nearest_first(nearby.places_named(job["location"] or ""), cfg)
+    # And the towns the map draws it at, for a prospect and for one still in hand.
+    if job["status"] in ACTIVE:
+        job["map"] = mapped.drawn(job["location"], job["location_kind"], cfg)
     # Whether it manages people, a product or program, or neither, which its track doesn't say.
     job["manages"] = manages.read(row["title"], row["description"])
     job["no_posting"] = no_posting(row) if job["status"] in NOT_SENT else ""
@@ -1378,6 +1382,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "dealbreakers_on": dealbreakers.on(cfg),
         # Each state's name by its letters, so Hide places on Prospects takes either.
         "states": scoring.US_STATES,
+        # Home, the miles round it and the cities you named, for the map on Prospects.
+        "map": mapped.about(cfg),
         # The currency [pay] compares ranges in, so the Prospects tab's lowest pay leaves another currency's alone.
         "pay_currency": pay.settings(cfg)["currency"],
         # This week's work search against the rule, for the rail. None until a rule and a claim_start are set.

@@ -33,7 +33,7 @@ Each shows a count where one helps, such as how many things need you beside To d
 
 On a narrow screen the rail becomes a strip of views across the top. When a window is too narrow for every column, Prospects moves Role type, then Signals, then Posted under each title, as many as it takes to fit, so the Tailor and Pass buttons at the right never cover them. Role type moves too when long titles are short of room.
 
-On a phone's width each posting is a block instead: its title, then company, place and pay, its marks, and its Priority beside **Tailor** and **Pass**. Search and Sort stay on top there, and **Filters** beside Sort holds the rest, with how many are set. A short window, such as a laptop's at 200% zoom, keeps the filters there too. **How these work**, among the filters, says what each limit keeps.
+On a phone's width each posting is a block instead: its title, then company, place and pay, its marks, and its Priority beside **Tailor** and **Pass**. Search stays on top there, over a box with the groups by place, Sort and **Filters**, which holds the rest, with how many are set. A short window, such as a laptop's at 200% zoom, keeps the filters there too. **How these work**, among the filters, says what each limit keeps and what Priority, **Tailor** and **Pass** are. [Prospects by place](prospects.md#prospects-by-place) and [The map](prospects.md#the-map) say what the groups and **Map** show.
 
 The bar along the top holds one line of status, **Go to**, **Add a posting**, and **Update available** when there is one, or **Restart to update** when the code has changed since the dashboard started ([Updating Pyrite](#updating-pyrite)). The status line says what's running, or when the boards were last read and how many problems there are, such as a failing source, a run that failed or one that may be stuck.
 
@@ -583,7 +583,7 @@ The price levels don't ship with Pyrite. The first comparison downloads them fro
 | **Ctrl+K**, or **⌘K** on a Mac | Anywhere | Opens **Go to**, or closes it. In it, **↑** and **↓** choose and **Enter** goes |
 | **?** | Anywhere but a text box | Lists these keys. **Go to** offers them too, as **Keys** |
 | **/** | Anywhere but a text box | Opens Prospects with its search box ready to type in |
-| **J** and **K** | To do, the Pipeline board, a stage's page, Prospects or Closed, with no panel open | Moves down and up the list. **Enter** opens the one you're on. A folded group's items are skipped |
+| **J** and **K** | To do, the Pipeline board, a stage's page, Prospects or Closed, with no panel open | Moves down and up the list, or on Prospects' map, the towns or jobs beside it. **Enter** opens the one you're on. A folded group's items are skipped |
 | **J** and **K** | A job's panel | The next and previous job in the list you opened it from |
 | **T** | The panel of a job you haven't sent a draft for | Puts it in line for the next run: **Tailor a resume next** on a prospect, **Tailor this one first** on one further back in line, **Tailor it anyway** on one held back, and **Retry on the next run**, under **More**, on a blocked draft, whose main button is its fix. It never spends a Claude call: the next run, or **Tailor these now**, writes the draft. The button it stands for shows a **T** |
 | **P** | The panel of a job you haven't sent a draft for | **Pass**, with **Undo** for ten seconds. After **T** or **P**, a panel opened from Prospects or To do moves on to the next job. Opened from anywhere else, such as the Pipeline, it stays on this one |

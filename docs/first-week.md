@@ -12,7 +12,7 @@ The status line then says how many postings it read, how many were new, and how 
 
 ## What Prospects shows
 
-**Prospects** lists what the check kept, best first. Each row has the company, the title, where it is, its score and the signals worth a look, such as a repost or pay that's missing. Click one to read the posting in its panel, with why it scored what it did.
+**Prospects** lists what the check kept, best first, in groups by place: in your area, those that would mean a move, remote, and those whose place isn't clear. **Map** shows where they are. Each row has the company, the title, where it is, its score and the signals worth a look, such as a repost or pay that's missing. Click one to read the posting in its panel, with why it scored what it did.
 
 On each row, **Tailor** asks for a resume for it, ahead of anything else, and **Pass** takes it off the list. With a panel open, **T** and **P** do the same, and **J** and **K** move through the list. [Going through prospects](prospects.md#going-through-prospects) says more.
 

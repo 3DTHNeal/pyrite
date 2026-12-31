@@ -28,7 +28,7 @@ class Seeded(test_announce.InTheBrowser):
         for n, (title, comp) in enumerate([("Firmware Engineer", "$140,000 - $175,000"), (self.LONG, None)]):
             self.add(status="new", source_id=f"p{n}", company=f"Alder Motion {n}", title=title, comp=comp,
                      description="" if n else "We cannot sponsor visas. You must be able to obtain a security clearance.",
-                     location="Madison, WI", score=80 - n, flags=json.dumps(["No visa sponsorship", "Clearance or citizenship"] if not n else []))
+                     location="Madison, WI", location_kind="local", score=80 - n, flags=json.dumps(["No visa sponsorship", "Clearance or citizenship"] if not n else []))
         self.conn.commit()
 
 
@@ -97,14 +97,14 @@ FILTERS = """() => { const seen = (id) => Boolean(document.getElementById(id).ge
   const top = (el) => Math.round(el.getBoundingClientRect().top);
   return { first: top(document.querySelector("#radar tbody tr[data-id]")), fold: document.querySelector("#radar-limits summary").innerText.trim(),
     line: Math.abs(top(document.querySelector("#radar-sort")) - top(document.querySelector("#radar-limits summary"))) < 6,
-    shown: ["radar-search", "radar-track", "radar-manages", "radar-place", "radar-show", "radar-sort", "radar-min-score"].filter(seen),
-    note: document.querySelector(".radar-note").checkVisibility(), order: [...document.querySelectorAll("#view-radar :is(input, select, summary)")]
+    shown: ["radar-search", "radar-group", "radar-track", "radar-manages", "radar-show", "radar-sort", "radar-min-score"].filter(seen),
+    chips: [...document.querySelectorAll("#radar-count .limit-chip")].map((el) => el.innerText.trim()), order: [...document.querySelectorAll("#view-radar :is(input, select, summary)")]
       .filter((el) => el.checkVisibility() && !el.closest("table")).map((el) => el.id || el.tagName),
     page: document.documentElement.scrollWidth - innerWidth }; }"""
 
 
 class Filters(Seeded):
-    """On a phone the first job is near the top: Search, then Sort beside one fold that holds every filter (#691)."""
+    """On a phone the first job is near the top: Search, then the groups and Sort beside one fold that holds every filter (#691)."""
 
     def filters(self, steps, width: int = 390):
         def look(page):
@@ -119,10 +119,11 @@ class Filters(Seeded):
             with self.subTest(width=width):
                 at = self.filters(lambda page: page.evaluate(FILTERS), width)
                 self.assertLessEqual(at["first"], 370)
-                self.assertEqual((at["shown"], at["fold"], at["line"], at["note"], at["page"]), (["radar-search", "radar-sort"], "Filters", True, False, 0))
+                self.assertEqual((at["shown"], at["fold"], at["line"], at["page"]), (["radar-search", "radar-group", "radar-sort"], "Filters", True, 0))
 
     def test_the_fold_holds_the_rest_and_counts_what_is_set(self):
         def steps(page):
+            page.select_option("#radar-group", "local")
             page.click("#radar-limits summary")
             opened = page.evaluate(FILTERS)
             page.select_option("#radar-show", "clean")
@@ -131,13 +132,16 @@ class Filters(Seeded):
             page.click("#radar-limits-clear")
             return opened, two, page.evaluate(FILTERS), page.input_value("#radar-show")
         opened, two, cleared, listing = self.filters(steps)
-        self.assertEqual(opened["order"][:7], ["radar-search", "radar-sort", "SUMMARY", "radar-track", "radar-manages", "radar-place", "radar-show"])
+        self.assertEqual(opened["order"][:7], ["radar-search", "radar-group", "radar-sort", "SUMMARY", "radar-track", "radar-manages", "radar-show"])
         self.assertTrue(opened["line"])  # Opening it leaves Sort and the fold's own line where they were.
-        self.assertEqual((opened["note"], opened["page"]), (False, 0))  # One press more: see OpenFilters.
-        self.assertEqual((two["fold"], cleared["fold"], listing), ("Filters (2)", "Filters", ""))
+        self.assertEqual(opened["page"], 0)
+        # What's set and folded away is named under it, each a press from off.
+        self.assertEqual((two["fold"], sorted(two["chips"])), ("Filters (2)", ["Never reposted", "Score 10+"]))
+        self.assertEqual((cleared["fold"], cleared["chips"], listing), ("Filters", [], ""))
 
     def test_a_wide_window_is_as_it_was_and_so_is_one_made_wide_again(self):
         def steps(page):
+            page.click("#radar-groups button:has-text('In your area')")
             page.fill("#radar-search", "alder")
             page.click("#radar-limits summary")
             page.fill("#radar-min-score", "10")
@@ -149,9 +153,9 @@ class Filters(Seeded):
             page.wait_for_timeout(200)
             return wide, narrow, page.evaluate(FILTERS)
         wide, narrow, again = self.filters(steps, 1280)
-        self.assertEqual(wide["order"][:7], ["radar-search", "radar-track", "radar-manages", "radar-place", "radar-show", "radar-sort", "SUMMARY"])
-        self.assertEqual((wide["fold"], wide["note"]), ("Filters: score 10+", True))
-        self.assertEqual(narrow["fold"], "Filters (1)")
+        self.assertEqual(wide["order"][:7], ["radar-search", "radar-track", "radar-manages", "radar-show", "radar-sort", "SUMMARY", "radar-min-score"])
+        self.assertEqual((wide["fold"], wide["chips"]), ("Filters for In your area", ["Score 10+"]))
+        self.assertEqual((narrow["fold"], narrow["chips"]), ("Filters (1)", ["Score 10+"]))
         self.assertEqual(again, wide)
 
 
@@ -173,6 +177,7 @@ class OpenFilters(Seeded):
 
     def test_opening_them_moves_the_list_only_a_little(self):
         def steps(page):
+            page.evaluate("pickGroup('local')")  # In All, there are only the filters every group shares.
             before = page.evaluate(LIST_AT)
             page.click("#radar-limits > summary")
             opened, shut = page.evaluate(LIST_AT), page.evaluate(HOW)
@@ -186,9 +191,8 @@ class OpenFilters(Seeded):
                 self.assertEqual((shut, page), ("", 0))
                 self.assertIn("A posting with no pay stated is kept", how)
                 self.assertIn("A posting with no place stated is kept", how)
-                self.assertEqual("Priority is the score" in how, width == 390)  # Elsewhere it's a line over the list.
-                # So is what its two buttons do.
-                self.assertEqual("Tailor puts a job in line for Claude to write its resume and letter. Pass takes it off this list." in how, width == 390)
+                self.assertIn("Priority is the score", how)
+                self.assertIn("Tailor puts a job in line for Claude to write its resume and letter. Pass takes it off this list.", how)
 
     def test_a_short_window_shows_a_posting(self):
         """A laptop's window at 200% zoom, and a phone on its side."""
@@ -196,12 +200,12 @@ class OpenFilters(Seeded):
             with self.subTest(width=width):
                 at = self.look(lambda page: page.evaluate(FILTERS), width, height)
                 self.assertLess(at["first"], height - 50)
-                self.assertEqual((at["shown"], at["line"], at["page"]), (["radar-search", "radar-sort"], True, 0))
+                self.assertEqual((at["shown"], at["line"], at["page"]), (["radar-search", "radar-group", "radar-sort"], True, 0))
 
 
     def test_zooming_in_with_the_filters_shut_leaves_you_at_them(self):
         def steps(page):
-            page.focus("#radar-place")
+            page.focus("#radar-show")
             page.set_viewport_size({"width": 683, "height": 384})
             page.wait_for_timeout(200)
             return page.evaluate("document.activeElement.parentElement.id")
@@ -209,16 +213,17 @@ class OpenFilters(Seeded):
 
     def test_zooming_in_or_turning_a_phone_keeps_your_place_in_the_filters(self):
         def steps(page):
+            page.click("#radar-groups button:has-text('In your area')")
             page.click("#radar-limits > summary")
             kept = []
-            for box in ("radar-min-pay", "radar-place", "radar-search"):
+            for box in ("radar-min-pay", "radar-show", "radar-search"):
                 page.focus(f"#{box}")
                 for size in ((683, 384), (1366, 768)):
                     page.set_viewport_size({"width": size[0], "height": size[1]})
                     page.wait_for_timeout(200)
                     kept.append(page.evaluate("document.activeElement.id"))
             return kept
-        self.assertEqual(self.look(steps, 1366, 768), ["radar-min-pay"] * 2 + ["radar-place"] * 2 + ["radar-search"] * 2)
+        self.assertEqual(self.look(steps, 1366, 768), ["radar-min-pay"] * 2 + ["radar-show"] * 2 + ["radar-search"] * 2)
 
 
 # Each column's width by its heading, and which columns are folded in under the title.

@@ -339,6 +339,18 @@ def _towns(stamp: FileStamp) -> list[tuple[str, str, float, float]]:
 
 
 @lru_cache(maxsize=2)
+def _shown_by_point(stamp: FileStamp) -> dict[tuple[str, float, float], str]:
+    return {(state, lat, lon): name for state, name, lat, lon in _towns(stamp)}
+
+
+def town_shown(state: str, point: tuple[float, float]) -> str:
+    """The name a place on the list goes by, with its state, by its point: one name for it, however a posting writes it.
+    "" for a point the list hasn't."""
+    name = _shown_by_point(_stamp("place")).get((state, *point))
+    return f"{name}, {state}" if name else ""
+
+
+@lru_cache(maxsize=2)
 def _zips(stamp: FileStamp) -> dict[str, tuple[float, float]]:
     found: dict[str, tuple[float, float]] = {}
     if not stamp[1]:

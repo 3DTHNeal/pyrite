@@ -16,7 +16,32 @@ A posting you add is kept whatever the filters think, and still gets a score so 
 
 ## Going through prospects
 
-**Tailor** and **Pass** sit on each row of Prospects, so a quick no doesn't need the panel. The panel's header shows the job's number, which the `pyrite` commands take, and while it's open the address ends in `#job-` and that number, so the link opens the same job again. In the job panel, **J** and **K** step through the list you opened it from, and on a job nothing has been written for yet, **T** tailors it and **P** passes, then the next one opens. [Keys](dashboard.md#keys) says how to turn the letters off, as with a screen reader. A pass shows **Undo** for ten seconds, and a passed job that hadn't been sent offers **Undo pass**, which puts it back where it was. A ready draft is only passed with the button, never a key. To act on many at once, tick their rows, or the box at the head of the table for every posting on show, and use **Tailor these next** or **Pass on these** in the bar that appears above it. One **Undo** puts all of them back. For an employer you've ruled out, **Pass on all from** it, under **More** on any of its jobs' panels, passes on every prospect and draft not yet ready from that employer at once, under each spelling of its name that **Companies** lists as one. To keep the daily run off their new postings too, add the employer under **Settings › Dealbreakers**. The first time you open a prospect it's marked as looked at; the Prospects count says how many you haven't opened, and **Not looked at yet** filters to them. This browser remembers the filters you last used. While one leaves postings out, its box is outlined, the count says which filters are on, such as *1 of 4 postings, filtered by role type*, and **Show all** clears them.
+**Tailor** and **Pass** sit on each row of Prospects, so a quick no doesn't need the panel. The panel's header shows the job's number, which the `pyrite` commands take, and while it's open the address ends in `#job-` and that number, so the link opens the same job again. In the job panel, **J** and **K** step through the list you opened it from, and on a job nothing has been written for yet, **T** tailors it and **P** passes, then the next one opens. [Keys](dashboard.md#keys) says how to turn the letters off, as with a screen reader. A pass shows **Undo** for ten seconds, and a passed job that hadn't been sent offers **Undo pass**, which puts it back where it was. A ready draft is only passed with the button, never a key. To act on many at once, tick their rows, or the box at the head of the table for every posting on show, and use **Tailor these next** or **Pass on these** in the bar that appears above it. One **Undo** puts all of them back. For an employer you've ruled out, **Pass on all from** it, under **More** on any of its jobs' panels, passes on every prospect and draft not yet ready from that employer at once, under each spelling of its name that **Companies** lists as one. To keep the daily run off their new postings too, add the employer under **Settings › Dealbreakers**. The first time you open a prospect it's marked as looked at; the Prospects count says how many you haven't opened, and **Not looked at yet** filters to them. This browser remembers the group and the filters you last used. While one leaves postings out, its box is outlined, the count says which filters are on, such as *1 of 4 postings, filtered by role type*, and **Show all** clears them.
+
+### Prospects by place
+
+Prospects come in groups by where the job is, since what's worth a look near home isn't what's worth moving for. **All** lists them one under another, the first ten of each, or every match while you're searching:
+
+- **In your area**: within your miles of home, or in a place you listed.
+- **Would mean a move**: outside your area, and kept for a preferred city, an industry or because you'd relocate.
+- **Remote**: open to where you live.
+- **Place unclear**: the posting doesn't say where, or names a place Pyrite can't tell.
+
+Pick one to see it alone. Search and the filters by role type, IC or manager and listing hold in every group. **Score at least**, **Priority at least**, **Pay at least** and **Within** are kept for each group by itself, under **Filters**, so a list near home that leaves nothing out can sit beside a strict one of jobs you'd move for. **Hide places** holds in all of them. Each limit that's on shows as a button beside the count, or beside the group's name in **All**. Press it to take the limit off.
+
+A limit never drops a posting. The count says how many are filtered out, and **Show the filtered out** lists them, each with why.
+
+Claude reads a posting when a run gets to it, and it leaves Prospects then, so **Would mean a move** also says how many far jobs you have in hand, being tailored or ready to send.
+
+### The map
+
+**Map** at the top of Prospects draws the group you're on, with the same filters. A filled dot is in your area, a ring would mean a move, and the number is how many jobs are there. Towns too close to draw apart share a dot. Press a dot, or a town in the list beside it, for its jobs, with **Tailor** and **Pass** on each.
+
+**Near home** shows the miles round home and round each city you listed within about 150 miles, and **Whole country** shows all of it. A job in your area is drawn at the place that makes it so, and one you'd move for at every town its posting lists. The line under the map counts the jobs that aren't on it and why, remote ones among them, and opens to a list of them.
+
+**Jobs in hand too** adds the ones you're working on or have sent, by the same search, role type and IC or manager. It's on by itself when there are no prospects.
+
+The map asks nothing of any other site. The outlines of the states come with Pyrite, and the towns are on the Census Bureau's list it already keeps to measure miles ([Miles from home](#miles-from-home)).
 
 ### Dead links
 
@@ -90,7 +115,7 @@ Distances come from the Census Bureau's [Gazetteer files](https://www.census.gov
 
 **Near home, a title needn't say it's senior.** Fewer jobs come up there, and one worth a look may not say its level, so a role type that needs a senior title takes one without it in your area and in your preferred cities. Its reason says **no senior word, taken for its place +0**. Turn off **Titles near home** under **Where you'll work**, or set `nearby_any_level = false` under `[location]`, to ask for the senior word everywhere. The other way round, **Only in my area** on a role type (`local_only = true`) takes a broad title, such as plain "software engineer", only near home, and not where the posting doesn't say its place. On a Workday site, Pyrite reads every job listed in your area and your preferred cities, up to 400 on a site, whatever your searches there find.
 
-Prospects shows each posting's miles beside its place, which for one that lists more than three places starts with your own, and a local card says **Local, 12 mi**. **Sort by nearest** puts the closest first, with remote roles and places Pyrite couldn't measure after them, and **Within** under **Filters** hides every posting not measured that close, remote roles included. **Show the filtered out** says why each is hidden: so many miles away, remote, or distance unknown. Like the other filters, it hides postings and never drops one.
+Prospects shows each posting's miles beside its place, which for one that lists more than three places starts with your own, and a local card says **Local, 12 mi**. **Sort by nearest** puts the closest first, with remote roles and places Pyrite couldn't measure after them, and **Within**, under **Filters** for **In your area** or **Would mean a move**, hides every posting of that group not measured that close. **Show the filtered out** says why each is hidden: so many miles away, or distance unknown. Like the other filters, it hides postings and never drops one.
 
 ## New listings, reposts and possible ghost jobs
 

@@ -149,6 +149,8 @@ STATIC_FILES = {
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
     "/static/look.css": ("look.css", "text/css; charset=utf-8"),
     "/static/look.js": ("look.js", "text/javascript; charset=utf-8"),
+    # The outlines the map on Prospects is drawn on, made by art/map/build.py.
+    "/static/us-states.json": ("us-states.json", "application/json; charset=utf-8"),
     "/static/profile.js": ("profile.js", "text/javascript; charset=utf-8"),
     # Each Profile section's editor is its own file, and page() loads every one of them.
     **{f"/static/profile/{path.name}": (f"profile/{path.name}", "text/javascript; charset=utf-8")
