@@ -108,49 +108,49 @@ class HidePlaces(test_announce.InTheBrowser):
         self.addCleanup(nearby.places_named.cache_clear)
         for n, (name, location) in enumerate(PLACES.items()):
             self.add(status="new", source_id=f"h{n}", company=name, title="Firmware Engineer", location=location,
-                     location_kind="remote" if name == "Remote" else "elsewhere")
+                     location_kind="elsewhere")  # One group, so none is held back past the first ten.
         self.conn.commit()
 
     def test_what_is_hidden_is_what_it_says(self):
         cases = {
-            "Texas": ({"Austin", "Dallas"}, "hiding Texas"),
-            "tx": ({"Austin", "Dallas"}, "hiding Texas"),
-            "Middleton, WI": ({"Middleton"}, "hiding Middleton (WI)"),
-            "middleton, wi": ({"Middleton"}, "hiding middleton (WI)"),
-            "Middleton WI": ({"Middleton"}, "hiding Middleton (WI)"),
-            "Texas, Middleton, WI, Seattle": ({"Austin", "Dallas", "Middleton", "Seattle"}, "hiding Texas, Middleton (WI) and Seattle"),
-            "Texas, WI": ({"Austin", "Dallas", "Madison", "Middleton", "Verona", "Both"}, "hiding Texas and Wisconsin"),
-            "California": ({"Fresno"}, "hiding California"),
-            "Missouri": ({"Kansas City", "Arch"}, "hiding Missouri"),
-            "Kansas": ({"Topeka"}, "hiding Kansas"),
-            "Washington": ({"Seattle"}, "hiding Washington state"),
-            "Washington, DC": ({"Capital"}, "hiding Washington (DC)"),
-            "New York": ({"Buffalo"}, "hiding New York state"),
-            "New York, NY": (set(), "hiding New York (NY)"),
-            "Remote": ({"Remote", "Not Colorado"}, "hiding Remote"),
-            "Texas, Remote": ({"Austin", "Dallas", "Remote", "Choice", "Not Colorado"}, "hiding Texas and Remote"),
-            "Colorado": (set(), "hiding Colorado"),
-            "Miami, FL": (set(), "hiding Miami (FL)"),
-            "Toronto, ON": ({"Toronto"}, "hiding Toronto and ON"),
-            "Kassel, DE": ({"Kassel"}, "hiding Kassel (DE)"),
-            "New York City": (set(), "hiding New York (NY)"),
-            "austin tx": ({"Austin"}, "hiding austin (TX)"),
-            "Dallas Texas": ({"Dallas"}, "hiding Dallas (TX)"),
-            "Washington D.C.": ({"Capital"}, "hiding Washington (DC)"),
-            "Port Washington": (set(), "hiding Port Washington"),
-            "Texas; Wisconsin": ({"Austin", "Dallas", "Madison", "Middleton", "Verona", "Both"}, "hiding Texas and Wisconsin"),
-            "Washington state": ({"Seattle"}, "hiding Washington state"),
-            "Middleton (WI)": ({"Middleton"}, "hiding Middleton (WI)"),
-            "Texas, .": ({"Austin", "Dallas"}, "hiding Texas"),
-            ".": (set(), "Filters"),
-            "St Louis, MO": ({"Arch"}, "hiding St Louis (MO)"),
-            "Madison": ({"Madison"}, "hiding Madison"),
-            "Burlington, Vermont": ({"Burlington"}, "hiding Burlington (VT)"),
-            "Seattle, Texas": ({"Seattle", "Austin", "Dallas"}, "hiding Seattle and Texas"),
-            "Texas or Vermont": ({"Austin", "Dallas", "Stowe", "Burlington"}, "hiding Texas and Vermont"),
-            "State of Texas": ({"Austin", "Dallas"}, "hiding Texas"),
-            "Chicago": (set(), "hiding Chicago"),
-            "Chicago, Milwaukee": ({"Pair"}, "hiding Chicago and Milwaukee"),
+            "Texas": ({"Austin", "Dallas"}, "Hiding Texas"),
+            "tx": ({"Austin", "Dallas"}, "Hiding Texas"),
+            "Middleton, WI": ({"Middleton"}, "Hiding Middleton (WI)"),
+            "middleton, wi": ({"Middleton"}, "Hiding middleton (WI)"),
+            "Middleton WI": ({"Middleton"}, "Hiding Middleton (WI)"),
+            "Texas, Middleton, WI, Seattle": ({"Austin", "Dallas", "Middleton", "Seattle"}, "Hiding Texas, Middleton (WI) and Seattle"),
+            "Texas, WI": ({"Austin", "Dallas", "Madison", "Middleton", "Verona", "Both"}, "Hiding Texas and Wisconsin"),
+            "California": ({"Fresno"}, "Hiding California"),
+            "Missouri": ({"Kansas City", "Arch"}, "Hiding Missouri"),
+            "Kansas": ({"Topeka"}, "Hiding Kansas"),
+            "Washington": ({"Seattle"}, "Hiding Washington state"),
+            "Washington, DC": ({"Capital"}, "Hiding Washington (DC)"),
+            "New York": ({"Buffalo"}, "Hiding New York state"),
+            "New York, NY": (set(), "Hiding New York (NY)"),
+            "Remote": ({"Remote", "Not Colorado"}, "Hiding Remote"),
+            "Texas, Remote": ({"Austin", "Dallas", "Remote", "Choice", "Not Colorado"}, "Hiding Texas and Remote"),
+            "Colorado": (set(), "Hiding Colorado"),
+            "Miami, FL": (set(), "Hiding Miami (FL)"),
+            "Toronto, ON": ({"Toronto"}, "Hiding Toronto and ON"),
+            "Kassel, DE": ({"Kassel"}, "Hiding Kassel (DE)"),
+            "New York City": (set(), "Hiding New York (NY)"),
+            "austin tx": ({"Austin"}, "Hiding austin (TX)"),
+            "Dallas Texas": ({"Dallas"}, "Hiding Dallas (TX)"),
+            "Washington D.C.": ({"Capital"}, "Hiding Washington (DC)"),
+            "Port Washington": (set(), "Hiding Port Washington"),
+            "Texas; Wisconsin": ({"Austin", "Dallas", "Madison", "Middleton", "Verona", "Both"}, "Hiding Texas and Wisconsin"),
+            "Washington state": ({"Seattle"}, "Hiding Washington state"),
+            "Middleton (WI)": ({"Middleton"}, "Hiding Middleton (WI)"),
+            "Texas, .": ({"Austin", "Dallas"}, "Hiding Texas"),
+            ".": (set(), ""),
+            "St Louis, MO": ({"Arch"}, "Hiding St Louis (MO)"),
+            "Madison": ({"Madison"}, "Hiding Madison"),
+            "Burlington, Vermont": ({"Burlington"}, "Hiding Burlington (VT)"),
+            "Seattle, Texas": ({"Seattle", "Austin", "Dallas"}, "Hiding Seattle and Texas"),
+            "Texas or Vermont": ({"Austin", "Dallas", "Stowe", "Burlington"}, "Hiding Texas and Vermont"),
+            "State of Texas": ({"Austin", "Dallas"}, "Hiding Texas"),
+            "Chicago": (set(), "Hiding Chicago"),
+            "Chicago, Milwaukee": ({"Pair"}, "Hiding Chicago and Milwaukee"),
         }
 
         def steps(page):
@@ -162,7 +162,7 @@ class HidePlaces(test_announce.InTheBrowser):
                 page.fill("#radar-hide-places", typed)
                 page.wait_for_timeout(30)
                 shown = page.evaluate("[...document.querySelectorAll('#radar tbody tr[data-id] td:nth-child(4)')].map((cell) => cell.innerText.trim())")
-                found[typed] = (set(PLACES) - set(shown), page.inner_text("#radar-limits > summary").strip().removeprefix("Filters: "))
+                found[typed] = (set(PLACES) - set(shown), " ".join(page.locator("#radar-count .limit-chip").all_inner_texts()).strip())
             return found
 
         found = self.browse(steps, "#radar", width=1366, height=768)
@@ -178,8 +178,8 @@ class HidePlaces(test_announce.InTheBrowser):
             page.click("#radar-limits > summary")
             page.fill("#radar-hide-places", "Texas")
             page.wait_for_timeout(100)
-            return page.locator("#radar tbody tr[data-id]").count(), page.inner_text("#radar-limits > summary").strip()
-        self.assertEqual(self.browse(steps, "#radar", width=1366, height=768), (len(PLACES), "Filters"))
+            return page.locator("#radar tbody tr[data-id]").count(), page.locator("#radar-count .limit-chip").count()
+        self.assertEqual(self.browse(steps, "#radar", width=1366, height=768), (len(PLACES), 0))
 
     def test_only_a_prospect_carries_its_places(self):
         """The page asks for nothing else's, and thousands of closed jobs would each send theirs."""

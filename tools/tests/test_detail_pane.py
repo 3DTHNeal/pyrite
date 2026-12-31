@@ -407,7 +407,7 @@ class ManyProspects(Browsing):
             boxes = page.locator("#radar tbody tr[data-id] td.tick input")
             boxes.nth(0).check()
             boxes.nth(1).check()
-            ticked = [page.get_attribute(f"#radar tbody tr[data-id]:nth-child({n}) ", "data-id") for n in (1, 2)]
+            ticked = [page.locator("#radar tbody tr[data-id]").nth(n).get_attribute("data-id") for n in (0, 1)]
             drawer_shut = page.evaluate("document.getElementById('drawer').hidden")
             count = page.text_content("#radar-bulk strong")
             page.click("#radar-bulk button:text-is('Pass on these')")
