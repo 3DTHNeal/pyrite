@@ -463,8 +463,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
   /* The last column is the fold's own line, "Filters (2)", which is laid over the row. */
   #view-radar .filters { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr) 74px; gap: 8px; }
   #radar-search, #radar-count { grid-column: 1 / -1; }
-  #view-radar .view-head { column-gap: 10px; }
-  #view-radar #radar-views button { padding: 5px 9px; }  /* So the three stay beside the heading on the narrowest phone. */
+  /* The three stay beside the heading on the narrowest phone, sharing the room there is, however wide its font. */
+  #view-radar .view-head { flex-wrap: nowrap; column-gap: 10px; }
+  #view-radar #radar-views { flex: 1 1 0; flex-wrap: nowrap; max-width: 190px; }
+  #view-radar #radar-views button { flex: 1 1 auto; padding: 5px 0; white-space: nowrap; }
   #radar-groups { display: none; }
   #radar-group { display: block; grid-area: 2 / 1; }
   #radar-sort { grid-area: 2 / 2; }
