@@ -15,3 +15,9 @@
 - **Symptom:** hands-on testing saw home, and a job in the home town, climb off the map 11 pixels each time the page drew itself again.
 - **Cause:** the new view hands back kept points to code that had always been given fresh ones and changes them in place. Every test drew the map once.
 - **Rule:** proposed, **draw it twice**: a view the page redraws by itself has a test that draws it several times and finds it the same.
+
+### 2027-01-01 a test that failed when the second turned
+
+- **Symptom:** one CI cell failed on `test_asks`, which passed in the others and when run again: two postings came back in the other order.
+- **Cause:** the test added them one after the other, each stamped with the second it was added in, and the page lists the newest first. They swap when the second turns between them.
+- **Rule:** the injected clock covers it: rows whose order a test holds are given their times.

@@ -861,8 +861,9 @@ class WhatHoldsARunBack(Boards):
 
     def test_an_employers_postings_with_one_notice_are_one_item(self):
         notice = "Scammers posing as our recruiters may ask you to pay an application fee."
+        seen = store.now()  # One time for all of them: the newest come first, so a second that turned between two would swap them.
         for number, (company, text) in enumerate((("Contoso", notice), ("Contoso", notice), ("Contoso", "Pay a $40 application fee first."), ("Fabrikam", notice)), 1):
-            self.add(source_key="manual", source_id=str(number), title=f"Test Technician {number}", company=company, description=f"{TEXT}. {text}")
+            self.add(source_key="manual", source_id=str(number), title=f"Test Technician {number}", company=company, description=f"{TEXT}. {text}", first_seen=seen)
         told = [order for order in server.build_state(self.conn, SETTINGS)["orders"] if order["kind"] == "Possible scam"]
         self.assertEqual(sorted((order["text"], order["job_id"], [job["id"] for job in order.get("jobs", ())]) for order in told),
                          [("Contoso: 2 postings", None, [1, 2]), ("Contoso: Test Technician 3", 3, []), ("Fabrikam: Test Technician 4", 4, [])])
