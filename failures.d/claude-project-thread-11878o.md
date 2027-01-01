@@ -9,3 +9,9 @@
 - **Symptom:** the map's note called its table "the largest places" when larger ones weren't in it, said the sizes were within a tenth when only the city areas' were, and gave Alaska's and Hawaii's jobs without the counties that aren't published.
 - **Cause:** the words were written from what the figures were meant to be, and the test held the words, not what they claim.
 - **Rule:** "Generated figures" covers it, if a sentence that says how good a figure is counts as one.
+
+### 2027-01-01 a mark that moved with each redraw
+
+- **Symptom:** hands-on testing saw home, and a job in the home town, climb off the map 11 pixels each time the page drew itself again.
+- **Cause:** the new view hands back kept points to code that had always been given fresh ones and changes them in place. Every test drew the map once.
+- **Rule:** proposed, **draw it twice**: a view the page redraws by itself has a test that draws it several times and finds it the same.

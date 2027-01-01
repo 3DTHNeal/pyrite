@@ -126,6 +126,10 @@ class Sized(test_prospect_map.Mapped):
             return steps(page)
         return self.look(look, **size)
 
+    @staticmethod
+    def shown(page, industry: str) -> None:
+        page.wait_for_function("(by) => sizedDrawn.key.startsWith(`${by} `) && document.querySelector('.sized-area')", arg=industry)
+
 
 class Off(Sized):
     ON = False
@@ -169,7 +173,7 @@ class Picture(Sized):
         def steps(page):
             whole = page.evaluate(SHARE, "San Francisco Bay Area")
             page.select_option("#sized-by", "software")
-            page.wait_for_selector(".sized-says:has-text('software publishers')")
+            self.shown(page, "software")
             software = page.evaluate(SHARE, "San Francisco Bay Area")
             page.reload()
             page.wait_for_selector("#radar-map .map-picture")
@@ -185,10 +189,17 @@ class Picture(Sized):
         self.assertEqual(kept, "software")
 
     def test_it_says_what_size_means_and_what_is_left_out(self):
-        says = self.sized(lambda page: " ".join(page.inner_text(".sized-says").split()))
+        def steps(page):
+            first = " ".join(page.inner_text(".sized-says").split())
+            page.click(".sized-about summary")
+            page.wait_for_function("() => sizedTold")
+            page.evaluate("renderRadar()")
+            return first, " ".join(page.inner_text(".sized-says").split())
+        first, says = self.sized(steps)
+        self.assertIn("jobs people had there, not openings", first)
         held = read("all")
         missing = held["total"] - sum(held["jobs"]) - sum(held["far"].values())
-        for words in ("jobs people had there in March 2023, not by openings", "whole commuting region", "distances mean nothing", "8% of the picture", f"{missing:,} jobs ({missing / held['total']:.0%})", "County Business Patterns"):
+        for words in ("had jobs in March 2023", "every kind but farms", "anyone who works for themselves", "whole commuting region", "distances mean nothing", "8% of the picture", "Midwest", f"{missing:,} jobs ({missing / held['total']:.0%})", "County Business Patterns"):
             self.assertIn(words, says)
 
     def test_the_places_are_listed_in_words_with_their_figures(self):
@@ -202,6 +213,54 @@ class Picture(Sized):
         self.assertEqual([each.strip() for each in first], ["New York", f"{jobs:,}", f"{jobs / held['total']:.1%}"])
         self.assertGreater(count, 50)
         self.assertEqual(image, 1)
+
+    def test_home_and_its_jobs_stay_put_however_often_it_is_drawn(self):
+        self.conn.execute("UPDATE jobs SET location = 'Madison, WI' WHERE company = 'Near A'")
+        self.conn.commit()
+
+        def steps(page):
+            where = """() => [[...document.querySelectorAll('.map-dot')].map((dot) => dot.getAttribute('transform')), document.querySelector('.map-home').getAttribute('d')]"""
+            first = page.evaluate(where)
+            page.evaluate("() => { for (let n = 0; n < 8; n += 1) renderRadar(); }")
+            return first, page.evaluate(where)
+        first, after = self.sized(steps)
+        self.assertEqual(after, first)
+
+    def test_no_place_has_its_figure_while_a_larger_one_has_not(self):
+        def steps(page):
+            shown = []
+            for industry in INDUSTRIES:
+                page.select_option("#sized-by", industry)
+                self.shown(page, industry)
+                shown.append(page.evaluate("() => [...document.querySelectorAll('.sized-name.figure')].map((text) => text.textContent)"))
+            return shown
+        for width in (1366, 390):
+            for industry, figures in zip(INDUSTRIES, self.sized(steps, width=width), strict=True):
+                with self.subTest(industry, width=width):
+                    held, area = read(industry), read("ground")["area"]
+                    jobs = sorted((sum(each for each, at in zip(held["jobs"], area, strict=True) if at == one) for one in set(area) - {-1}), reverse=True)
+                    self.assertEqual(figures, [f"{each:,}" for each in jobs[:len(figures)]])
+                    if width == 1366:
+                        self.assertGreater(len(figures), 1)
+
+    def test_a_place_pressed_says_its_figure(self):
+        def steps(page):
+            page.locator(".sized-area[data-area='Dallas']").dispatch_event("click")
+            pressed = page.inner_text(".sized-pressed")
+            page.evaluate("renderRadar()")
+            return pressed, page.inner_text(".sized-pressed"), page.locator(".sized-area[data-area='Dallas'] title").text_content()
+        pressed, after, title = self.sized(steps)
+        self.assertTrue(pressed.startswith("Dallas: "), pressed)
+        self.assertEqual((pressed, pressed), (after, title))
+
+    def test_go_to_finds_it(self):
+        def steps(page):
+            found = page.evaluate("() => paletteEntries().filter((entry) => entry.label === 'Map sized by jobs' && entry.kind === 'Section').length")
+            page.evaluate("() => { showTab('todo'); paletteEntries().find((entry) => entry.label === 'Map sized by jobs' && entry.kind === 'Section').go(); }")
+            page.wait_for_selector(".sized-area")
+            page.evaluate("state.sized_map = false")
+            return found, page.get_attribute(SIZED, "aria-pressed"), page.evaluate("() => paletteEntries().filter((entry) => entry.label === 'Map sized by jobs' && entry.kind === 'Section').length")
+        self.assertEqual(self.look(steps), (1, "true", 0))
 
     def test_another_group_stays_on_it(self):
         def steps(page):
@@ -263,13 +322,13 @@ class Picture(Sized):
     def test_an_industry_picked_in_a_look_from_to_do_goes_with_the_look(self):
         def steps(page):
             page.select_option("#sized-by", "finance")
-            page.wait_for_selector(".sized-says:has-text('insurers')")
+            self.shown(page, "finance")
             page.evaluate("showProspects(Object.keys(RADAR_SHOWS)[0])")
             page.click("#radar-views button:text-is('Map')")
             page.select_option("#sized-by", "health")
-            page.wait_for_selector(".sized-says:has-text('hospitals')")
+            self.shown(page, "health")
             page.evaluate("backToYourFilters()")
-            page.wait_for_selector(".sized-says:has-text('insurers')")
+            self.shown(page, "finance")
             return page.input_value("#sized-by")
         self.assertEqual(self.sized(steps), "finance")
 
@@ -291,7 +350,7 @@ class Picture(Sized):
         """Every county's middle point in, and where it's put out, for the industry that bends them most."""
         def steps(page):
             page.select_option("#sized-by", "software")
-            page.wait_for_selector(".sized-says:has-text('software publishers')")
+            self.shown(page, "software")
             return page.evaluate("""() => { let [on, off] = [0, 0];
               const kept = sizedFiles.get('software');
               sizedFiles.get('ground').rings.forEach((rings, county) => {
@@ -336,13 +395,13 @@ class Trouble(Sized):
             page.select_option("#sized-by", "software")
             page.wait_for_selector(".sized-waits:has-text('Drawing')")
             page.select_option("#sized-by", "health")
-            page.wait_for_selector(".sized-says:has-text('hospitals')")
+            self.shown(page, "health")
             held[0].abort()
             page.wait_for_function("() => sizedFailed.has('software')")
             health = page.locator(".sized-area").count() > 50, page.locator(".sized-waits").count()
             page.unroute("**/static/jobs/software.json")
             page.select_option("#sized-by", "software")  # Picked again, it's asked for again.
-            page.wait_for_selector(".sized-says:has-text('software publishers')")
+            self.shown(page, "software")
             return health
         self.assertEqual(self.look(steps), (True, 0))
 

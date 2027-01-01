@@ -7659,6 +7659,7 @@ function paletteEntries() {
   }
   entries.push({ kind: "Section", label: "Where your prospects are best", where: "Prospects, Outlook", also: "heat map outlook pay by state moving relocate", go: () => { showTab("radar"); prospectView(ON_OUTLOOK); } });
   entries.push({ kind: "Section", label: "Map of your prospects", where: "Prospects, Map", also: "job locations", go: () => { showTab("radar"); prospectView("map"); } });
+  if (state.sized_map) entries.push({ kind: "Section", label: "Map sized by jobs", where: "Prospects, Map", also: "industry stretched experiment", go: () => { showTab("radar"); mapView = MAP_SIZED; prospectView("map"); } });
   const actions = [["add-open"], ["run-sweep", "Reads the job boards and checks mail"], ["run-claude", "Judges new postings and tailors the best"],
     ["update-open"], ["setup-open"]];
   for (const [id, where] of actions) {

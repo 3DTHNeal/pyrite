@@ -223,8 +223,8 @@ function mapPicture(map, towns, near, reach, width, height, shade, sized) {
   const dots = dotsFor(towns, lay.at).filter((dot) => inside([dot.x, dot.y], 4));
   const taken = [];  // The boxes words have been put in, so none is over another.
   const wide = (text) => text.length * 6.8;
-  const fits = (x, y, text) => {
-    const box = [x - 2, y - 11, x + wide(text) + 2, y + 4];
+  const fits = (x, y, text, lines = 1) => {
+    const box = [x - 2, y - 11, x + wide(text) + 2, y + 4 + 14 * (lines - 1)];
     if (box[0] < 0 || box[2] > width || box[1] < 0 || box[3] > height || taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
     taken.push(box);
     return true;
@@ -275,7 +275,7 @@ function mapPicture(map, towns, near, reach, width, height, shade, sized) {
     })];
   const drawn = new Set(dots.flatMap((dot) => [...dot.jobs]));
   const picture = svg("svg", { class: "map-picture", viewBox: `0 0 ${width} ${height}`, width, height, role: "img",
-    "aria-label": shade ? `A map of the United States, each state shaded ${{ now: "by how common this work is", later: "by how jobs in this work are expected to change", pay: "by what this work's pay there is worth where you live" }[outlookOver]}, with ${plural(drawn.size, "job")} of yours. The list beside it has every state.` : `${near ? `A map of about ${Math.round(reach)} miles round home` : `A map of the United States${sized ? `, each place sized by its jobs in ${sizedLabel().toLowerCase()}` : ""}`}, with ${plural(drawn.size, "job")} in ${plural(new Set(dots.flatMap((dot) => dot.towns.map((town) => town.name))).size, "town")}. The list beside it has every town.` },
+    "aria-label": shade ? `A map of the United States, each state shaded ${{ now: "by how common this work is", later: "by how jobs in this work are expected to change", pay: "by what this work's pay there is worth where you live" }[outlookOver]}, with ${plural(drawn.size, "job")} of yours. The list beside it has every state.` : `${near ? `A map of about ${Math.round(reach)} miles round home` : `A map of the United States${sized ? `, each place sized by its jobs in ${sizedLabel().toLowerCase()}, which the table under it lists` : ""}`}, with ${plural(drawn.size, "job")} in ${plural(new Set(dots.flatMap((dot) => dot.towns.map((town) => town.name))).size, "town")}. The list beside it has every town.` },
   hatch, ...states, shade ? svg("path", { class: "map-outline" }) : null, ...areas, ...numbers, ...names, ...marks, homeMark);
   return { picture, drawn };
 }

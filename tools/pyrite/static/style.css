@@ -32,7 +32,7 @@
   --shade-ink-5: #fffdf8;
   /* A city area on the map sized by jobs, by the part of the country it's in. Pale, so a brass or ringed dot and ink show on each. */
   --region-west: #c3ddd7;
-  --region-midwest: #ece0b4;
+  --region-midwest: #d0dfb9;
   --region-south: #ecccbf;
   --region-northeast: #d3d0e8;
   --good: #2a7440;
@@ -73,7 +73,7 @@
     --shade-ink-4: #1c160d;
     --shade-ink-5: #1c160d;
     --region-west: #24443f;
-    --region-midwest: #463d20;
+    --region-midwest: #36431f;
     --region-south: #523027;
     --region-northeast: #383556;
     --good: #6fc790;
@@ -478,6 +478,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .sized-pick { display: inline-flex; align-items: center; gap: 6px; }
 .sized-says { display: grid; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); font-size: 12px; }
 .sized-says summary { cursor: pointer; color: var(--accent-ink); width: fit-content; }
+.sized-key { display: flex; flex-wrap: wrap; gap: 4px 12px; list-style: none; margin: 0; padding: 0; }
+.sized-key li { display: inline-flex; align-items: center; gap: 5px; }
+.sized-swatch { width: 14px; height: 12px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--surface); forced-color-adjust: none; }
+.sized-swatch.west { background: var(--region-west); }
+.sized-swatch.midwest { background: var(--region-midwest); }
+.sized-swatch.south { background: var(--region-south); }
+.sized-swatch.northeast { background: var(--region-northeast); }
+.sized-about p { margin-top: 4px; }
+.sized-pressed { font-weight: 600; }
 .sized-waits { padding: 24px 12px; }
 .outlook-from { display: grid; gap: 4px; justify-items: start; margin-top: 10px; font-size: 12px; }
 @media (max-width: 900px) {
