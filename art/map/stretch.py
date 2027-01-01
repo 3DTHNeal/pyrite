@@ -45,8 +45,9 @@ UNIT = 1  # Kilometres to a step in the files.
 KEEP = 2.0  # A border may stray this many kilometres from the one it was made from.
 # Each industry's rows in County Business Patterns, which gives 2023 in the 2017 codes of NAICS, and what they're of. views/sizedmap.js names them.
 INDUSTRIES = {
-    "all": (("------",), "every employer but farms, railroads, households and most of government"),
-    "software": (("5112//", "5415//", "5182//"), "software publishers, computer systems design and web hosting"),
+    "all": (("------",), "employers of every kind but farms, railroads, households and most of government"),
+    "software": (("5112//", "5415//", "5182//", "51913/"),
+                 "software publishers, computer systems design, data processing and hosting, and websites and search"),
     "electronics": (("334///",), "makers of computers, chips, instruments and other electronics"),
     "manufacturing": (("31----",), "makers of anything, electronics among them"),
     "finance": (("52----",), "banks, insurers, brokers and funds"),
@@ -62,7 +63,7 @@ STATES = {
 }
 FAR = ("02", "15")  # Alaska and Hawaii, which the page draws to one side.
 # What a city area is called, where its first city isn't what people call it. By the Bureau's number for it.
-CALLED = {"488": "San Francisco Bay Area", "548": "Washington and Baltimore", "450": "Raleigh and Durham", "147": "Boise", "384": "Norfolk"}
+CALLED = {"488": "San Francisco Bay Area", "548": "Washington and Baltimore", "450": "Raleigh and Durham", "147": "Boise", "545": "Virginia Beach and Norfolk"}
 
 
 def albers(points: np.ndarray) -> np.ndarray:
@@ -324,7 +325,7 @@ def main(folder: Path) -> None:
                      "rings": rings, "runs": [steps(run, points) for run in runs]})
     for one, (_, counts) in INDUSTRIES.items():
         write(one, {"counts": counts, "total": country[one], "least": AREA_LEAST, "land": FLOOR, "jobs": [by_county[one].get(code, 0) for code in codes],
-                    "far": {STATES[code]: sum(jobs for county, jobs in by_county[one].items() if county[:2] == code) for code in FAR},
+                    "far": {STATES[code]: by_state[one].get(code, 0) for code in FAR},
                     "runs": [steps(run, places[one]) for run in runs]})
 
 

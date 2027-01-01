@@ -1,0 +1,11 @@
+### 2027-01-01 a limit never run over the whole list
+
+- **Symptom:** in review, every San Francisco job fell off the map sized by jobs, under "outside the states". The Census Bureau's point for the city is at sea, 30 km from the shore, and a town counted as on the shore only within 25.
+- **Cause:** the 25 km was chosen by eye and tried on a handful of towns. Run over all 31,519, it would have shown the one that failed.
+- **Rule:** "Measure a filter before keeping it" covers it: a distance that leaves a place out is a filter.
+
+### 2027-01-01 words about figures written from memory of them
+
+- **Symptom:** the map's note called its table "the largest places" when larger ones weren't in it, said the sizes were within a tenth when only the city areas' were, and gave Alaska's and Hawaii's jobs without the counties that aren't published.
+- **Cause:** the words were written from what the figures were meant to be, and the test held the words, not what they claim.
+- **Rule:** "Generated figures" covers it, if a sentence that says how good a figure is counts as one.

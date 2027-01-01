@@ -147,6 +147,14 @@ class Area(WithPlaces):
         self.assertEqual(self.kind("Middleton, WI", places=["Madison, WI"]), "local")
         self.assertEqual(self.kind("Naperville, IL", places=["Chicago, IL"]), "out")
 
+    def test_san_francisco_is_on_land_wherever_the_list_puts_it(self):
+        # As the 2024 and 2025 lists have it, out by the Farallon Islands.
+        (self.folder / "places.tsv").write_text(PLACES + "CA\tSan Francisco city\t37.72724\t-123.03223\t46.9\nCA\tOakland city\t37.76980\t-122.22560\t55.9\n", encoding="utf-8")
+        found = nearby.points("San Francisco", "CA")[0]
+        self.assertLess(nearby.miles(found, (37.7793, -122.4193)), 1)
+        self.assertEqual(nearby.town_shown("CA", found), "San Francisco, CA")
+        self.assertEqual(self.kind("Oakland, CA", places=["San Francisco, CA"]), "local")
+
     def test_the_land_is_kept_when_the_list_has_it(self):
         row = {"USPS": "WI", "NAME": "Madison city", "INTPTLAT": "43.0878", "INTPTLONG": "-89.4301"}
         self.assertEqual(nearby._trim("place", [{**row, "ALAND_SQMI": "79.6"}]), ["WI\tMadison city\t43.08780\t-89.43010\t79.60"])

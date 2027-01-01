@@ -18,11 +18,12 @@ const SIZED_REGIONS = { west: "AK AZ CA CO HI ID MT NM NV OR UT WA WY", midwest:
 const sizedRegion = (abbr) => Object.keys(SIZED_REGIONS).find((region) => SIZED_REGIONS[region].includes(abbr)) || "south";
 
 const sizedFiles = new Map();  // The borders as they are ("ground") and each industry's, once they've come.
-let sizedAsked = null;  // The request for the ones that are out.
-let sizedFailed = false;
+const sizedAsked = new Set();  // The ones asked for and not here yet.
+const sizedFailed = new Set();  // And the ones that didn't come.
 let sizedLay = null;  // Where a point is put on the last one drawn.
 let sizedDrawn = { key: "" };  // The land as last drawn, which a change of filter or a pick leaves as it is.
 
+let sizedOpened = false;  // Whether the table of figures is open, kept while another industry's file comes.
 let sizedBy = "";  // The industry picked, for a look from To do, whose own picks aren't kept (radarKeep).
 
 const sizedOn = () => Boolean(state && state.sized_map) && mapView === MAP_SIZED;
@@ -44,24 +45,26 @@ function sizedRead(held) {
   return held;
 }
 
-async function sizedFetch(names) {
+async function sizedFetch(name) {
+  sizedAsked.add(name);
   try {
-    await Promise.all(names.map(async (name) => {
-      const answer = await fetch(`/static/jobs/${name}.json`);
-      if (!answer.ok) throw new Error(String(answer.status));
-      sizedFiles.set(name, sizedRead(await answer.json()));
-    }));
+    const answer = await fetch(`/static/jobs/${name}.json`);
+    if (!answer.ok) throw new Error(String(answer.status));
+    sizedFiles.set(name, sizedRead(await answer.json()));
   } catch (err) {
-    sizedFailed = true;
+    sizedFailed.add(name);
   }
-  sizedAsked = null;
-  renderRadar();
+  sizedAsked.delete(name);
+  // One that comes after another was picked changes nothing on the page.
+  if (sizedOn() && sizedNeeds().includes(name)) renderRadar();
 }
 
-// Whether both files are here. If not, they're asked for, and the page is drawn again once they come.
+const sizedNeeds = () => ["ground", sizedIndustry()];
+
+// Whether both files are here. Each that isn't is asked for, and the page is drawn again once it comes.
 function sizedReady() {
-  const missing = ["ground", sizedIndustry()].filter((name) => !sizedFiles.has(name));
-  if (missing.length && !sizedFailed) sizedAsked = sizedAsked || sizedFetch(missing);
+  const missing = sizedNeeds().filter((name) => !sizedFiles.has(name));
+  missing.filter((name) => !sizedAsked.has(name) && !sizedFailed.has(name)).forEach(sizedFetch);
   return !missing.length;
 }
 
@@ -109,8 +112,10 @@ function sizedInto(ring, [x, y]) {
     const [x2, y2] = ring[(n + 1) % ring.length];
     return (y1 > line) !== (y2 > line) ? [x1 + (line - y1) / (y2 - y1) * (x2 - x1)] : [];
   }).sort((a, b) => a - b);
-  const middles = cuts.flatMap((cut, n) => (n % 2 ? [(cuts[n - 1] + cut) / 2] : []));
-  return middles.length ? [middles.sort((a, b) => Math.abs(a - x) - Math.abs(b - x))[0], line] : ring[0];
+  const spans = cuts.flatMap((cut, n) => (n % 2 ? [{ wide: cut - cuts[n - 1], middle: (cuts[n - 1] + cut) / 2 }] : []));
+  const room = spans.filter((span) => span.wide > 1);  // A sliver's middle is as good as on its edge.
+  const near = (room.length ? room : spans).sort((a, b) => Math.abs(a.middle - x) - Math.abs(b.middle - x))[0];
+  return near ? [near.middle, line] : ring[0];
 }
 
 // Where a point of the real map, in the files' units, is on a stretched one. Null for one that's in no county or near one.
@@ -172,6 +177,10 @@ function sizedPlaces(held) {
   // A state none of whose land is another place's is itself, not the rest of itself.
   const shared = new Set(ground.area.flatMap((_, county) => (typeof held.of[county] === "number" ? [ground.states[county]] : [])));
   places.forEach((place) => { if (!place.own && !shared.has(place.abbr)) place.name = state.states[place.abbr] || place.abbr; });
+  // Two cities of a name say which state each is in.
+  const own = [...places.values()].filter((place) => place.own);
+  const named = own.map((place) => place.name);
+  own.forEach((place) => { if (named.filter((name) => name === place.name).length > 1) place.name += `, ${place.abbr}`; });
   held.placed = placed;
   held.places = [...places.values()].sort((a, b) => b.jobs - a.jobs);
   return held.places;
@@ -224,12 +233,14 @@ function sizedGround(width, height) {
     box.bottom = Math.max(box.bottom, y);
   }));
   const { far, bottom } = sizedFar(held, box, SIZED_LEAST * (box.right - box.left) / width);
-  const room = 16;  // Under it too, for the two states' names.
-  const scale = Math.min((width - 2 * room) / (box.right - box.left), (height - 2 * room) / (bottom - box.top));
-  const put = ([x, y]) => [width / 2 + (x - (box.left + box.right) / 2) * scale, height / 2 + (y - (box.top + bottom) / 2) * scale];
+  const room = 14;
+  const under = 30;  // For Alaska's and Hawaii's names.
+  const scale = Math.min((width - 2 * room) / (box.right - box.left), (height - room - under) / (bottom - box.top));
+  const put = ([x, y]) => [width / 2 + (x - (box.left + box.right) / 2) * scale, (height + room - under) / 2 + (y - (box.top + bottom) / 2) * scale];
   const line = (points, end = "") => `M${points.map((point) => put(point).map((n) => n.toFixed(1)).join(",")).join("L")}${end}`;
-  const shape = (cls, name, jobs, d) => svg("path", { class: cls, "data-area": name, d },
-    svg("title", {}, document.createTextNode(`${name}: ${plural(jobs, "job").replace(String(jobs), jobs.toLocaleString("en-US"))}, ${sizedShare(jobs, held)} of the country's`)));
+  // The rest of a state has more than this, since some counties' jobs aren't published. Alaska's and Hawaii's are the whole state's.
+  const shape = (cls, name, jobs, d) => svg("path", { class: cls, "data-area": name, d }, svg("title", {}, document.createTextNode(cls === "sized-rest"
+    ? `${name}: ${jobs.toLocaleString("en-US")} jobs in the counties with a figure` : `${name}: ${jobs.toLocaleString("en-US")} jobs, ${sizedShare(jobs, held)} of the country's`)));
   const land = places.map((place) => shape(place.own ? `sized-area ${sizedRegion(place.abbr)}` : "sized-rest", place.name, place.jobs,
     place.counties.flatMap((county) => sizedRings(held, county).map((ring) => line(ring, "Z"))).join("")));
   const farPut = (one, [x, y]) => put([x * one.grown + one.dx, y * one.grown + one.dy]);
@@ -255,7 +266,7 @@ function sizedGround(width, height) {
     const [x, y] = put([place.sum[1] / place.sum[0], place.sum[2] / place.sum[0]]);
     const reach = Math.sqrt(place.sum[0]) * scale / 3;
     return { name: place.name, jobs: place.jobs, spots: [[0, 0], [0, -reach], [0, reach], [-reach, 0], [reach, 0]].map(([dx, dy]) => [x + dx, y + dy]) };
-  }), ...far.map((one, n) => ({ name: one.name, jobs: 0, spots: [[farPut(one, [(Math.min(...one.rings.flat().map((p) => p[0])) + Math.max(...one.rings.flat().map((p) => p[0]))) / 2, 0])[0] + n * 14, height - 14]] }))]
+  }), ...far.map((one, n) => ({ name: one.name, jobs: 0, spots: [[farPut(one, [(Math.min(...one.rings.flat().map((p) => p[0])) + Math.max(...one.rings.flat().map((p) => p[0]))) / 2, 0])[0] + n * 14, farPut(one, [0, Math.max(...one.rings.flat().map((p) => p[1]))])[1] + 14]] }))]
     .map(({ name, jobs, spots }) => {
       const spot = spots.find(([x, y]) => fits(x - wide(name) / 2, y + 4, name));
       if (!spot) return null;
@@ -278,16 +289,17 @@ function sizedPicker() {
   pick.addEventListener("change", () => {
     sizedBy = pick.value;
     radarKeep({ sizedBy });
-    sizedFailed = false;
+    sizedFailed.clear();
     renderRadar();
   });
   return h("label", { class: "sized-pick" }, "Jobs in ", pick);
 }
 
 // In place of the picture until the files come, or when they don't.
-function sizedWaits() {
-  return h("p", { class: "map-none sized-waits" }, sizedFailed ? "The map sized by jobs didn't load. " : "Drawing the map.",
-    sizedFailed ? h("button", { class: "btn small", type: "button", onclick: () => { sizedFailed = false; renderRadar(); } }, "Try again") : null);
+function sizedWaits(height) {
+  const failed = sizedNeeds().some((name) => sizedFailed.has(name));
+  return h("p", { class: "map-none sized-waits", style: `min-height: ${height}px` }, failed ? "The map sized by jobs didn't load. " : "Drawing the map.",
+    failed ? h("button", { class: "btn small", type: "button", onclick: () => { sizedFailed.clear(); renderRadar(); } }, "Try again") : null);
 }
 
 // What the picture can't say of itself: what size is, what it isn't, and what's left out.
@@ -297,14 +309,14 @@ function sizedSays(opened) {
   const missing = held.total - held.placed - Object.values(held.far).reduce((sum, jobs) => sum + jobs, 0);
   const count = (n) => n.toLocaleString("en-US");
   const areas = sizedPlaces(held).filter((place) => place.own);
-  const places = h("details", { class: "sized-places" }, h("summary", {}, `The ${areas.length} largest places, in figures`),
-    h("div", { class: "table-wrap" }, h("table", { class: "grid" }, h("thead", {}, h("tr", {}, ["Place", "Jobs", "Of the country's"].map((name) => h("th", { scope: "col" }, name)))),
+  const places = h("details", { class: "sized-places" }, h("summary", {}, `The ${areas.length} largest city areas, in figures`),
+    h("div", { class: "table-wrap" }, h("table", { class: "grid" }, h("thead", {}, h("tr", {}, ["City area", "Jobs", "Of the country's"].map((name) => h("th", { scope: "col" }, name)))),
       h("tbody", {}, areas.map((place) => h("tr", {}, h("td", {}, place.name), h("td", {}, count(place.jobs)), h("td", {}, sizedShare(place.jobs, held))))))));
   places.open = opened;
   return h("div", { class: "sized-says" },
-    h("p", {}, `An experiment. Each place is sized by how many people worked there in ${ground.year}, not by openings. That's ${held.counts}. `,
-      `Neighbors stay neighbors, but distances mean nothing here. Land with few jobs shares ${Math.round(100 * held.land)}% of the picture, so it's small rather than gone.`),
-    h("p", { class: "muted" }, `Not in any size: ${count(missing)} jobs (${Math.round(100 * missing / held.total)}%) whose county isn't published, and anyone who works for themselves. Places are within about a tenth of their true size, and Alaska and Hawaii are drawn large enough to see. From `,
+    h("p", {}, `An experiment. Each place is sized by the jobs people had there in March ${ground.year}, not by openings. That's everyone at ${held.counts}. `,
+      `A city is its whole commuting region, which can cross into other states. Neighbors stay neighbors, but distances mean nothing here. Land by itself gets ${Math.round(100 * held.land)}% of the picture, so that where there are few jobs is small rather than gone.`),
+    h("p", { class: "muted" }, `Not in any size: ${count(missing)} jobs (${Math.round(100 * missing / held.total)}%) whose county isn't published, and anyone who works for themselves. City areas are within about a tenth of their true size, and Alaska and Hawaii are never drawn too small to see. From `,
       h("a", { href: SIZED_SOURCE, target: "_blank", rel: "noopener noreferrer" }, `the Census Bureau's County Business Patterns, ${ground.year}`), ". It comes with Pyrite, so nothing is looked up."),
     places);
 }

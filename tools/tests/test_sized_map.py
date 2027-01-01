@@ -74,7 +74,7 @@ class Files(unittest.TestCase):
                 self.assertLessEqual(placed, held["total"])
                 self.assertGreater(placed, .9 * held["total"])
         # From the Bureau's own table for the country, so a wrong code or a column read twice shows.
-        self.assertEqual((self.held["all"]["total"], self.held["software"]["total"], self.held["electronics"]["total"]), (139831742, 3691340, 815444))
+        self.assertEqual((self.held["all"]["total"], self.held["software"]["total"], self.held["electronics"]["total"]), (139831742, 4060660, 815444))
 
     def test_each_place_is_as_large_as_its_jobs_say(self):
         land = self.sizes(self.ground)
@@ -188,7 +188,7 @@ class Picture(Sized):
         says = self.sized(lambda page: " ".join(page.inner_text(".sized-says").split()))
         held = read("all")
         missing = held["total"] - sum(held["jobs"]) - sum(held["far"].values())
-        for words in ("worked there in 2023, not by openings", "distances mean nothing", "8% of the picture", f"{missing:,} jobs ({missing / held['total']:.0%})", "County Business Patterns"):
+        for words in ("jobs people had there in March 2023, not by openings", "whole commuting region", "distances mean nothing", "8% of the picture", f"{missing:,} jobs ({missing / held['total']:.0%})", "County Business Patterns"):
             self.assertIn(words, says)
 
     def test_the_places_are_listed_in_words_with_their_figures(self):
@@ -209,6 +209,76 @@ class Picture(Sized):
             return page.get_attribute(SIZED, "aria-pressed"), sorted(page.evaluate(TOWNS))
         self.assertEqual(self.sized(steps), ("true", ["Boise City, ID", "Chicago, IL", "New York, NY"]))
 
+    def test_a_town_on_the_shore_is_on_the_nearest_land(self):
+        """San Francisco, where nearby.py puts it, and towns whose points the smoothed shore leaves in the water."""
+        def steps(page):
+            return page.evaluate("""() => [[37.7749, -122.4194], [42.2870, -70.8774], [24.5548, -81.8021], [41.2835, -70.0995]].map((point) => {
+              const [x, y] = sizedLay.at(point);
+              const at = Object.assign(document.querySelector('.map-picture').createSVGPoint(), { x, y });
+              const on = [...document.querySelectorAll('.sized-area, .sized-rest')].find((land) => land.isPointInFill(at) || land.isPointInStroke(at));
+              return on ? on.dataset.area : `${x}, ${y}`; })""")
+        found = self.sized(steps)
+        self.assertEqual(found[:2], ["San Francisco Bay Area", "Boston"])
+        self.assertEqual([each for each in found[2:] if each.startswith("-10000")], [])
+
+    def test_each_place_says_its_own_figure_and_wears_its_regions_colour(self):
+        def steps(page):
+            return page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.sized-area, .sized-rest, .sized-far')].map((land) =>
+              [land.dataset.area, [land.querySelector('title').textContent, getComputedStyle(land).fill]]))""")
+        land, held = self.sized(steps), read("all")
+        for name, abbr in (("Alaska", "AK"), ("Hawaii", "HI")):  # The whole state's, from the state's own row: a county left out is in it.
+            self.assertEqual(land[name][0], f"{name}: {held['far'][abbr]:,} jobs, {held['far'][abbr] / held['total']:.1%} of the country's")
+        self.assertEqual(held["far"], {"AK": 263691, "HI": 520043})
+        self.assertIn("The rest of Texas", land)
+        ground = read("ground")
+        area = [name for name, _ in ground["areas"]]
+        own = {n for n in range(len(area)) if sum(jobs for jobs, at in zip(held["jobs"], ground["area"], strict=True) if at == n) >= held["least"] * sum(held["jobs"])}
+        rest = sum(jobs for jobs, at, state in zip(held["jobs"], ground["area"], ground["states"], strict=True) if state == "TX" and at not in own)
+        self.assertEqual(land["The rest of Texas"][0], f"The rest of Texas: {rest:,} jobs in the counties with a figure")
+        self.assertEqual(len({land[name][1] for name in ("Seattle", "Chicago", "Dallas", "Boston", "The rest of Texas")}), 5)
+        self.assertEqual(land["Seattle"][1], land["Los Angeles"][1])
+        self.assertTrue({"Portland, OR", "Portland, ME"} <= set(land), "Two cities of a name say which is which.")
+
+    def test_the_table_and_the_list_of_the_rest_stay_open_through_another_industry(self):
+        def steps(page):
+            page.click(".sized-places summary")
+            page.click(".map-rest summary")
+            page.evaluate("renderRadar()")
+            again = page.locator(".sized-places[open]").count(), page.locator(".map-rest[open]").count()
+            tall = page.locator(".map-picture").bounding_box()["height"]
+            waiting = []
+            page.route("**/static/jobs/software.json", lambda route: waiting.append(route))
+            page.select_option("#sized-by", "software")
+            page.wait_for_selector(".sized-waits")
+            during = page.locator(".map-rest[open]").count(), page.evaluate(REST), page.locator(".map-frame").bounding_box()["height"] >= tall
+            while not waiting:
+                page.wait_for_timeout(20)
+            waiting[0].continue_()
+            page.wait_for_selector(".sized-area")
+            return again, during, (page.locator(".sized-places[open]").count(), page.locator(".map-rest[open]").count())
+        again, during, after = self.sized(steps)
+        self.assertEqual((again, after), ((1, 1), (1, 1)))
+        self.assertEqual(during, (1, "3 not on the map: 1 remote, 1 with no clear place, 1 in a town Pyrite couldn't find", True))
+
+    def test_an_industry_picked_in_a_look_from_to_do_goes_with_the_look(self):
+        def steps(page):
+            page.select_option("#sized-by", "finance")
+            page.wait_for_selector(".sized-says:has-text('insurers')")
+            page.evaluate("showProspects(Object.keys(RADAR_SHOWS)[0])")
+            page.click("#radar-views button:text-is('Map')")
+            page.select_option("#sized-by", "health")
+            page.wait_for_selector(".sized-says:has-text('hospitals')")
+            page.evaluate("backToYourFilters()")
+            page.wait_for_selector(".sized-says:has-text('insurers')")
+            return page.input_value("#sized-by")
+        self.assertEqual(self.sized(steps), "finance")
+
+    def test_turned_off_while_on_it_the_real_map_is_back(self):
+        def steps(page):
+            page.evaluate("() => { state.sized_map = false; renderRadar(); }")
+            return page.locator(SIZED).count(), page.locator(".map-state").count(), page.locator(".sized-area, #sized-by").count()
+        self.assertEqual(self.sized(steps), (0, 51, 0))
+
     def test_alaska_and_hawaii_are_beside_it_and_the_sea_is_nowhere(self):
         def steps(page):
             return page.evaluate("""() => { const at = sizedLay.at;
@@ -227,9 +297,11 @@ class Picture(Sized):
               sizedFiles.get('ground').rings.forEach((rings, county) => {
                 const shape = sizedRings(sizedFiles.get('ground'), county);
                 const middle = [0, 1].map((axis) => shape[0].reduce((sum, point) => sum + point[axis], 0) / shape[0].length);
-                if (!sizedWithin(shape, middle)) return;
+                if (!sizedWithin([shape[0]], middle) || !sizedWithin(shape, middle)) return;
                 const bent = sizedRings(kept, county);
-                if (sizedWithin(bent, sizedMove(kept, middle))) on += 1;
+                const [x, y] = sizedMove(kept, middle);
+                // In it, or on it where it's a sliver, which is a fraction of a pixel wide.
+                if (sizedWithin([bent[0]], [x, y]) || bent[0].some((point) => Math.hypot(point[0] - x, point[1] - y) < 5)) on += 1;
                 else if (Math.abs(sizedArea(bent)) > 400) off += 1;
               });
               return [on, off]; }""")
@@ -254,6 +326,25 @@ class Trouble(Sized):
         said, towns, states, sized = self.look(steps)
         self.assertIn("didn't load", said)
         self.assertEqual((towns, states, sized), (5, 51, 0))
+
+    def test_one_industry_late_or_lost_holds_up_no_other(self):
+        def steps(page):
+            held = []
+            page.route("**/static/jobs/software.json", lambda route: held.append(route))
+            page.click(SIZED)
+            page.wait_for_selector(".sized-area")
+            page.select_option("#sized-by", "software")
+            page.wait_for_selector(".sized-waits:has-text('Drawing')")
+            page.select_option("#sized-by", "health")
+            page.wait_for_selector(".sized-says:has-text('hospitals')")
+            held[0].abort()
+            page.wait_for_function("() => sizedFailed.has('software')")
+            health = page.locator(".sized-area").count() > 50, page.locator(".sized-waits").count()
+            page.unroute("**/static/jobs/software.json")
+            page.select_option("#sized-by", "software")  # Picked again, it's asked for again.
+            page.wait_for_selector(".sized-says:has-text('software publishers')")
+            return health
+        self.assertEqual(self.look(steps), (True, 0))
 
     def test_it_fits_a_phone_in_light_and_dark(self):
         def steps(page):

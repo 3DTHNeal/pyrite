@@ -79,6 +79,7 @@ function restoreProspects() {
   prospectsAside = null;
   prospectsOn = ["map", ON_OUTLOOK].includes(kept.view) ? kept.view : "list";
   outlookOver = ["later", "pay"].includes(kept.shade) ? kept.shade : "now";
+  sizedBy = "";
   fillLimitBoxes();
 }
 

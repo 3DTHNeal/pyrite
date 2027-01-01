@@ -431,20 +431,18 @@ function renderProspectMap(groups, why, shared) {
     return;
   }
   const shade = ahead ? outlookShade() : null;
-  const placesOpen = Boolean(box.querySelector(".sized-places[open]"));
+  const placesOpen = box.querySelector(".sized-places") ? Boolean(box.querySelector(".sized-places[open]")) : sizedOpened;
+  sizedOpened = placesOpen;
   fill(box, bar, h("div", { class: "map-body" }, frame, side), ahead ? outlookSources() : null);
   const width = Math.max(240, Math.floor(frame.clientWidth));
   const height = Math.round(Math.min(near ? width * 0.8 : width * 0.62, Math.max(280, window.innerHeight - 340)));
   side.style.setProperty("--map-height", `${height + 2}px`);
-  if (bySize && !sizedReady()) {
-    frame.append(sizedWaits());
-    return;
-  }
-  const { picture, drawn } = mapPicture(map, towns, near, near ? nearMiles(map) : 0, width, height, shade, bySize ? sizedGround(width, height) : null);
+  const waiting = bySize && !sizedReady();
+  const { picture, drawn } = waiting ? { picture: sizedWaits(height), drawn: null } : mapPicture(map, towns, near, near ? nearMiles(map) : 0, width, height, shade, bySize ? sizedGround(width, height) : null);
   frame.append(picture);
   if (shade) outlookPoint("");
-  frame.append(shade ? outlookLegend() : bySize ? sizedSays(placesOpen) : "", mapFailed ? h("p", { class: "muted" }, bySize ? "Alaska and Hawaii didn't load. Reload the page to try again." : "The states' outlines didn't load. Reload the page to try again.") : "");
-  const rest = mapRest(jobs, drawn, near);
+  frame.append(shade ? outlookLegend() : bySize && !waiting ? sizedSays(placesOpen) : "", mapFailed ? h("p", { class: "muted" }, bySize ? "Alaska and Hawaii didn't load. Reload the page to try again." : "The states' outlines didn't load. Reload the page to try again.") : "");
+  const rest = mapRest(jobs, drawn || new Set(jobs.filter((job) => townsOf(job).length)), near);  // What it will be, until it's drawn.
   if (rest) {
     rest.open = opened;
     box.append(rest);
