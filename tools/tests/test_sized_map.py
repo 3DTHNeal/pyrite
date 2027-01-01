@@ -307,11 +307,10 @@ class Picture(Sized):
             tall = page.locator(".map-picture").bounding_box()["height"]
             waiting = []
             page.route("**/static/jobs/software.json", lambda route: waiting.append(route))
-            page.select_option("#sized-by", "software")
+            with page.expect_request("**/static/jobs/software.json"):
+                page.select_option("#sized-by", "software")
             page.wait_for_selector(".sized-waits")
             during = page.locator(".map-rest[open]").count(), page.evaluate(REST), page.locator(".map-frame").bounding_box()["height"] >= tall
-            while not waiting:
-                page.wait_for_timeout(20)
             waiting[0].continue_()
             page.wait_for_selector(".sized-area")
             return again, during, (page.locator(".sized-places[open]").count(), page.locator(".map-rest[open]").count())
