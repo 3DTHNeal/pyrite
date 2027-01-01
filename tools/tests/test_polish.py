@@ -145,8 +145,9 @@ class PanelWords204(Dashboard):
 
 
     def test_a_possible_replys_date_is_local_and_the_rest_stays_as_stored(self):
-        # This year's, so the date is written without one, as every other date this year is.
-        stored = f"From Pat <pat@example.com> | Subject: Next steps | Date: {date.today().year}-12-08 10:18 UTC"
+        # This year's, so the date is written without one, as every other date this year is. The browser says which year it
+        # is, since for the first hours of January 1 it's still last year in Chicago.
+        stored = f"From Pat <pat@example.com> | Subject: Next steps | Date: {self.js('() => new Date().getFullYear()')}-12-08 10:18 UTC"
         self.assertEqual(self.js("(line) => replyDetailShown(line)", stored),
                          "From Pat <pat@example.com> | Subject: Next steps | Date: Dec 8, 4:18 AM")
         # Anything else is shown as it came.
