@@ -43,6 +43,19 @@ Claude reads a posting when a run gets to it, and it leaves Prospects then, so *
 
 Near home and Whole country ask nothing of any other site. The outlines of the states come with Pyrite, and the towns are on the Census Bureau's list it already keeps to measure miles ([Miles from home](#miles-from-home)).
 
+#### Sized by jobs: an experiment
+
+Turn on **Map sized by jobs** under **Settings › Dashboard › Experiments**, and the map offers **Sized by jobs** beside Whole country. It stretches the country so that a place is as large as the jobs there, in all industries or in one you pick under **Size places by**: a city full of software jobs is large for Software, and land with few jobs shrinks. Your prospects are on it as they are on the real map, each in the place it's in, and the list, the filters and **Jobs in hand too** work the same: picking an industry sizes the land and hides no prospect. Press a place for its figure.
+
+Size is the jobs people had there in March 2023, from the Census Bureau's County Business Patterns. It isn't openings, and a large place can have none for you. Four more things to know:
+
+- A city is its whole commuting region, the Census Bureau's combined area, which can cross into other states: New York takes in parts of New Jersey, Connecticut and Pennsylvania.
+- It counts everyone at an employer in the industry, whatever they do, and nobody who does that work for an employer in another one. People who work for themselves and most of government aren't counted.
+- Some jobs have no county published, so no place is sized by them. **What's counted, and what isn't**, under the map, says how many.
+- Neighbors stay neighbors, but distances mean nothing. Land by itself gets 8% of the picture, so that the borders stay joined where there are few jobs.
+
+The list under the map of **the largest city areas, in figures** gives each one's jobs. The figures come with Pyrite, so nothing is looked up.
+
 #### Outlook: where your prospects are best
 
 **Outlook**, beside List and Map, shades each state by one occupation, with your own jobs on top. It asks first which occupation is yours: it offers the ones your roles and the jobs you have in hand are counted under, and a search finds the rest. Pick up to three, and a box switches between them. They're kept as `occupations` under `[market]`, and **Change** adds and removes them. **Go to** finds it too, as "Where your prospects are best".

@@ -290,6 +290,16 @@ def _stamp(kind: str) -> FileStamp:
     return found
 
 
+# The Bureau's point for San Francisco is out at sea by the Farallon Islands, which are part of the city, 30 miles from its
+# streets. It's the one place whose point is that far from it, so it's put downtown as the list is read.
+_MISPLACED = {("CA", "San Francisco city"): (37.7749, -122.4194)}
+
+
+def _point(parts: list[str]) -> tuple[float, float]:
+    """The point of a place on the kept list, from its line's fields."""
+    return _MISPLACED.get((parts[0], parts[1])) or (float(parts[2]), float(parts[3]))
+
+
 @lru_cache(maxsize=2)
 def _places(stamp: FileStamp) -> dict[tuple[str, str], list[tuple[float, float]]]:
     """Every place's point, by its state and each way its name may be written."""
@@ -301,7 +311,7 @@ def _places(stamp: FileStamp) -> dict[tuple[str, str], list[tuple[float, float]]
             parts = line.rstrip("\n").split("\t")
             if len(parts) not in (4, 5) or line.startswith("#"):
                 continue
-            point = (float(parts[2]), float(parts[3]))
+            point = _point(parts)
             for name in names(parts[1]):
                 found.setdefault((parts[0], name), []).append(point)
     return found
@@ -318,7 +328,7 @@ def _edges(stamp: FileStamp) -> dict[tuple[float, float], float]:
         for line in handle:
             parts = line.rstrip("\n").split("\t")
             if len(parts) == 5 and not line.startswith("#"):
-                found[(float(parts[2]), float(parts[3]))] = min(math.sqrt(float(parts[4]) / math.pi), MAX_EDGE)
+                found[_point(parts)] = min(math.sqrt(float(parts[4]) / math.pi), MAX_EDGE)
     return found
 
 
@@ -334,7 +344,7 @@ def _towns(stamp: FileStamp) -> list[tuple[str, str, float, float]]:
             if len(parts) in (4, 5) and not line.startswith("#"):
                 bare = re.sub(r"\s+\(balance\)$", "", parts[1])
                 bare = _KIND_SHOWN.sub("", bare) or bare
-                found.append((parts[0], bare, float(parts[2]), float(parts[3])))
+                found.append((parts[0], bare, *_point(parts)))
     return found
 
 

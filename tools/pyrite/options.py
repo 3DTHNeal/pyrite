@@ -198,6 +198,12 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                      "When GitHub has one, the dashboard updates and restarts itself, once no run is going. Off, "
                      "Update available waits for you to click it. Only while Pyrite asks GitHub.", default=False),
           )},
+         {"title": "Experiments", "hint": "Things being tried out, off until you turn them on. One may change or go.",
+          "fields": (
+              _field("dashboard.sized_map", "switch", "Map sized by jobs",
+                     "Adds Sized by jobs to the map on Prospects: the country stretched so that a place is as large as the "
+                     "jobs there in an industry you pick, with your prospects on it.", default=False),
+          )},
      ),
      "notes": ("The port, and the extra names the dashboard answers to, can only be changed under [dashboard] in "
                "profile/search.toml.",)},
