@@ -21,6 +21,15 @@
   --bar: #a8862f;
   --bar-hi: #d6b452;
   --info: #2d6670;
+  /* A state's shade on the Outlook map, from the least to the most, and the ink of its number. Steel, so brass shows on it. */
+  --shade-1: #e0e7ec;
+  --shade-2: #c6d3dd;
+  --shade-3: #a3b8c8;
+  --shade-4: #7b98af;
+  --shade-5: #47677f;
+  --shade-ink: #1c160d;
+  --shade-ink-4: #1c160d;
+  --shade-ink-5: #fffdf8;
   --good: #2a7440;
   --warn: #9a5200;
   --bad: #b23a2c;
@@ -50,6 +59,14 @@
     --bar: #c9a94a;
     --bar-hi: #f0dc93;
     --info: #7fb6b4;
+    --shade-1: #1f262b;
+    --shade-2: #32414c;
+    --shade-3: #4a6273;
+    --shade-4: #7894a8;
+    --shade-5: #b3cbdb;
+    --shade-ink: #f3eee3;
+    --shade-ink-4: #1c160d;
+    --shade-ink-5: #1c160d;
     --good: #6fc790;
     --warn: #efa04a;
     --bad: #f28b7b;
@@ -387,10 +404,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .map-dot circle.map-press { fill: transparent; stroke: none; }
 .map-dot:hover circle:not(.map-press), .map-dot.on circle:not(.map-press) { stroke: var(--ink); stroke-width: 3; }
 .map-side { max-height: var(--map-height, 68vh); overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 10px 12px; font-size: 13px; }
+.map-side { scroll-margin-top: 72px; }
 .map-side h3 { font-size: 14px; margin: 2px 0 6px; }
 .map-back { margin-bottom: 8px; }
 .map-towns, .map-jobs { list-style: none; margin: 0; padding: 0; }
 .map-town-row { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 5px 6px; border: 0; border-radius: 4px; background: none; text-align: left; cursor: pointer; }
+.map-town-row > span:not(.count, .shade) { color: var(--accent-ink); }
 .map-town-row:hover { background: var(--surface-2); }
 .map-town-row .count { font: 600 12px var(--mono); color: var(--ink-3); }
 .map-jobs li { display: grid; gap: 3px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; justify-items: start; }
@@ -398,6 +417,42 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .map-rest ul { margin-top: 6px; }
 .map-cut { margin: 8px 0 0; }
 .map-none { padding: 24px 0; color: var(--ink-2); }
+/* The outlook: each state in one of five shades, hatched where there's no figure to go by, and its number for the shade. */
+.map-state.shaded { cursor: pointer; stroke: var(--surface); }
+.s1 { --shade: var(--shade-1); --on-shade: var(--shade-ink); }
+.s2 { --shade: var(--shade-2); --on-shade: var(--shade-ink); }
+.s3 { --shade: var(--shade-3); --on-shade: var(--shade-ink); }
+.s4 { --shade: var(--shade-4); --on-shade: var(--shade-ink-4); }
+.s5 { --shade: var(--shade-5); --on-shade: var(--shade-ink-5); }
+.map-state.shaded:not(.s0) { fill: var(--shade); }
+.map-state.shaded.s0 { fill: url(#map-hatch); }
+.map-hatch-under { fill: var(--surface); }
+.map-hatch-line { fill: var(--line-strong); }
+.map-outline { fill: none; stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; pointer-events: none; }
+.map-picture .map-band { fill: var(--on-shade); font-size: 11px; font-weight: 500; pointer-events: none; }
+.shade { display: inline-grid; place-items: center; flex: none; width: 18px; height: 16px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--shade); color: var(--on-shade); font: 500 11px/1 var(--sans); }
+.shade.s0 { background: repeating-linear-gradient(135deg, var(--surface) 0 3px, var(--line-strong) 3px 4.5px); }
+.outlook-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); font-size: 12px; }
+.outlook-legend ul { display: flex; flex-wrap: wrap; gap: 4px 12px; list-style: none; margin: 0; padding: 0; }
+.outlook-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.outlook-work { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+.outlook-work select { max-width: min(280px, 60vw); }
+.map-side .outlook-band { display: flex; align-items: center; gap: 6px; margin: 10px 0 2px; font-size: 13px; }
+.map-side .outlook-band:first-child { margin-top: 2px; }
+.outlook-says { display: grid; gap: 6px; margin-bottom: 12px; }
+.outlook-ask p { margin: 4px 0 8px; }
+.outlook-ask input { width: 100%; margin-bottom: 6px; }
+.outlook-mine { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 6px; }
+.map-town-row.outlook-best { align-items: center; }
+.outlook-best .count { margin-left: auto; }
+.outlook-metros { display: grid; gap: 8px; list-style: none; margin: 4px 0 8px; padding: 0; }
+.outlook-metros li { display: flex; align-items: start; gap: 8px; }
+.outlook-metros li.picked { outline: 2px solid var(--accent-ink); outline-offset: 4px; border-radius: 4px; }
+.outlook-metros p { margin: 1px 0 0; }
+.map-side #outlook-whole { margin-bottom: 8px; }
+.relocation { scroll-margin-top: 12px; }
+.map-close { margin: 8px 0; font-size: 13px; }
+.outlook-from { display: grid; gap: 4px; justify-items: start; margin-top: 10px; font-size: 12px; }
 @media (max-width: 900px) {
   .map-body { grid-template-columns: minmax(0, 1fr); }
   .map-side { max-height: none; }
@@ -408,6 +463,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
   /* The last column is the fold's own line, "Filters (2)", which is laid over the row. */
   #view-radar .filters { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr) 74px; gap: 8px; }
   #radar-search, #radar-count { grid-column: 1 / -1; }
+  /* The three stay beside the heading on the narrowest phone, sharing the room there is, however wide its font. */
+  #view-radar .view-head { flex-wrap: nowrap; column-gap: 10px; }
+  #view-radar #radar-views { flex: 1 1 0; flex-wrap: nowrap; max-width: 190px; }
+  #view-radar #radar-views button { flex: 1 1 auto; padding: 5px 0; white-space: nowrap; }
   #radar-groups { display: none; }
   #radar-group { display: block; grid-area: 2 / 1; }
   #radar-sort { grid-area: 2 / 2; }
@@ -472,6 +531,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 #radar.track-folded .col-track, #radar.signals-folded .col-signals, #radar.posted-folded .col-posted { display: none; }
 #radar.track-folded .fold-track, #radar.posted-folded .fold-posted { display: block; }
 #radar.signals-folded .fold-signals { display: flex; }
+.pay-home { display: block; font-size: 12px; }
 #radar.posted-folded td.pay { white-space: normal; }
 /* On a phone's width a row is a block (#633): the title, then company, place and pay, the marks, and last the Priority
    beside Tailor and Pass, so nothing is off to the side and Pass is never offered before the title. The Score, Track and
@@ -494,6 +554,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 #radar.blocks td:nth-child(4) .clamp { display: inline; }
 #radar.blocks td:nth-child(4)::after, #radar.blocks td:nth-child(6):not(:has(~ .pay:empty))::after { content: "·"; margin: 0 5px; }
 #radar.blocks td.pay { white-space: normal; }
+#radar.blocks .move-line { order: 3; flex: 0 0 100%; margin: 0; }
 #radar.blocks .fold-signals { order: 3; display: flex; flex: 0 0 100%; margin: 0; }
 #radar.blocks td:nth-child(2) { order: 4; color: var(--ink-2); }
 #radar.blocks td:nth-child(2)::before { content: "Priority "; font-family: var(--sans); }
@@ -556,6 +617,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .facts { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 3px 10px; font-size: 13px; }
 .facts dt { color: var(--ink-3); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts .linkish.pay-worth { color: var(--accent-ink); }
 .facts .linkish { font-weight: 600; color: var(--bad); text-decoration: underline; }
 .callout { border-left: 3px solid var(--warn); background: var(--surface-2); padding: 8px 12px; font-size: 13px; border-radius: 0 4px 4px 0; overflow-wrap: anywhere; }
 .callout.bad { border-left-color: var(--bad); }
@@ -1239,7 +1301,7 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 @media (forced-colors: active) {
   :is(.company-lens, .prospect-lens) button[aria-pressed="true"] { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
   :is(.company-lens, .prospect-lens) button[aria-pressed="true"] .count { color: HighlightText; }
-  .map-swatch { forced-color-adjust: none; }
+  .map-swatch, .shade { forced-color-adjust: none; }
 }
 .company-count { font: 600 12px/1.5 var(--mono); color: var(--ink-3); }
 #company-search { width: 260px; }

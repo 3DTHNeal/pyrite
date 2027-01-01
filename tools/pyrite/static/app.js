@@ -1994,9 +1994,13 @@ function noProspects(prospects, out) {
     inWords("choose companies", () => showTab("profile/companies")), " to watch and check their boards."];
 }
 
+const OTHER_TITLES = "Other titles near you";  // score.OTHER_TRACK.
+
 function renderRadar() {
   // One you added whose title is under none of your role types has "Added by you" in its place (score.ADDED_TRACK), which is none to pick.
-  const tracks = [...new Set(state.jobs.map((j) => j.track).filter((name) => name && name !== "Added by you"))].sort();
+  // The one for titles no role type of yours takes goes after those that are yours.
+  const tracks = [...new Set(state.jobs.map((j) => j.track).filter((name) => name && name !== "Added by you"))]
+    .sort((a, b) => (a === OTHER_TITLES) - (b === OTHER_TITLES) || a.localeCompare(b));
   const trackSel = $("radar-track");
   const picked = trackSel.value || trackSel.dataset.saved || "";
   delete trackSel.dataset.saved;
@@ -2116,7 +2120,7 @@ function renderRadar() {
         signals(j, "signals fold-signals")),
       h("td", {}, h("span", { class: "place", title: j.location || "" }, rowPlace(j)), milesTag(j)),
       h("td", { class: "col-track" }, j.track, managesTag(j) ? h("small", { class: "manages muted" }, managesTag(j)) : null),
-      payCell(j.comp),
+      payCell(j.comp, j.pay_home),
       h("td", { class: "col-posted nowrap", title: postedOn }, posted || added || "Unknown"),
       h("td", { class: "col-signals" }, signals(j, "signals")),
       h("td", { class: "row-actions" }, quick(j, "Tailor", "tailor_next", "btn small"), quick(j, "Pass", "pass", "btn small")));
@@ -2239,9 +2243,20 @@ function fitRadar() {
 }
 
 // Compact where it can be read, and as the posting wrote it in the tooltip either way.
-function payCell(comp) {
+function payCell(comp, home = null) {
   const pay = shortPay(comp);
-  return h("td", { class: pay !== (comp || "").trim() ? "pay nowrap" : "pay", title: comp || null }, pay);
+  return h("td", { class: pay !== (comp || "").trim() ? "pay nowrap" : "pay", title: comp || null }, pay, payHome(home));
+}
+
+// What a far job's pay is worth where you live (relocate.pay_at_home), under the pay as posted and never in its place.
+function payHome(home) {
+  if (!home) return null;
+  return h("small", { class: "pay-home muted", title: "The pay where you live that would leave you as well off, after both places' taxes and prices. Moving for it, on the job's Posting tab, has how it's worked out." }, payWorth(home));
+}
+
+function payWorth(home) {
+  const k = (n) => `$${Math.round(n / 1000)}k`;
+  return `${home.up_to ? "Up to " : ""}${home.high > home.low ? `${k(home.low)}–` : ""}${k(home.high)} at home${home.place ? `, if it's in ${home.place}` : ""}`;
 }
 
 // Miles as the crow flies, whole above 10 and to a tenth below, since "3.4 mi" helps and "43.4 mi" doesn't.
@@ -5479,26 +5494,26 @@ function relocationBlock(job) {
   const heading = h("h3", {}, "Moving for it");
   if (r.problem) return h("div", { class: "relocation" }, heading, h("p", { class: "muted" }, r.problem));
   const views = r.views;
-  const rows = [h("tr", {}, h("td", {}, "Break-even pay"), views.map((v) => h("td", { class: "num" }, thousands(v.break_even))))];
+  const mine = Boolean(r.home.pay);  // With none of yours set, there's what the job's pay is worth, and nothing to set it against.
+  const rows = mine ? [h("tr", {}, h("td", {}, "Break-even pay"), views.map((v) => h("td", { class: "num" }, thousands(v.break_even))))] : [];
   views[0].points.forEach((point, at) => rows.push(h("tr", {},
     h("td", {}, `${point.label} of range, ${thousands(point.pay)}`),
     views.map((v) => {
       const p = v.points[at];
-      return h("td", { class: `num ${p.change >= 0 ? "up" : "down"}` }, `${thousands(p.worth)} (${signedPercent(p.change)})`);
+      return h("td", { class: `num ${!mine ? "" : p.change >= 0 ? "up" : "down"}` }, mine ? `${thousands(p.worth)} (${signedPercent(p.change)})` : thousands(p.worth));
     }))));
   const there = r.there;
   const local = there.local.length ? ` Local taxes there: ${there.local.join(", ")}.` : "";
   const taxRows = (lines) => h("ul", {}, lines.map((line) => h("li", {}, `${line.label}: ${thousands(line.amount)}`)));
   return h("div", { class: "relocation" },
     heading,
-    h("p", {}, r.summary),
+    h("p", {}, r.summary, mine ? null : [" ", inWords("Open Relocation", () => showTab("settings/relocation"))]),
     h("div", { class: "table-wrap" }, h("table", { class: "grid" },
       h("thead", {}, h("tr", {}, h("th", {}, ""), views.map((v) => h("th", { class: "num" }, v.label)))),
       h("tbody", {}, rows))),
-    h("p", { class: "info-note" }, `Home is ${r.home.name}, where your ${thousands(r.home.pay)} takes home ${thousands(r.home.net)}. `,
-      `In ${there.name}, prices are ${signedPercent(r.prices.all - 1)} on everything and ${signedPercent(r.prices.housing - 1)} on housing, `,
-      `and the same pay would take home ${thousands(there.same_pay_net)}.${local} The percents compare with your take-home now.`),
-    h("details", { class: "relocation-taxes" }, h("summary", {}, "Taxes on each side"),
+    h("p", { class: "info-note" }, mine ? `Home is ${r.home.name}, where your ${thousands(r.home.pay)} takes home ${thousands(r.home.net)}. ` : `Home is ${r.home.name}. `,
+      `In ${there.name}, prices are ${signedPercent(r.prices.all - 1)} on everything and ${signedPercent(r.prices.housing - 1)} on housing${mine ? `, and the same pay would take home ${thousands(there.same_pay_net)}` : ""}.${local}${mine ? " The percents are against your own pay." : ""}`),
+    !mine ? null : h("details", { class: "relocation-taxes" }, h("summary", {}, "Taxes on each side"),
       h("p", { class: "muted" }, `Your ${thousands(r.home.pay)} at home, a year:`), taxRows(r.home.taxes),
       h("p", { class: "muted" }, `The same pay in ${there.name}:`), taxRows(there.same_pay_taxes)),
     h("ul", { class: "info-note" }, r.notes.map((note) => h("li", {}, note))));
@@ -7101,7 +7116,11 @@ async function openJob(id, list, advance = false, still = () => true) {
     $("drawer").scrollTop = 0;
   } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL
     : job.unread_source ? "Check again before you send it" : jobStatus(job);
-  const facts = [["Status", status], ["Location", [job.location || "Not stated", " ", NOT_SENT.includes(job.status) ? outsidePills(job) : null]], ["Also listed in", (job.also_listed || []).join("; ")], ["Pay", job.comp],
+  const facts = [["Status", status], ["Location", [job.location || "Not stated", " ", NOT_SENT.includes(job.status) ? outsidePills(job) : null]], ["Also listed in", (job.also_listed || []).join("; ")],
+    ["Pay", job.pay_home ? [job.comp, ". That's worth ", h("button", { class: "linkish pay-worth", type: "button", onclick: () => {
+      pickDrawerTab("posting", true);
+      $("drawer").querySelector(".relocation").scrollIntoView({ block: "start" });
+    } }, payWorth(job.pay_home)), "."] : job.comp],
     ["Role type", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")],
     ["Resume written with", job.written_with ? [`${job.written_with}, from `, h("a", { href: "#profile/my_roles" }, "My roles")] : ""],
     ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
@@ -7638,6 +7657,8 @@ function paletteEntries() {
     entries.push({ kind: p.panel ? "Setting" : guide ? "Guide" : "Section", label: p.label, where: p.where, also: p.also,
       go: p.panel ? () => openSetting(p.tab, p.label) : guide ? () => { window.location.hash = `#${p.tab}`; } : () => showTab(p.tab) });
   }
+  entries.push({ kind: "Section", label: "Where your prospects are best", where: "Prospects, Outlook", also: "heat map outlook pay by state moving relocate", go: () => { showTab("radar"); prospectView(ON_OUTLOOK); } });
+  entries.push({ kind: "Section", label: "Map of your prospects", where: "Prospects, Map", also: "job locations", go: () => { showTab("radar"); prospectView("map"); } });
   const actions = [["add-open"], ["run-sweep", "Reads the job boards and checks mail"], ["run-claude", "Judges new postings and tailors the best"],
     ["update-open"], ["setup-open"]];
   for (const [id, where] of actions) {
@@ -7955,6 +7976,7 @@ function showTab(name, focus = false) {
   renderTitle();
   if (tab.dataset.tab === "industries") loadIndustries();
   if (tab.dataset.tab === "worksearch") loadWorkSearch();
+  if (tab.dataset.tab === "radar") outlookOpened();
 }
 
 // Coming back to the Profile or Settings tab returns to the section you left it on.

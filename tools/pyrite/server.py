@@ -40,6 +40,7 @@ from . import (
     culture,
     dashkey,
     dealbreakers,
+    demand,
     discover,
     doctor,
     drafthold,
@@ -70,7 +71,9 @@ from . import (
     pay,
     places,
     prep,
+    prices,
     profile,
+    publicfile,
     recheck,
     recorded_twice,
     refresh,
@@ -529,7 +532,9 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["culture_links"] = culture.links(row["company"])
     # For a job that asks you to move: its pay after taxes and prices there, against yours now where you live.
     # By the place as it was found: one that says Outside your area since isn't one you've asked to move for.
-    job["relocation"] = relocate.for_job({**job, "location_kind": row["location_kind"]}, cfg)
+    placed = {**job, "location_kind": row["location_kind"]}
+    job["relocation"] = relocate.for_job(placed, cfg)
+    job["pay_home"] = relocate.pay_at_home(placed, relocate.home(cfg)) if prices.here() else None
     return job
 
 
@@ -1207,6 +1212,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(market.view(conn, load_config()))
                 finally:
                     conn.close()
+            if path == "/api/demand":
+                with closing(connect()) as conn:
+                    cfg = load_config()
+                    return self._json(demand.view(cfg, _your_roles(conn, cfg)))
+            if path == "/api/demand/search":
+                try:
+                    return self._json(demand.search(parse_qs(urlparse(self.path).query).get("q", [""])[0][:200]))
+                except publicfile.Unavailable as err:
+                    return self._json({"error": f"The list of occupations isn't here to search. {err}"}, 503)
             if path in ("/api/work-search", "/api/work-search.csv"):
                 conn = connect()
                 try:
@@ -1447,6 +1461,10 @@ class Handler(BaseHTTPRequestHandler):
                     tasks.start(conn, kind, tasks.args_of(conn, task_id) if kind == tasks.GENERIC else None)
                     return self._json({"ok": True, "started": kind}, 202)
                 return self._json({"ok": True})
+            if path == "/api/demand":
+                return self._json(demand.view(cfg, _your_roles(conn, cfg), again=True))
+            if path == "/api/demand/occupations":
+                return self._json({"ok": True, "occupations": demand.save(body.get("add"), body.get("remove"))})
             if path == "/api/industries/outlook":
                 outlook.start(cfg, str(body.get("name") or ""))
                 return self._json({"ok": True}, 202)
@@ -1782,6 +1800,19 @@ def _health_watch(stop: threading.Event) -> None:
 def _settings_page() -> dict[str, Any]:
     """Everything the Settings tab shows: how Pyrite runs, the cities and industries to see first, and your dealbreakers."""
     return {**settings.view(), "options": options.view(), "dealbreakers": dealbreakers.view()}
+
+
+def _your_roles(conn, cfg: dict[str, Any]) -> list[str]:
+    """What you call your work, to offer occupations by: your roles and the titles under them, then the jobs in hand."""
+    notes = ROOT / "profile" / "run-notes.md"
+    mine = myroles.read(notes.read_text(encoding="utf-8")) if notes.exists() else []
+    tracks = [track for track in cfg.get("track", []) if isinstance(track, dict)]
+    named = [title for track in tracks for title in (track["titles"] if isinstance(track.get("titles"), list) else [])]
+    marks = ", ".join("?" * (len(store.ACTIVE) - 1))
+    held = conn.execute(f"SELECT title FROM jobs WHERE status IN ({marks}) AND joined_to IS NULL ORDER BY score DESC LIMIT 50", store.ACTIVE[1:])
+    said = [*(title for role in mine for title in (*role["titles"], role["name"])), *named, *(track.get("name") for track in tracks),
+            *(row["title"] for row in held)]
+    return [title for title in dict.fromkeys(said) if isinstance(title, str) and title.strip()]
 
 
 def _save_dealbreakers(body: dict[str, Any]) -> dict[str, Any]:

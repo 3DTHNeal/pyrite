@@ -7,7 +7,7 @@ delineation of the areas.
 
 Neither list ships with Pyrite. The first comparison downloads both, from BEA and the Census Bureau, about 200 KB in
 all, and keeps what it needs in the workspace's data/prices/rpp.json. That's looked for anew once it's RECHECK_DAYS old
-(BEA publishes a year's figures each December), keeping the old copy if the download fails. `pyrite relocate
+(BEA publishes a year's figures each December), behind whoever asked, keeping the old copy if the download fails. `pyrite relocate
 --refresh-prices` fetches them again now. So the repository holds no list of places, and a public copy of it says
 nothing about where anyone who uses it lives.
 
@@ -16,7 +16,9 @@ A location is read as places, each a city and a state: "Austin, TX", "Sunnyvale,
 finds San Jose's. Anywhere else in a state, a smaller city or the countryside, gets the state's level, which averages
 its cities and countryside together and so runs a little high for a rural place.
 """
+import contextlib
 import csv
+import http.client
 import io
 import json
 import re
@@ -24,6 +26,7 @@ import threading
 import time
 import urllib.error
 import zipfile
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
@@ -66,7 +69,9 @@ _ALIAS_STATES = {"new york": "NY", "san francisco": "CA", "san jose": "CA", "was
                  "minneapolis": "MN"}
 
 Index = tuple[dict[str, "Area"], dict[str, "Area"], dict[tuple[str, str], str]]
-_lock = threading.Lock()
+LOOKING = "price levels"  # What the thread that looks for newer ones is called.
+_lock = threading.Lock()  # Held to read the kept copy.
+_fetching = threading.Lock()  # Held for as long as a download takes, so never by whoever only reads.
 _loaded: dict[str, Any] = {}
 _failed_at: list[float] = []
 
@@ -112,7 +117,7 @@ def _download(url: str) -> bytes:
     except urllib.error.HTTPError as err:
         err.close()
         raise Unavailable(f"{host} answered {err.code}.") from err
-    except OSError as err:
+    except (OSError, http.client.HTTPException) as err:  # The second for an answer cut short.
         raise Unavailable(f"Couldn't reach {host}: {getattr(err, 'reason', err)}") from err
 
 
@@ -124,7 +129,7 @@ def _bea_table(blob: bytes, prefix: str) -> tuple[dict[str, tuple[str, dict[int,
         archive = zipfile.ZipFile(io.BytesIO(blob))
         name = next(n for n in archive.namelist() if n.startswith(prefix) and n.endswith(".csv"))
         text = archive.read(name).decode("latin-1")
-    except (zipfile.BadZipFile, StopIteration, KeyError) as err:
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, StopIteration, KeyError) as err:
         raise Unavailable(f"BEA's {label} download wasn't the zip of tables it should be.") from err
     rows = [row for row in csv.DictReader(io.StringIO(text)) if (row.get("LineCode") or "").strip()]
     years = [key for key in rows[0] if key and key.isdigit()] if rows else []
@@ -132,6 +137,8 @@ def _bea_table(blob: bytes, prefix: str) -> tuple[dict[str, tuple[str, dict[int,
     if not year:
         raise Unavailable(f"BEA's {label} table had no year of figures in it.")
     areas: dict[str, tuple[str, dict[int, float]]] = {}
+    if not {"GeoFIPS", "GeoName"} <= rows[0].keys():
+        raise Unavailable(f"BEA's {label} table wasn't laid out as it should be.")
     for row in rows:
         code = row["GeoFIPS"].strip().strip('"')
         _name, lines = areas.setdefault(code, (row["GeoName"].strip().rstrip(" *"), {}))
@@ -172,7 +179,7 @@ def _principal_cities(blob: bytes) -> list[tuple[str, str, str]]:
         archive = zipfile.ZipFile(io.BytesIO(blob))
         strings = ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))  # noqa: S314
         sheet = ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml"))  # noqa: S314
-    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError) as err:
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, KeyError, ElementTree.ParseError) as err:
         raise Unavailable("The Census Bureau's list of principal cities wasn't the spreadsheet it should be.") from err
     shared = ["".join(t.text or "" for t in si.iter(f"{SHEET}t")) for si in strings.findall(f"{SHEET}si")]
     found = []
@@ -226,39 +233,117 @@ def _write(file: Path, found: dict[str, Any]) -> None:
 
 def refresh() -> dict[str, Any]:
     """Fetch the lists now and keep them. Raises Unavailable, leaving any old copy as it was, when that fails."""
-    with _lock:
+    with _fetching:
+        return _fetch()
+
+
+def _fetch() -> dict[str, Any]:
+    """`refresh`, for a caller that holds _fetching. A failure is noted, so it's an hour before it's tried again unasked."""
+    try:
         found = build()
-        _write(path(), found)
-        _failed_at.clear()
-        _loaded.clear()
-        return found
+        with _lock:
+            _write(path(), found)
+            _loaded.clear()
+    except (Unavailable, OSError) as err:
+        _failed_at.append(time.monotonic())
+        if isinstance(err, Unavailable):
+            raise
+        raise Unavailable(f"The price levels came, and couldn't be kept: {err.strerror or err}.") from err
+    _failed_at.clear()
+    return found
+
+
+def try_again() -> None:
+    """Ask for the lists the next time they're needed, however short a while ago that failed."""
+    _failed_at.clear()
+
+
+def _sound(found: Any) -> bool:
+    """Whether a kept copy is all here, since a comparison reads it area by area."""
+    level = lambda value: isinstance(value, int | float) and not isinstance(value, bool) and value > 0
+    try:
+        return (isinstance(found["year"], int) and isinstance(found["released"], str) and isinstance(found["source"]["prices"], str)
+                and level(found["housing_weight"]) and found["housing_weight"] < 1 and bool(found["states"])
+                and all(len(figures) == 2 and all(map(level, figures)) for figures in found["states"].values())
+                and all(isinstance(code, str) and ", " in name and level(every) and level(housing) and all(city.count("|") == 1 for city in cities)
+                        for code, name, every, housing, cities in found["metros"]))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def _kept() -> dict[str, Any] | None:
+    """The kept copy, or None when there's none or it's damaged."""
+    with _lock:
+        file = path()
+        try:
+            now = file.stat()
+            stamp: FileStamp = (str(file), now.st_mtime, now.st_size)  # The size too: two writes can have one time (#902).
+            if _loaded.get("stamp") != stamp:
+                found = json.loads(file.read_text(encoding="utf-8"))
+                _loaded.clear()
+                _loaded.update(stamp=stamp, data=found if _sound(found) else None, areas=_index(found) if _sound(found) else None)
+        except (OSError, ValueError):
+            _loaded.clear()
+            return None
+        kept: dict[str, Any] | None = _loaded["data"]
+        return kept
+
+
+def _old() -> bool:
+    try:
+        return time.time() - path().stat().st_mtime > RECHECK_DAYS * 86400
+    except OSError:
+        return True
+
+
+def _waiting() -> bool:
+    """Whether a download failed too short a while ago to try another unasked."""
+    return bool(_failed_at) and time.monotonic() - _failed_at[-1] < RETRY_SECONDS
+
+
+def freshen() -> None:
+    """Look for newer price levels now if the kept ones are old, for a command, which ends before a look behind it would."""
+    if _kept() is not None and _old() and not _waiting():
+        with contextlib.suppress(Unavailable):
+            refresh()
+
+
+def _behind() -> None:
+    """Look for newer ones while whoever asked goes on with the ones there are."""
+    if _waiting() or not _fetching.acquire(blocking=False):
+        return
+
+    def look() -> None:
+        try:
+            with contextlib.suppress(Unavailable):
+                _fetch()
+        finally:
+            _fetching.release()
+    threading.Thread(target=look, daemon=True, name=LOOKING).start()
 
 
 def data() -> dict[str, Any]:
-    """The kept price levels, fetched first if there are none, and looked for anew once they're RECHECK_DAYS old.
-    Raises Unavailable only when there's no copy at all and none can be had."""
-    with _lock:
-        file = path()
-        old = not file.exists() or time.time() - file.stat().st_mtime > RECHECK_DAYS * 86400
-        waiting = bool(_failed_at) and time.monotonic() - _failed_at[-1] < RETRY_SECONDS
-        if old and not waiting:
-            try:
-                _write(file, build())
-                _failed_at.clear()
-            except Unavailable:
-                _failed_at.append(time.monotonic())
-                if not file.exists():
-                    raise
-        if not file.exists():
-            raise Unavailable("The price levels couldn't be downloaded a short while ago. Pyrite tries again within the hour.")
-        now = file.stat()
-        stamp: FileStamp = (str(file), now.st_mtime, now.st_size)  # The size too: two writes can have one time (#902).
-        if _loaded.get("stamp") != stamp:
-            found = json.loads(file.read_text(encoding="utf-8"))
-            _loaded.clear()
-            _loaded.update(stamp=stamp, data=found, areas=_index(found))
-        loaded: dict[str, Any] = _loaded["data"]
-        return loaded
+    """The kept price levels, fetched first if there are none. Ones that are RECHECK_DAYS old are used while newer ones are
+    looked for. Raises Unavailable only when there's no copy that can be read and none can be had."""
+    found = _kept()
+    if found is None:
+        with _fetching:
+            found = _kept()  # Whoever had the lock may have brought it.
+            if found is None and _waiting():
+                raise Unavailable("The price levels couldn't be downloaded a short while ago. Pyrite tries again within the hour.")
+            return found or _fetch()
+    if _old():
+        _behind()
+    return found
+
+
+def here() -> bool:
+    """Whether the lists are kept, so that asking for them downloads nothing: for the page, which never waits for them."""
+    if _kept() is None:
+        return False
+    if _old():
+        _behind()
+    return True
 
 
 def about() -> dict[str, Any]:
@@ -289,9 +374,10 @@ def _index(found: dict[str, Any]) -> Index:
 
 
 def _areas() -> Index:
-    data()
-    areas: Index = _loaded["areas"]
-    return areas
+    found = data()
+    with _lock:
+        areas: Index | None = _loaded["areas"] if _loaded.get("data") is found else None
+    return areas or _index(found)
 
 
 # ---- Reading a place ----

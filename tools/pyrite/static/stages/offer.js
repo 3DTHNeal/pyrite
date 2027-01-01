@@ -409,8 +409,8 @@ function offerMoving(job, detail) {
   }
   const lead = r.views[0];
   return h("div", { class: "offer-move" },
-    h("p", {}, r.summary),
-    lead.points.length > 1 ? h("p", { class: "muted" }, `Against your take-home now, in home dollars: ${lead.points
+    h("p", {}, r.summary, r.home.pay ? null : [" ", h("button", { class: "linkish offer-change", type: "button", onclick: () => showTab("settings/relocation") }, "Open Settings › Relocation")]),
+    lead.points.length > 1 && r.home.pay ? h("p", { class: "muted" }, `Against your own pay, in home dollars: ${lead.points
       .map((p) => `${p.label.toLowerCase()} ${signedPercent(p.change)}`).join(", ")}.`) : null,
     h("p", { class: "muted offer-small" }, "The posting's range only. Both views of prices, and the taxes, are under Moving for it on its panel."));
 }

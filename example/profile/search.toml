@@ -96,6 +96,8 @@ research = false
 state = "Wisconsin"
 metro = "Madison, WI"
 # country = "United States"
+# Your occupations, by the BLS's numbers for them, which Outlook on Prospects' map shades the states by. Pick them there.
+occupations = ["15-1252"]
 # model = "claude-sonnet-5-5"  # which model researches the industry outlooks
 
 # Work search for unemployment benefits, which the Work search tab counts week by week. Applications you send, notes

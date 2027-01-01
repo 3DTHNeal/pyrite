@@ -219,7 +219,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
      "panels": (
          {"title": "Your pay now", "hint": "Base pay only, here and there. A bonus or equity isn't counted on either side.",
           "fields": (
-              _field("relocation.current_pay", "number", "Current pay", "A year's base pay, before tax, in dollars.",
+              _field("relocation.current_pay", "number", "Current or last pay", "A year's base pay, before tax, in dollars.",
                      min=0, max=10_000_000),
               _field("relocation.filing", "choice", "Filing status",
                      "Married counts your pay as the household's only wages.",

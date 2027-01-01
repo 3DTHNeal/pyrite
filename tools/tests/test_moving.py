@@ -2,6 +2,7 @@
 employer that doesn't rule out someone who'd have to move. Read by plain code from the posting, and never stored."""
 import copy
 import unittest
+from unittest import mock
 
 import support
 
@@ -165,8 +166,21 @@ class Worth(unittest.TestCase):
         self.assertTrue(moving.worth_moving(job(), "Firmware controls.", cfg)["close"])
         self.assertFalse(moving.worth_moving(job(), "Firmware.", cfg)["close"])
 
-    def test_with_no_words_listed_nothing_is_close(self):
-        self.assertFalse(moving.worth_moving(job(), CLOSE, config(keywords=[]))["close"])
+    def test_with_no_words_listed_theres_nothing_to_judge_by_until_a_run_has(self):
+        for words in ([], [["firmware", 0]], [["firmware", -5]]):
+            self.assertIsNone(moving.worth_moving(job(), CLOSE, config(keywords=words)))
+        self.assertTrue(moving.worth_moving({**job(), "fit": "strong"}, CLOSE, config(keywords=[]))["close"])
+        self.assertFalse(moving.worth_moving({**job(), "fit": "skip"}, CLOSE, config(keywords=[]))["close"])
+
+    def test_a_posting_read_once_isnt_read_again_until_its_words_or_yours_change(self):
+        with mock.patch.object(score, "asks_for", wraps=score.asks_for) as asked:
+            text = f"{CLOSE} Read once."
+            for _ in range(3):
+                moving.worth_moving(job(), text, config())
+            self.assertEqual(asked.call_count, 1)
+            moving.worth_moving(job(), f"{text} Changed.", config())
+            self.assertFalse(moving.worth_moving(job(), text, config(keywords=[["kafka", 30]]))["close"])
+            self.assertEqual(asked.call_count, 3)
 
     def test_a_job_with_no_text_or_a_broken_setting_is_answered(self):
         self.assertFalse(moving.worth_moving(job(), None, config())["close"])

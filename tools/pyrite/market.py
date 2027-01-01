@@ -147,7 +147,8 @@ def find_metro(titles: dict[str, str], wanted: str) -> str:
 
 
 def is_us(cfg: dict[str, Any]) -> bool:
-    country = str((cfg.get("market") or {}).get("country") or "United States")
+    market = cfg.get("market")
+    country = str((market.get("country") if isinstance(market, dict) else None) or "United States")
     return country.strip().lower() in US_NAMES
 
 

@@ -1,11 +1,17 @@
 """Prospects is grouped by place, and each group keeps limits of its own, so a list that misses nothing near home sits
 beside a strict one of jobs you'd move for."""
 import json
+import re
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import support
 
 import test_announce
+import test_relocate
+from pyrite import moving, pagestate, relocate
 
 assert support  # imported first, for the throwaway workspace
 
@@ -24,8 +30,14 @@ class Grouped(test_announce.InTheBrowser):
     JOBS = (("Near A", "local", 60, "$100,000 - $120,000"), ("Near B", "local", 40, None), ("Far A", "elsewhere", 75, "$200,000 - $220,000"),
             ("Far B", "elsewhere", 55, None), ("Away", "remote", 70, None), ("Unsaid", "unknown", 50, None), ("Blank", "", 45, None))
 
+    JUDGED = False  # Whether the server says which far jobs are close matches, which hides the rest at first.
+
     def setUp(self):
         super().setUp()
+        if not self.JUDGED:
+            patch = mock.patch.object(moving, "worth_moving", return_value=None)
+            patch.start()
+            self.addCleanup(patch.stop)
         for n, (company, kind, score, comp) in enumerate(self.JOBS):
             self.add(status="new", source_id=f"g{n}", company=company, title=f"Firmware Engineer {n}", description="Firmware for drives.",
                      location={"local": "Madison, WI", "elsewhere": "Austin, TX", "remote": "Remote - US"}.get(kind, ""), location_kind=kind, score=score, comp=comp)
@@ -298,10 +310,87 @@ class FromToDo(Grouped):
         self.assertEqual(self.look(steps), ("true", "50"))
 
 
+class Judged(Grouped):
+    JUDGED = True
+
+    def test_on_a_phone_the_line_comes_after_the_title(self):
+        said = {"close": True, "why": ["asks for 11 things you listed"], "against": [], "employer": {"says": "silent", "quote": ""}}
+        with mock.patch.object(moving, "worth_moving", side_effect=lambda job, *_: said if job["location_kind"] == "elsewhere" else None):
+            tops = self.look(lambda page: page.evaluate("""() => { const row = document.querySelector('.move-line').closest('tr');
+              return ['.linkish', '.move-line'].map((part) => row.querySelector(part).getBoundingClientRect().top); }"""), 390, 844)
+        self.assertLess(*tops)
+
+    def test_the_server_says_which_far_jobs_are_close_and_no_others(self):
+        said = {"close": True, "why": ["asks for 11 things you listed"], "against": [], "employer": {"says": "silent", "quote": ""}}
+        with mock.patch.object(moving, "worth_moving", side_effect=lambda job, text, _cfg: said if job["company"] == "Far A" and text == "Firmware for drives." else None):
+            moves = {job["company"]: job.get("move") for job in pagestate.build_state(self.conn, self.cfg)["jobs"]}
+        self.assertEqual(moves, {**dict.fromkeys(moves), "Far A": said})
+        moves = {job["company"]: job.get("move") for job in pagestate.build_state(self.conn, self.cfg)["jobs"]}
+        self.assertEqual({company for company, move in moves.items() if move}, {"Far A", "Far B"})
+
+    def test_a_far_jobs_pay_is_said_as_posted_and_as_what_its_worth_at_home(self):
+        with mock.patch.object(pagestate.prices, "here", return_value=True), mock.patch.object(relocate, "home", return_value="home"), \
+                mock.patch.object(relocate, "pay_at_home", side_effect=lambda job, _here: {"low": 150_600, "high": 166_400, "place": "Boise, ID"} if job["company"] == "Far A" else None), \
+                mock.patch.object(moving, "worth_moving", return_value=None):
+            shown = self.look(lambda page: page.evaluate("() => [...document.querySelectorAll('#radar tbody tr[data-id]')].map((row) => [row.cells[3].innerText.trim(), row.querySelector('.pay').innerText.split('\\n')])"))
+        self.assertEqual({company: pay for company, pay in shown if pay != [""]}, {"Near A": ["$100k–$120k"], "Far A": ["$200k–$220k", "$151k–$166k at home, if it's in Boise, ID"]})
+
+    def far_panel(self, **settings):
+        """A far job's panel, with made-up price levels, on Overview and then after pressing its pay at home."""
+        test_relocate.forget()
+        self.addCleanup(test_relocate.forget)
+        file = Path(self.enterContext(tempfile.TemporaryDirectory())) / "rpp.json"
+        file.write_text(json.dumps(test_relocate.FIXTURE), encoding="utf-8")
+        self.enterContext(mock.patch.object(pagestate.prices, "path", return_value=file))
+        self.cfg |= {"market": {"state": "Wisconsin", "metro": "Madison, WI"}, "relocation": settings}
+        self.conn.execute("UPDATE jobs SET location = 'Hill Valley, CA' WHERE company = 'Far A'")
+        self.conn.commit()
+
+        def steps(page):
+            row = page.locator("#radar tr:has-text('Far A') .pay-home").inner_text()
+            page.click("#radar tr:has-text('Far A') .linkish")
+            overview = page.locator(".pay-worth").inner_text()
+            # Red is for what's wrong, and this isn't.
+            self.assertNotEqual(*page.evaluate("""() => { const probe = document.body.appendChild(document.createElement("i")); probe.style.color = "var(--bad)";
+                return [getComputedStyle(probe).color, getComputedStyle(document.querySelector(".pay-worth")).color]; }"""))
+            page.click(".pay-worth")
+            support.settled(page)
+            return row, overview, " ".join(page.locator(".relocation").inner_text().split()), page.evaluate("() => { const box = document.querySelector('.relocation').getBoundingClientRect(); return box.top >= 0 && box.top < innerHeight; }")
+        with mock.patch.object(moving, "worth_moving", return_value=None):
+            return self.look(steps)
+
+    def test_the_row_the_overview_and_the_panel_give_one_figure(self):
+        row, overview, panel, seen = self.far_panel(current_pay=150_000)
+        self.assertEqual(row, overview)
+        low, high = re.findall(r"\$\d+k", row)
+        self.assertIn(f"Bottom of range, $200k {low} (", panel)
+        self.assertIn(f"Top of range, $220k {high} (", panel)
+        self.assertIn("Break-even pay", panel)
+        self.assertTrue(seen)
+
+    def test_with_no_pay_of_yours_the_panel_still_works_it_out(self):
+        row, _overview, panel, _seen = self.far_panel()
+        self.assertIn(f"Bottom of range, $200k {re.findall(r'[$][0-9]+k', row)[0]}", panel)
+        self.assertIn("Open Relocation", panel)
+        for word in ("NaN", "null", "$0k", "Break-even", "%)"):
+            self.assertNotIn(word, panel)
+
+    def test_role_types_come_before_other_titles_near_you(self):
+        self.conn.execute("UPDATE jobs SET track = 'Other titles near you' WHERE company = 'Near A'")
+        self.conn.execute("UPDATE jobs SET track = 'Zymurgy' WHERE company = 'Far A'")
+        self.conn.commit()
+        names = self.look(lambda page: page.locator("#radar-track option").all_inner_texts())
+        self.assertGreater(names.index(next(name for name in names if name.startswith("Other titles"))), names.index(next(name for name in names if name.startswith("Zymurgy"))))
+
+    def test_up_to_a_figure_stays_so_at_home(self):
+        self.assertEqual(self.look(lambda page: page.evaluate("() => [payWorth({ low: 186200, high: 186200, up_to: true }), payWorth({ low: 99600, high: 120400 })]")),
+                         ["Up to $186k at home", "$100k–$120k at home"])
+
+
 class CloseMatches(Grouped):
     """A job you'd move for says why it's a close match, and one that isn't is a press away with why."""
     MOVE = """(moves) => { state.jobs.forEach((job) => { job.move = moves[job.company] || null; }); prospectsAnew(); }"""
-    MOVES = {"Far A": {"close": True, "why": ["senior", "asks for 11 things you listed"], "against": [], "employer": {"says": "helps", "quote": "We offer relocation assistance."}},
+    MOVES = {"Far A": {"close": True, "why": ["asks for 11 things you listed", "says it helps you move"], "against": [], "employer": {"says": "helps", "quote": "We offer relocation assistance."}},
              "Far B": {"close": False, "why": [], "against": [{"label": "Wants local candidates", "detail": "“Local candidates only.”"}],
                        "employer": {"says": "local_only", "quote": "Local candidates only."}}}
 
@@ -316,7 +405,7 @@ class CloseMatches(Grouped):
             return close, out, page.evaluate(GROUPS)
         close, out, every = self.look(steps)
         self.assertEqual((close[0], close[2]), ({"": ["Far A"]}, ["Close matches only"]))
-        self.assertIn("Close match: senior, asks for 11 things you listed. Offers help with a move.", close[1])
+        self.assertIn("Close match: asks for 11 things you listed, says it helps you move.\n", close[1])
         self.assertEqual(out[0], {"": ["Far B"]})
         self.assertIn("Wants local candidates", out[1])
         self.assertEqual(every, {"": ["Far A", "Far B"]})

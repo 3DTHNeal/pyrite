@@ -223,6 +223,9 @@ nearby._download = _no_download
 
 
 # Nor the BEA or the BLS, whose numbers a comparison of places and the Industries tab read.
+PRICES_DOWNLOAD = prices._download
+
+
 def _no_prices(url):
     raise prices.Unavailable("The tests download nothing.")
 

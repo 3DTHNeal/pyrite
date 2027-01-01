@@ -121,6 +121,18 @@ class Filters(Seeded):
                 self.assertLessEqual(at["first"], 370)
                 self.assertEqual((at["shown"], at["fold"], at["line"], at["page"]), (["radar-search", "radar-group", "radar-sort"], "Filters", True, 0))
 
+    def test_the_views_stay_beside_the_heading_in_a_wider_font(self):
+        """Each phone and computer has its own system font, and some are a good deal wider."""
+        for font, spacing in (("Verdana, 'DejaVu Sans', system-ui", "normal"), ("system-ui", "1.2px")):
+            with self.subTest(font=font):
+                def steps(page, font=font, spacing=spacing):
+                    page.evaluate("""([font, spacing]) => document.querySelectorAll("#view-radar h2, #radar-views button")
+                      .forEach((el) => { el.style.fontFamily = font; el.style.letterSpacing = spacing; })""", [font, spacing])
+                    return page.evaluate("""() => { const box = (el) => el.getBoundingClientRect(), all = [...document.querySelectorAll("#radar-views button")];
+                      return { line: new Set(all.map((el) => Math.round(box(el).top))).size, beside: box(all[0]).top < box(document.querySelector("#view-radar h2")).bottom,
+                        cut: all.filter((el) => el.scrollWidth > el.clientWidth).length, page: document.documentElement.scrollWidth - innerWidth }; }""")
+                self.assertEqual(self.filters(steps, 320), {"line": 1, "beside": True, "cut": 0, "page": 0})
+
     def test_the_fold_holds_the_rest_and_counts_what_is_set(self):
         def steps(page):
             page.select_option("#radar-group", "local")
