@@ -354,6 +354,8 @@ check_updates = true
 # Whether the dashboard installs an update it finds without waiting for you, once no run is going, and restarts on
 # it. False leaves it to Update available. It does nothing while check_updates is false.
 auto_update = false
+# An experiment: whether the map on Prospects offers Sized by jobs, the country stretched by where an industry's jobs are.
+sized_map = false
 
 [inbox]
 # How far back `pyrite inbox` reads mail. Only mail since you applied can match.

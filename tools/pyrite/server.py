@@ -154,6 +154,8 @@ STATIC_FILES = {
     "/static/look.js": ("look.js", "text/javascript; charset=utf-8"),
     # The outlines the map on Prospects is drawn on, made by art/map/build.py.
     "/static/us-states.json": ("us-states.json", "application/json; charset=utf-8"),
+    # The same country stretched by where an industry's jobs are, a file for each, made by art/map/stretch.py.
+    **{f"/static/jobs/{path.name}": (f"jobs/{path.name}", "application/json; charset=utf-8") for path in sorted((STATIC / "jobs").glob("*.json"))},
     "/static/profile.js": ("profile.js", "text/javascript; charset=utf-8"),
     # Each Profile section's editor is its own file, and page() loads every one of them.
     **{f"/static/profile/{path.name}": (f"profile/{path.name}", "text/javascript; charset=utf-8")

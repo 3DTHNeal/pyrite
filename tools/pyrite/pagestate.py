@@ -1401,6 +1401,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "work_search_on": worksearch.on(cfg),
         # Whether J, K, T, P, / and ? are keys, under Settings › Dashboard (#581). Off for a screen reader's own letters.
         "letter_keys": cfg.get("dashboard", {}).get("letter_keys", True) is not False,
+        # Whether Prospects' map offers Sized by jobs, an experiment that's off until it's turned on in Settings › Dashboard.
+        "sized_map": cfg.get("dashboard", {}).get("sized_map") is True,
         # What each fit and the assay mean, from the guide's page of words, for their hints (#572).
         "means": guide.means(),
         "usage": claude_code.usage(conn),

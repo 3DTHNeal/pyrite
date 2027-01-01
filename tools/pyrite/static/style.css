@@ -30,6 +30,11 @@
   --shade-ink: #1c160d;
   --shade-ink-4: #1c160d;
   --shade-ink-5: #fffdf8;
+  /* A city area on the map sized by jobs, by the part of the country it's in. Pale, so a brass or ringed dot and ink show on each. */
+  --region-west: #c3ddd7;
+  --region-midwest: #ece0b4;
+  --region-south: #ecccbf;
+  --region-northeast: #d3d0e8;
   --good: #2a7440;
   --warn: #9a5200;
   --bad: #b23a2c;
@@ -67,6 +72,10 @@
     --shade-ink: #f3eee3;
     --shade-ink-4: #1c160d;
     --shade-ink-5: #1c160d;
+    --region-west: #24443f;
+    --region-midwest: #463d20;
+    --region-south: #523027;
+    --region-northeast: #383556;
     --good: #6fc790;
     --warn: #efa04a;
     --bad: #f28b7b;
@@ -452,6 +461,24 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .map-side #outlook-whole { margin-bottom: 8px; }
 .relocation { scroll-margin-top: 12px; }
 .map-close { margin: 8px 0; font-size: 13px; }
+/* Sized by jobs: each city area in its region's colour, the rest of each state plain, and names over the lot. */
+.sized-area, .sized-rest, .sized-far { stroke-width: .6; stroke-linejoin: round; }
+.sized-area.west, .sized-far { fill: var(--region-west); stroke: var(--region-west); }
+.sized-area.midwest { fill: var(--region-midwest); stroke: var(--region-midwest); }
+.sized-area.south { fill: var(--region-south); stroke: var(--region-south); }
+.sized-area.northeast { fill: var(--region-northeast); stroke: var(--region-northeast); }
+.sized-rest { fill: var(--surface); stroke: var(--surface); }
+.sized-far { stroke: var(--line-strong); }
+.sized-border { fill: none; pointer-events: none; stroke-linejoin: round; }
+.sized-border.county { stroke: var(--surface); stroke-width: .5; opacity: .6; }
+.sized-border.place { stroke: var(--line-strong); stroke-width: .6; }
+.sized-border.state { stroke: var(--line-strong); stroke-width: 1; }
+.map-picture .sized-name { pointer-events: none; paint-order: stroke; stroke: var(--surface); stroke-width: 2.5; stroke-linejoin: round; }
+.map-picture .sized-name.figure { font-weight: 400; font-variant-numeric: tabular-nums; }
+.sized-pick { display: inline-flex; align-items: center; gap: 6px; }
+.sized-says { display: grid; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); font-size: 12px; }
+.sized-says summary { cursor: pointer; color: var(--accent-ink); width: fit-content; }
+.sized-waits { padding: 24px 12px; }
 .outlook-from { display: grid; gap: 4px; justify-items: start; margin-top: 10px; font-size: 12px; }
 @media (max-width: 900px) {
   .map-body { grid-template-columns: minmax(0, 1fr); }
